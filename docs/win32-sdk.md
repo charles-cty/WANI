@@ -1,0 +1,58 @@
+# Build and run Win32 C programs
+
+The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file translation unit. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
+
+Use Windows WASI SDK 34, PowerShell 7.4 or later, and widl.exe on PATH. After building WANI, run from the source checkout:
+
+```powershell
+.\scripts\compile-win32.ps1 -SourceFiles .\examples\win32\uppercase.c -OutputFile .\build\application.wasm -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows
+New-Item -ItemType Directory input, output
+[IO.File]::WriteAllText("$PWD\input\input.bin", 'Hello, Win32!')
+.\build\wani.exe run .\build\application.wasm .\input .\output
+Get-Content .\output\output.bin
+```
+
+`-SourceFiles` accepts one or more `.c` paths from PowerShell. Include `windows.h` in application code. The compiler selects the Win32 data model: 32-bit pointers and LONG, 16-bit WCHAR, and little-endian memory. It defines `WIN32_LEAN_AND_MEAN`. Unsupported declarations may appear in WINE headers; an available declaration alone does not imply an implemented function.
+
+## File contract
+
+Relative `input/` and `output/` prefixes identify the input and output directory grants. Drive aliases I: and O: identify the same grants. Other drives are denied. Both slash forms work. Unicode paths are converted from UTF-16 to UTF-8; malformed surrogate sequences fail. Paths remain subject to the broker's traversal, component, and reparse restrictions.
+
+Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
+
+Overlapped I/O, deletion, overwriting existing output paths, arbitrary sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
+
+## Rebuild and relink the library
+
+The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build produces headers and the library under `build/win32/sdk`. For another build directory, pass its `win32/sdk` path with `-SdkDirectory`. Git is needed to apply the patch during a rebuild.
+
+```powershell
+.\scripts\build-win32.ps1 -WineDirectory "$PWD\third_party\wine" -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows -OutputDirectory "$PWD\build\win32"
+.\scripts\compile-win32.ps1 -SourceFiles .\examples\win32\uppercase.c -OutputFile .\build\relinked.wasm -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows
+```
+
+The build copies WINE headers into its output tree before applying the patch. Original dependency files remain unchanged. Edit the header patch or adapters, rebuild, and relink to test modifications. The host runtime requires only the resulting WASM module and does not require the compiler or SDK at execution time.
+
+## File metadata and positioning
+
+The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
+`GetFileInformationByHandleEx` for basic/standard/attribute-tag information,
+`GetFileAttributesExW` for input files, `SetFilePointerEx`, `SetEndOfFile`, and
+`FlushFileBuffers`. These run the original WINE implementations. Seeking and
+resizing are restricted to ordinary file handles; input files remain read-only.
+See [NT API coverage](nt-coverage.md) for the twelve implemented NT APIs and
+information-class, path, and quota limits.
+
+The build requires WIDL to generate headers from the pinned WINE IDL sources.
+It compiles the complete `kernelbase/file.c` translation unit and lets the
+linker discard unused functions. Unsupported dependencies in retained code
+remain link errors; API declarations alone do not establish support.
+
+## Discover input files
+
+`FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` enumerate
+existing directories under either grant. Wildcard matching and cursor semantics
+come from the host NT kernel. See [directory enumeration](directory-enumeration.md)
+for the scanner example, record classes, limits, and native comparison tests.
+The build applies a small source patch for WASM search cleanup in addition to
+the header patches; complete WINE translation units remain the build inputs.

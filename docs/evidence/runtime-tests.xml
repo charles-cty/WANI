@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Win32-ninja"
+	tests="13"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="WIN-G3RLCCIED5K"
+	time="14"
+	timestamp="2026-11-13T23:11:48"
+	>
+	<testcase name="stack_cookie" classname="stack_cookie" time="0.97686" status="run">
+		<properties/>
+		<system-out>Stack cookie checks passed
+</system-out>
+	</testcase>
+	<testcase name="worker_dependencies" classname="worker_dependencies" time="0.931975" status="run">
+		<properties/>
+		<system-out>Worker dependency checks passed
+</system-out>
+	</testcase>
+	<testcase name="file_authority" classname="file_authority" time="0.103516" status="run">
+		<properties/>
+		<system-out>File authority and protocol checks passed
+</system-out>
+	</testcase>
+	<testcase name="win32_application" classname="win32_application" time="2.63705" status="run">
+		<properties/>
+		<system-out>Native and WANI Win32 application checks passed
+</system-out>
+	</testcase>
+	<testcase name="directory" classname="directory" time="1.61067" status="run">
+		<properties/>
+		<system-out>Directory search and scanner native/WASM comparisons passed
+</system-out>
+	</testcase>
+	<testcase name="commandline" classname="commandline" time="0.954758" status="run">
+		<properties/>
+		<system-out>System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+Native and WANI command-line interfaces match
+</system-out>
+	</testcase>
+	<testcase name="streams" classname="streams" time="1.06416" status="run">
+		<properties/>
+		<system-out>System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+System.Threading.Tasks.VoidTaskResult
+Stream quotas, closure, broken pipe, and blocked-output deadline passed
+</system-out>
+	</testcase>
+	<testcase name="guest_sdk" classname="guest_sdk" time="1.45691" status="run">
+		<properties/>
+		<system-out>System.Threading.Tasks.VoidTaskResult
+wasm-ld: error: C:\Users\Administrator\AppData\Local\Temp\2\wani-compile-df9badc4f58a4f8090664eb7ec0452aa\application-0.o: undefined symbol: Sleep
+Build-output SDK compilation and Win32 execution passed
+</system-out>
+	</testcase>
+	<testcase name="arguments" classname="arguments" time="1.01225" status="run">
+		<properties/>
+		<system-out>System.Threading.Tasks.VoidTaskResult
+UTF-8 argument transport and capacity checks passed
+</system-out>
+	</testcase>
+	<testcase name="unprivileged_runtime" classname="unprivileged_runtime" time="0.072181" status="run">
+		<properties/>
+		<system-out>Medium-integrity runtime without administrator membership passed
+</system-out>
+	</testcase>
+	<testcase name="unprivileged_win32" classname="unprivileged_win32" time="0.029126" status="run">
+		<properties/>
+		<system-out>Medium-integrity runtime without administrator membership passed
+</system-out>
+	</testcase>
+	<testcase name="runtime" classname="runtime" time="1.6333" status="run">
+		<properties/>
+		<system-out>Running uppercase.wasm (success expected: True)
+Running uppercase.wasm (success expected: False)
+Running abi_tests.wasm (success expected: True)
+Running memory_limit.wasm (success expected: True)
+Running unknown_import.wasm (success expected: False)
+Running C:\Users\Administrator\AppData\Local\Temp\2\wani-integration-791ec8bcf8174982a107a79cdc6c0413\bad-version.wasm (success expected: False)
+Running C:\Users\Administrator\AppData\Local\Temp\2\wani-integration-791ec8bcf8174982a107a79cdc6c0413\missing-entry.wasm (success expected: False)
+Running C:\Users\Administrator\AppData\Local\Temp\2\wani-integration-791ec8bcf8174982a107a79cdc6c0413\truncated-section.wasm (success expected: False)
+Running C:\Users\Administrator\AppData\Local\Temp\2\wani-integration-791ec8bcf8174982a107a79cdc6c0413\bad-magic.wasm (success expected: False)
+Running bad_pointer.wasm (success expected: False)
+Running bad_info_pointer.wasm (success expected: False)
+Running bad_directory_pointer.wasm (success expected: False)
+Running spin.wasm (s...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="process_lifecycle" classname="process_lifecycle" time="2.29171" status="run">
+		<properties/>
+		<system-out>wani: Worker disconnected before completion
+Process lifecycle checks passed
+</system-out>
+	</testcase>
+</testsuite>

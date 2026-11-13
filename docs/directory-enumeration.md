@@ -1,0 +1,111 @@
+# Directory enumeration
+
+The guest supports synchronous `NtQueryDirectoryFile` and WINE's
+`FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` for granted
+directories. This brings the implemented NT API count to twelve. Directory
+creation, rename, delete, notifications, and asynchronous queries remain
+unsupported.
+
+## Authority and lifetime
+
+Open a directory with `NtOpenFile` or `NtCreateFile`, `FILE_OPEN`,
+`FILE_LIST_DIRECTORY | SYNCHRONIZE` (or `FILE_GENERIC_READ`), and
+`FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT`. The backup-intent option
+is accepted without adding authority. Sharing can be read-only or all three
+share bits. The broker uses stricter read sharing and holds ancestors without
+delete sharing for the opened handle's lifetime.
+
+Both grants permit listing. The output grant still permits file writes only
+through exclusive creation of new files. Each opened directory has its own
+host cursor, including repeated opens of a grant root. Directory handles count
+toward the session handle limit. Close or session exit releases the cursor and
+ancestor handles. File reads, writes, and resizing cannot use directory handles.
+
+The existing component checks apply to directory opens: no parent traversal,
+absolute host path, alternate stream, or reparse traversal. Enumeration may
+return a reparse-point entry and its metadata, but opening that entry as a
+directory is rejected. Entries named `.` and `..` can be returned by NT; using
+them to open a path remains forbidden. Enumeration reports live filesystem
+state, not a transactional snapshot. Concurrent file additions and removals
+follow host NT behavior.
+
+## NT records and cursor semantics
+
+Supported classes are `FileDirectoryInformation` (1),
+`FileFullDirectoryInformation` (2), `FileBothDirectoryInformation` (3), and
+`FileNamesInformation` (12). They contain fixed-width fields and UTF-16 names;
+name offsets are 64, 68, 94, and 12 bytes respectively. Guest compile-time
+assertions verify these offsets. Records use the NT `NextEntryOffset` chain,
+without native pointers or handles. The broker clears its output buffer before
+calling NT so padding cannot expose prior host contents.
+
+The host NT implementation supplies case-insensitive wildcard matching,
+including DOS wildcard characters, single-entry mode, restart, captured masks,
+and continuation. The first query captures the mask; later masks do not replace
+it, even with restart. Restart returns to the beginning of that captured
+search. A failed initial match and an exhausted cursor can have different
+statuses. Small buffers can produce an error, an initial partial record with
+`STATUS_BUFFER_OVERFLOW`, or a later successful zero-byte result. Callers must
+inspect status and byte count, and provide a larger buffer when required.
+
+Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
+single components: separators, colon, NUL, and control characters are rejected.
+Other record classes and event/APC completion are rejected. The direct native
+comparison covers all four classes and buffer sizes around their fixed headers,
+then retries, continues, and restarts each search.
+
+## WANI ABI
+
+`wani_open` mode `WANI_OPEN_DIRECTORY` (3) opens a directory. An empty relative
+path selects the grant root; other paths use the normal component policy.
+`wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
+transferred)` performs one query. The record class occupies options bits 8–15;
+bits 0, 1, and 2 specify single-entry, restart, and mask presence. This permits a
+null mask to differ from an explicitly empty mask.
+
+The worker validates every guest range before dispatch, copies the mask, and
+checks returned byte counts. Success and `STATUS_BUFFER_OVERFLOW` copy the
+reported bytes; other operation errors preserve the output buffer. A dispatched
+query always writes the transferred count, including zero on errors. The count
+is written last if it overlaps the output. Invalid ranges trap. Invalid argument
+shapes rejected before dispatch preserve all results. The transport validates
+reserved bits, capacities, mask length, and sequence numbers.
+
+## WINE runtime support
+
+The complete `kernelbase/file.c` is compiled with the checked-in directory
+search patch. The patch checks critical-section allocation failure and replaces
+`FindClose`'s native SEH guard with guest heap-ownership validation on wasm32.
+It preserves the function bodies and makes the platform change reviewable.
+
+The guest heap uses a free list over WASM memory pages, splits and coalesces
+blocks, and reuses freed blocks. Growth remains subject to the worker's linear
+memory limit. Path conversion now allocates owned UTF-16 buffers, so concurrent
+searches cannot overwrite each other's paths. Critical sections implement
+recursion for the supported single-threaded execution model. These helpers do
+not add threading or general native exception support.
+
+## Scanner and tests
+
+`examples/win32/scan.c` uses the find APIs to discover entries under `input/`.
+Run the built guest with:
+
+```powershell
+.\build\wani.exe run .\build\win32\scan.wasm .\input .\output > scan.bin
+```
+
+Each binary output record contains three little-endian DWORDs: UTF-16 name
+length in bytes, file size, and attributes, followed by the name without a
+terminator. The sample skips `.` and `..`, reports reparse metadata without
+following targets, and rejects files larger than 4 GiB. Its output is intended
+for byte-preserving redirection.
+
+The `directory` suite runs identical Win32 and direct NT programs natively and
+as WASM. It compares a 305-entry fixture with an independent filesystem listing,
+checks Unicode names, wildcard case and question marks, empty and nested
+directories, exact-name lookup, multiple live searches, pagination, restart,
+and buffer boundaries. Guest-only tests cover reparse traversal, invalid search
+handles, heap exhaustion, and recovery through freed allocations. Broker tests
+check grants, cursor independence, stale handles, malformed masks, and rename
+exclusion. Runtime tests check overlapping query buffers and invalid guest
+memory.

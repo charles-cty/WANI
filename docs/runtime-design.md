@@ -1,0 +1,129 @@
+# Runtime contract
+
+WANI runs a wasm32 module in an NT-only worker. A per-session broker owns directory grants and file handles. The broker is the `wani` command; workers have no filesystem imports other than the versioned WANI functions.
+
+## Guest ABI
+
+[`wani/abi.h`](../include/wani/abi.h) defines the C interface. The import module is `wani_v1`. A guest exports `wani_main() -> i32`, returning zero on success. Every import returns an NTSTATUS encoded as an unsigned 32-bit value.
+
+| Import | Authority and behavior |
+| --- | --- |
+| `open` | Open a relative UTF-8 path under input grant 1 for reading, or create a new file under output grant 2 for writing |
+| `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
+| `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
+| `close` | Release the session-local handle |
+| `arguments_size` | Read the argument count and encoded block size |
+| `arguments_get` | Copy the NUL-separated UTF-8 argument block |
+| `stream_write` | Write bytes to broker-owned stdout or stderr |
+| `file_info` | Query size, allocation size, timestamps, attributes, and link count |
+| `resize` | Change the EOF of a writable file within the session quota |
+| `flush` | Flush a writable file |
+| `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
+
+Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
+
+The WASM signatures and argument order are:
+
+```text
+open(directory:i32, path:i32, path_bytes:i32, mode:i32, handle_out:i32) -> i32
+read(handle:i32, offset:i64, buffer:i32, capacity:i32, transferred_out:i32) -> i32
+write(handle:i32, offset:i64, buffer:i32, length:i32, transferred_out:i32) -> i32
+close(handle:i32) -> i32
+arguments_size(count_out:i32, bytes_out:i32) -> i32
+arguments_get(buffer:i32, capacity:i32) -> i32
+stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
+file_info(handle:i32, info_out:i32) -> i32
+resize(handle:i32, size:i64) -> i32
+flush(handle:i32) -> i32
+directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
+```
+
+The argument and standard-stream limits and semantics are defined in the
+[command-line contract](commandline.md). Stream identifiers 1 and 2 select
+stdout and stderr; they are separate from file handles and directory grants.
+
+`file_info` writes the 56-byte `wani_file_info` record from the public header,
+with little-endian 64-bit size/allocation fields, four signed 64-bit NT
+timestamps, and 32-bit attributes/link-count fields. The output can be
+unaligned. Errors preserve the record. Resize extension consumes the cumulative
+write budget; shrinking does not refund it. Both resize and flush require
+output-file write authority. See [NT coverage](nt-coverage.md) for the guest NT
+adapter and complete WINE translation-unit build.
+
+Open mode 3 opens existing directories under either grant; an empty path opens
+the grant root with a new independent cursor. Directory queries use NT record
+classes 1, 2, 3, and 12, a mask of at most 510 UTF-16 bytes, and at most 65,536
+output bytes. Options encode the record class in bits 8–15 and single-entry,
+restart, and mask-presence flags in bits 0–2. Returned records contain no host
+pointers. Success and buffer-overflow results copy the returned bytes; other
+dispatched errors preserve the buffer and write a zero count. See
+[directory enumeration](directory-enumeration.md) for detailed cursor semantics.
+
+All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
+
+Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and allow read sharing only; concurrent write/delete access can cause native sharing errors.
+
+Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
+
+The header names common status values. Other host NTSTATUS errors can pass through unchanged, including missing files, name collisions, and sharing violations. Guests must handle unknown failure values. Grants 1 and 2 are directory capabilities, not file handles. Closing a file invalidates its handle for the rest of that session.
+
+Output creation uses `FILE_CREATE`: existing files are not truncated or overwritten. This prevents existing hard links from redirecting output writes. Failed runs can leave partial new output files; transactional output publication is outside this interface.
+
+Offsets and lengths must fit a nonnegative signed 64-bit NT file offset. Both cumulative bytes written and individual file extent are limited. Input and output handle rights remain separate even if the operator grants the same directory for both.
+
+## Path resolution
+
+The operator selects trusted root directories. The broker holds root directory handles without delete sharing. Guest paths are split into UTF-8-decoded components; absolute paths, empty components, `.` and `..`, alternate stream syntax, control characters, and ambiguous trailing dots/spaces are rejected.
+
+Each component is opened relative to its parent handle through `NtCreateFile`, with reparse traversal disabled. Every intermediate directory remains open without delete sharing during resolution. File and directory attribute checks reject reparse points. Final file handles remain authoritative after resolution. Root path selection is a trusted operator action; access beneath those roots is controlled by the guest contract.
+
+## Transport
+
+`src/common/protocol.hpp` defines fixed-width little-endian records. Startup carries module size, linear-memory limit, and instruction budget. Requests contain a magic number, ABI version, sequence number, operation, guest handle, offset, and payload length. The broker rejects unknown operations, reserved bits, out-of-order requests, oversized payloads, and arithmetic overflow before dispatch.
+
+The transport must handle partial reads and writes, disconnected peers, and worker death. Guest metadata and write buffers are copied before broker dispatch. Reads copy validated response bytes back only after the reply is checked. Malformed guest memory traps the worker; ordinary file errors return status values.
+
+## Delivery checklist
+
+- [x] Public guest ABI declarations and fixed-width protocol records.
+- [x] Native broker file operations and owned handles.
+- [x] Windows integration tests for paths, rights, stale handles, quotas, binary I/O, and cleanup.
+- [x] Native worker startup, bounded transport, and import adapters.
+- [x] CLI, resource configuration, worker supervision, and timeout cleanup.
+- [x] Sample file-transform guest and standalone Windows build commands.
+- [x] Reparse-point and concurrent path-change tests.
+- [x] End-to-end malformed guest, peer termination, and isolation tests.
+- [x] Worker hardening and dependency checks in the normal build.
+- [x] User documentation and license notices.
+- [x] Final requirement-by-requirement verification; see [verification record](verification.md).
+
+The earlier engine and WINE experiments remain in `experiments/` as research evidence. They are not the runtime entry point.
+
+## Current commands
+
+The runtime executable accepts:
+
+```text
+wani run module.wasm input-directory output-directory [options]
+wani --version
+```
+
+The bundled `uppercase.wasm` example reads `input.bin` and creates `output.bin`, converting ASCII lowercase bytes and preserving all other bytes.
+
+| Option | Default | Maximum |
+| --- | --- | --- |
+| `--gas` | 10,000,000,000 engine gas units | Signed 64-bit maximum |
+| `--memory-mib` | 16 | 256 |
+| `--handles` | 64 | 4,096 |
+| `--write-mib` | 64 | 4,096 |
+| `--timeout-ms` | 30,000 | 3,600,000 |
+
+Options require positive decimal values. Gas is an engine-specific weighted execution budget, not a raw WASM instruction count. Worker process memory also has a 512 MiB job limit. The broker preserves application exit codes without adding diagnostics. Engine failures produce a bounded error string returned by the trusted worker. Arguments and standard streams are described in the [command-line contract](commandline.md).
+
+The Windows build has file-authority, worker-dependency, stack-cookie, unprivileged-runtime, end-to-end runtime, and process-lifecycle test targets. They cover binary transformation across multiple transfers, preservation of existing outputs, guest-handle lifetime, invalid guest memory, memory growth limits, unknown imports, malformed module headers/sections, instruction-budget exhaustion, wall-clock deadlines, abrupt worker and broker death, unrelated sessions, reparse points, and concurrent path replacement.
+
+The unprivileged test runs the broker at medium integrity under a restricted version of the test user's token. Administrator membership is disabled, enabled privileges are limited to directory traversal, and the default DACL and owner are assigned to the user SID. This checks execution without administrative authority. It does not test installation or filesystem permissions under a separately provisioned Windows account.
+
+Worker and engine code use MSVC stack protection. A minimal unprotected bootstrap initializes a 48-bit cookie generated by the broker's system cryptographic RNG before calling protected code. Cookie mismatch, native exceptions in protected frames, and compiler-detected range failures terminate through fast-fail. WASM traps remain ordinary engine return values. The build verifies the cookie symbols, NTDLL-only imports, ASLR, DEP, and absence of writable executable PE sections.
+
+Workers are created suspended with inheritance disabled. `NtCreateUserProcess` assigns the worker to its job atomically through the job-list creation attribute. This closes the orphan window between process creation and job assignment. The broker duplicates two pipe handles into the child and writes their values into the reserved command-line buffer before resuming it. Exception cleanup terminates and waits for a live worker; job closure also terminates the worker if the broker dies abruptly. The native process-creation structure layout is validated on x64 Windows build 26100; other Windows builds require validation before support is claimed.

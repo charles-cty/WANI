@@ -1,0 +1,55 @@
+# Win32 application integration
+
+## Delivery contract
+
+A user can build a simple C program that includes `windows.h`, uses Win32 file APIs, and has an ordinary `main` function. The same application source must build against the Windows SDK for a native reference and against the WANI guest SDK for WebAssembly execution. Application code must not call WANI imports or supply a WANI-specific entry point.
+
+WINE's pinned file implementations run inside guest linear memory. A guest NT adapter maps their requests to broker capabilities. The worker continues to load only NTDLL; the application and WINE remain WASM code. The existing broker retains authority over paths, handles, and quotas.
+
+The first application transforms binary data through `CreateFileW`, `ReadFile`, `WriteFile`, and `CloseHandle`. Relative `input/` and `output/` prefixes name the two grants; I: and O: provide drive aliases. It supports existing input files and exclusive creation of output files. Unsupported operations must produce explicit errors. The SDK startup object calls `main` and returns its status through the runtime entry point.
+
+## Implementation gates
+
+- [x] Pin WINE as a read-only submodule and retain license/source provenance.
+- [x] Compile the complete WINE `kernelbase/file.c` translation unit to wasm32.
+- [x] Implement the guest NT adapter, UTF-16 path conversion, handle positions, and last-error state.
+- [x] Build the same Win32 application source with MSVC and the guest compiler.
+- [x] Compare native and WANI behavior with real files.
+- [x] Build an SDK and example with complete build and WINE relinking instructions.
+- [x] Re-run runtime isolation tests and validate SDK build outputs.
+
+## Semantic risks and discriminating checks
+
+- Win32 synchronous EOF is a successful zero-byte read; NT EOF is a failure-status value. Check the final short read and the following read separately.
+- Win32 handles carry a current position; the broker API uses explicit offsets. Check repeated reads, short final reads, zero-length I/O, and independent handles to the same file.
+- Win32 `ReadFile` clears the returned count on failure; the low-level WANI ABI preserves it. Check denied operations with a nonzero sentinel count.
+- UTF-16 paths require surrogate-pair handling. Check BMP and supplementary characters, unpaired surrogates, and both sides of the path-byte limit.
+- Unsupported creation modes and flags must not silently acquire broader authority. Check overwrite, delete-on-close, overlapped requests, and requests outside I:/O:.
+- Guest handle-table reuse must not revive stale Win32 handles. Check close/reopen and subsequent use of the old value.
+- WINE status translation must match Windows for common file errors. Compare missing files, existing output, denied access, invalid handles, and invalid parameters against the native reference.
+
+The delivery gates are verified by the tests and SDK build-output checks described below.
+
+## Current evidence
+
+The integrated build passes thirteen CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes, and tests synchronous EOF, position advancement, zero-length reads, denied reads/writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes.
+
+Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
+
+The `tests/sdk.ps1` test compiles and runs a separate two-file Win32 application directly against build outputs. Unsupported APIs and missing main functions are rejected while preserving an existing output module. The Win32 example and command-line checks also run from the build directory. `unprivileged_win32` runs the example under a medium-integrity restricted token.
+
+The build now compiles the complete `kernelbase/file.c` translation
+unit, with WIDL-generated headers and a wasm32 platform preinclude. Function
+extraction has been removed. File metadata, seeking, resizing, flushing,
+explicit NT offsets, and append are checked against native Windows by
+`tests/file-operations.c` and `tests/nt-files.c`. See the
+[NT coverage contract](nt-coverage.md) for the twelve implemented APIs and their
+limits. Unreachable functions are removed at link time; unresolved dependencies
+of retained functions remain errors.
+
+Directory searches now run through WINE find APIs and brokered
+`NtQueryDirectoryFile`. The checked-in source patch adapts `FindClose` for WASM
+and checks critical-section allocation failure. The `directory` suite adds
+native comparisons, buffer and cursor boundaries, Unicode/wildcard coverage,
+reparse denial, heap exhaustion, and an end-to-end scanner. See
+[directory enumeration](directory-enumeration.md).

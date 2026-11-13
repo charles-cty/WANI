@@ -1,0 +1,89 @@
+# Guest NT file API coverage
+
+The guest implements twelve NT APIs. They operate on files and directories under the
+input and output directory grants. NT handles are guest-local IDs. Native file
+handles stay in the broker. The API count excludes functions that only return
+an unsupported-operation error.
+
+| API | Implemented contract |
+| --- | --- |
+| `NtCreateFile` | Existing read-only input or exclusive creation of writable output; synchronous files or existing directories |
+| `NtOpenFile` | Existing read-only input with the same path and sharing policy |
+| `NtReadFile` | Synchronous reads; current position, explicit nonnegative offset, or `FILE_USE_FILE_POINTER_POSITION` |
+| `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
+| `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
+| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation` |
+| `NtSetInformationFile` | `FilePositionInformation` and `FileEndOfFileInformation` |
+| `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
+| `NtQueryAttributesFile` | Basic metadata for an existing input file |
+| `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for an existing input file |
+| `NtQueryDirectoryFile` | Synchronous enumeration: directory, full, both, and names record classes |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for ordinary file handles |
+
+Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
+(input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
+FILE_NON_DIRECTORY_FILE`. WINE's path adapter also maps the relative `input/`
+and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
+or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
+FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
+Root-directory handles, extended attributes, nonzero initial allocation sizes,
+security descriptors, and other open modes are rejected.
+
+A successful nonempty explicit-offset transfer updates the synchronous handle's
+current position. Zero-byte transfers preserve it. Reads can return a short count; a subsequent read at EOF returns
+`STATUS_END_OF_FILE`. Negative offsets are rejected except for the documented
+position and append sentinels. Append is resolved within the single-threaded
+session; output handles exclude external writers. Event/APC completion,
+completion context, and keyed I/O are unsupported.
+
+Seeking changes the guest position without changing file size. Resizing requires
+write authority. Extension is charged against the remaining cumulative write
+budget and the maximum file extent. Truncation does not refund that budget and
+does not change the current position. Metadata buffers are written only on
+success. The host validates the complete metadata destination before dispatch.
+Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
+host file.
+
+Directory handles, masks, cursor state, and supported record classes are detailed
+in [directory enumeration](directory-enumeration.md). Other information classes
+are rejected. Directory creation, delete/rename, overwrite of existing output
+files, file mapping, asynchronous I/O, processes, threads, registry access, and
+synchronization objects are outside this implementation.
+
+## WINE compilation
+
+The build copies the complete pinned `dlls/kernelbase/file.c` and its
+`kernelbase.h` into the build tree. No function extraction is performed. A small checked-in source patch adapts
+search cleanup and checks critical-section allocation failure. WIDL generates the COM headers referenced by the translation
+unit from the same pinned WINE IDL files. A small header patch adds the wasm32
+context/TEB declarations and excludes native unwind declarations. The
+`guest/wine-platform.h` preinclude declares the UTF-16 CRT interface expected
+by WINE and selects Windows NT version semantics. WINE's debug trace and warning
+messages are disabled with its own build switches.
+
+Clang compiles the complete translation unit to an object. The guest archive
+contains that object, the NT adapters, startup, last-error accessors, memory primitives, and single-threaded
+heap/critical-section support. The WASM linker discards unreachable functions. A reachable function
+with a missing dependency fails to link. Compiling the complete file does not
+make every Win32 export usable.
+
+The tested Win32 additions are `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
+`GetFileInformationByHandleEx` for the listed classes, `GetFileAttributesExW`,
+`SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`. These execute WINE's
+original implementations through the guest NT layer.
+
+## Verification
+
+`tests/file-operations.c` builds unchanged for native Windows and WASM. It checks
+size and metadata, seeks relative to the beginning/current position/EOF,
+negative seeks, short reads, EOF, overwrites inside newly created files,
+truncation, extension, flush, and stale handles. The host compares resulting
+files against both native output and independently specified bytes.
+
+`tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
+functions in the WASM run. It checks direct opens, attribute queries, explicit
+offsets, both position sentinels, append, short buffers, failure preservation,
+and handle lifetime. `tests/files.cpp` checks broker authority and both sides of
+the resize quota, including attempts to reclaim quota by shrinking a file.
+The runtime test checks the metadata import's memory boundary and preservation
+of result buffers after ordinary operation errors.
