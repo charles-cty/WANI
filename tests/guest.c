@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <wani/abi.h>
+static unsigned char data[32];
+#if defined(WANI_TEST_UNKNOWN_IMPORT)
+__attribute__((import_module("host"), import_name("open"))) uint32_t forbidden(void);
+#endif
+uint32_t wani_main(void)
+{
+#if defined(WANI_TEST_UNKNOWN_IMPORT)
+    return forbidden();
+#elif defined(WANI_TEST_MEMORY)
+    const uint32_t initial = __builtin_wasm_memory_size(0);
+    if (initial >= 16) return 1;
+    if (__builtin_wasm_memory_grow(0, 16 - initial) != initial) return 2;
+    volatile unsigned char* last = (volatile unsigned char*)(uintptr_t)(1024 * 1024 - 1);
+    *last = 0x5a;
+    if (*last != 0x5a) return 3;
+    if (__builtin_wasm_memory_grow(0, 1) != UINT32_MAX) return 4;
+    if (__builtin_wasm_memory_size(0) != 16) return 5;
+    return 0;
+#elif defined(WANI_TEST_BAD_POINTER)
+    uint32_t handle;
+    wani_open(1, (const char*)(uintptr_t)UINT32_MAX, 8, 1, &handle);
+    return 0; /* A missing trap must fail the host integration assertion. */
+#elif defined(WANI_TEST_BAD_INFO_POINTER)
+    wani_get_file_info(0, (wani_file_info*)(uintptr_t)(3 * 65536 - 55));
+    return 0;
+#elif defined(WANI_TEST_BAD_DIRECTORY_POINTER)
+    uint32_t count;
+    wani_directory_query(0, 12u << 8, 0, 0, (void*)(uintptr_t)(3 * 65536 - 1), 2, &count);
+    return 0;
+#elif defined(WANI_TEST_SPIN)
+    volatile uint32_t* counter = (volatile uint32_t*)data;
+    for (;;) ++*counter;
+#else
+    uint32_t first = 0, second = 0, count = 123;
+    if (wani_open(1, "../secret", 9, 1, &first) == 0) return 1;
+    if (wani_open(1, "input.bin", 9, 2, &first) != WANI_STATUS_ACCESS_DENIED) return 2;
+    if (wani_open(1, "input.bin", 9, 1, &first)) return 3;
+    if (wani_read(first, 1, data, 2, &count) || count != 2 || data[0] != 'B' || data[1] != 0) return 4;
+    if (wani_read(first, 5, data, 1, &count) != WANI_STATUS_END_OF_FILE || count != 0) return 5;
+    if (wani_close(first)) return 6;
+    if (wani_open(1, "input.bin", 9, 1, &second) || second == first) return 7;
+    if (wani_read(first, 0, data, 1, &count) != WANI_STATUS_INVALID_HANDLE) return 8;
+    if (wani_read(second, UINT64_MAX, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER) return 9;
+    if (wani_write(second, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 10;
+    wani_file_info info;
+    if (wani_get_file_info(second, &info) || info.size != 5 || !info.links) return 11;
+    info.size = 123;
+    if (wani_get_file_info(first, &info) != WANI_STATUS_INVALID_HANDLE || info.size != 123) return 12;
+    if (wani_resize(second, 0) != WANI_STATUS_ACCESS_DENIED) return 13;
+    if (wani_flush(second) != WANI_STATUS_ACCESS_DENIED) return 14;
+    uint32_t directory;
+    if (wani_open(1, "", 0, WANI_OPEN_DIRECTORY, &directory)) return 15;
+    uint16_t mask[] = {'i','n','p','u','t','.','b','i','n'};
+    /* Input mask and output deliberately overlap: dispatch must use its copy. */
+    for (unsigned i = 0; i < sizeof(mask); ++i) data[i] = ((unsigned char*)mask)[i];
+    if (wani_directory_query(directory, (12u << 8) | WANI_DIRECTORY_MASK,
+        (const uint16_t*)data, sizeof(mask), data, sizeof(data), &count) || count != 30) return 16;
+    if (data[12] != 'i' || data[13] != 0 || data[28] != 'n') return 17;
+    if (wani_close(directory)) return 18;
+    data[0] = 99;
+    if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_INVALID_HANDLE ||
+        count != 0 || data[0] != 99) return 19;
+    /* Leave a live handle deliberately: session cleanup must release it. */
+    return 0;
+#endif
+}

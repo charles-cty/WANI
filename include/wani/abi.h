@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef WANI_ABI_H
+#define WANI_ABI_H
+#include <stdint.h>
+
+#define WANI_ABI_VERSION 1u
+#define WANI_MAX_PATH_BYTES 4096u
+#define WANI_MAX_TRANSFER_BYTES 65536u
+#define WANI_MAX_ARGUMENT_BYTES 65536u
+#define WANI_MAX_ARGUMENTS 1024u
+#define WANI_INPUT_DIRECTORY 1u
+#define WANI_OUTPUT_DIRECTORY 2u
+#define WANI_OPEN_READ 1u
+#define WANI_CREATE_NEW 2u
+#define WANI_OPEN_DIRECTORY 3u
+#define WANI_DIRECTORY_SINGLE 1u
+#define WANI_DIRECTORY_RESTART 2u
+#define WANI_DIRECTORY_MASK 4u
+#define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
+#define WANI_STATUS_END_OF_FILE UINT32_C(0xc0000011)
+#define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
+#define WANI_STATUS_INVALID_PARAMETER UINT32_C(0xc000000d)
+#define WANI_STATUS_ACCESS_DENIED UINT32_C(0xc0000022)
+#define WANI_STATUS_TOO_MANY_OPENED_FILES UINT32_C(0xc000011f)
+#define WANI_STATUS_QUOTA_EXCEEDED UINT32_C(0xc0000044)
+
+#if defined(__wasm__)
+#define WANI_IMPORT(name) __attribute__((import_module("wani_v1"), import_name(name)))
+#else
+#define WANI_IMPORT(name)
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Paths are UTF-8 relative paths. Results are written only on success, except
+ * read also writes a zero byte count on end-of-file. Handles are session-local.
+ * Buffers must lie in guest linear memory, including result pointers.
+ */
+WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
+    uint32_t path_bytes, uint32_t mode, uint32_t* handle);
+WANI_IMPORT("read") uint32_t wani_read(uint32_t handle, uint64_t offset,
+    void* buffer, uint32_t capacity, uint32_t* transferred);
+WANI_IMPORT("write") uint32_t wani_write(uint32_t handle, uint64_t offset,
+    const void* buffer, uint32_t length, uint32_t* transferred);
+WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
+/* Fixed-width file metadata, with NT timestamps in 100 ns units since 1601. */
+typedef struct wani_file_info {
+    uint64_t size, allocation_size;
+    int64_t creation_time, access_time, write_time, change_time;
+    uint32_t attributes, links;
+} wani_file_info;
+WANI_IMPORT("file_info") uint32_t wani_get_file_info(uint32_t handle, wani_file_info* info);
+WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
+WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
+/* NT directory record classes 1, 2, 3, 12; UTF-16 mask, counted in bytes.
+ * Flags occupy bits 0..2, record class bits 8..15. Mask presence is explicit.
+ * Success and BUFFER_OVERFLOW copy returned bytes; count is always written.
+ * An empty path with OPEN_DIRECTORY opens the grant root with a fresh cursor. */
+WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
+    uint32_t options, const uint16_t* mask, uint32_t mask_bytes,
+    void* buffer, uint32_t capacity, uint32_t* transferred);
+/* arguments_size writes argc and the size of the NUL-separated UTF-8 block.
+ * arguments_get copies that block, including argv[0] and every terminator.
+ * An insufficient capacity returns INVALID_PARAMETER without changing memory.
+ */
+WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint32_t* bytes);
+WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
+/* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
+WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
+    uint32_t length, uint32_t* transferred);
+#ifdef __cplusplus
+}
+#endif
+#endif

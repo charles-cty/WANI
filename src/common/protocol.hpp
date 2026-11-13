@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <type_traits>
+#include <wani/abi.h>
+
+namespace wani {
+constexpr std::uint32_t protocol_magic = 0x494e4157;
+constexpr std::uint32_t transport_version = 2;
+constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
+enum class Operation : std::uint32_t { open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query };
+static_assert(sizeof(wani_file_info) == 56);
+
+// Fixed-width, little-endian records. No pointers or native handles cross IPC.
+struct Request {
+    std::uint32_t magic;
+    std::uint32_t version;
+    Operation operation;
+    std::uint32_t sequence;
+    std::uint32_t handle;
+    std::uint32_t flags;
+    std::uint64_t offset;
+    std::uint32_t length;
+    std::uint32_t reserved;
+};
+struct Response {
+    std::uint32_t magic;
+    std::uint32_t version;
+    std::uint32_t sequence;
+    std::uint32_t status;
+    std::uint32_t value;
+    std::uint32_t payload_bytes;
+};
+struct Startup {
+    std::uint32_t magic;
+    std::uint32_t version;
+    std::uint32_t module_bytes;
+    std::uint32_t memory_bytes;
+    std::uint64_t gas;
+    std::uint32_t argument_count;
+    std::uint32_t argument_bytes;
+};
+static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 32);
+static_assert(std::is_trivially_copyable_v<Request>);
+
+inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)
+{
+    return offset <= size && length <= size - offset;
+}
+inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
+{
+    if (request.magic != protocol_magic || request.version != WANI_ABI_VERSION ||
+        request.sequence != expected_sequence || request.reserved != 0) return false;
+    switch (request.operation) {
+    case Operation::open:
+        return request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES &&
+            ((request.length > 0 && (request.flags == WANI_OPEN_READ || request.flags == WANI_CREATE_NEW)) ||
+             request.flags == WANI_OPEN_DIRECTORY);
+    case Operation::directory_query:
+        return request.offset <= WANI_MAX_TRANSFER_BYTES && request.length <= 510 &&
+            !(request.length & 1) && !(request.flags & ~0xff07u) &&
+            ((request.flags & WANI_DIRECTORY_MASK) || !request.length);
+    case Operation::read:
+    case Operation::write:
+        return request.flags == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
+            request.offset <= INT64_MAX && request.length <= INT64_MAX - request.offset;
+    case Operation::close:
+    case Operation::file_info:
+    case Operation::flush:
+        return request.flags == 0 && request.offset == 0 && request.length == 0;
+    case Operation::resize:
+        return request.flags == 0 && request.offset <= INT64_MAX && request.length == 0;
+    case Operation::stream_write:
+        return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
+            (request.handle == 1 || request.handle == 2);
+    case Operation::finish:
+        return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
+    }
+    return false;
+}
+}

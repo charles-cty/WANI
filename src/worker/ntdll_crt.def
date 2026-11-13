@@ -1,0 +1,10 @@
+LIBRARY ntdll.dll
+EXPORTS
+    __chkstk
+    memcpy
+    memmove
+    memset
+    memcmp
+    strcmp
+    strlen
+

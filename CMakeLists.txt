@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.25)
+project(WANI VERSION 0.3.0 LANGUAGES C CXX ASM_MASM)
+set(CMAKE_SKIP_INSTALL_RULES TRUE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "WANI requires Windows x64 and MSVC")
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+set(WASM3_SOURCE_DIR "" CACHE PATH "wasm3 checkout at 28ecb9af6d2040e474a70f7cb7f43666740141fb")
+if(NOT EXISTS "${WASM3_SOURCE_DIR}/source/wasm3.h")
+    message(FATAL_ERROR "Set WASM3_SOURCE_DIR to the pinned wasm3 checkout")
+endif()
+find_package(Git REQUIRED)
+execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${WASM3_SOURCE_DIR}" rev-parse HEAD
+    OUTPUT_VARIABLE WANI_ENGINE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+if(NOT WANI_ENGINE_REVISION STREQUAL "28ecb9af6d2040e474a70f7cb7f43666740141fb")
+    message(FATAL_ERROR "The wasm3 source revision does not match WANI's tested dependency")
+endif()
+add_subdirectory("${WASM3_SOURCE_DIR}/source" wasm3)
+set_property(TARGET m3 PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_compile_definitions(m3 PUBLIC
+    NDEBUG d_m3HasWin32Host=0 d_m3HasPosixHost=0 d_m3GuardedMemory=0
+    d_m3HasFloat=0 d_m3NoFloatDynamic=0 d_m3VerboseErrorMessages=0
+    d_m3HasAtomics=0 d_m3HasStackSwitching=0 d_m3HasExceptionHandling=0
+    d_m3HasSnapshots=0 d_m3HasMemory64=0 d_m3HasMultiMemory=0
+    d_m3HasTypedRefs=0 d_m3HasWideArithmetic=0
+    M3_THREAD_LOCAL= _CRT_SECURE_NO_WARNINGS)
+target_compile_options(m3 PRIVATE /O2 /Zl /Gy /GL /utf-8 /Zc:preprocessor)
+add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
+    COMMAND lib.exe /nologo /machine:x64 "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/worker/ntdll_crt.def"
+        "/out:${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
+    DEPENDS src/worker/ntdll_crt.def VERBATIM)
+add_executable(wani-worker src/worker/main.cpp src/worker/bootstrap.cpp src/worker/security.asm src/worker/nt_support.cpp src/worker/unavailable.c
+    "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
+target_include_directories(wani-worker PRIVATE include src)
+set_property(TARGET wani-worker PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_compile_definitions(wani-worker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(wani-worker PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
+set_source_files_properties(src/worker/bootstrap.cpp PROPERTIES COMPILE_OPTIONS /GS-)
+target_link_libraries(wani-worker PRIVATE m3 ntdll "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
+target_link_options(wani-worker PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
+    /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+add_library(wani_files STATIC src/broker/files.cpp)
+target_include_directories(wani_files PUBLIC include src)
+target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+target_link_libraries(wani_files PUBLIC ntdll)
+add_executable(wani src/broker/main.cpp)
+target_link_libraries(wani PRIVATE wani_files bcrypt)
+target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+add_dependencies(wani wani-worker)
+include(CTest)
+if(BUILD_TESTING)
+    find_program(PWSH_EXECUTABLE pwsh REQUIRED)
+    find_program(DUMPBIN_EXECUTABLE dumpbin REQUIRED)
+    foreach(case IN ITEMS valid invalid)
+        add_executable(cookie_${case} tests/security-cookie.cpp src/worker/security.asm)
+        target_compile_options(cookie_${case} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/GS-;/Zl>")
+        target_link_libraries(cookie_${case} PRIVATE ntdll)
+        target_link_options(cookie_${case} PRIVATE /NODEFAULTLIB /ENTRY:test_entry)
+    endforeach()
+    target_compile_definitions(cookie_invalid PRIVATE WANI_COOKIE_FAILURE)
+    add_test(NAME stack_cookie COMMAND "${PWSH_EXECUTABLE}" -File
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/security-cookie.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(stack_cookie PROPERTIES TIMEOUT 25)
+    add_test(NAME worker_dependencies COMMAND "${PWSH_EXECUTABLE}" -File
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker-dependencies.ps1"
+        -Worker "$<TARGET_FILE:wani-worker>" -Map "${CMAKE_CURRENT_BINARY_DIR}/wani-worker.map"
+        -Dumpbin "${DUMPBIN_EXECUTABLE}")
+    add_executable(wani_file_tests tests/files.cpp)
+    target_link_libraries(wani_file_tests PRIVATE wani_files)
+    target_compile_options(wani_file_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME file_authority COMMAND wani_file_tests)
+    set_tests_properties(file_authority PROPERTIES TIMEOUT 30)
+endif()
+set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
+if(WASI_SDK_DIR)
+    find_program(PWSH_EXECUTABLE pwsh REQUIRED)
+    function(wani_guest name source)
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
+            COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm32 -O2 -ffreestanding -nostdlib
+                "-I${CMAKE_CURRENT_SOURCE_DIR}/include" ${ARGN} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+            COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" --no-entry --export=wani_main --allow-undefined
+                --initial-memory=196608 "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+                -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
+            DEPENDS "${source}" include/wani/abi.h VERBATIM)
+        add_custom_target(${name}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm")
+    endfunction()
+    wani_guest(uppercase examples/uppercase.c)
+    if(BUILD_TESTING)
+        wani_guest(abi_tests tests/guest.c)
+        wani_guest(arguments tests/arguments.c)
+        wani_guest(argument_limits tests/argument-limits.c)
+        add_test(NAME arguments COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/arguments.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(arguments PROPERTIES TIMEOUT 25)
+        wani_guest(bad_pointer tests/guest.c -DWANI_TEST_BAD_POINTER)
+        wani_guest(bad_info_pointer tests/guest.c -DWANI_TEST_BAD_INFO_POINTER)
+        wani_guest(bad_directory_pointer tests/guest.c -DWANI_TEST_BAD_DIRECTORY_POINTER)
+        wani_guest(spin tests/guest.c -DWANI_TEST_SPIN)
+        wani_guest(memory_limit tests/guest.c -DWANI_TEST_MEMORY)
+        wani_guest(unknown_import tests/guest.c -DWANI_TEST_UNKNOWN_IMPORT)
+        add_executable(wani_unprivileged_tests tests/unprivileged.cpp)
+        target_link_libraries(wani_unprivileged_tests PRIVATE wani_files advapi32)
+        target_compile_options(wani_unprivileged_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+        add_test(NAME unprivileged_runtime COMMAND wani_unprivileged_tests "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(unprivileged_runtime PROPERTIES TIMEOUT 25)
+        add_test(NAME runtime COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(runtime PROPERTIES TIMEOUT 60)
+        add_test(NAME process_lifecycle COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/process-lifecycle.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(process_lifecycle PROPERTIES TIMEOUT 40)
+    endif()
+endif()

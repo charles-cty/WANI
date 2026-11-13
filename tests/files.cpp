@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "broker/files.hpp"
+#include "common/protocol.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <winioctl.h>
+#include <atomic>
+#include <thread>
+
+namespace fs = std::filesystem;
+static void require(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+static void junction(const fs::path& link, const fs::path& target)
+{
+    require(fs::create_directory(link), "Junction directory already exists");
+    wani::UniqueHandle directory(CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    require(static_cast<bool>(directory), "Cannot open junction directory");
+    const std::wstring substitute = L"\\??\\" + target.wstring();
+    struct MountPoint {
+        ULONG tag;
+        USHORT data_length, reserved;
+        USHORT substitute_offset, substitute_length, print_offset, print_length;
+        wchar_t paths[2048];
+    } record{};
+    require(substitute.size() + 2 < 2048, "Junction target too long");
+    record.tag = IO_REPARSE_TAG_MOUNT_POINT;
+    record.substitute_length = static_cast<USHORT>(substitute.size() * sizeof(wchar_t));
+    record.print_offset = record.substitute_length + sizeof(wchar_t);
+    record.data_length = static_cast<USHORT>(8 + record.print_offset + sizeof(wchar_t));
+    memcpy(record.paths, substitute.data(), record.substitute_length);
+    DWORD returned = 0;
+    require(DeviceIoControl(directory.get(), FSCTL_SET_REPARSE_POINT, &record, 8 + record.data_length,
+        nullptr, 0, &returned, nullptr) != 0, "Cannot create junction");
+}
+
+static void reparse_tests(const fs::path& root)
+{
+    fs::create_directory(root / "external");
+    std::ofstream(root / "external" / "data") << "secret";
+    junction(root / "input" / "junction", root / "external");
+    junction(root / "output" / "junction", root / "external");
+    {
+        wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 128);
+        require(files.open(1, "junction/data", 1).status != 0, "Input junction followed");
+        require(files.open(2, "junction/new", 2).status != 0, "Output junction followed");
+        require(files.open(1, "junction", WANI_OPEN_DIRECTORY).status != 0, "Input junction directory opened");
+        require(files.open(2, "junction", WANI_OPEN_DIRECTORY).status != 0, "Output junction directory opened");
+        require(!fs::exists(root / "external" / "new"), "External file created");
+        bool denied_root = false;
+        try { wani::Files invalid((root / "input" / "junction").wstring(), (root / "output").wstring(), 2, 128); }
+        catch (const std::runtime_error&) { denied_root = true; }
+        require(denied_root, "Junction grant accepted");
+    }
+    // Alternate a valid directory and a junction at the same guest-visible name.
+    // A successful open must always refer to the valid directory's file.
+    const auto nested = root / "input" / "nested";
+    const auto parked = root / "input" / "parked";
+    const auto link = root / "input" / "junction";
+    std::atomic<bool> stop{false};
+    std::atomic<unsigned> swaps{0};
+    std::thread attacker([&] {
+        while (!stop.load()) {
+            if (MoveFileExW(nested.c_str(), parked.c_str(), 0)) {
+                if (MoveFileExW(link.c_str(), nested.c_str(), 0)) {
+                    ++swaps;
+                    SwitchToThread();
+                    while (!MoveFileExW(nested.c_str(), link.c_str(), 0)) SwitchToThread();
+                }
+                while (!MoveFileExW(parked.c_str(), nested.c_str(), 0)) SwitchToThread();
+            }
+        }
+    });
+    bool escaped = false;
+    {
+        wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 128);
+        for (unsigned iteration = 0; iteration < 2000; ++iteration) {
+            const auto opened = files.open(1, "nested/data", 1);
+            if (opened.status == 0) {
+                char byte = 0;
+                const auto read = files.read(opened.value, 0, &byte, 1);
+                if (read.status != 0 || read.value != 1 || byte != 'a') escaped = true;
+                files.close(opened.value);
+            }
+        }
+    }
+    stop.store(true);
+    attacker.join();
+    require(swaps.load() > 0, "Concurrent path replacement was not exercised");
+    require(!escaped, "Concurrent path replacement escaped directory grant");
+    require(RemoveDirectoryW(link.c_str()) != 0, "Cannot remove input junction");
+    require(RemoveDirectoryW((root / "output" / "junction").c_str()) != 0, "Cannot remove output junction");
+}
+
+int main()
+{
+    const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
+    try {
+        require(fs::create_directory(root), "Test directory already exists");
+        fs::create_directories(root / "input" / "nested");
+        fs::create_directory(root / "output");
+        std::ofstream(root / "input" / "nested" / "data", std::ios::binary).write("aBc\0tail", 8);
+        std::ofstream(root / "outside") << "private";
+        reparse_tests(root);
+        {
+            wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
+            for (const char* path : {"../outside", "/outside", "nested/../data", "nested//data", "C:outside",
+                "nested/data:stream", "nested/.", "nested/data.", "nested/data "})
+                require(files.open(1, path, 1).status != 0, "Invalid path accepted");
+            require(files.open(1, "data", 2).status == WANI_STATUS_ACCESS_DENIED, "Input write accepted");
+            require(files.open(2, "data", 1).status == WANI_STATUS_ACCESS_DENIED, "Output read accepted");
+            const auto input = files.open(1, "nested/data", 1);
+            require(input.status == 0, "Nested input open failed");
+            char buffer[8]{};
+            auto read = files.read(input.value, 1, buffer, 2);
+            require(read.status == 0 && read.value == 2 && buffer[0] == 'B' && buffer[1] == 'c', "Offset read failed");
+            require(files.read(input.value, 3, buffer, 1).value == 1 && buffer[0] == 0, "Binary read failed");
+            require(files.read(input.value, 8, buffer, 1).status == WANI_STATUS_END_OF_FILE, "EOF missing");
+            require(files.read(input.value, UINT64_MAX, buffer, 1).status == WANI_STATUS_INVALID_PARAMETER, "Offset overflow accepted");
+            const auto output = files.open(2, "result", 2);
+            require(output.status == 0, "Output create failed");
+            require(files.open(1, "nested/data", 1).status == WANI_STATUS_TOO_MANY_OPENED_FILES, "Handle quota ignored");
+            require(files.write(input.value, 0, "x", 1).status == WANI_STATUS_ACCESS_DENIED, "Input handle writable");
+            require(files.read(output.value, 0, buffer, 1).status == WANI_STATUS_ACCESS_DENIED, "Output handle readable");
+            require(files.write(output.value, 1000000000, "X", 1).status == WANI_STATUS_QUOTA_EXCEEDED, "File extent quota ignored");
+            require(files.write(output.value, 0, "AB", 2).value == 2, "Output write failed");
+            require(files.write(output.value, 2, "CD", 2).status == WANI_STATUS_QUOTA_EXCEEDED, "Write quota ignored");
+            require(files.write(output.value, 2, "C", 1).value == 1, "Exact quota write failed");
+            require(files.close(input.value).status == 0, "Close failed");
+            require(files.close(input.value).status == WANI_STATUS_INVALID_HANDLE, "Stale close accepted");
+            const auto reopened = files.open(1, "nested/data", 1);
+            require(reopened.status == 0 && reopened.value != input.value, "Handle reused");
+            require(files.read(input.value, 0, buffer, 1).status == WANI_STATUS_INVALID_HANDLE, "Stale read accepted");
+        }
+        // Destruction releases unclosed handles, including the output file.
+        require(fs::file_size(root / "output" / "result") == 3, "Output length mismatch");
+        {
+            wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 8);
+            require(files.open(2, "result", 2).status != 0, "Existing output overwritten");
+            require(CreateHardLinkW((root / "output" / "alias").c_str(), (root / "outside").c_str(), nullptr) != 0,
+                "Could not set up hard-link test");
+            require(files.open(2, "alias", 2).status != 0, "Output hard link overwritten");
+        }
+        {
+            wani::Files files((root / "input").wstring(), (root / "output").wstring(), 4, 8);
+            auto a = files.open(1, "", WANI_OPEN_DIRECTORY);
+            auto b = files.open(1, "", WANI_OPEN_DIRECTORY);
+            auto output = files.open(2, "", WANI_OPEN_DIRECTORY);
+            require(a.status == 0 && b.status == 0 && output.status == 0, "Grant directory open failed");
+            alignas(8) unsigned char first[1024]{}, second[1024]{};
+            const wchar_t mask[] = L"nested";
+            const auto flags = (12u << 8) | WANI_DIRECTORY_MASK | WANI_DIRECTORY_SINGLE;
+            auto one = files.query_directory(a.value, flags, mask, 12, first, sizeof(first));
+            auto two = files.query_directory(b.value, flags, mask, 12, second, sizeof(second));
+            require(one.status == 0 && one.value > 12 && one.value == two.value && !memcmp(first, second, one.value),
+                "Directory cursors not independent");
+            require(files.query_directory(a.value, 12u << 8, nullptr, 0, first, sizeof(first)).status == 0x80000006,
+                "Directory end status missing");
+            require(files.query_directory(a.value, (12u << 8) | WANI_DIRECTORY_RESTART, nullptr, 0,
+                first, sizeof(first)).status == 0, "Directory restart failed");
+            require(files.query_directory(a.value, flags, L"../*", 8, first, sizeof(first)).status == WANI_STATUS_INVALID_PARAMETER,
+                "Directory mask traversed parent");
+            require(files.query_directory(a.value, flags, mask, 11, first, sizeof(first)).status == WANI_STATUS_INVALID_PARAMETER,
+                "Odd UTF-16 mask accepted");
+            require(files.query_directory(a.value, 63u << 8, nullptr, 0, first, sizeof(first)).status == 0xc0000003,
+                "Unsupported directory class accepted");
+            require(files.read(a.value, 0, first, 0).status == 0xc00000ba, "Directory accepted file read");
+            require(files.write(output.value, 0, "x", 1).status == WANI_STATUS_ACCESS_DENIED, "Directory writable");
+            require(files.resize(output.value, 0).status == WANI_STATUS_ACCESS_DENIED, "Directory resized");
+            require(files.open(1, "../outside", WANI_OPEN_DIRECTORY).status != 0, "Directory traversal accepted");
+            require(files.close(a.value).status == 0, "Directory close failed");
+            require(files.query_directory(a.value, 12u << 8, nullptr, 0, first, sizeof(first)).status == WANI_STATUS_INVALID_HANDLE,
+                "Stale directory cursor accepted");
+            auto child = files.open(1, "nested", WANI_OPEN_DIRECTORY);
+            require(child.status == 0, "Nested directory open failed");
+            require(!MoveFileExW((root / "input" / "nested").c_str(), (root / "outside-moved").c_str(), 0),
+                "Live directory renamed outside grant");
+            require(files.close(child.value).status == 0, "Nested directory close failed");
+        }
+        require(wani::valid_range(65536, 65536, 0), "Empty end range rejected");
+        {
+            wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 8);
+            const auto input = files.open(1, "nested/data", 1);
+            const auto output = files.open(2, "resized", 2);
+            require(input.status == 0 && output.status == 0, "Resize fixture failed");
+            wani_file_info info{};
+            require(files.information(input.value, info).status == 0 && info.size == 8 && info.links > 0,
+                "Input metadata mismatch");
+            require(files.resize(input.value, 0).status == WANI_STATUS_ACCESS_DENIED, "Input truncated");
+            require(files.flush(input.value).status == WANI_STATUS_ACCESS_DENIED, "Read-only flush accepted");
+            require(files.resize(output.value, UINT64_MAX).status == WANI_STATUS_INVALID_PARAMETER, "Negative size accepted");
+            require(files.resize(output.value, 9).status == WANI_STATUS_QUOTA_EXCEEDED, "Extent exceeded");
+            require(files.resize(output.value, 7).status == 0, "Extension failed");
+            require(files.resize(output.value, 8).status == 0, "Exact growth quota failed");
+            require(files.resize(output.value, 3).status == 0, "Truncation failed");
+            require(files.resize(output.value, 4).status == WANI_STATUS_QUOTA_EXCEEDED, "Truncation refunded quota");
+            require(files.information(output.value, info).status == 0 && info.size == 3, "Failed resize changed size");
+            require(files.flush(output.value).status == 0, "Flush failed");
+            require(files.close(output.value).status == 0, "Resize fixture close failed");
+            require(files.information(output.value, info).status == WANI_STATUS_INVALID_HANDLE, "Stale metadata accepted");
+            require(files.resize(output.value, 0).status == WANI_STATUS_INVALID_HANDLE, "Stale resize accepted");
+            require(files.flush(output.value).status == WANI_STATUS_INVALID_HANDLE, "Stale flush accepted");
+        }
+        require(!wani::valid_range(65536, 65536, 1), "End overflow accepted");
+        require(!wani::valid_range(65536, UINT32_MAX, 2), "Wrapped range accepted");
+        wani::Request request{wani::protocol_magic, 1, wani::Operation::read, 1, 3, 0, 0, 65536, 0};
+        require(wani::valid_request(request, 1), "Valid request rejected");
+        request.offset = INT64_MAX;
+        require(!wani::valid_request(request, 1), "Request offset overflow accepted");
+        request.offset = 0;
+        require(!wani::valid_request(request, 2), "Wrong sequence accepted");
+        fs::remove_all(root);
+        std::cout << "File authority and protocol checks passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        std::error_code ignored;
+        fs::remove_all(root, ignored);
+        return 1;
+    }
+}
