@@ -1,0 +1,73 @@
+param([Parameter(Mandatory)][string]$BuildDirectory, [Parameter(Mandatory)][string]$Runtime)
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$root = Join-Path ([IO.Path]::GetTempPath()) ('wani-win32-test-' + [guid]::NewGuid().ToString('N'))
+function Invoke-Application([string]$Executable, [string[]]$Arguments, [string]$Directory) {
+    $start = [Diagnostics.ProcessStartInfo]::new($Executable)
+    $start.WorkingDirectory = $Directory
+    $start.UseShellExecute = $false
+    $start.RedirectStandardError = $true
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(15000)) { $process.Kill($true); throw 'Win32 application timed out' }
+        $message = $errors.GetAwaiter().GetResult()
+        if ($process.ExitCode) { throw "Win32 application failed: $Executable, exit $($process.ExitCode), $message" }
+    } finally { $process.Dispose() }
+}
+try {
+    foreach ($case in @('uppercase', 'win32-tests', 'file-operations', 'nt-files')) {
+        foreach ($kind in @('native', 'wani')) {
+            $directory = Join-Path $root "$case-$kind"
+            New-Item -ItemType Directory "$directory\input", "$directory\output" | Out-Null
+            [IO.File]::WriteAllBytes("$directory\input\input.bin", [byte[]](97,66,0,122,255))
+            $large = [byte[]]::new(131077)
+            for ($index = 0; $index -lt $large.Length; ++$index) { $large[$index] = ($index * 29 + 7) % 256 }
+            [IO.File]::WriteAllBytes("$directory\input\large.bin", $large)
+            if ($kind -eq 'native') {
+                Invoke-Application "$BuildDirectory\$case-native.exe" @() $directory
+            } else {
+                Invoke-Application $Runtime @('run', "$BuildDirectory\$case.wasm", "$directory\input", "$directory\output") $directory
+            }
+        }
+        $nativeFiles = @(Get-ChildItem "$root\$case-native\output" -File)
+        $guestFiles = @(Get-ChildItem "$root\$case-wani\output" -File)
+        if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }
+        if ($nativeFiles[0].Name -cne $guestFiles[0].Name) { throw 'Unicode output name mismatch' }
+        if ((Get-FileHash $nativeFiles[0].FullName).Hash -ne (Get-FileHash $guestFiles[0].FullName).Hash) {
+            throw 'Native/guest output mismatch'
+        }
+        if ($case -eq 'uppercase') {
+            if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '4142005AFF') {
+                throw 'Incorrect uppercase output'
+            }
+        } elseif ($case -eq 'nt-files') {
+            if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61626321') {
+                throw 'Explicit-offset or append content differs'
+            }
+        } elseif ($case -eq 'file-operations') {
+            if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61625859000021') {
+                throw 'Seek, overwrite, truncate, or extension content differs'
+            }
+        } else {
+            $bytes = [IO.File]::ReadAllBytes($guestFiles[0].FullName)
+            if ($bytes.Length -ne 131077) { throw 'Large write truncated' }
+            for ($index = 0; $index -lt $bytes.Length; ++$index) {
+                if ($bytes[$index] -ne (($index * 17 + 3) % 256)) { throw "Binary output mismatch at $index" }
+            }
+        }
+    }
+    $policy = Join-Path $root 'policy'
+    New-Item -ItemType Directory "$policy\input", "$policy\output" | Out-Null
+    [IO.File]::WriteAllBytes("$policy\input\input.bin", [byte[]](97,66,0,122,255))
+    $boundaryDirectory = "$policy\input"
+    for ($component = 0; $component -lt 10; ++$component) {
+        $boundaryDirectory = Join-Path $boundaryDirectory ([string][char]0x03a9 * 200)
+        [IO.Directory]::CreateDirectory($boundaryDirectory) | Out-Null
+    }
+    [IO.File]::WriteAllText((Join-Path $boundaryDirectory ('a' * 86)), 'X')
+    Invoke-Application $Runtime @('run', "$BuildDirectory\win32-policy.wasm", "$policy\input", "$policy\output") $policy
+    if (@(Get-ChildItem "$policy\output" -File).Count) { throw 'Denied operation created output' }
+    'Native and WANI Win32 application checks passed'
+} finally { Remove-Item -LiteralPath $root -Recurse -Force }

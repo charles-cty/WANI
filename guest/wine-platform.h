@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef WANI_WINE_PLATFORM_H
+#define WANI_WINE_PLATFORM_H
+#include <stddef.h>
+#include <stdarg.h>
+#include "windef.h"
+#include "winbase.h"
+BOOL wani_heap_contains(const void*, size_t);
+/* WINE normally gets these UTF-16 CRT declarations from its native toolchain.
+ * WASI's wide-character library has a different ABI and is not linked here. */
+size_t wcslen(const WCHAR*);
+size_t wcsspn(const WCHAR*, const WCHAR*);
+WCHAR* wcschr(const WCHAR*, WCHAR);
+WCHAR* wcsrchr(const WCHAR*, WCHAR);
+WCHAR* wcspbrk(const WCHAR*, const WCHAR*);
+int wcsncmp(const WCHAR*, const WCHAR*, size_t);
+int wcsnicmp(const WCHAR*, const WCHAR*, size_t);
+int wcsicmp(const WCHAR*, const WCHAR*);
+int swprintf(WCHAR*, size_t, const WCHAR*, ...);
+/* The guest platform implements Windows NT 10 semantics. */
+#define GetVersion() 0x00000a00u
+#endif

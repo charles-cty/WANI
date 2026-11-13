@@ -1,0 +1,56 @@
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -2106,6 +2106,12 @@
+ 
+ #endif /* __aarch64__ */
+ 
++#ifdef __wasm32__
++#define CONTEXT_FULL 0
++/* Native CPU contexts are unavailable in the single-threaded WASM guest. */
++typedef struct _WANI_CONTEXT { DWORD ContextFlags; } CONTEXT, *PCONTEXT;
++#endif
++
+ #if !defined(CONTEXT_FULL) && !defined(RC_INVOKED)
+ #error You need to define a CONTEXT for your CPU
+ #endif
+@@ -2624,7 +2630,7 @@
+ NTSYSAPI void*  WINAPI RtlPcToFileHeader(void*,void**);
+ NTSYSAPI ULONG  WINAPI RtlWalkFrameChain(void**,ULONG,ULONG);
+ 
+-#ifndef __i386__
++#if !defined(__i386__) && !defined(__wasm32__)
+ 
+ #define UNWIND_HISTORY_TABLE_SIZE 12
+ 
+@@ -2764,6 +2770,8 @@
+ {
+     return (struct _TEB *)(ULONG_PTR)_MoveFromCoprocessor(15, 0, 13, 0, 2);
+ }
++#elif defined(__wasm32__)
++NTSYSAPI struct _TEB * WINAPI NtCurrentTeb(void);
+ #elif !defined(RC_INVOKED)
+ # error You must define NtCurrentTeb() for your architecture
+ #endif
+@@ -8591,7 +8599,10 @@
+ 
+ static FORCEINLINE DECLSPEC_NORETURN void __fastfail(unsigned int code)
+ {
+-#if defined(__aarch64__) || defined(__arm64ec__)
++#if defined(__wasm32__)
++    (void)code;
++    __builtin_trap();
++#elif defined(__aarch64__) || defined(__arm64ec__)
+     register ULONG_PTR val __asm__("x0") = code;
+     for (;;) __asm__ __volatile__( "brk #0xf003" :: "r" (val) : "memory" );
+ #elif defined(__x86_64__) || defined(__i386__)
+--- a/include/rtlsupportapi.h
++++ b/include/rtlsupportapi.h
+@@ -41,7 +41,7 @@
+ NTSYSAPI void*  WINAPI RtlPcToFileHeader(void*,void**);
+ NTSYSAPI ULONG  WINAPI RtlWalkFrameChain(void**,ULONG,ULONG);
+ 
+-#ifndef __i386__
++#if !defined(__i386__) && !defined(__wasm32__)
+ 
+ #define UNWIND_HISTORY_TABLE_SIZE 12
+ 

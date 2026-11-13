@@ -1,0 +1,26 @@
+param(
+    [Parameter(Mandatory)][string]$WineDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory
+)
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = 'Standard'
+$PSNativeCommandUseErrorActionPreference = $true
+Get-Command widl.exe -ErrorAction Stop | Out-Null
+if ((git.exe -C $WineDirectory rev-parse HEAD) -ne '7384c8babcaa411a0014bf223068a633d7bfa899') {
+    throw 'Unexpected WINE revision.'
+}
+if (git.exe -C $WineDirectory status --porcelain) {
+    throw 'The WINE checkout must be unmodified.'
+}
+New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\file.c") -Destination (Join-Path $OutputDirectory "wine-file.c") -Force
+Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\kernelbase.h") -Destination $OutputDirectory -Force
+Copy-Item -LiteralPath (Join-Path $WineDirectory 'include') -Destination $OutputDirectory -Recurse -Force
+$patch = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0001-wasm32-headers.patch'
+git.exe -C $OutputDirectory apply --no-index --unsafe-paths $patch
+git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0002-wasm-directory-search.patch')
+# Generate the COM type headers included by the complete WINE translation unit.
+foreach ($name in @('wtypesbase', 'wtypes', 'unknwn', 'objidlbase', 'objidl', 'shtypes', 'propidl', 'oaidl')) {
+    widl.exe --win32 --nostdinc -I "$OutputDirectory\include" -h -o "$OutputDirectory\include\$name.h" "$OutputDirectory\include\$name.idl"
+}

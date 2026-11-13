@@ -1,0 +1,445 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "wine-host.h"
+#include "winioctl.h"
+#include <stdint.h>
+#include <wani/abi.h>
+
+/* Single-threaded guest state. Broker IDs remain monotonic across slot reuse. */
+static TEB thread_environment;
+static struct { uint32_t id; uint64_t position; BOOL directory; } handles[4096];
+static PEB process_environment;
+static BOOL stdout_closed, stderr_closed;
+#define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
+#define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)0xfffffff1u)
+
+HANDLE WINAPI GetStdHandle(DWORD kind)
+{
+    if (kind == STD_OUTPUT_HANDLE) return stdout_closed ? NULL : WANI_STDOUT_HANDLE;
+    if (kind == STD_ERROR_HANDLE) return stderr_closed ? NULL : WANI_STDERR_HANDLE;
+    SetLastError(ERROR_INVALID_HANDLE);
+    return INVALID_HANDLE_VALUE;
+}
+
+TEB* WINAPI NtCurrentTeb(void)
+{
+    thread_environment.Peb = &process_environment;
+    process_environment.ProcessHeap = (HANDLE)(uintptr_t)1;
+    return &thread_environment;
+}
+_Static_assert(sizeof(WCHAR) == 2 && sizeof(void*) == 4 && sizeof(LONG) == 4, "Guest Win32 data model");
+_Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-error layout");
+ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
+{
+    switch ((uint32_t)status) {
+    case 0: return ERROR_SUCCESS;
+    case 0x80000006: return ERROR_NO_MORE_FILES;
+    case 0x80000005: return ERROR_MORE_DATA;
+    case 0xc000000f: return ERROR_FILE_NOT_FOUND;
+    case 0xc0000017: return ERROR_NOT_ENOUGH_MEMORY;
+    case 0xc0000103: return ERROR_DIRECTORY;
+    case 0xc00000ba: return ERROR_ACCESS_DENIED;
+    case 0xc0000008: return ERROR_INVALID_HANDLE;
+    case 0xc000000d: return ERROR_INVALID_PARAMETER;
+    case 0xc0000003: return ERROR_INVALID_PARAMETER;
+    case 0xc0000004: return ERROR_BAD_LENGTH;
+    case 0xc0000023: return ERROR_INSUFFICIENT_BUFFER;
+    case 0xc0000011: return ERROR_HANDLE_EOF;
+    case 0xc0000022: return ERROR_ACCESS_DENIED;
+    case 0xc0000034: return ERROR_FILE_NOT_FOUND;
+    case 0xc0000035: return ERROR_ALREADY_EXISTS;
+    case 0xc000003a: return ERROR_PATH_NOT_FOUND;
+    case 0xc0000043: return ERROR_SHARING_VIOLATION;
+    case 0xc0000044: return ERROR_NOT_ENOUGH_QUOTA;
+    case 0xc000011f: return ERROR_TOO_MANY_OPEN_FILES;
+    case 0xc00000bb: return ERROR_NOT_SUPPORTED;
+    case 0xc000014b: return ERROR_BROKEN_PIPE;
+    default: return ERROR_MR_MID_NOT_FOUND;
+    }
+}
+BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
+    WCHAR** part, CURDIR* relative)
+{
+    (void)relative;
+    WCHAR path_storage[4097];
+    if (!source) return FALSE;
+    size_t length = 0;
+    while (source[length] && length < 4096) ++length;
+    if (length == 4096) return FALSE;
+    size_t prefix = 0;
+    const WCHAR* roots[] = {L"input", L"output"};
+    for (unsigned root = 0; root < 2; ++root) {
+        size_t index = 0;
+        while (roots[root][index]) {
+            WCHAR character = source[index];
+            if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
+            if (character != roots[root][index]) break;
+            ++index;
+        }
+        if (!roots[root][index] && (source[index] == '/' || source[index] == '\\')) {
+            prefix = index + 1;
+            path_storage[0] = root ? 'O' : 'I';
+            path_storage[1] = ':';
+            path_storage[2] = '\\';
+            break;
+        }
+    }
+    if (prefix) {
+        for (size_t i = prefix; i <= length; ++i) path_storage[3 + i - prefix] = source[i];
+        length = length - prefix + 3;
+    } else {
+        if (length < 3 || source[1] != ':' || (source[2] != '\\' && source[2] != '/')) return FALSE;
+        for (size_t i = 0; i <= length; ++i) path_storage[i] = source[i];
+    }
+    result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR));
+    if (!result->Buffer) return FALSE;
+    memcpy(result->Buffer, path_storage, (length + 1) * sizeof(WCHAR));
+    result->Length = (USHORT)(length * 2);
+    result->MaximumLength = (USHORT)((length + 1) * 2);
+    if (part) {
+        *part = result->Buffer + 3;
+        for (size_t index = 3; index < length; ++index)
+            if (path_storage[index] == '/' || path_storage[index] == '\\') *part = result->Buffer + index + 1;
+    }
+    return TRUE;
+}
+void WINAPI RtlFreeUnicodeString(UNICODE_STRING* string)
+{
+    RtlFreeHeap(GetProcessHeap(), 0, string->Buffer);
+    string->Buffer = NULL;
+    string->Length = string->MaximumLength = 0;
+}
+
+static NTSTATUS utf8(const UNICODE_STRING* source, char* output, uint32_t* size)
+{
+    uint32_t used = 0;
+    for (unsigned index = 3; index < source->Length / 2; ++index) {
+        uint32_t point = source->Buffer[index];
+        if (point >= 0xd800 && point <= 0xdbff) {
+            if (++index >= source->Length / 2) return STATUS_INVALID_PARAMETER;
+            uint32_t low = source->Buffer[index];
+            if (low < 0xdc00 || low > 0xdfff) return STATUS_INVALID_PARAMETER;
+            point = 0x10000 + ((point - 0xd800) << 10) + low - 0xdc00;
+        } else if (point >= 0xdc00 && point <= 0xdfff) return STATUS_INVALID_PARAMETER;
+        unsigned count = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+        if (used + count > WANI_MAX_PATH_BYTES) return STATUS_INVALID_PARAMETER;
+        if (count == 1) output[used++] = (char)point;
+        else {
+            output[used++] = (char)((count == 2 ? 0xc0 : count == 3 ? 0xe0 : 0xf0) | (point >> (6 * (count - 1))));
+            for (unsigned remaining = count - 1; remaining; --remaining)
+                output[used++] = (char)(0x80 | ((point >> (6 * (remaining - 1))) & 0x3f));
+        }
+    }
+    *size = used;
+    return STATUS_SUCCESS;
+}
+NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
+    IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
+    ULONG options, void* ea, ULONG ea_length)
+{
+    (void)ea;
+    io->Information = 0;
+    const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    const BOOL directory = (options & FILE_DIRECTORY_FILE) != 0;
+    const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    if (ea_length || (allocation && allocation->QuadPart) ||
+        (flags != 0 && flags != FILE_ATTRIBUTE_NORMAL) ||
+        (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ) ||
+        (directory ? ((options & ~FILE_OPEN_FOR_BACKUP_INTENT) != directory_options) : options != allowed_options) ||
+        attributes->RootDirectory || attributes->SecurityDescriptor ||
+        attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
+        return io->Status = STATUS_NOT_SUPPORTED;
+    unsigned slot;
+    for (slot = 0; slot < 4096 && handles[slot].id; ++slot) {}
+    if (slot == 4096) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
+    const UNICODE_STRING* name = attributes->ObjectName;
+    if (name->Length < 6 || (name->Length & 1) || name->Buffer[1] != ':' ||
+        (name->Buffer[2] != '/' && name->Buffer[2] != '\\')) return io->Status = STATUS_OBJECT_PATH_NOT_FOUND;
+    WCHAR drive = name->Buffer[0];
+    uint32_t grant = drive == 'I' || drive == 'i' ? 1 : drive == 'O' || drive == 'o' ? 2 : 0;
+    if (!grant) return io->Status = STATUS_ACCESS_DENIED;
+    ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    uint32_t mode;
+    if (directory && disposition == FILE_OPEN &&
+        (access == (FILE_LIST_DIRECTORY | SYNCHRONIZE) || access == FILE_GENERIC_READ))
+        mode = WANI_OPEN_DIRECTORY;
+    else if (!directory && disposition == FILE_OPEN && (access == (GENERIC_READ | base) || access == FILE_GENERIC_READ))
+        mode = WANI_OPEN_READ;
+    else if (!directory && disposition == FILE_CREATE && (access == (GENERIC_WRITE | base) || access == FILE_GENERIC_WRITE))
+        mode = WANI_CREATE_NEW;
+    else return io->Status = STATUS_ACCESS_DENIED;
+    char path[WANI_MAX_PATH_BYTES];
+    uint32_t length = 0, id = 0;
+    NTSTATUS status = utf8(name, path, &length);
+    if (directory && length && (path[length - 1] == '/' || path[length - 1] == '\\')) --length;
+    if (!status) status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
+    if (!status) {
+        handles[slot].id = id;
+        handles[slot].position = 0;
+        handles[slot].directory = directory;
+        *result = (HANDLE)(uintptr_t)id;
+        io->Information = disposition == FILE_CREATE ? FILE_CREATED : FILE_OPENED;
+    }
+    return io->Status = status;
+}
+static unsigned find_handle(HANDLE handle)
+{
+    uint32_t id = (uint32_t)(uintptr_t)handle;
+    for (unsigned slot = 0; slot < 4096; ++slot)
+        if (id && handles[slot].id == id) return slot;
+    return 4096;
+}
+NTSTATUS WINAPI NtClose(HANDLE handle)
+{
+    if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
+        BOOL* closed = handle == WANI_STDOUT_HANDLE ? &stdout_closed : &stderr_closed;
+        if (*closed) return STATUS_INVALID_HANDLE;
+        *closed = TRUE;
+        return STATUS_SUCCESS;
+    }
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return STATUS_INVALID_HANDLE;
+    NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
+    if (!status) handles[slot].id = 0;
+    return status;
+}
+BOOL WINAPI CloseHandle(HANDLE handle) { return set_ntstatus(NtClose(handle)); }
+
+NTSTATUS WINAPI NtOpenFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
+    IO_STATUS_BLOCK* io, ULONG sharing, ULONG options)
+{
+    return NtCreateFile(result, access, attributes, io, NULL, FILE_ATTRIBUTE_NORMAL,
+        sharing, FILE_OPEN, options, NULL, 0);
+}
+
+static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* info)
+{
+    OBJECT_ATTRIBUTES copied = *attributes;
+    HANDLE handle;
+    IO_STATUS_BLOCK io;
+    NTSTATUS status = NtOpenFile(&handle, GENERIC_READ | SYNCHRONIZE | FILE_READ_ATTRIBUTES,
+        &copied, &io, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (status) return status;
+    status = (NTSTATUS)wani_get_file_info((uint32_t)(uintptr_t)handle, info);
+    NtClose(handle);
+    return status;
+}
+
+NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_BASIC_INFORMATION* basic)
+{
+    wani_file_info info;
+    NTSTATUS status = query_path(attributes, &info);
+    if (status) return status;
+    memset(basic, 0, sizeof(*basic));
+    basic->CreationTime.QuadPart = info.creation_time;
+    basic->LastAccessTime.QuadPart = info.access_time;
+    basic->LastWriteTime.QuadPart = info.write_time;
+    basic->ChangeTime.QuadPart = info.change_time;
+    basic->FileAttributes = info.attributes;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_NETWORK_OPEN_INFORMATION* full)
+{
+    wani_file_info info;
+    NTSTATUS status = query_path(attributes, &info);
+    if (status) return status;
+    memset(full, 0, sizeof(*full));
+    full->CreationTime.QuadPart = info.creation_time;
+    full->LastAccessTime.QuadPart = info.access_time;
+    full->LastWriteTime.QuadPart = info.write_time;
+    full->ChangeTime.QuadPart = info.change_time;
+    full->AllocationSize.QuadPart = info.allocation_size;
+    full->EndOfFile.QuadPart = info.size;
+    full->FileAttributes = info.attributes;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    io->Information = 0;
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    ULONG required;
+    switch (kind) {
+    case FilePositionInformation: required = sizeof(FILE_POSITION_INFORMATION); break;
+    case FileBasicInformation: required = sizeof(FILE_BASIC_INFORMATION); break;
+    case FileStandardInformation: required = sizeof(FILE_STANDARD_INFORMATION); break;
+    case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
+    default: return io->Status = STATUS_INVALID_INFO_CLASS;
+    }
+    if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    wani_file_info info;
+    if (kind != FilePositionInformation) {
+        NTSTATUS status = (NTSTATUS)wani_get_file_info(handles[slot].id, &info);
+        if (status) return io->Status = status;
+    }
+    memset(buffer, 0, required);
+    switch (kind) {
+    case FilePositionInformation:
+        ((FILE_POSITION_INFORMATION*)buffer)->CurrentByteOffset.QuadPart = handles[slot].position;
+        break;
+    case FileBasicInformation: {
+        FILE_BASIC_INFORMATION* basic = buffer;
+        basic->CreationTime.QuadPart = info.creation_time;
+        basic->LastAccessTime.QuadPart = info.access_time;
+        basic->LastWriteTime.QuadPart = info.write_time;
+        basic->ChangeTime.QuadPart = info.change_time;
+        basic->FileAttributes = info.attributes;
+        break;
+    }
+    case FileStandardInformation: {
+        FILE_STANDARD_INFORMATION* standard = buffer;
+        standard->AllocationSize.QuadPart = info.allocation_size;
+        standard->EndOfFile.QuadPart = info.size;
+        standard->NumberOfLinks = info.links;
+        standard->Directory = handles[slot].directory;
+        break;
+    }
+    case FileAttributeTagInformation:
+        ((FILE_ATTRIBUTE_TAG_INFORMATION*)buffer)->FileAttributes = info.attributes;
+        break;
+    default: __builtin_trap();
+    }
+    io->Information = required;
+    return io->Status = STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    io->Information = 0;
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (handles[slot].directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (kind != FilePositionInformation && kind != FileEndOfFileInformation)
+        return io->Status = STATUS_NOT_SUPPORTED;
+    if (length < sizeof(LARGE_INTEGER)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    LARGE_INTEGER value;
+    memcpy(&value, buffer, sizeof(value));
+    if (value.QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
+    if (kind == FileEndOfFileInformation)
+        return io->Status = (NTSTATUS)wani_resize(handles[slot].id, value.QuadPart);
+    handles[slot].position = value.QuadPart;
+    return io->Status = STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
+{
+    io->Information = 0;
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    return io->Status = (NTSTATUS)wani_flush(handles[slot].id);
+}
+
+NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
+    ULONG length, FS_INFORMATION_CLASS kind)
+{
+    io->Information = 0;
+    if (find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
+    if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    FILE_FS_DEVICE_INFORMATION* device = buffer;
+    device->DeviceType = FILE_DEVICE_DISK;
+    device->Characteristics = 0;
+    io->Information = sizeof(*device);
+    return io->Status = STATUS_SUCCESS;
+}
+
+static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key, BOOL writing)
+{
+    io->Information = 0;
+    if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
+        if (handle == WANI_STDOUT_HANDLE ? stdout_closed : stderr_closed) return io->Status = STATUS_INVALID_HANDLE;
+        if (!writing) return io->Status = STATUS_ACCESS_DENIED;
+        if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
+        NTSTATUS status;
+        do {
+            uint32_t chunk = length - io->Information, count = 0;
+            if (chunk > WANI_MAX_TRANSFER_BYTES) chunk = WANI_MAX_TRANSFER_BYTES;
+            status = (NTSTATUS)wani_stream_write(handle == WANI_STDOUT_HANDLE ? 1 : 2,
+                (const unsigned char*)buffer + io->Information, chunk, &count);
+            if (status) break;
+            io->Information += count;
+            if (count < chunk || !chunk) break;
+        } while (io->Information < length);
+        return io->Status = status;
+    }
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (event || apc || context || key) return io->Status = STATUS_NOT_SUPPORTED;
+    uint64_t position = handles[slot].position;
+    if (offset && offset->QuadPart != -2) {
+        if (offset->QuadPart == -1 && writing) {
+            wani_file_info info;
+            NTSTATUS status = (NTSTATUS)wani_get_file_info(handles[slot].id, &info);
+            if (status) return io->Status = status;
+            position = info.size;
+        } else if (offset->QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
+        else position = offset->QuadPart;
+    }
+    if (position > INT64_MAX || length > INT64_MAX - position)
+        return io->Status = STATUS_INVALID_PARAMETER;
+    NTSTATUS status = 0;
+    do {
+        uint32_t count = 0;
+        uint32_t chunk = length - io->Information;
+        if (chunk > WANI_MAX_TRANSFER_BYTES) chunk = WANI_MAX_TRANSFER_BYTES;
+        void* current = (unsigned char*)buffer + io->Information;
+        status = writing ? (NTSTATUS)wani_write(handles[slot].id, position, current, chunk, &count)
+                         : (NTSTATUS)wani_read(handles[slot].id, position, current, chunk, &count);
+        if (status) {
+            if (status == STATUS_END_OF_FILE && io->Information) status = 0;
+            break;
+        }
+        position += count;
+        if (count) handles[slot].position = position;
+        io->Information += count;
+        if (count < chunk || !chunk) break;
+    } while (io->Information < length);
+    return io->Status = status;
+}
+NTSTATUS WINAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
+{
+    return transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
+}
+NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, const void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
+{
+    return transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
+}
+DWORD WINAPI WaitForSingleObject(HANDLE handle, DWORD timeout)
+{
+    (void)handle; (void)timeout;
+    __builtin_trap(); /* Synchronous NT adapters never return STATUS_PENDING. */
+}
+
+NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
+    void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
+    FILE_INFORMATION_CLASS kind, BOOLEAN single, UNICODE_STRING* mask, BOOLEAN restart)
+{
+    io->Information = 0;
+    unsigned slot = find_handle(handle);
+    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (!handles[slot].directory) return io->Status = STATUS_NOT_A_DIRECTORY;
+    if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+    if (kind != FileDirectoryInformation && kind != FileFullDirectoryInformation &&
+        kind != FileBothDirectoryInformation && kind != FileNamesInformation)
+        return io->Status = STATUS_INVALID_INFO_CLASS;
+    uint32_t options = (uint32_t)kind << 8;
+    if (single) options |= WANI_DIRECTORY_SINGLE;
+    if (restart) options |= WANI_DIRECTORY_RESTART;
+    if (mask) options |= WANI_DIRECTORY_MASK;
+    uint32_t transferred = 0;
+    NTSTATUS status = (NTSTATUS)wani_directory_query(handles[slot].id, options,
+        mask ? mask->Buffer : NULL, mask ? mask->Length : 0, buffer, length, &transferred);
+    io->Information = transferred;
+    return io->Status = status;
+}
+
+_Static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 64, "NT directory wire layout");
+_Static_assert(offsetof(FILE_FULL_DIR_INFORMATION, FileName) == 68, "NT full directory wire layout");
+_Static_assert(offsetof(FILE_BOTH_DIR_INFORMATION, FileName) == 94, "NT both directory wire layout");
+_Static_assert(offsetof(FILE_NAMES_INFORMATION, FileName) == 12, "NT names wire layout");

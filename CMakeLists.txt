@@ -78,7 +78,71 @@ if(BUILD_TESTING)
 endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
 if(WASI_SDK_DIR)
+    set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
+    if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c")
+        message(FATAL_ERROR "Initialize the WINE submodule with git submodule update --init")
+    endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
+    file(GLOB WANI_GUEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/guest/*")
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/file-operations.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-files.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-directory.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory-policy.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/scan.wasm"
+        COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
+            -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
+            -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32"
+        DEPENDS ${WANI_GUEST_SOURCES} scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
+            include/wani/abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
+            tests/file-operations.c tests/nt-files.c
+            tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
+            patches/wine/0002-wasm-directory-search.patch
+            "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" VERBATIM)
+    add_custom_target(win32_guests ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/file-operations.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-files.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-directory.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory-policy.wasm"
+        "${CMAKE_CURRENT_BINARY_DIR}/win32/scan.wasm")
+    if(BUILD_TESTING)
+        add_executable(uppercase-native examples/win32/uppercase.c)
+        add_executable(win32-tests-native tests/win32.c)
+        add_executable(commandline-native tests/commandline.c)
+        add_executable(file-operations-native tests/file-operations.c)
+        add_executable(nt-files-native tests/nt-files.c)
+        add_executable(directory-native tests/directory.c)
+        add_executable(nt-directory-native tests/nt-directory.c)
+        add_executable(scan-native examples/win32/scan.c)
+        foreach(target IN ITEMS uppercase-native win32-tests-native commandline-native file-operations-native nt-files-native directory-native nt-directory-native scan-native)
+            set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/win32")
+            target_compile_options(${target} PRIVATE /W4 /WX /utf-8)
+        endforeach()
+        add_test(NAME win32_application COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32" -Runtime "$<TARGET_FILE:wani>")
+        set_tests_properties(win32_application PROPERTIES TIMEOUT 60)
+        add_test(NAME directory COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/directory.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(directory PROPERTIES TIMEOUT 60)
+        add_test(NAME commandline COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/commandline.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(commandline PROPERTIES TIMEOUT 40)
+        add_test(NAME streams COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/streams.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(streams PROPERTIES TIMEOUT 50)
+        add_test(NAME guest_sdk COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(guest_sdk PROPERTIES TIMEOUT 60)
+    endif()
     function(wani_guest name source)
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
             COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm32 -O2 -ffreestanding -nostdlib
@@ -109,6 +173,8 @@ if(WASI_SDK_DIR)
         target_compile_options(wani_unprivileged_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
         add_test(NAME unprivileged_runtime COMMAND wani_unprivileged_tests "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(unprivileged_runtime PROPERTIES TIMEOUT 25)
+        add_test(NAME unprivileged_win32 COMMAND wani_unprivileged_tests "${CMAKE_CURRENT_BINARY_DIR}" "win32/uppercase.wasm")
+        set_tests_properties(unprivileged_win32 PROPERTIES TIMEOUT 25)
         add_test(NAME runtime COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(runtime PROPERTIES TIMEOUT 60)
