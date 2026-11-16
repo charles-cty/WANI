@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "broker/files.hpp"
 #include "common/protocol.hpp"
+#include "host/windows/handle.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <winioctl.h>
 #include <atomic>
 #include <thread>
@@ -121,6 +123,10 @@ int main()
             require(read.status == 0 && read.value == 2 && buffer[0] == 'B' && buffer[1] == 'c', "Offset read failed");
             require(files.read(input.value, 3, buffer, 1).value == 1 && buffer[0] == 0, "Binary read failed");
             require(files.read(input.value, 8, buffer, 1).status == WANI_STATUS_END_OF_FILE, "EOF missing");
+            require(files.read(input.value, 8, buffer, 0).status == 0, "Empty read at EOF failed");
+            require(files.read(input.value, INT64_MAX, buffer, 0).status == 0, "Empty maximum-offset read failed");
+            require(files.read(input.value, INT64_MAX, buffer, 1).status == WANI_STATUS_INVALID_PARAMETER,
+                "Signed offset end overflow accepted");
             require(files.read(input.value, UINT64_MAX, buffer, 1).status == WANI_STATUS_INVALID_PARAMETER, "Offset overflow accepted");
             const auto output = files.open(2, "result", 2);
             require(output.status == 0, "Output create failed");
@@ -131,6 +137,9 @@ int main()
             require(files.write(output.value, 0, "AB", 2).value == 2, "Output write failed");
             require(files.write(output.value, 2, "CD", 2).status == WANI_STATUS_QUOTA_EXCEEDED, "Write quota ignored");
             require(files.write(output.value, 2, "C", 1).value == 1, "Exact quota write failed");
+            require(files.write(output.value, 3, "", 0).status == 0, "Empty write at extent limit failed");
+            require(files.write(output.value, 4, "", 0).status == WANI_STATUS_QUOTA_EXCEEDED,
+                "Empty write bypassed extent limit");
             require(files.close(input.value).status == 0, "Close failed");
             require(files.close(input.value).status == WANI_STATUS_INVALID_HANDLE, "Stale close accepted");
             const auto reopened = files.open(1, "nested/data", 1);
@@ -181,6 +190,26 @@ int main()
             require(!MoveFileExW((root / "input" / "nested").c_str(), (root / "outside-moved").c_str(), 0),
                 "Live directory renamed outside grant");
             require(files.close(child.value).status == 0, "Nested directory close failed");
+        }
+        {
+            const std::wstring name = L"\u012f-entry";
+            std::ofstream(root / "input" / name) << "unicode";
+            wani::Files files(root / "input", root / "output", 1, 8);
+            const auto directory = files.open(1, "", WANI_OPEN_DIRECTORY);
+            require(directory.status == 0, "Mask fixture open failed");
+            alignas(8) unsigned char record[1024]{};
+            const auto flags = (12u << 8) | WANI_DIRECTORY_MASK | WANI_DIRECTORY_SINGLE | WANI_DIRECTORY_RESTART;
+            alignas(2) const unsigned char invalid[] = {0xff, '/', 0};
+            alignas(2) const unsigned char mask[] = {0xff, 0x2f, 0x01, '*', 0};
+            require(files.query_directory(directory.value, flags, invalid + 1, 2, record, sizeof(record)).status ==
+                WANI_STATUS_INVALID_PARAMETER, "Unaligned separator mask accepted");
+            const auto result = files.query_directory(directory.value, flags, mask + 1, 4, record, sizeof(record));
+            require(result.status == 0 && result.value == 12 + name.size() * sizeof(wchar_t) &&
+                !memcmp(record + 12, name.data(), name.size() * sizeof(wchar_t)), "Unaligned UTF-16 mask changed");
+            require(files.query_directory(directory.value, flags, invalid + 1, 2, record, sizeof(record)).status ==
+                WANI_STATUS_INVALID_PARAMETER, "Invalid restart mask accepted");
+            require(files.query_directory(directory.value, 12u << 8, nullptr, 0, record, sizeof(record)).status ==
+                0x80000006, "Invalid query reset the captured cursor");
         }
         require(wani::valid_range(65536, 65536, 0), "Empty end range rejected");
         {

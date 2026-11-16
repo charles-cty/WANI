@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "host/process.hpp"
+#include "handle.hpp"
+#include "native_process.hpp"
+#include "nt_io.hpp"
+#include <filesystem>
+#include <string>
+#include <stdexcept>
+#include <thread>
+#include <atomic>
+#include <optional>
+#include <bcrypt.h>
+
+extern "C" {
+__declspec(dllimport) BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR, PUNICODE_STRING, PWSTR*, void*);
+__declspec(dllimport) NTSTATUS NTAPI RtlCreateProcessParametersEx(PRTL_USER_PROCESS_PARAMETERS*,
+    PUNICODE_STRING, PUNICODE_STRING, PUNICODE_STRING, PUNICODE_STRING, void*, PUNICODE_STRING,
+    PUNICODE_STRING, PUNICODE_STRING, PUNICODE_STRING, ULONG);
+__declspec(dllimport) void NTAPI RtlDestroyProcessParameters(PRTL_USER_PROCESS_PARAMETERS);
+__declspec(dllimport) NTSTATUS NTAPI NtResumeThread(HANDLE, PULONG);
+}
+
+namespace {
+using wani::UniqueHandle;
+void check(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+struct Child {
+    UniqueHandle process, thread;
+    Child(UniqueHandle process_handle, UniqueHandle thread_handle)
+        : process(std::move(process_handle)), thread(std::move(thread_handle)) {}
+    Child(Child&&) noexcept = default;
+    Child(const Child&) = delete;
+    Child& operator=(const Child&) = delete;
+    ~Child()
+    {
+        if (process && WaitForSingleObject(process.get(), 0) != WAIT_OBJECT_0) {
+            TerminateProcess(process.get(), 15);
+            WaitForSingleObject(process.get(), INFINITE);
+        }
+    }
+};
+Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job)
+{
+    UNICODE_STRING image{};
+    check(RtlDosPathNameToNtPathName_U(executable.c_str(), &image, nullptr, nullptr) != 0,
+        "Cannot convert worker path");
+    // Reserve fixed-width handle fields. Only these two handles are duplicated
+    // into the suspended child; no ambient inheritable handles are propagated.
+    const std::wstring command = L"00000000000000000000 00000000000000000000 00000000000000000000";
+    UNICODE_STRING arguments{};
+    arguments.Buffer = const_cast<wchar_t*>(command.data());
+    arguments.Length = static_cast<USHORT>(command.size() * sizeof(wchar_t));
+    arguments.MaximumLength = arguments.Length;
+    PRTL_USER_PROCESS_PARAMETERS parameters = nullptr;
+    auto status = RtlCreateProcessParametersEx(&parameters, &image, nullptr, nullptr, &arguments,
+        nullptr, nullptr, nullptr, nullptr, nullptr, 1);
+    wani::CreateInfo information{};
+    information.size = sizeof(information);
+    wani::ProcessAttributes process_attributes{};
+    process_attributes.size = sizeof(process_attributes);
+    process_attributes.attributes[0] = {0x20005 /* image name */, image.Length, image.Buffer, nullptr};
+    process_attributes.attributes[1] = {0x20013 /* job list */, sizeof(job), &job, nullptr};
+    HANDLE process_handle = nullptr, thread_handle = nullptr;
+    if (status >= 0) {
+        status = NtCreateUserProcess(&process_handle, &thread_handle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
+            nullptr, nullptr, 0 /* no inheritance */, 1 /* suspended */, parameters, &information, &process_attributes);
+        RtlDestroyProcessParameters(parameters);
+    }
+    RtlFreeUnicodeString(&image);
+    // Native creation returns image handles even on some failure paths.
+    if (information.state == 6) {
+        UniqueHandle file(information.success.file), section(information.success.section);
+    } else if (information.state == 2 || information.state == 5) {
+        UniqueHandle failed_image(information.failure_handle);
+    }
+    Child child{UniqueHandle(process_handle), UniqueHandle(thread_handle)};
+    check(status >= 0, "Cannot create native worker");
+    HANDLE remote_input = nullptr, remote_output = nullptr;
+    check(DuplicateHandle(GetCurrentProcess(), input, child.process.get(), &remote_input, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0,
+        "Cannot transfer worker input handle");
+    check(DuplicateHandle(GetCurrentProcess(), output, child.process.get(), &remote_output, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0,
+        "Cannot transfer worker output handle");
+    PROCESS_BASIC_INFORMATION basic{};
+    check(NtQueryInformationProcess(child.process.get(), ProcessBasicInformation, &basic, sizeof(basic), nullptr) >= 0,
+        "Cannot query native worker startup");
+    PEB peb{};
+    RTL_USER_PROCESS_PARAMETERS remote_parameters{};
+    SIZE_T transferred = 0;
+    check(ReadProcessMemory(child.process.get(), basic.PebBaseAddress, &peb, sizeof(peb), &transferred) != 0 &&
+        transferred == sizeof(peb), "Cannot read native worker environment");
+    check(ReadProcessMemory(child.process.get(), peb.ProcessParameters, &remote_parameters, sizeof(remote_parameters), &transferred) != 0 &&
+        transferred == sizeof(remote_parameters), "Cannot read native worker parameters");
+    auto padded = [](HANDLE handle) {
+        auto value = std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
+        return std::wstring(20 - value.size(), L'0') + value;
+    };
+    std::uint64_t cookie = 0;
+    do {
+        check(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&cookie), sizeof(cookie),
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "Cannot generate worker security cookie");
+        cookie &= UINT64_C(0x0000ffffffffffff);
+    } while (!cookie);
+    const auto handles = padded(remote_input) + L" " + padded(remote_output) + L" " +
+        padded(reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(cookie)));
+    const auto bytes = handles.size() * sizeof(wchar_t);
+    check(remote_parameters.CommandLine.Length == bytes, "Unexpected worker command buffer");
+    check(WriteProcessMemory(child.process.get(), remote_parameters.CommandLine.Buffer, handles.data(), bytes, &transferred) != 0 &&
+        transferred == bytes, "Cannot initialize worker channel");
+    return Child{UniqueHandle(child.process.release()), UniqueHandle(child.thread.release())};
+}
+
+class Deadline {
+public:
+    Deadline(HANDLE job, DWORD milliseconds) : stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    {
+        check(static_cast<bool>(stop_), "Cannot create deadline event");
+        HANDLE thread = nullptr;
+        check(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+            &thread, THREAD_TERMINATE, FALSE, 0) != 0, "Cannot acquire broker thread handle");
+        thread_.reset(thread);
+        watcher_ = std::thread([this, job, milliseconds] {
+            if (WaitForSingleObject(stop_.get(), milliseconds) == WAIT_TIMEOUT) {
+                expired_.store(true);
+                TerminateJobObject(job, 15);
+                // Cancellation must cover a request that starts just after a
+                // previous cancellation. Keep cancelling until the owner stops.
+                do { CancelSynchronousIo(thread_.get()); }
+                while (WaitForSingleObject(stop_.get(), 10) == WAIT_TIMEOUT);
+            }
+        });
+    }
+    ~Deadline()
+    {
+        SetEvent(stop_.get());
+        watcher_.join();
+    }
+    bool expired() const noexcept { return expired_.load(); }
+private:
+    std::atomic<bool> expired_{false};
+    UniqueHandle stop_, thread_;
+    std::thread watcher_;
+};
+
+}
+
+namespace wani::host {
+struct Worker::State {
+    UniqueHandle request_read, response_write, job;
+    std::optional<Child> child;
+    // Destroy cancellation before the child and its job, including on errors.
+    std::optional<Deadline> deadline;
+    explicit State(std::uint32_t timeout_ms)
+    {
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, FALSE};
+        HANDLE first = nullptr, second = nullptr;
+        check(CreatePipe(&first, &second, &attributes, 65536) != 0, "Cannot create request pipe");
+        request_read.reset(first);
+        UniqueHandle request_write(second);
+        check(SetHandleInformation(request_read.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
+        check(CreatePipe(&first, &second, &attributes, 65536) != 0, "Cannot create response pipe");
+        UniqueHandle response_read(first);
+        response_write.reset(second);
+        check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
+        job.reset(CreateJobObjectW(nullptr, nullptr));
+        check(static_cast<bool>(job), "Cannot create worker job");
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+            JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        limits.ProcessMemoryLimit = 512 * 1024 * 1024;
+        check(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != 0,
+            "Cannot configure worker limits");
+        wchar_t executable[32768];
+        const auto path_size = GetModuleFileNameW(nullptr, executable, 32768);
+        check(path_size != 0 && path_size < 32768, "Cannot locate worker executable");
+        child.emplace(launch((std::filesystem::path(executable).parent_path() / L"wani-worker.exe").wstring(),
+            response_read.get(), request_write.get(), job.get()));
+        request_write.reset();
+        response_read.reset();
+        deadline.emplace(job.get(), timeout_ms);
+        check(NtResumeThread(child->thread.get(), nullptr) >= 0, "Cannot resume native worker");
+        child->thread.reset();
+    }
+};
+
+Worker::Worker(std::uint32_t timeout_ms) : state_(std::make_unique<State>(timeout_ms)) {}
+Worker::~Worker() = default;
+bool Worker::receive(void* buffer, std::uint32_t length) const
+{
+    return wani::receive(state_->request_read.get(), buffer, length);
+}
+bool Worker::send(const void* buffer, std::uint32_t length) const
+{
+    return wani::send(state_->response_write.get(), buffer, length);
+}
+bool Worker::expired() const noexcept { return state_->deadline->expired(); }
+std::uint32_t Worker::wait() const
+{
+    const auto process = state_->child->process.get();
+    check(WaitForSingleObject(process, 5000) == WAIT_OBJECT_0, "Worker did not exit");
+    DWORD status = 0;
+    check(GetExitCodeProcess(process, &status) != 0, "Cannot read worker completion status");
+    return status;
+}
+}

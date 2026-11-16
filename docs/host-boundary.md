@@ -1,0 +1,112 @@
+# Host abstraction boundary
+
+WANI provides an explicit host boundary half a level above NTAPI. It uses a
+bounded subset of NT semantics to become more platform neutral, contain Windows
+implementation details, and preserve the Windows execution path's performance.
+The boundary uses existing NT operations, status values, and records as its
+contract. New services extend the supported NT subset when a caller needs them.
+
+## Responsibilities
+
+The guest NT adapter accepts WINE calls and implements guest file positions,
+TEB and last-error state, path aliases, and the supported NT calling conventions.
+It reduces those calls to the existing `wani_v1` imports. Guest pointers and
+callback addresses remain in guest memory.
+
+The worker checks guest memory, links imports, and transports bounded requests.
+The broker owns authorization, guest handle identity and lifetime, handle limits,
+cumulative write accounting, and maximum file extent. These rules remain in
+common code and apply to every host implementation.
+
+The host implementation owns native file objects, secure relative path opening,
+directory cursors, synchronous I/O, channels, worker creation, deadlines, and
+native memory and process limits. Native handles, PEB access, job objects,
+Windows headers, and architecture-specific startup stay inside that implementation.
+The Windows command-line entry point converts host paths and arguments before
+entering the common session code.
+
+Host services are linked at build time. Direct calls use owned opaque objects
+and caller-supplied buffers. There is no runtime backend registry or additional
+IPC hop. The public guest ABI and transport records remain unchanged.
+
+## Source boundary
+
+| Code | Responsibility |
+| --- | --- |
+| `guest/nt.c`, `guest/process.c`, and `guest/error.c` | Guest NT reduction and guest state |
+| `src/worker/main.cpp` | Interpreter, guest memory checks, imports, and protocol |
+| `src/broker/files.*` and `src/broker/session.*` | Authority, accounting, and session dispatch |
+| `src/host/*.hpp` | Build-time host contract using existing WANI and NT values |
+| `src/host/windows/` | Windows objects, file operations, channels, processes, entry points, and startup |
+
+File objects own their native resources and authority anchors. Guest handle IDs
+are separate broker values. Opening validates and resolves the path in one
+operation; failure leaves the destination object unchanged. The broker validates
+rights, transfer bounds, offsets, quotas, query classes, and masks before host
+I/O. The implementation returns the operation's NT status and bounded count.
+Failed reads and writes return zero bytes; a directory buffer-overflow warning
+can return a partial record. Worker channel endpoints are borrowed for the process
+lifetime, so NT-only startup needs no global destructor registration.
+
+## NT contract
+
+NTSTATUS remains the operation-result vocabulary. File metadata retains NT time
+units and attribute meanings. Directory queries retain the four supported NT
+information classes, UTF-16 masks and names, and fixed-width linked records.
+Windows can fill the transport buffer through `NtQueryDirectoryFile` directly;
+another host must produce the same selected record formats.
+
+The host contract carries fixed-width records and opaque object owners. Native
+pointers, handles, `OBJECT_ATTRIBUTES`, security descriptors, APCs, and SDK control
+structures stay inside the host implementation. The guest adapter validates or
+reduces their guest forms. Unsupported calls return explicit errors.
+
+Read and write operations use explicit nonnegative offsets and complete
+synchronously. File positions and NT offset sentinels remain in the guest
+adapter. Directory state belongs to each opened directory object. Captured masks,
+restart, continuation, end-of-search statuses, and buffer boundaries follow the
+[directory contract](directory-enumeration.md).
+
+## Host differences
+
+Each host must resolve requests from an authorized root, reject link traversal,
+and preserve the authority of an opened object during use. Path validation and
+opening form one host operation; checking a string and reopening it later is
+insufficient. Guest policy also requires exclusive creation of output files.
+
+The current Windows implementation retains ancestors without delete sharing.
+It blocks their rename and excludes external writers to output files. Another
+host must establish equivalent guarantees before claiming this contract; merely
+retaining a directory descriptor or using advisory locks is insufficient.
+
+Case-insensitive lookup, conflicting names on case-sensitive filesystems,
+non-Unicode host names, unavailable creation times and attributes, sharing, and
+external namespace changes require explicit treatment by each new host. Missing
+guarantees must be rejected or resolved in that implementation before support is
+claimed. Directory order and concurrent changes retain the documented live
+filesystem behavior; enumeration is not a snapshot.
+
+Windows x64 remains the only implemented host. A separated boundary establishes
+an implementation contract; support for another operating system requires its
+own implementation and acceptance tests.
+
+## Performance and verification
+
+Boundary changes must preserve the number of guest imports, IPC round trips,
+native I/O calls, and file-content copies for the same operation. Read and write
+must not acquire new heap allocations. Directory records remain batched and use
+the caller's output buffer. Existing metadata queries remain aggregated behind
+one guest request.
+
+The Windows build uses direct calls and link-time optimization. File and
+directory implementations consume the existing ABI types. There is no NT-to-new-
+format-to-NT conversion. This controls abstraction cost on Windows; the cost of
+emulating NT behavior on another host depends on that host's mechanisms.
+
+Acceptance includes the existing native/WASM integration tests, quota and
+authority boundaries, stale handles, overlapping guest buffers, zero-byte I/O,
+short transfers, directory masks and cursor state, worker interruption, and
+deadline cleanup. Performance checks cover complete sessions, small requests,
+and directory enumeration. Generated reports and probes stay in build or
+temporary directories. See [verification](verification.md) and
+[benchmarks](benchmarks.md).

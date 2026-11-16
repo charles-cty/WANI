@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "common/protocol.hpp"
-#include "common/nt_io.hpp"
-#include <intrin.h>
+#include "host/worker.hpp"
 #include <stdlib.h>
 #include <string.h>
 #include "wasm3.h"
 
-extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
-extern "C" IMAGE_DOS_HEADER __ImageBase;
-bool initialize_heap();
-void destroy_heap();
-
 namespace {
 struct Channel {
-    HANDLE input = nullptr;
-    HANDLE output = nullptr;
+    wani::host::Channel connection;
     std::uint32_t sequence = 0;
     unsigned char payload[WANI_MAX_TRANSFER_BYTES];
 };
@@ -32,12 +25,12 @@ bool exchange(wani::Request request, wani::Response& response)
     request.magic = wani::protocol_magic;
     request.version = WANI_ABI_VERSION;
     request.sequence = ++channel.sequence;
-    if (!wani::send(channel.output, &request, sizeof(request))) return false;
+    if (!channel.connection.send(&request, sizeof(request))) return false;
     if ((request.operation == wani::Operation::open || request.operation == wani::Operation::directory_query || request.operation == wani::Operation::write ||
         request.operation == wani::Operation::stream_write ||
         request.operation == wani::Operation::finish) &&
-        !wani::send(channel.output, channel.payload, request.length)) return false;
-    if (!wani::receive(channel.input, &response, sizeof(response))) return false;
+        !channel.connection.send(channel.payload, request.length)) return false;
+    if (!channel.connection.receive(&response, sizeof(response))) return false;
     if (response.magic != wani::protocol_magic || response.version != WANI_ABI_VERSION ||
         response.sequence != request.sequence || response.payload_bytes > WANI_MAX_TRANSFER_BYTES) return false;
     if (request.operation == wani::Operation::read) {
@@ -51,7 +44,7 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (response.payload_bytes != 0) return false;
     if ((request.operation == wani::Operation::write || request.operation == wani::Operation::stream_write) &&
         response.value > request.length) return false;
-    return wani::receive(channel.input, channel.payload, response.payload_bytes);
+    return channel.connection.receive(channel.payload, response.payload_bytes);
 }
 
 bool range(void* memory, std::uint32_t offset, std::uint32_t length)
@@ -253,61 +246,18 @@ m3ApiRawFunction(close_file)
     m3ApiReturn(response.status);
 }
 
-bool native_modules_only(PEB* peb)
-{
-    unsigned images = 0, libraries = 0;
-    const auto head = &peb->Ldr->InMemoryOrderModuleList;
-    for (auto entry = head->Flink; entry != head; entry = entry->Flink) {
-        const auto module = CONTAINING_RECORD(entry, LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks);
-        if (module->DllBase == &__ImageBase) { ++images; continue; }
-        const auto& name = module->FullDllName;
-        const auto length = name.Length / sizeof(wchar_t);
-        if (length < 9) return false;
-        for (unsigned index = 0; index < 9; ++index) {
-            wchar_t character = name.Buffer[length - 9 + index];
-            if (character >= L'A' && character <= L'Z') character += L'a' - L'A';
-            if (character != L"ntdll.dll"[index]) return false;
-        }
-        ++libraries;
-    }
-    return images == 1 && libraries == 1;
-}
-
-bool parse_handles(const UNICODE_STRING& command)
-{
-    const auto count = command.Length / sizeof(wchar_t);
-    unsigned index = 0;
-    HANDLE* destinations[] = {&channel.input, &channel.output};
-    for (auto destination : destinations) {
-        std::uintptr_t value = 0;
-        const auto begin = index;
-        while (index < count && command.Buffer[index] >= L'0' && command.Buffer[index] <= L'9') {
-            const auto digit = static_cast<unsigned>(command.Buffer[index++] - L'0');
-            if (value > (UINTPTR_MAX - digit) / 10) return false;
-            value = value * 10 + digit;
-        }
-        if (begin == index || !value) return false;
-        *destination = reinterpret_cast<HANDLE>(value);
-        if (destination == &channel.input) {
-            if (index >= count || command.Buffer[index++] != L' ') return false;
-        }
-    }
-    // The bootstrap has already validated the final 20-digit security cookie.
-    return index == 41 && count == 62 && command.Buffer[index] == L' ';
-}
-
 std::uint32_t execute()
 {
     wani::Startup startup{};
-    if (!wani::receive(channel.input, &startup, sizeof(startup)) || startup.magic != wani::protocol_magic ||
+    if (!channel.connection.receive(&startup, sizeof(startup)) || startup.magic != wani::protocol_magic ||
         startup.version != wani::transport_version || !startup.module_bytes || startup.module_bytes > wani::max_module_bytes ||
         startup.memory_bytes < 65536 || startup.memory_bytes > 256 * 1024 * 1024 ||
         !startup.gas || startup.gas > INT64_MAX || !startup.argument_count || startup.argument_count > WANI_MAX_ARGUMENTS ||
         !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES) return 10;
     auto bytes = static_cast<unsigned char*>(calloc(startup.module_bytes, 1));
     if (!bytes) return 11;
-    if (!wani::receive(channel.input, bytes, startup.module_bytes)) { free(bytes); return 10; }
-    if (!wani::receive(channel.input, argument_data, startup.argument_bytes)) { free(bytes); return 10; }
+    if (!channel.connection.receive(bytes, startup.module_bytes)) { free(bytes); return 10; }
+    if (!channel.connection.receive(argument_data, startup.argument_bytes)) { free(bytes); return 10; }
     argument_count = 0;
     argument_bytes = startup.argument_bytes;
     for (std::uint32_t index = 0; index < argument_bytes; ++index)
@@ -359,13 +309,12 @@ std::uint32_t execute()
 }
 }
 
-extern "C" __declspec(noinline) void worker_main()
+extern "C" WANI_NOINLINE void worker_main()
 {
-    const auto peb = reinterpret_cast<PEB*>(__readgsqword(0x60));
     std::uint32_t status = 14;
-    if (native_modules_only(peb) && parse_handles(peb->ProcessParameters->CommandLine) && initialize_heap()) {
+    if (wani::host::initialize_worker(channel.connection)) {
         status = execute();
-        if (!native_modules_only(peb)) status = 14;
+        if (!wani::host::worker_modules_valid()) status = 14;
         wani::Request request{};
         request.operation = wani::Operation::finish;
         request.handle = status;
@@ -374,7 +323,7 @@ extern "C" __declspec(noinline) void worker_main()
         memcpy(channel.payload, diagnostic, request.length);
         wani::Response response{};
         if (!exchange(request, response)) status = 10;
-        destroy_heap();
+        wani::host::destroy_worker();
     }
-    NtTerminateProcess(reinterpret_cast<HANDLE>(-1), static_cast<NTSTATUS>(status));
+    wani::host::exit_worker(status);
 }

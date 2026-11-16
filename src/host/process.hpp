@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstdint>
+#include <memory>
+
+namespace wani::host {
+// Owns the worker, its channels, resource limits, and deadline cancellation.
+class Worker {
+public:
+    explicit Worker(std::uint32_t timeout_ms);
+    ~Worker();
+    Worker(const Worker&) = delete;
+    Worker& operator=(const Worker&) = delete;
+    bool receive(void* buffer, std::uint32_t length) const;
+    bool send(const void* buffer, std::uint32_t length) const;
+    bool expired() const noexcept;
+    std::uint32_t wait() const;
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+}

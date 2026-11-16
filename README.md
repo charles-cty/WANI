@@ -4,6 +4,11 @@ WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a s
 
 WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, CheerpX, and Drawbridge. The guest SDK runs simple Win32 C file programs through WINE functions compiled to WebAssembly. See the [Win32 SDK guide](docs/win32-sdk.md) to compile your own program.
 
+The [host boundary](docs/host-boundary.md) sits half a level above NTAPI. It reuses
+NT semantics, status values, and records while separating session policy from
+Windows execution mechanisms. It preserves the existing guest ABI and direct
+Windows I/O path. Windows x64 is the current host implementation.
+
 ## Run a program
 
 The current runtime targets Windows x64. Validation is performed on Windows Server 2025, build 26100. After building, run from the source checkout:

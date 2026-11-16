@@ -30,27 +30,31 @@ target_compile_definitions(m3 PUBLIC
     M3_THREAD_LOCAL= _CRT_SECURE_NO_WARNINGS)
 target_compile_options(m3 PRIVATE /O2 /Zl /Gy /GL /utf-8 /Zc:preprocessor)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
-    COMMAND lib.exe /nologo /machine:x64 "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/worker/ntdll_crt.def"
+    COMMAND lib.exe /nologo /machine:x64 "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/host/windows/ntdll_crt.def"
         "/out:${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
-    DEPENDS src/worker/ntdll_crt.def VERBATIM)
-add_executable(wani-worker src/worker/main.cpp src/worker/bootstrap.cpp src/worker/security.asm src/worker/nt_support.cpp src/worker/unavailable.c
+    DEPENDS src/host/windows/ntdll_crt.def VERBATIM)
+add_executable(wani-worker src/worker/main.cpp src/host/windows/bootstrap.cpp
+    src/host/windows/security.asm src/host/windows/nt_support.cpp src/host/windows/unavailable.c
+    src/host/windows/worker.cpp src/host/windows/channel.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
 target_include_directories(wani-worker PRIVATE include src)
 set_property(TARGET wani-worker PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
-target_compile_definitions(wani-worker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(wani-worker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX "WANI_NOINLINE=__declspec(noinline)")
 target_compile_options(wani-worker PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
-set_source_files_properties(src/worker/bootstrap.cpp PROPERTIES COMPILE_OPTIONS /GS-)
+set_source_files_properties(src/host/windows/bootstrap.cpp PROPERTIES COMPILE_OPTIONS /GS-)
 target_link_libraries(wani-worker PRIVATE m3 ntdll "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
 target_link_options(wani-worker PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
     /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
-add_library(wani_files STATIC src/broker/files.cpp)
+add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC include src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
-add_executable(wani src/broker/main.cpp)
+add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
+    src/host/windows/process.cpp src/host/windows/streams.cpp)
 target_link_libraries(wani PRIVATE wani_files bcrypt)
-target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
+target_link_options(wani PRIVATE /LTCG)
 add_dependencies(wani wani-worker)
 include(CTest)
 option(WANI_BUILD_BENCHMARKS "Build native comparison and process-tree measurement tools" OFF)
@@ -66,7 +70,7 @@ if(BUILD_TESTING)
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
     find_program(DUMPBIN_EXECUTABLE dumpbin REQUIRED)
     foreach(case IN ITEMS valid invalid)
-        add_executable(cookie_${case} tests/security-cookie.cpp src/worker/security.asm)
+        add_executable(cookie_${case} tests/security-cookie.cpp src/host/windows/security.asm)
         target_compile_options(cookie_${case} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/GS-;/Zl>")
         target_link_libraries(cookie_${case} PRIVATE ntdll)
         target_link_options(cookie_${case} PRIVATE /NODEFAULTLIB /ENTRY:test_entry)

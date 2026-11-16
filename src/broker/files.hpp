@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-#include "handle.hpp"
+#include "host/files.hpp"
 #include <cstdint>
-#include <string>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 #include <wani/abi.h>
 
 namespace wani {
-struct FileResult {
-    std::uint32_t status = WANI_STATUS_SUCCESS;
-    std::uint32_t value = 0;
-};
 
 class Files {
 public:
-    Files(const std::wstring& input, const std::wstring& output,
+    Files(const std::filesystem::path& input, const std::filesystem::path& output,
         std::uint32_t max_handles, std::uint64_t write_budget);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
@@ -30,13 +24,12 @@ public:
     std::size_t size() const noexcept { return files_.size(); }
 private:
     struct File {
-        UniqueHandle handle;
+        host::File object;
         bool writable;
         bool directory;
-        std::vector<UniqueHandle> ancestors;
     };
-    UniqueHandle input_;
-    UniqueHandle output_;
+    host::File input_;
+    host::File output_;
     std::unordered_map<std::uint32_t, File> files_;
     std::uint32_t max_handles_;
     std::uint32_t next_id_ = 3;

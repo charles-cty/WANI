@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "host/files.hpp"
+#include "handle.hpp"
+#include "native.hpp"
+#include <winternl.h>
+#include <limits>
+#include <stdexcept>
+
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK,
+    PVOID, ULONG, FILE_INFORMATION_CLASS);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO_STATUS_BLOCK,
+    PVOID, ULONG, FILE_INFORMATION_CLASS);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
+
+namespace wani::host {
+namespace {
+constexpr ULONG open_reparse_point = 0x00200000;
+constexpr ULONG synchronous_nonalert = 0x00000020;
+constexpr ULONG directory_file = 0x00000001;
+constexpr ULONG non_directory_file = 0x00000040;
+constexpr ULONG dont_reparse = 0x00001000;
+
+UniqueHandle grant_root(const std::filesystem::path& path)
+{
+    UniqueHandle handle(CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!handle) throw std::runtime_error("Cannot open directory grant");
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    if (!GetFileInformationByHandleEx(handle.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
+        !(attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("A grant must name an ordinary directory");
+    return handle;
+}
+
+bool components(std::string_view path, std::vector<std::wstring>& result)
+{
+    if (path.empty() || path.size() > WANI_MAX_PATH_BYTES) return false;
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(),
+        static_cast<int>(path.size()), nullptr, 0);
+    if (!count) return false;
+    std::wstring wide(count, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(),
+        static_cast<int>(path.size()), wide.data(), count);
+    std::size_t begin = 0;
+    for (std::size_t index = 0; index <= wide.size(); ++index) {
+        if (index != wide.size() && wide[index] != L'/' && wide[index] != L'\\') {
+            const wchar_t character = wide[index];
+            if (character < 32 || character == L':' || character == L'*' ||
+                character == L'?' || character == L'"' || character == L'<' ||
+                character == L'>' || character == L'|') return false;
+            continue;
+        }
+        const auto part = wide.substr(begin, index - begin);
+        if (part.empty() || part == L"." || part == L".." || part.size() > 255 ||
+            part.back() == L'.' || part.back() == L' ') return false;
+        result.push_back(part);
+        begin = index + 1;
+    }
+    return true;
+}
+
+NTSTATUS relative_open(HANDLE parent, const std::wstring& name, bool directory,
+    bool create, UniqueHandle& result)
+{
+    UNICODE_STRING string{};
+    string.Buffer = const_cast<PWSTR>(name.data());
+    string.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+    string.MaximumLength = string.Length;
+    OBJECT_ATTRIBUTES attributes{};
+    InitializeObjectAttributes(&attributes, &string, OBJ_CASE_INSENSITIVE | dont_reparse, parent, nullptr);
+    IO_STATUS_BLOCK io{};
+    HANDLE opened = nullptr;
+    const ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES |
+        (directory ? FILE_LIST_DIRECTORY | FILE_TRAVERSE : create ? FILE_WRITE_DATA : FILE_READ_DATA);
+    const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
+        FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
+        synchronous_nonalert | open_reparse_point | (directory ? directory_file : non_directory_file),
+        nullptr, 0);
+    if (status < 0) return status;
+    result.reset(opened);
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (!GetFileInformationByHandleEx(opened, FileAttributeTagInfo, &tag, sizeof(tag)) ||
+        (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || GetFileType(opened) != FILE_TYPE_DISK) {
+        result.reset();
+        return static_cast<NTSTATUS>(WANI_STATUS_ACCESS_DENIED);
+    }
+    return 0;
+}
+}
+
+File File::grant(const std::filesystem::path& path)
+{
+    File result;
+    result.object_ = NativeAccess::adopt(grant_root(path).release());
+    return result;
+}
+
+std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result) const
+{
+    const bool directory = mode == WANI_OPEN_DIRECTORY;
+    std::vector<std::wstring> parts;
+    if (!(directory && path.empty()) && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
+    HANDLE parent = NativeAccess::get(object_);
+    std::vector<Object> ancestors;
+    // Retain every ancestor without delete sharing for the opened object's life.
+    for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
+        UniqueHandle child;
+        const auto status = relative_open(parent, parts[index], true, false, child);
+        if (status < 0) return static_cast<std::uint32_t>(status);
+        parent = child.get();
+        ancestors.push_back(NativeAccess::adopt(child.release()));
+    }
+    UniqueHandle file;
+    const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), directory,
+        mode == WANI_CREATE_NEW, file);
+    if (status < 0) return static_cast<std::uint32_t>(status);
+    result.object_ = NativeAccess::adopt(file.release());
+    result.ancestors_ = std::move(ancestors);
+    return WANI_STATUS_SUCCESS;
+}
+
+FileResult File::read(std::uint64_t offset, void* buffer, std::uint32_t length) const
+{
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtReadFile(NativeAccess::get(object_), nullptr, nullptr, nullptr,
+        &io, buffer, length, &position, nullptr);
+    return {static_cast<std::uint32_t>(status), status >= 0 ? static_cast<std::uint32_t>(io.Information) : 0};
+}
+
+FileResult File::write(std::uint64_t offset, const void* buffer, std::uint32_t length) const
+{
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtWriteFile(NativeAccess::get(object_), nullptr, nullptr, nullptr,
+        &io, const_cast<void*>(buffer), length, &position, nullptr);
+    const auto transferred = status >= 0 ? static_cast<std::uint32_t>(io.Information) : 0;
+    return {static_cast<std::uint32_t>(status), transferred};
+}
+
+FileResult File::information(wani_file_info& info) const
+{
+    struct Basic { LARGE_INTEGER created, accessed, written, changed; ULONG attributes; } basic{};
+    struct Standard { LARGE_INTEGER allocation, size; ULONG links; BOOLEAN deleted, directory; } standard{};
+    IO_STATUS_BLOCK io{};
+    auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &basic, sizeof(basic),
+        static_cast<FILE_INFORMATION_CLASS>(4));
+    if (status < 0) return {static_cast<std::uint32_t>(status)};
+    status = NtQueryInformationFile(NativeAccess::get(object_), &io, &standard, sizeof(standard),
+        static_cast<FILE_INFORMATION_CLASS>(5));
+    if (status < 0) return {static_cast<std::uint32_t>(status)};
+    info = {static_cast<std::uint64_t>(standard.size.QuadPart), static_cast<std::uint64_t>(standard.allocation.QuadPart),
+        basic.created.QuadPart, basic.accessed.QuadPart, basic.written.QuadPart, basic.changed.QuadPart,
+        basic.attributes, standard.links};
+    return {};
+}
+
+FileResult File::resize(std::uint64_t size) const
+{
+    LARGE_INTEGER end{};
+    end.QuadPart = static_cast<LONGLONG>(size);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &end, sizeof(end),
+        static_cast<FILE_INFORMATION_CLASS>(20));
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::flush() const
+{
+    IO_STATUS_BLOCK io{};
+    return {static_cast<std::uint32_t>(NtFlushBuffersFile(NativeAccess::get(object_), &io))};
+}
+
+FileResult File::query_directory(std::uint32_t options, const void* mask,
+    std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const
+{
+    const auto kind = options >> 8;
+    std::wstring pattern(mask_bytes / 2, L'\0');
+    if (mask_bytes) memcpy(pattern.data(), mask, mask_bytes);
+    UNICODE_STRING name{};
+    name.Buffer = pattern.data();
+    name.Length = name.MaximumLength = static_cast<USHORT>(mask_bytes);
+    IO_STATUS_BLOCK io{};
+    memset(buffer, 0, capacity); // Do not expose host padding in NT records.
+    const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFile(NativeAccess::get(object_),
+        nullptr, nullptr, nullptr, &io, buffer, capacity, static_cast<FILE_INFORMATION_CLASS>(kind),
+        (options & WANI_DIRECTORY_SINGLE) != 0, options & WANI_DIRECTORY_MASK ? &name : nullptr,
+        (options & WANI_DIRECTORY_RESTART) != 0));
+    const auto bytes = status == 0 || status == 0x80000005 ? static_cast<std::uint32_t>(io.Information) : 0;
+    if (bytes > capacity) throw std::runtime_error("Invalid NT directory result size");
+    return {status, bytes};
+}
+}

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+namespace wani {
+struct Limits {
+    std::uint32_t memory_bytes = 16 * 1024 * 1024;
+    std::uint32_t handles = 64;
+    std::uint32_t timeout_ms = 30000;
+    std::uint64_t gas = 10000000000;
+    std::uint64_t write_bytes = 64 * 1024 * 1024;
+};
+struct Arguments {
+    std::vector<char> bytes;
+    std::uint32_t count = 0;
+};
+int run(const std::filesystem::path& module, const std::filesystem::path& input,
+    const std::filesystem::path& output, const Limits& config, const Arguments& arguments);
+}

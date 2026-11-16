@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "object.hpp"
+#include "result.hpp"
+#include <filesystem>
+#include <string_view>
+#include <vector>
+
+namespace wani::host {
+// The broker checks rights, limits, offsets, and query arguments before calling
+// I/O methods. The backend owns secure opening and native object state.
+class File {
+public:
+    File() = default;
+    File(const File&) = delete;
+    File& operator=(const File&) = delete;
+    File(File&&) noexcept = default;
+    File& operator=(File&&) noexcept = default;
+    static File grant(const std::filesystem::path& path);
+    // Validation and secure resolution are one operation. Empty directory paths
+    // reopen the grant with an independent cursor. Mode uses the existing ABI.
+    // Failure leaves result unchanged. Success retains all authority anchors.
+    std::uint32_t open(std::string_view path, std::uint32_t mode, File& result) const;
+    FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
+    FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
+    FileResult information(wani_file_info& info) const;
+    FileResult resize(std::uint64_t size) const;
+    FileResult flush() const;
+    // Produces the selected NT records directly in the caller's buffer.
+    FileResult query_directory(std::uint32_t options, const void* mask,
+        std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;
+private:
+    Object object_;
+    std::vector<Object> ancestors_;
+};
+}

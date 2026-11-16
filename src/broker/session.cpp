@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "session.hpp"
+#include "files.hpp"
+#include "host/process.hpp"
+#include "host/channel.hpp"
+#include "common/protocol.hpp"
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <cstring>
+
+namespace wani {
+namespace {
+void check(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+}
+int run(const std::filesystem::path& module, const std::filesystem::path& input, const std::filesystem::path& output,
+    const Limits& config, const Arguments& arguments)
+{
+    std::ifstream file(module, std::ios::binary | std::ios::ate);
+    check(static_cast<bool>(file), "Cannot open WASM module");
+    const auto length = file.tellg();
+    check(length > 0 && length <= wani::max_module_bytes, "Module size is outside the supported range");
+    std::vector<unsigned char> bytes(static_cast<std::size_t>(length));
+    file.seekg(0);
+    check(static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), length)), "Cannot read WASM module");
+    wani::Files files(input, output, config.handles, config.write_bytes);
+    host::Worker worker(config.timeout_ms);
+    wani::Startup startup{wani::protocol_magic, wani::transport_version,
+        static_cast<std::uint32_t>(bytes.size()), config.memory_bytes, config.gas,
+        arguments.count, static_cast<std::uint32_t>(arguments.bytes.size())};
+    check(worker.send(&startup, sizeof(startup)) &&
+        worker.send(bytes.data(), startup.module_bytes) &&
+        worker.send(arguments.bytes.data(), startup.argument_bytes), "Worker disconnected during startup");
+    std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
+    std::uint32_t sequence = 0;
+    std::uint64_t stream_budget = config.write_bytes;
+    for (;;) {
+        wani::Request request{};
+        const bool received = worker.receive(&request, sizeof(request));
+        check(!worker.expired(), "Session deadline exceeded");
+        check(received, "Worker disconnected before completion");
+        check(sequence != UINT32_MAX && wani::valid_request(request, ++sequence), "Invalid worker request");
+        if (request.operation == wani::Operation::open || request.operation == wani::Operation::directory_query || request.operation == wani::Operation::write ||
+            request.operation == wani::Operation::stream_write ||
+            request.operation == wani::Operation::finish)
+            check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
+        wani::FileResult result{};
+        switch (request.operation) {
+        case wani::Operation::open:
+            result = files.open(request.handle,
+                std::string_view(reinterpret_cast<char*>(payload.data()), request.length), request.flags);
+            break;
+        case wani::Operation::read:
+            result = files.read(request.handle, request.offset, payload.data(), request.length);
+            break;
+        case wani::Operation::write:
+            result = files.write(request.handle, request.offset, payload.data(), request.length);
+            break;
+        case wani::Operation::close: result = files.close(request.handle); break;
+        case wani::Operation::directory_query: {
+            // The output shares the transport buffer, so retain the mask first.
+            const std::vector<unsigned char> mask(payload.begin(), payload.begin() + request.length);
+            result = files.query_directory(request.handle, request.flags, mask.data(), request.length,
+                payload.data(), static_cast<std::uint32_t>(request.offset));
+            break;
+        }
+        case wani::Operation::file_info: {
+            wani_file_info info{};
+            result = files.information(request.handle, info);
+            if (!result.status) memcpy(payload.data(), &info, sizeof(info));
+            break;
+        }
+        case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
+        case wani::Operation::flush: result = files.flush(request.handle); break;
+        case wani::Operation::stream_write: {
+            if (request.length > stream_budget) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }
+            result = host::write_stream(request.handle, payload.data(), request.length);
+            stream_budget -= result.value;
+            break;
+        }
+        case wani::Operation::finish: break;
+        }
+        const auto payload_size = request.operation == wani::Operation::read ||
+            request.operation == wani::Operation::directory_query ? result.value :
+            request.operation == wani::Operation::file_info && !result.status ? static_cast<std::uint32_t>(sizeof(wani_file_info)) : 0;
+        check(!worker.expired(), "Session deadline exceeded");
+        wani::Response response{wani::protocol_magic, WANI_ABI_VERSION, sequence, result.status, result.value, payload_size};
+        check(worker.send(&response, sizeof(response)) &&
+            worker.send(payload.data(), payload_size), "Worker disconnected during response");
+        if (request.operation == wani::Operation::finish) {
+            const auto exit_code = worker.wait();
+            check(exit_code == request.handle, "Worker completion status mismatch");
+            if (exit_code) {
+                std::cerr << "wani: worker failed (code " << exit_code << ")";
+                if (request.length) std::cerr << ": " << std::string_view(reinterpret_cast<char*>(payload.data()), request.length);
+                std::cerr << '\n';
+            }
+            return exit_code ? 1 : static_cast<int>(static_cast<std::uint32_t>(request.offset));
+        }
+    }
+}
+}

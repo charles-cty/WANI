@@ -2,6 +2,11 @@
 
 WANI runs a wasm32 module in an NT-only worker. A per-session broker owns directory grants and file handles. The broker is the `wani` command; workers have no filesystem imports other than the versioned WANI functions.
 
+The [host boundary](host-boundary.md) sits half a level above NTAPI. It keeps NT
+semantics and the existing guest interface, separates common session policy
+from native execution, and confines Windows mechanisms to the host implementation.
+Boundary changes must preserve the Windows I/O path's calls, copies, and batching.
+
 ## Guest ABI
 
 [`wani/abi.h`](../include/wani/abi.h) defines the C interface. The import module is `wani_v1`. A guest exports `wani_main() -> i32`, returning zero on success. Every import returns an NTSTATUS encoded as an unsigned 32-bit value.
