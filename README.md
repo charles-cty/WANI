@@ -52,7 +52,7 @@ Keep the source and build directories on a Windows filesystem. From the source c
 
 Initialize the WINE submodule with `git submodule update --init` before building. The build script discovers Visual Studio, fetches the pinned wasm3 revision if absent, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. `-EngineDirectory` and `-WineDirectory` can select existing unmodified checkouts at the pinned revisions. WSL is not required for building or running WANI.
 
-For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification record](docs/verification.md) maps the current scope to test evidence and remaining limits.
+For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
 
 ## Isolation model
 
@@ -64,7 +64,7 @@ The worker loads only its image and `ntdll.dll`. The broker duplicates only the 
 
 Future work includes broader WINE and NT coverage, deterministic record/replay, instrumentation, copy-on-write process cloning, GUI support, and dynamic translation of existing binaries. Each requires separate acceptance tests. The implementation uses C++17, MSVC, and CMake; WINE integration uses a pinned, read-only submodule and small header/source patches applied to generated files.
 
-Original WANI code is Apache-2.0. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies. Research evidence is retained under `experiments/` and `docs/feasibility.md`.
+Original WANI code is Apache-2.0. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.
 
 Directory discovery is supported through WINE find APIs and `NtQueryDirectoryFile`.
 The [directory guide](docs/directory-enumeration.md) describes supported records,

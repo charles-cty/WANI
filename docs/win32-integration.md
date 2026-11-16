@@ -30,9 +30,9 @@ The first application transforms binary data through `CreateFileW`, `ReadFile`, 
 
 The delivery gates are verified by the tests and SDK build-output checks described below.
 
-## Current evidence
+## Verification
 
-The integrated build passes thirteen CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes, and tests synchronous EOF, position advancement, zero-length reads, denied reads/writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes.
+The integrated build registers thirteen CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes, and tests synchronous EOF, position advancement, zero-length reads, denied reads/writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes. See the [verification guide](verification.md) for the test commands.
 
 Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
 

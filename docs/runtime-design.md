@@ -83,21 +83,10 @@ Each component is opened relative to its parent handle through `NtCreateFile`, w
 
 The transport must handle partial reads and writes, disconnected peers, and worker death. Guest metadata and write buffers are copied before broker dispatch. Reads copy validated response bytes back only after the reply is checked. Malformed guest memory traps the worker; ordinary file errors return status values.
 
-## Delivery checklist
+## Verification
 
-- [x] Public guest ABI declarations and fixed-width protocol records.
-- [x] Native broker file operations and owned handles.
-- [x] Windows integration tests for paths, rights, stale handles, quotas, binary I/O, and cleanup.
-- [x] Native worker startup, bounded transport, and import adapters.
-- [x] CLI, resource configuration, worker supervision, and timeout cleanup.
-- [x] Sample file-transform guest and standalone Windows build commands.
-- [x] Reparse-point and concurrent path-change tests.
-- [x] End-to-end malformed guest, peer termination, and isolation tests.
-- [x] Worker hardening and dependency checks in the normal build.
-- [x] User documentation and license notices.
-- [x] Final requirement-by-requirement verification; see [verification record](verification.md).
-
-The earlier engine and WINE experiments remain in `experiments/` as research evidence. They are not the runtime entry point.
+The [verification guide](verification.md) maps runtime requirements to the
+test suites and describes how to run them.
 
 ## Current commands
 

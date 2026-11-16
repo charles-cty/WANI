@@ -1,9 +1,0 @@
-{
-  "date": "2026-11-13T14:25:34.1452236Z",
-  "utility": "External standalone Win32 CRC32 utility",
-  "source_sha256": "577DA601034EE82D61CEA3318A622B509BF3A0600B0EFAD473EA9DBCD78B37E9",
-  "data_cases": 9,
-  "error_cases": 2,
-  "checks": "native/WANI stdout, stderr, exit; independent gzip CRC32 oracle",
-  "result": "passed"
-}
