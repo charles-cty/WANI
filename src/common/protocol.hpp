@@ -11,7 +11,7 @@ constexpr std::uint32_t transport_version = 2;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
-    file_storage, file_set_times, stream_read
+    file_storage, file_set_times, stream_read, stream_kind
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -101,6 +101,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::stream_read:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
+    case Operation::stream_kind:
+        return request.handle <= 2 && request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

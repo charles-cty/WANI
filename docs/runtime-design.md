@@ -27,6 +27,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
+| `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_identity` | Query the volume and file identity of an open file or directory |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
@@ -50,6 +51,7 @@ arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
+stream_kind(stream:i32, kind_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
@@ -69,6 +71,11 @@ stdout and stderr; they are separate from file handles and directory grants.
 A capacity of zero checks availability without consuming input. EOF returns
 `STATUS_END_OF_FILE` and writes a zero count. Other errors preserve the buffer
 and count. The worker writes the count after the bytes when they overlap.
+
+`stream_kind` accepts stream numbers 0 (stdin), 1 (stdout), and 2 (stderr).
+On success it writes 1 for a disk file, 2 for a character device, or 3 for
+a pipe. Standard input requires the same grant and handle type as
+`stream_read`. Errors preserve the output.
 
 `file_info` writes the 56-byte `wani_file_info` record,
 with little-endian 64-bit size/allocation fields, four signed 64-bit NT

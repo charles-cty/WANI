@@ -114,6 +114,14 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 FileResult{WANI_STATUS_INVALID_HANDLE};
             payload_size = result.value;
             break;
+        case wani::Operation::stream_kind:
+            if (request.handle || config.stdin_enabled)
+                result = host::stream_kind(request.handle);
+            else
+                result = {WANI_STATUS_INVALID_HANDLE};
+            if (request.handle == 0 && result.value == WANI_STREAM_CHARACTER)
+                result = {WANI_STATUS_INVALID_HANDLE};
+            break;
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

@@ -153,6 +153,27 @@ m3ApiRawFunction(stream_read)
     m3ApiReturn(response.status);
 }
 
+m3ApiRawFunction(stream_kind)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, stream);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, result, sizeof(std::uint32_t))) return invalid_memory;
+    if (stream > 2) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+
+    wani::Request request{};
+    request.operation = wani::Operation::stream_kind;
+    request.handle = stream;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) {
+        if (response.value < WANI_STREAM_DISK || response.value > WANI_STREAM_PIPE) return failed_channel;
+        result_word(_mem, result, response.value);
+    }
+    m3ApiReturn(response.status);
+}
+
 m3ApiRawFunction(open_file)
 {
     (void)runtime; (void)_ctx;
@@ -378,7 +399,8 @@ std::uint32_t execute()
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"clock_read", "i(ii)", clock_read}, {"clock_convert", "i(iIi)", clock_convert},
         {"file_storage", "i(iii)", file_storage},
-        {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read}};
+        {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},
+        {"stream_kind", "i(ii)", stream_kind}};
     for (const auto& import : imports) {
         if (error) break;
         error = m3_LinkRawFunction(module, "wani_v1", import.name, import.signature, import.function);

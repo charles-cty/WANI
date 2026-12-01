@@ -16,8 +16,8 @@ static BOOL stdin_closed, stdout_closed, stderr_closed;
 HANDLE WINAPI GetStdHandle(DWORD kind)
 {
     if (kind == STD_INPUT_HANDLE) {
-        uint32_t count;
-        if (stdin_closed || wani_stream_read(NULL, 0, &count)) return NULL;
+        uint32_t stream_kind;
+        if (stdin_closed || wani_stream_kind(0, &stream_kind)) return NULL;
         return WANI_STDIN_HANDLE;
     }
     if (kind == STD_OUTPUT_HANDLE) return stdout_closed ? NULL : WANI_STDOUT_HANDLE;
@@ -562,13 +562,23 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     ULONG length, FS_INFORMATION_CLASS kind)
 {
     io->Information = 0;
-    if (find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    int stream = -1;
+    if (handle == WANI_STDIN_HANDLE && !stdin_closed) stream = 0;
+    if (handle == WANI_STDOUT_HANDLE && !stdout_closed) stream = 1;
+    if (handle == WANI_STDERR_HANDLE && !stderr_closed) stream = 2;
+    if (stream < 0 && find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
-    FILE_FS_DEVICE_INFORMATION* device = buffer;
-    device->DeviceType = FILE_DEVICE_DISK;
-    device->Characteristics = 0;
-    io->Information = sizeof(*device);
+    FILE_FS_DEVICE_INFORMATION device = {FILE_DEVICE_DISK, 0};
+    if (stream >= 0) {
+        uint32_t stream_kind;
+        const NTSTATUS status = (NTSTATUS)wani_stream_kind((uint32_t)stream, &stream_kind);
+        if (status) return io->Status = status;
+        if (stream_kind == WANI_STREAM_CHARACTER) device.DeviceType = FILE_DEVICE_UNKNOWN;
+        if (stream_kind == WANI_STREAM_PIPE) device.DeviceType = FILE_DEVICE_NAMED_PIPE;
+    }
+    memcpy(buffer, &device, sizeof(device));
+    io->Information = sizeof(device);
     return io->Status = STATUS_SUCCESS;
 }
 

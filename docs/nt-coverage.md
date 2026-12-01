@@ -19,7 +19,7 @@ an unsupported-operation error.
 | `NtQueryAttributesFile` | Basic metadata for an existing input file |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for an existing input file |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for ordinary file handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for ordinary files and available standard streams |
 
 Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -107,6 +107,7 @@ original implementations through the guest NT layer.
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
+| Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
@@ -142,7 +143,7 @@ workflows that combine the families, using independent programs as test cases.
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
-| Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, stdout, stderr, and exit status | Console input, stream type queries, environment, and current-directory behavior |
+| Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, standard stream types, stdout, stderr, and exit status | Console input, environment, and current-directory behavior |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

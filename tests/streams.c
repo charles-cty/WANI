@@ -7,10 +7,18 @@ int main(int argc, char** argv)
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
-    if (argv[1][0] == 'u') return GetStdHandle(STD_INPUT_HANDLE) == NULL ? 0 : 28;
-    if (argv[1][0] == 'i' || argv[1][0] == 'w') {
+    if (argv[1][0] == 'u') {
+        if (GetStdHandle(STD_INPUT_HANDLE) != NULL) return 28;
+        if (GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != FILE_TYPE_UNKNOWN ||
+            GetLastError() != ERROR_INVALID_HANDLE) return 37;
+        return 0;
+    }
+    if (argv[1][0] == 'i' || argv[1][0] == 'w' || argv[1][0] == 'd') {
         HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
         if (!input || input == INVALID_HANDLE_VALUE) return 29;
+        DWORD expected = argv[1][0] == 'd' ? FILE_TYPE_DISK : FILE_TYPE_PIPE;
+        if (GetFileType(input) != expected ||
+            GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != expected) return 38;
         if (!ReadFile(input, block, 0, &count, NULL) || count) return 30;
         if (WriteFile(input, "X", 1, &count, NULL) || GetLastError() != ERROR_ACCESS_DENIED) return 31;
         if (argv[1][0] == 'w' && (!WriteFile(output, "ready", 5, &count, NULL) || count != 5)) return 36;
@@ -26,7 +34,9 @@ int main(int argc, char** argv)
         return 0;
     }
     if (argv[1][0] == 'c') {
+        if (GetFileType(output) != FILE_TYPE_PIPE || GetFileType(error) != FILE_TYPE_PIPE) return 39;
         if (!CloseHandle(output) || GetStdHandle(STD_OUTPUT_HANDLE) != NULL) return 21;
+        if (GetFileType(output) != FILE_TYPE_UNKNOWN || GetLastError() != ERROR_INVALID_HANDLE) return 40;
         if (WriteFile(output, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_HANDLE) return 22;
         if (!WriteFile(error, "closed", 6, &count, NULL) || count != 6) return 23;
         return 0;

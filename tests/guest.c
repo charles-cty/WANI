@@ -88,6 +88,9 @@ uint32_t wani_main(void)
     if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     int64_t converted = 42;
     if (wani_clock_convert(0, 0, &converted) != WANI_STATUS_INVALID_PARAMETER || converted != 42) return 32;
+    uint32_t stream_kind = 42;
+    if (wani_stream_kind(0, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 33;
+    if (wani_stream_kind(3, &stream_kind) != WANI_STATUS_INVALID_PARAMETER || stream_kind != 42) return 34;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

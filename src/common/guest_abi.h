@@ -24,6 +24,9 @@
 #define WANI_CLOCK_MONOTONIC 3u
 #define WANI_TIME_UTC_TO_LOCAL 1u
 #define WANI_TIME_LOCAL_TO_UTC 2u
+#define WANI_STREAM_DISK 1u
+#define WANI_STREAM_CHARACTER 2u
+#define WANI_STREAM_PIPE 3u
 #define WANI_STORAGE_ALIGNMENT 1u
 #define WANI_STORAGE_COMPRESSION 2u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
@@ -101,6 +104,8 @@ WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const vo
     uint32_t length, uint32_t* transferred);
 /* Read the granted stdin stream. A zero capacity checks the grant without reading. */
 WANI_IMPORT("stream_read") uint32_t wani_stream_read(void* buffer, uint32_t capacity, uint32_t* transferred);
+/* Stream 0 is stdin, 1 is stdout, and 2 is stderr. */
+WANI_IMPORT("stream_kind") uint32_t wani_stream_kind(uint32_t stream, uint32_t* kind);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

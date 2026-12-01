@@ -14,6 +14,10 @@ when that grant is available and `NULL` otherwise. `ReadFile` reads bytes
 sequentially and reports EOF as a successful zero-byte read. A zero-length read
 consumes no input. Reads and writes remain subject to the session deadline.
 
+`GetFileType` distinguishes disk files, pipes, and character devices on
+open standard stream handles. Unavailable or closed stream handles report
+`FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
+
 The two output streams share a cumulative budget equal to `--write-mib`, separate from the file-write budget. Individual broker requests remain limited to 65,536 bytes. Guest file I/O still uses the existing capability and streaming implementation.
 
 The launcher returns normal application exit values. Engine and transport failures produce runtime diagnostics. The version 2 startup transport carries application status separately from worker status at completion. The internal guest import module is `wani_v1`.

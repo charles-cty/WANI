@@ -3,6 +3,17 @@
 #include <windows.h>
 
 namespace wani::host {
+FileResult stream_kind(std::uint32_t stream)
+{
+    constexpr DWORD standard_handles[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    switch (GetFileType(GetStdHandle(standard_handles[stream]))) {
+    case FILE_TYPE_DISK: return {WANI_STATUS_SUCCESS, WANI_STREAM_DISK};
+    case FILE_TYPE_CHAR: return {WANI_STATUS_SUCCESS, WANI_STREAM_CHARACTER};
+    case FILE_TYPE_PIPE: return {WANI_STATUS_SUCCESS, WANI_STREAM_PIPE};
+    default: return {WANI_STATUS_INVALID_HANDLE};
+    }
+}
+
 FileResult read_stdin(void* buffer, std::uint32_t capacity)
 {
     const HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
