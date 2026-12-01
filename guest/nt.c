@@ -9,6 +9,9 @@ static TEB thread_environment;
 static struct { uint32_t id; uint64_t position; BOOL directory; } handles[4096];
 static PEB process_environment;
 static BOOL stdin_closed, stdout_closed, stderr_closed;
+#define DOS_PATH_CAPACITY 4096u
+static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
+static size_t current_directory_length = 3;
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)0xfffffff1u)
 #define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)0xfffffff2u)
@@ -206,40 +209,69 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     default: return ERROR_MR_MID_NOT_FOUND;
     }
 }
-BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
-    WCHAR** part, CURDIR* relative)
+static BOOL path_separator(WCHAR value)
 {
-    (void)relative;
-    WCHAR path_storage[4097];
-    if (!source) return FALSE;
-    size_t length = 0;
-    while (source[length] && length < 4096) ++length;
-    if (length == 4096) return FALSE;
-    size_t prefix = 0;
+    return value == '/' || value == '\\';
+}
+
+static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
+{
+    if (!length || length >= DOS_PATH_CAPACITY) return 0;
+    for (size_t index = 0; index < length; ++index)
+        if (!source[index]) return 0;
+
+    size_t consumed = 0, written = 0;
     const WCHAR* roots[] = {L"input", L"output"};
     for (unsigned root = 0; root < 2; ++root) {
         size_t index = 0;
-        while (roots[root][index]) {
+        while (index < length && roots[root][index]) {
             WCHAR character = source[index];
             if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
             if (character != roots[root][index]) break;
             ++index;
         }
-        if (!roots[root][index] && (!source[index] || source[index] == '/' || source[index] == '\\')) {
-            prefix = index + (source[index] != 0);
-            path_storage[0] = root ? 'O' : 'I';
-            path_storage[1] = ':';
-            path_storage[2] = '\\';
+        if (!roots[root][index] && (index == length || path_separator(source[index]))) {
+            consumed = index + (index < length);
+            path[0] = root ? 'O' : 'I';
+            path[1] = ':';
+            path[2] = '\\';
+            written = 3;
             break;
         }
     }
-    if (prefix) {
-        for (size_t i = prefix; i <= length; ++i) path_storage[3 + i - prefix] = source[i];
-        length = length - prefix + 3;
-    } else {
-        if (length < 3 || source[1] != ':' || (source[2] != '\\' && source[2] != '/')) return FALSE;
-        for (size_t i = 0; i <= length; ++i) path_storage[i] = source[i];
+    if (!written && length >= 2 && source[1] == ':') {
+        if (length < 3 || !path_separator(source[2])) return 0;
+    } else if (!written && path_separator(source[0])) {
+        if (length >= 2 && path_separator(source[1])) return 0;
+        path[0] = current_directory[0];
+        path[1] = ':';
+        written = 2;
+    } else if (!written) {
+        if (source[0] == '.' && (length == 1 || path_separator(source[1])))
+            consumed = length == 1 ? 1 : 2;
+        written = current_directory_length;
+        memcpy(path, current_directory, written * sizeof(WCHAR));
+        if (consumed < length && path[written - 1] != '\\') path[written++] = '\\';
     }
+    if (written + length - consumed >= DOS_PATH_CAPACITY) return 0;
+    while (consumed < length) {
+        WCHAR character = source[consumed++];
+        path[written++] = path_separator(character) ? '\\' : character;
+    }
+    path[written] = 0;
+    return written;
+}
+
+BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
+    WCHAR** part, CURDIR* relative)
+{
+    (void)relative;
+    if (!source) return FALSE;
+    size_t source_length = 0;
+    while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
+    WCHAR path_storage[DOS_PATH_CAPACITY];
+    size_t length = resolve_dos_path(source, source_length, path_storage);
+    if (!length) return FALSE;
     result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR));
     if (!result->Buffer) return FALSE;
     memcpy(result->Buffer, path_storage, (length + 1) * sizeof(WCHAR));
@@ -251,6 +283,38 @@ BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING*
             if (path_storage[index] == '/' || path_storage[index] == '\\') *part = result->Buffer + index + 1;
     }
     return TRUE;
+}
+
+ULONG WINAPI RtlGetCurrentDirectory_U(ULONG capacity, WCHAR* buffer)
+{
+    const ULONG required = (current_directory_length + 1) * sizeof(WCHAR);
+    if (capacity < required) return required;
+    memcpy(buffer, current_directory, required);
+    return required - sizeof(WCHAR);
+}
+
+NTSTATUS WINAPI RtlSetCurrentDirectory_U(const UNICODE_STRING* directory)
+{
+    WCHAR path[DOS_PATH_CAPACITY];
+    if (directory->Length & 1) return STATUS_OBJECT_PATH_NOT_FOUND;
+    size_t length = resolve_dos_path(directory->Buffer, directory->Length / sizeof(WCHAR), path);
+    if (!length) return STATUS_OBJECT_PATH_NOT_FOUND;
+    if (length > 3 && path[length - 1] == '\\') path[--length] = 0;
+
+    const USHORT bytes = length * sizeof(WCHAR);
+    UNICODE_STRING name = {bytes, bytes + sizeof(WCHAR), path};
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    HANDLE handle;
+    IO_STATUS_BLOCK io;
+    NTSTATUS status = NtOpenFile(&handle, FILE_LIST_DIRECTORY | SYNCHRONIZE, &attributes, &io,
+        FILE_SHARE_READ, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (status) return status;
+    status = NtClose(handle);
+    if (status) return status;
+    memcpy(current_directory, path, (length + 1) * sizeof(WCHAR));
+    current_directory_length = length;
+    return STATUS_SUCCESS;
 }
 void WINAPI RtlFreeUnicodeString(UNICODE_STRING* string)
 {

@@ -14,6 +14,13 @@ int main(void)
     CHECK(!CreateDirectoryW(L"input/denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!CreateDirectoryW(L"output/junction/denied", NULL));
     CHECK(!CreateDirectoryW(L"output/../external/denied", NULL));
+    WCHAR current[4];
+    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'I' && current[3] == 0);
+    CHECK(!SetCurrentDirectoryW(L"output/junction"));
+    CHECK(!SetCurrentDirectoryW(L"output/../external"));
+    CHECK(!SetCurrentDirectoryW(L"input/plain"));
+    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'I' && current[3] == 0);
+    CHECK(!CreateDirectoryW(L"denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     /* Invalid heap pointers must report invalid handles without touching memory. */
     CHECK(!FindClose((HANDLE)(ULONG_PTR)0xfffffff0) && GetLastError() == ERROR_INVALID_HANDLE);
     search = FindFirstFileW(L"input/plain", &data);

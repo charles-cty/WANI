@@ -26,6 +26,14 @@ Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREA
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.
 
+`GetCurrentDirectoryW` returns the current guest directory. It starts at
+`I:\`. Use `SetCurrentDirectoryW` to select an existing directory under either
+grant. Unqualified paths and paths beginning with `./` resolve against that
+directory. A leading single separator uses the current drive's root. Explicit
+`input/` and `output/` aliases select their respective grants from any current
+directory. The broker resolves and authorizes each operation. Drive-relative
+forms such as `I:file`, UNC paths, and parent traversal are unsupported.
+
 `CreateDirectoryW` with null security attributes creates a directory under
 `output/`. Create parents first. An occupied target name causes the call to fail.
 

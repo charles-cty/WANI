@@ -85,7 +85,18 @@ int main(void)
     CHECK(CreateDirectoryW(L"output/tree", NULL));
     CHECK(!CreateDirectoryW(L"output/tree", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
     CHECK(CreateDirectoryW(L"output/tree/child", NULL));
-    HANDLE output = CreateFileW(L"output/tree/child/positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
+    WCHAR original[MAX_PATH], active[MAX_PATH];
+    DWORD length = GetCurrentDirectoryW(MAX_PATH, original);
+    CHECK(length && length < MAX_PATH);
+    CHECK(SetCurrentDirectoryW(L"output/tree"));
+    CHECK(SetCurrentDirectoryW(L"child"));
+    length = GetCurrentDirectoryW(MAX_PATH, active);
+    CHECK(length >= 6 && length < MAX_PATH);
+    CHECK(active[length - 6] == '\\' && active[length - 5] == 'c' && active[length - 1] == 'd');
+    CHECK(!SetCurrentDirectoryW(L"missing") && GetLastError() == ERROR_FILE_NOT_FOUND);
+    WCHAR short_buffer[1] = {L'X'};
+    CHECK(GetCurrentDirectoryW(1, short_buffer) == length + 1);
+    HANDLE output = CreateFileW(L".\\positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
         NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(output != INVALID_HANDLE_VALUE);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
@@ -115,6 +126,7 @@ int main(void)
         updated_write.dwHighDateTime == expected_write.dwHighDateTime);
     CHECK(CloseHandle(output));
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
-    CHECK(!CreateDirectoryW(L"output/tree/child/positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(!CreateDirectoryW(L"positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(SetCurrentDirectoryW(original));
     return 0;
 }
