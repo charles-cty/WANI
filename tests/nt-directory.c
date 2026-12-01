@@ -35,6 +35,40 @@ static void emit(const void* bytes, DWORD length)
 }
 static void word(uint32_t value) { emit(&value, sizeof(value)); }
 
+static int check_narrow_file_names(void)
+{
+    for (unsigned oem = 0; oem < 2; ++oem) {
+        if (oem) SetFileApisToOEM();
+        else SetFileApisToANSI();
+        CHECK(!!AreFileApisANSI() == !oem);
+        WIN32_FIND_DATAA data = {0};
+        HANDLE search = FindFirstFileA("input/nested/?.txt", &data);
+        CHECK(search != INVALID_HANDLE_VALUE);
+        DWORD bytes = 0;
+        while (bytes < sizeof(data.cFileName) && data.cFileName[bytes]) ++bytes;
+        CHECK(bytes >= 5 && bytes < sizeof(data.cFileName));
+        CHECK(data.cFileName[bytes - 4] == '.' && data.cFileName[bytes - 1] == 't');
+        word(bytes);
+        emit(data.cFileName, bytes);
+        /* Only an exact, representable name can be used as the next input. */
+        if (data.cFileName[0] != '?') {
+            char path[sizeof("input/nested/") + sizeof(data.cFileName)] = "input/nested/";
+            for (DWORD i = 0; i <= bytes; ++i) path[sizeof("input/nested/") - 1 + i] = data.cFileName[i];
+            BY_HANDLE_FILE_INFORMATION metadata;
+            HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            CHECK(file != INVALID_HANDLE_VALUE);
+            CHECK(GetFileInformationByHandle(file, &metadata));
+            CHECK(metadata.nFileSizeHigh == 0 && metadata.nFileSizeLow == sizeof("encoded name") - 1);
+            CHECK(CloseHandle(file));
+        }
+        CHECK(!FindNextFileA(search, &data) && GetLastError() == ERROR_NO_MORE_FILES);
+        CHECK(FindClose(search));
+    }
+    SetFileApisToANSI();
+    return 0;
+}
+
 static int check_metadata_buffers(HANDLE file)
 {
     IO_STATUS_BLOCK io;
@@ -127,6 +161,8 @@ int main(void)
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(QueryDirectory && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath);
 #endif
+    const int narrow_error = check_narrow_file_names();
+    if (narrow_error) return narrow_error;
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);

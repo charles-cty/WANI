@@ -21,6 +21,11 @@ Get-Content .\output\output.bin
 
 Relative `input/` and `output/` prefixes identify the input and output directory grants. Drive aliases I: and O: identify the same grants. Other drives are denied. Both slash forms work. Unicode paths are converted from UTF-16 to UTF-8; malformed surrogate sequences fail. Paths remain subject to the broker's traversal, component, and reparse restrictions.
 
+The narrow versions of file open, directory creation, path attributes,
+directory enumeration, and path resolution use the host's system ANSI code
+page. `SetFileApisToOEM` selects the host OEM code page for these functions.
+`SetFileApisToANSI` restores ANSI mode. The wide versions accept UTF-16.
+
 Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing input file

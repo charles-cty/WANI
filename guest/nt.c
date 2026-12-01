@@ -40,6 +40,8 @@ TEB* WINAPI NtCurrentTeb(void)
 {
     thread_environment.Peb = &process_environment;
     process_environment.ProcessHeap = (HANDLE)(uintptr_t)1;
+    thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;
+    thread_environment.StaticUnicodeString.MaximumLength = sizeof(thread_environment.StaticUnicodeBuffer);
     return &thread_environment;
 }
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(void*) == 4 && sizeof(LONG) == 4, "Guest Win32 data model");
@@ -200,6 +202,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
+    case 0xc00000f0: return ERROR_INVALID_PARAMETER;
     case 0xc0000003: return ERROR_INVALID_PARAMETER;
     case 0xc0000004: return ERROR_BAD_LENGTH;
     case 0xc0000023: return ERROR_INSUFFICIENT_BUFFER;

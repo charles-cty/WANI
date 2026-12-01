@@ -86,7 +86,8 @@ the Wine real-time and performance counter entry points.
 
 The build copies the complete pinned `dlls/kernelbase/file.c` and its
 `kernelbase.h` into the build tree. No function extraction is performed. A small checked-in source patch adapts
-search cleanup and checks critical-section allocation failure. WIDL generates the COM headers referenced by the translation
+search cleanup, checks critical-section allocation failure, and limits a Win9x
+pointer check to Win9x semantics. WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
 `guest/wine-platform.h` preinclude declares the UTF-16 CRT interface expected
@@ -110,6 +111,7 @@ original implementations through the guest NT layer.
 | Create a directory | `CreateDirectoryW` | Synchronous `NtCreateFile` with `FILE_CREATE` and `FILE_DIRECTORY_FILE` | `open` in directory creation mode |
 | Read or change the current directory | `GetCurrentDirectoryW` and `SetCurrentDirectoryW` | Guest RTL directory functions and `NtOpenFile` for validation | `open` in directory mode for validation |
 | Expand a guest path and open a file | `GetFullPathNameW` and `CreateFile2` | Guest `RtlGetFullPathName_U` and existing `NtCreateFile` modes | `open` for file access |
+| Use narrow file names | `CreateFileA`, `CreateDirectoryA`, `GetFileAttributesA`, `GetFileAttributesExA`, `FindFirstFileA`, `FindFirstFileExA`, `FindNextFileA`, `GetCurrentDirectoryA`, `SetCurrentDirectoryA`, and `GetFullPathNameA` | Guest `Rtl*` ANSI, OEM, and UTF-16 adapters, then the same guest NT paths as the wide entry points | `text_convert` and the existing file services |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
@@ -129,10 +131,12 @@ original implementations through the guest NT layer.
 ## Verification
 
 `tests/file-operations.c` builds unchanged for native Windows and WASM. It checks
-size and metadata, seeks relative to the beginning/current position/EOF,
+wide and narrow file paths, size and metadata, seeks relative to the beginning/current position/EOF,
 negative seeks, short reads, EOF, overwrites inside newly created files,
 truncation, extension, flush, and stale handles. The host compares resulting
 files against both native output and independently specified bytes.
+The directory suite compares the encoded names returned by Wine's narrow
+enumeration functions with native Windows in both ANSI and OEM modes.
 
 `tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
 functions in the WASM run. It checks direct opens, attribute queries, explicit
@@ -151,7 +155,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, and output timestamp updates | Volume capacity, filesystem capabilities, and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |

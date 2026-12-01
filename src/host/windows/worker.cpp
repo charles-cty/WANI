@@ -9,6 +9,13 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTA
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER*, PLARGE_INTEGER);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeSize(PULONG, PCCH, ULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlOemToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
+extern "C" __declspec(dllimport) ULONG NTAPI RtlxOemStringToUnicodeSize(const STRING*);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToMultiByteN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToOemN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
+extern "C" __declspec(dllimport) ULONG NTAPI RtlxUnicodeStringToOemSize(const UNICODE_STRING*);
 bool initialize_heap();
 void destroy_heap();
 
@@ -111,6 +118,49 @@ std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::in
     if (!status) result = converted.QuadPart;
     return static_cast<std::uint32_t>(status);
 }
+
+std::uint32_t convert_text(std::uint32_t direction, const void* source, std::uint32_t source_bytes,
+    void* destination, std::uint32_t capacity, std::uint32_t& result_bytes)
+{
+    const auto narrow = static_cast<const char*>(source);
+    const auto wide = static_cast<const wchar_t*>(source);
+    const auto bytes = static_cast<USHORT>(source_bytes);
+    ULONG count = 0;
+    NTSTATUS status = 0;
+    switch (direction) {
+    case WANI_ANSI_TO_UTF16:
+        status = capacity ? RtlMultiByteToUnicodeN(static_cast<PWSTR>(destination), capacity, &count, narrow, bytes) :
+            RtlMultiByteToUnicodeSize(&count, narrow, bytes);
+        break;
+    case WANI_OEM_TO_UTF16:
+        if (capacity) {
+            status = RtlOemToUnicodeN(static_cast<PWSTR>(destination), capacity, &count, narrow, bytes);
+        } else {
+            const STRING text{bytes, bytes, const_cast<char*>(narrow)};
+            count = RtlxOemStringToUnicodeSize(&text) - sizeof(wchar_t);
+        }
+        break;
+    case WANI_UTF16_TO_ANSI:
+        status = capacity ? RtlUnicodeToMultiByteN(static_cast<PCHAR>(destination), capacity, &count, wide, bytes) :
+            RtlUnicodeToMultiByteSize(&count, const_cast<wchar_t*>(wide), bytes);
+        break;
+    case WANI_UTF16_TO_OEM:
+        if (capacity) {
+            status = RtlUnicodeToOemN(static_cast<PCHAR>(destination), capacity, &count, wide, bytes);
+        } else {
+            const UNICODE_STRING text{bytes, bytes, const_cast<wchar_t*>(wide)};
+            count = RtlxUnicodeStringToOemSize(&text) - 1;
+        }
+        break;
+    default:
+        return WANI_STATUS_INVALID_PARAMETER;
+    }
+    // OEM conversion can return a warning with a valid converted prefix.
+    if (capacity && static_cast<std::uint32_t>(status) == 0x80000005u) status = 0;
+    if (!status) result_bytes = count;
+    return static_cast<std::uint32_t>(status);
+}
+
 void destroy_worker() { destroy_heap(); }
 [[noreturn]] void exit_worker(std::uint32_t status)
 {

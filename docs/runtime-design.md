@@ -40,6 +40,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC or monotonic time and its tick rate |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
+| `text_convert` | Convert counted text between UTF-16 and the host's ANSI or OEM code page |
 
 Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
 
@@ -67,6 +68,7 @@ flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
+text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 ```
 
 The argument and standard-stream limits and semantics are defined in the
@@ -139,6 +141,15 @@ local ticks. Direction 2 converts local ticks to UTC. The worker uses the
 host's current UTC offset. Historical time zone rules are outside this
 operation. The result is one little-endian signed 64-bit value, preserved on
 failure.
+
+`text_convert` uses the host ANSI or OEM code page. Directions 1 and 2 convert
+ANSI and OEM respectively to UTF-16LE. Directions 3 and 4 convert UTF-16LE to
+ANSI and OEM respectively. Input lengths and output capacities count bytes and
+are limited to 65,535. UTF-16 lengths and capacities must be even. A zero
+capacity returns the full size. Other calls report the bytes converted within
+capacity. The caller includes any required terminator in the input. The worker
+copies the input before conversion and writes the result count last. Errors
+preserve both outputs. Conversion runs locally in the worker.
 
 All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
 

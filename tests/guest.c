@@ -96,6 +96,15 @@ uint32_t wani_main(void)
     uint32_t stream_kind = 42;
     if (wani_stream_kind(0, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 33;
     if (wani_stream_kind(3, &stream_kind) != WANI_STATUS_INVALID_PARAMETER || stream_kind != 42) return 34;
+    uint32_t text_bytes = 99;
+    if (wani_text_convert(WANI_OEM_TO_UTF16, "A!", 2, 0, 0, &text_bytes) || text_bytes != 4) return 39;
+    data[1] = 'A'; data[2] = '!';
+    if (wani_text_convert(WANI_ANSI_TO_UTF16, data + 1, 2, data + 1, 4, &text_bytes) ||
+        text_bytes != 4 || data[1] != 'A' || data[2] || data[3] != '!' || data[4]) return 40;
+    if (wani_text_convert(WANI_UTF16_TO_OEM, data + 1, 4, data + 1, 1, &text_bytes) ||
+        text_bytes != 1 || data[1] != 'A' || data[2]) return 41;
+    if (wani_text_convert(WANI_UTF16_TO_ANSI, data + 1, 3, data + 1, 4, &text_bytes) !=
+        WANI_STATUS_INVALID_PARAMETER || text_bytes != 1 || data[1] != 'A') return 42;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

@@ -45,6 +45,9 @@ int main(void)
     CHECK(GetFileAttributesExW(L"input/large.bin", GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 131077);
     CHECK(GetFileAttributesW(L"input/large.bin") == attributes.dwFileAttributes);
+    CHECK(GetFileAttributesA("input/large.bin") == attributes.dwFileAttributes);
+    CHECK(GetFileAttributesExA("input/large.bin", GetFileExInfoStandard, &attributes));
+    CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 131077);
     CHECK(GetFileAttributesW(L"input/large.bin/") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_DIRECTORY);
     CHECK(!GetFileAttributesExW(L"input/missing.bin", GetFileExInfoStandard, &attributes));
     CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
@@ -77,7 +80,7 @@ int main(void)
     CHECK(CloseHandle(input));
     CHECK(!GetFileSizeEx(input, &size) && GetLastError() == ERROR_INVALID_HANDLE);
 
-    HANDLE metadata = CreateFileW(L"input/large.bin", 0, FILE_SHARE_READ,
+    HANDLE metadata = CreateFileA("input/large.bin", 0, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(metadata != INVALID_HANDLE_VALUE);
     CHECK(GetFileSizeEx(metadata, &size) && size.QuadPart == 131077);
@@ -87,17 +90,22 @@ int main(void)
     CHECK(!CreateDirectoryW(L"output/missing/child", NULL) && GetLastError() == ERROR_PATH_NOT_FOUND);
     CHECK(CreateDirectoryW(L"output/tree", NULL));
     CHECK(!CreateDirectoryW(L"output/tree", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
-    CHECK(CreateDirectoryW(L"output/tree/child", NULL));
+    CHECK(CreateDirectoryA("output/tree/child", NULL));
     CHECK(GetFileAttributesExW(L"output/tree/child/", GetFileExInfoStandard, &attributes));
     CHECK(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
     WCHAR original[MAX_PATH], active[MAX_PATH];
     DWORD length = GetCurrentDirectoryW(MAX_PATH, original);
     CHECK(length && length < MAX_PATH);
     CHECK(SetCurrentDirectoryW(L"output/tree"));
-    CHECK(SetCurrentDirectoryW(L"child"));
+    CHECK(SetCurrentDirectoryA("child"));
     length = GetCurrentDirectoryW(MAX_PATH, active);
     CHECK(length >= 6 && length < MAX_PATH);
     CHECK(active[length - 6] == '\\' && active[length - 5] == 'c' && active[length - 1] == 'd');
+    char narrow[MAX_PATH], *narrow_part = NULL;
+    CHECK(GetCurrentDirectoryA(MAX_PATH, narrow) >= 6);
+    DWORD narrow_length = GetFullPathNameA("positions.bin", MAX_PATH, narrow, &narrow_part);
+    CHECK(narrow_length > 13 && narrow_length < MAX_PATH && narrow_part == narrow + narrow_length - 13);
+    CHECK(narrow_part[0] == 'p' && narrow_part[12] == 'n' && !narrow_part[13]);
     CHECK(!SetCurrentDirectoryW(L"missing") && GetLastError() == ERROR_FILE_NOT_FOUND);
     WCHAR short_buffer[1] = {L'X'};
     CHECK(GetCurrentDirectoryW(1, short_buffer) == length + 1);

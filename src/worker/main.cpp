@@ -14,6 +14,8 @@ struct Channel {
 Channel channel;
 char diagnostic[1024];
 char argument_data[WANI_MAX_ARGUMENT_BYTES];
+alignas(std::uint16_t) unsigned char text_source[WANI_MAX_TRANSFER_BYTES];
+alignas(std::uint16_t) unsigned char text_destination[WANI_MAX_TRANSFER_BYTES];
 std::uint32_t argument_count, argument_bytes;
 std::uint32_t application_exit;
 constexpr auto invalid_memory = "WANI: invalid guest memory";
@@ -110,6 +112,32 @@ m3ApiRawFunction(clock_convert)
     if (!range(_mem, result, sizeof(converted))) return invalid_memory;
     const auto status = wani::host::convert_clock(direction, ticks, converted);
     if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &converted, sizeof(converted));
+    m3ApiReturn(status);
+}
+
+m3ApiRawFunction(text_convert)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, direction);
+    m3ApiGetArg(std::uint32_t, source);
+    m3ApiGetArg(std::uint32_t, length);
+    m3ApiGetArg(std::uint32_t, destination);
+    m3ApiGetArg(std::uint32_t, capacity);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, source, length) || !range(_mem, destination, capacity) ||
+        !range(_mem, result, sizeof(std::uint32_t))) return invalid_memory;
+    const bool to_wide = direction == WANI_ANSI_TO_UTF16 || direction == WANI_OEM_TO_UTF16;
+    if (length > UINT16_MAX || capacity > UINT16_MAX || (to_wide ? capacity & 1 : length & 1))
+        m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    auto* memory = static_cast<unsigned char*>(_mem);
+    memcpy(text_source, memory + source, length);
+    std::uint32_t count = 0;
+    const auto status = wani::host::convert_text(direction, text_source, length, text_destination, capacity, count);
+    if (!status) {
+        if (capacity) memcpy(memory + destination, text_destination, count);
+        result_word(_mem, result, count);
+    }
     m3ApiReturn(status);
 }
 
@@ -436,6 +464,7 @@ std::uint32_t execute()
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
         {"clock_read", "i(ii)", clock_read}, {"clock_convert", "i(iIi)", clock_convert},
+        {"text_convert", "i(iiiiii)", text_convert},
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};

@@ -48,3 +48,9 @@
  
      return TRUE;
  }
+@@ -1737,4 +1754,4 @@
+-    if (buflen && buf && ((ULONG_PTR)buf >> 16) == 0)
++    if ((GetVersion() & 0x80000000) && buflen && buf && ((ULONG_PTR)buf >> 16) == 0)
+     {
+         /* Win9x catches access violations here, returning zero.
+          * This behaviour resulted in some people not noticing

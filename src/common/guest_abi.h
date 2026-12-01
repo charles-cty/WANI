@@ -29,6 +29,10 @@
 #define WANI_STREAM_PIPE 3u
 #define WANI_STORAGE_ALIGNMENT 1u
 #define WANI_STORAGE_COMPRESSION 2u
+#define WANI_ANSI_TO_UTF16 1u
+#define WANI_OEM_TO_UTF16 2u
+#define WANI_UTF16_TO_ANSI 3u
+#define WANI_UTF16_TO_OEM 4u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
 #define WANI_STATUS_END_OF_FILE UINT32_C(0xc0000011)
 #define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
@@ -126,6 +130,10 @@ typedef struct wani_clock_reading {
 WANI_IMPORT("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
 /* Convert 100 ns ticks using the host's current local UTC offset. */
 WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
+/* Count bytes. A zero capacity queries the full size. Conversion writes only
+ * complete characters that fit. Buffers may overlap. */
+WANI_IMPORT("text_convert") uint32_t wani_text_convert(uint32_t direction, const void* source,
+    uint32_t source_bytes, void* destination, uint32_t capacity, uint32_t* result_bytes);
 #ifdef __cplusplus
 }
 #endif

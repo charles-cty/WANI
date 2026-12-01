@@ -57,6 +57,7 @@ try {
     [IO.File]::WriteAllText("$root\input\nested\inside", 'nested')
     $null = Run 'directory' $false
     $null = Run 'directory' $true
+    [IO.File]::WriteAllText("$root\input\nested\$([char]0x4e2d).txt", 'encoded name')
     $nativeTrace = Run 'nt-directory' $false
     $guestTrace = Run 'nt-directory' $true
     if ([Convert]::ToHexString($nativeTrace) -cne [Convert]::ToHexString($guestTrace)) {
