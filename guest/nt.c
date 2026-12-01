@@ -250,6 +250,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc00000f0: return ERROR_INVALID_PARAMETER;
     case 0xc0000003: return ERROR_INVALID_PARAMETER;
     case 0xc0000004: return ERROR_BAD_LENGTH;
+    case 0xc0000005: return ERROR_NOACCESS;
     case 0xc0000023: return ERROR_INSUFFICIENT_BUFFER;
     case 0xc0000011: return ERROR_HANDLE_EOF;
     case 0xc0000022: return ERROR_ACCESS_DENIED;

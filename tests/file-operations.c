@@ -34,9 +34,29 @@ static int check_process_heap(void)
 
 static int check_private_heaps(void)
 {
+    const DWORD original_count = GetProcessHeaps(0, NULL);
+    CHECK(original_count >= 1);
     HANDLE fixed = HeapCreate(HEAP_NO_SERIALIZE, 4096, 262144);
     HANDLE growing = HeapCreate(0, 0, 0);
     CHECK(fixed && growing && fixed != growing && fixed != GetProcessHeap());
+    HANDLE short_list[2] = {NULL, INVALID_HANDLE_VALUE};
+    CHECK(GetProcessHeaps(1, short_list) == original_count + 2);
+    CHECK(short_list[0] == GetProcessHeap() && short_list[1] == INVALID_HANDLE_VALUE);
+    HANDLE heaps[32];
+    const DWORD count = GetProcessHeaps(ARRAYSIZE(heaps), heaps);
+    CHECK(count == original_count + 2 && count <= ARRAYSIZE(heaps));
+    BOOL found_fixed = FALSE, found_growing = FALSE;
+    for (DWORD i = 0; i < count; ++i) {
+        if (heaps[i] == fixed) found_fixed = TRUE;
+        if (heaps[i] == growing) found_growing = TRUE;
+    }
+    CHECK(found_fixed && found_growing);
+    ULONG mode = 99;
+    SIZE_T required = 0;
+    CHECK(!HeapQueryInformation(fixed, HeapCompatibilityInformation, &mode, sizeof(mode) - 1, &required));
+    CHECK(GetLastError() == ERROR_INSUFFICIENT_BUFFER && required == sizeof(mode) && mode == 99);
+    CHECK(HeapQueryInformation(fixed, HeapCompatibilityInformation, &mode, sizeof(mode), &required));
+    CHECK(mode == 0 && required == sizeof(mode));
     unsigned char* data = HeapAlloc(fixed, HEAP_ZERO_MEMORY, 17);
     CHECK(data && HeapSize(fixed, 0, data) == 17 && data[0] == 0 && data[16] == 0);
     data[16] = 77;
@@ -44,9 +64,11 @@ static int check_private_heaps(void)
     CHECK(larger && larger[16] == 77 && larger[17] == 0 && larger[4096] == 0);
     CHECK(!HeapAlloc(fixed, 0, 524288));
     CHECK(HeapSize(fixed, 0, larger) == 4097);
+    CHECK(HeapValidate(fixed, 0, NULL) && HeapValidate(fixed, 0, larger));
 #ifdef __wasm__
     CHECK(HeapSize(growing, 0, larger) == (SIZE_T)-1);
     CHECK(!HeapFree(growing, 0, larger));
+    CHECK(!HeapValidate(growing, 0, larger) && !HeapValidate(fixed, 0, larger + 1));
 #endif
     unsigned char* other = HeapAlloc(growing, 0, 524288);
     CHECK(other && HeapSize(growing, 0, other) == 524288);
@@ -54,6 +76,7 @@ static int check_private_heaps(void)
     CHECK(HeapDestroy(fixed));
     CHECK(other[524287] == 61 && HeapFree(growing, 0, other));
     CHECK(HeapDestroy(growing));
+    CHECK(GetProcessHeaps(0, NULL) == original_count);
 #ifdef __wasm__
     CHECK(!HeapAlloc(fixed, 0, 32));
     CHECK(!HeapDestroy(growing) && GetLastError() == ERROR_INVALID_HANDLE);

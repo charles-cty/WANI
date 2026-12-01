@@ -152,6 +152,7 @@ original implementations through the guest NT layer.
 | Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
 | Create and destroy private heaps | `HeapCreate` and `HeapDestroy` | `RtlCreateHeap` and `RtlDestroyHeap` | Guest linear memory |
+| Enumerate and inspect guest heaps | `GetProcessHeaps`, `HeapValidate`, and `HeapQueryInformation(HeapCompatibilityInformation)` | `RtlGetProcessHeaps`, `RtlValidateHeap`, and `RtlQueryHeapInformation` | Guest linear memory |
 
 ## Verification
 

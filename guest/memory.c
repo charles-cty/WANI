@@ -27,6 +27,11 @@ SIZE_T WINAPI HeapSize(HANDLE heap, DWORD flags, const void* pointer)
     return RtlSizeHeap(heap, flags, pointer);
 }
 
+DWORD WINAPI GetProcessHeaps(DWORD capacity, HANDLE* heaps)
+{
+    return RtlGetProcessHeaps(capacity, heaps);
+}
+
 void* memcpy(void* destination, const void* source, size_t length)
 {
     unsigned char* out = destination;

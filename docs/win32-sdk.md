@@ -144,3 +144,9 @@ owns the allocation. Allocation supports `HEAP_ZERO_MEMORY`. Reallocation
 also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and preserves the original
 allocation on failure. `HEAP_NO_SERIALIZE` is accepted in the single-threaded
 guest. All heaps share the guest linear-memory limit.
+
+`GetProcessHeaps` lists the default heap and live private heaps. It returns
+the total count and fills as many entries as fit in the array. `HeapValidate` checks
+the guest allocator's block records and can check ownership of one allocation.
+`HeapQueryInformation` accepts `HeapCompatibilityInformation` and reports
+the standard heap mode.

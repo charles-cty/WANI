@@ -185,6 +185,50 @@ HANDLE WINAPI RtlDestroyHeap(HANDLE heap)
     return NULL;
 }
 
+ULONG WINAPI RtlGetProcessHeaps(ULONG capacity, HANDLE* output)
+{
+    ULONG count = 1;
+    if (capacity) output[0] = process_heap;
+    for (PrivateHeap* heap = private_heaps; heap; heap = heap->next) {
+        if (count < capacity) output[count] = heap;
+        ++count;
+    }
+    return count;
+}
+
+BOOLEAN WINAPI RtlValidateHeap(HANDLE heap, ULONG flags, const void* pointer)
+{
+    if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
+    if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
+    const uint64_t committed = (uint64_t)__builtin_wasm_memory_size(0) * 65536;
+    uint64_t previous_end = 0;
+    for (const HeapBlock* block = blocks; block; block = block->next) {
+        const uintptr_t address = (uintptr_t)block;
+        const uint64_t payload = (uint64_t)address + sizeof(*block);
+        if (address < previous_end || (address & 15) || payload > committed) return FALSE;
+        const uint64_t end = payload + block->capacity;
+        if (!block->capacity || (block->capacity & 15) || end > committed) return FALSE;
+        previous_end = end;
+        if (block->size == HEAP_BLOCK_FREE) continue;
+        if (block->size > block->capacity) return FALSE;
+        if (block + 1 == pointer) return block->owner == heap;
+    }
+    return pointer == NULL;
+}
+
+NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE heap, HEAP_INFORMATION_CLASS kind,
+    void* output, SIZE_T capacity, SIZE_T* required)
+{
+    if (kind != HeapCompatibilityInformation) return STATUS_INVALID_INFO_CLASS;
+    if (heap != process_heap && !*find_private_heap(heap)) return STATUS_ACCESS_VIOLATION;
+    if (required) *required = sizeof(ULONG);
+    if (capacity < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+    if (!output) return STATUS_ACCESS_VIOLATION;
+    const ULONG standard_heap = 0;
+    memcpy(output, &standard_heap, sizeof(standard_heap));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, ULONG spin, ULONG flags)
 {
     (void)spin;
