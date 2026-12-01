@@ -105,12 +105,12 @@ for inspection and copying. The guest has no child process creation.
 ## Clocks
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
-`NtDelayExecution`, and `NtQuerySystemInformation` for `SystemTimeAdjustmentInformation`.
-Including handle attributes and clocks, there are twenty-one implemented
-NT APIs. The worker gets UTC time and the monotonic counter from Windows
-through NTDLL. The counter reports its tick rate and accepts a null frequency
-output in the NT signature. The guest supplies the NT signatures and adapts
-the Wine real-time and performance counter entry points.
+`NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
+`SystemTimeAdjustmentInformation`. Including handle attributes and clocks,
+there are twenty-two implemented NT APIs. The worker gets UTC time, uptime,
+and the monotonic counter from Windows through NTDLL. The counter reports
+its tick rate and accepts a null frequency output. `NtGetTickCount` returns
+the low 32 bits of uptime in whole milliseconds.
 
 `NtDelayExecution` accepts NT relative intervals and absolute UTC deadlines.
 A null interval waits until the session deadline. The worker uses a native
@@ -131,7 +131,8 @@ with `kernelbase.h`. A small checked-in source patch adapts
 search cleanup, checks critical-section allocation failure, and limits a Win9x
 pointer check to Win9x semantics. The process patch retains WANI's startup and
 handle entry points and matches Windows' short-buffer behavior for environment reads.
-The sync patch makes the unmapped NT shared page an unresolved dependency.
+The sync patch selects the guest clock adapters for routines that read the
+NT shared page.
 WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
@@ -180,6 +181,7 @@ original implementations through the guest NT layer.
 | Convert UTC calendar fields | `GetSystemTime`, `FileTimeToSystemTime`, and `SystemTimeToFileTime` | `NtQuerySystemTime` for the current time, plus guest `RtlTimeToTimeFields` and `RtlTimeFieldsToTime` | `clock_read` for the current time |
 | Convert to or from local time | `GetLocalTime`, `FileTimeToLocalFileTime`, and `LocalFileTimeToFileTime` | `RtlSystemTimeToLocalTime` and `RtlLocalTimeToSystemTime` | `clock_convert` |
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
+| Read uptime | `GetTickCount`, `GetTickCount64`, `QueryInterruptTime`, and `QueryInterruptTimePrecise` | Guest clock adapters and `NtGetTickCount` | `clock_read` in uptime mode |
 | Delay execution | `Sleep` and `SleepEx` | `NtDelayExecution` | `clock_wait` |
 | Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
@@ -218,6 +220,6 @@ workflows that combine the families, using independent programs as test cases.
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, delete-on-close for new files, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
-| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Named time zones and historical rules |
+| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Active time excluding sleep, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy. Handle attributes are guest-local and covered by native/WASM tests | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

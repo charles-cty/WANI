@@ -140,6 +140,10 @@ the header patches; complete WINE translation units remain the build inputs.
 `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` return UTC.
 `QueryPerformanceCounter` and `QueryPerformanceFrequency` provide a
 monotonic counter and its tick rate for measuring elapsed time.
+`GetTickCount64` reports whole milliseconds since host boot. `GetTickCount`
+returns the low 32 bits. `QueryInterruptTime` and
+`QueryInterruptTimePrecise` both report the host's precise interrupt time in
+100 ns units, including time spent in system sleep.
 `GetSystemTime` returns UTC calendar fields. `FileTimeToSystemTime` and
 `SystemTimeToFileTime` convert between UTC calendar fields and file timestamps
 with millisecond precision.

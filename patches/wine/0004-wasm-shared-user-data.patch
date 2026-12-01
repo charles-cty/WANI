@@ -1,13 +1,29 @@
 diff --git a/wine-sync.c b/wine-sync.c
 --- a/wine-sync.c
 +++ b/wine-sync.c
-@@ -39,7 +39,8 @@
+@@ -39,7 +39,9 @@
 
  WINE_DEFAULT_DEBUG_CHANNEL(sync);
 
--static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
-+/* The guest does not map the NT shared page. Keep dependent functions unresolved. */
-+extern const struct _KUSER_SHARED_DATA *user_shared_data;
++#ifndef __wasm__
+ static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++#endif
 
  /* check if current version is NT or Win95 */
  static inline BOOL is_version_nt(void)
+@@ -175,6 +177,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetSystemTimes( FILETIME *idle, FILETIME *kernel, FI
+ }
+
+
++#ifndef __wasm__  /* The guest reads these clocks through its host interface. */
+ /******************************************************************************
+  *           GetTickCount   (kernelbase.@)
+  */
+@@ -217,6 +220,7 @@ void WINAPI DECLSPEC_HOTPATCH QueryInterruptTime( ULONGLONG *time )
+     while (high != user_shared_data->InterruptTime.High2Time);
+     *time = (ULONGLONG)high << 32 | low;
+ }
++#endif
+
+
+ /******************************************************************************

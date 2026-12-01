@@ -41,7 +41,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
-| `clock_read` | Read UTC or monotonic time and its tick rate |
+| `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
@@ -164,9 +164,10 @@ dispatched errors preserve the buffer and write a zero count. See
 `clock_read` writes two little-endian signed 64-bit fields, ticks and ticks
 per second. Modes 1 and 2 read standard and precise UTC respectively, at
 10,000,000 ticks per second since 1601-01-01 UTC. Mode 3 reads a monotonic
-counter with an unspecified origin and a fixed host tick rate. The worker
-reads these clocks locally. An invalid mode returns `STATUS_INVALID_PARAMETER`
-and preserves the output.
+counter with an unspecified origin and a fixed host tick rate. Mode 4 reads
+elapsed time since host boot, including system sleep, at 10,000,000 ticks per
+second. The worker reads these clocks locally. An invalid mode returns
+`STATUS_INVALID_PARAMETER` and preserves the output.
 
 `clock_wait` accepts unsigned 100 ns ticks up to `INT64_MAX`. Mode 1 waits
 for a relative duration. Mode 2 waits until a UTC time measured from

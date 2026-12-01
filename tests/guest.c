@@ -130,6 +130,11 @@ uint32_t wani_main(void)
         adjustment.adjustment_100ns != 99) return 51;
     if (wani_clock_wait(0, 0) != WANI_STATUS_INVALID_PARAMETER ||
         wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, UINT64_MAX) != WANI_STATUS_INVALID_PARAMETER) return 59;
+    wani_clock_reading uptime = {99, 0};
+    if (wani_clock_read(WANI_CLOCK_UPTIME + 1, &uptime) != WANI_STATUS_INVALID_PARAMETER ||
+        uptime.ticks != 99 || uptime.ticks_per_second != 0) return 60;
+    if (wani_clock_read(WANI_CLOCK_UPTIME, &uptime) || uptime.ticks < 0 ||
+        uptime.ticks_per_second != 10000000) return 61;
     const uint16_t left[] = {0x00c4, 0, 'z'}, right[] = {0x00e4, 0, 'A'};
     int32_t order = 99;
     if (wani_text_compare(1, left, 3, right, 3, &order) || order != 1) return 52;

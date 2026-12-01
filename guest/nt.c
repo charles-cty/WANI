@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "realtimeapiset.h"
 #include "winioctl.h"
 #include <stdint.h>
 #include "common/guest_abi.h"
@@ -76,6 +77,22 @@ NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
     if (!status) memcpy(time, &reading.ticks, sizeof(reading.ticks));
     return status;
 }
+
+void WINAPI QueryInterruptTime(ULONGLONG* time)
+{
+    wani_clock_reading reading;
+    if (!wani_clock_read(WANI_CLOCK_UPTIME, &reading)) *time = reading.ticks;
+}
+
+ULONGLONG WINAPI GetTickCount64(void)
+{
+    ULONGLONG time = 0;
+    QueryInterruptTime(&time);
+    return time / 10000;
+}
+
+ULONG WINAPI NtGetTickCount(void) { return (ULONG)GetTickCount64(); }
+DWORD WINAPI GetTickCount(void) { return NtGetTickCount(); }
 
 NTSTATUS WINAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {

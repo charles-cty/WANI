@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <winternl.h>
+#include <realtimeapiset.h>
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 #define TEST_INVALID_HANDLE ((NTSTATUS)0xc0000008)
@@ -23,6 +24,9 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define QueryClock NtQuerySystemTime
 #define QueryCounter NtQueryPerformanceCounter
 #define Delay NtDelayExecution
+#define NtTicks NtGetTickCount
+#define InterruptTime QueryInterruptTime
+#define PreciseInterruptTime QueryInterruptTimePrecise
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
 #define QueryObject NtQueryObject
@@ -43,6 +47,8 @@ typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
 typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *DelayFn)(BOOLEAN,const LARGE_INTEGER*);
+typedef ULONG (NTAPI *NtTicksFn)(void);
+typedef void (WINAPI *InterruptTimeFn)(PULONGLONG);
 typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *QueryObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
@@ -59,6 +65,8 @@ static FlushExFn FlushEx;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
 static DelayFn Delay;
+static NtTicksFn NtTicks;
+static InterruptTimeFn InterruptTime, PreciseInterruptTime;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
 static QueryObjectFn QueryObject;
@@ -102,10 +110,26 @@ static uint64_t file_ticks(FILETIME time)
 static int check_delay(void)
 {
     LARGE_INTEGER before, after, rate, deadline;
+    ULONGLONG uptime_before, uptime_after, precise_before, precise_after;
+    const ULONGLONG ticks_before = GetTickCount64();
+    InterruptTime(&uptime_before);
     CHECK(QueryCounter(&before, &rate) == 0 && rate.QuadPart > 0);
     Sleep(50);
     CHECK(QueryCounter(&after, NULL) == 0);
     CHECK(after.QuadPart - before.QuadPart >= rate.QuadPart / 50);
+    InterruptTime(&uptime_after);
+    PreciseInterruptTime(&precise_before);
+    const ULONGLONG ticks_after = GetTickCount64();
+    const DWORD ticks32 = GetTickCount();
+    const ULONG nt_ticks32 = NtTicks();
+    const ULONGLONG ticks_end = GetTickCount64();
+    PreciseInterruptTime(&precise_after);
+    CHECK(uptime_after > uptime_before && precise_after >= precise_before);
+    CHECK(ticks_after > ticks_before && ticks_end >= ticks_after);
+    CHECK((DWORD)(ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);
+    CHECK((DWORD)(nt_ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);
+    /* Native coarse ticks may lag the precise clock by one timer interval. */
+    CHECK(precise_before / 10000 <= ticks_after + 100 && ticks_end <= precise_after / 10000 + 100);
     CHECK(SleepEx(0, TRUE) == 0);
     deadline.QuadPart = 1;
     CHECK(Delay(FALSE, &deadline) == 0);
@@ -205,6 +229,7 @@ int main(int argc, char** argv)
     }
 #ifndef __wasm__
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
+    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
     Open = (OpenFn)GetProcAddress(module, "NtOpenFile");
     Read = (ReadFn)GetProcAddress(module, "NtReadFile");
     Write = (ReadFn)GetProcAddress(module, "NtWriteFile");
@@ -215,17 +240,20 @@ int main(int argc, char** argv)
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
     Delay = (DelayFn)GetProcAddress(module, "NtDelayExecution");
+    NtTicks = (NtTicksFn)GetProcAddress(module, "NtGetTickCount");
+    InterruptTime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryInterruptTime");
+    PreciseInterruptTime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryInterruptTimePrecise");
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
     QueryObject = (QueryObjectFn)GetProcAddress(module, "NtQueryObject");
     SetObject = (SetObjectFn)GetProcAddress(module, "NtSetInformationObject");
     DuplicateObject = (DuplicateObjectFn)GetProcAddress(module, "NtDuplicateObject");
-    GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
-        "GetSystemTimeAdjustmentPrecise");
+    GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(kernelbase, "GetSystemTimeAdjustmentPrecise");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
     CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
+    CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
     CHECK(QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
