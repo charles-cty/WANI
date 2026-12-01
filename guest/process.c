@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "winnls.h"
 #include <stdint.h>
 #include "common/guest_abi.h"
 
@@ -412,6 +413,30 @@ size_t wcslen(const WCHAR* string)
     while (string[length]) ++length;
     return length;
 }
+
+LONG WINAPI RtlCompareUnicodeString(const UNICODE_STRING* left, const UNICODE_STRING* right, BOOLEAN ignore_case)
+{
+    int32_t order;
+    const uint32_t status = wani_text_compare(ignore_case != 0, left->Buffer, left->Length / sizeof(WCHAR),
+        right->Buffer, right->Length / sizeof(WCHAR), &order);
+    if (status) __builtin_trap();
+    return order;
+}
+
+INT WINAPI CompareStringOrdinal(const WCHAR* left, INT left_units, const WCHAR* right, INT right_units, BOOL ignore_case)
+{
+    if (!left || !right || left_units < -1 || right_units < -1 || (ignore_case != FALSE && ignore_case != TRUE)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    const size_t left_length = left_units == -1 ? wcslen(left) : (size_t)left_units;
+    const size_t right_length = right_units == -1 ? wcslen(right) : (size_t)right_units;
+    int32_t order;
+    const NTSTATUS status = (NTSTATUS)wani_text_compare(ignore_case, left, left_length, right, right_length, &order);
+    if (!set_ntstatus(status)) return 0;
+    return CSTR_EQUAL + order;
+}
+
 WCHAR* wcschr(const WCHAR* string, WCHAR value)
 {
     while (*string && *string != value) ++string;

@@ -129,6 +129,7 @@ original implementations through the guest NT layer.
 | Read or change the current directory | `GetCurrentDirectoryW` and `SetCurrentDirectoryW` | Guest RTL directory functions and `NtOpenFile` for validation | `open` in directory mode for validation |
 | Expand a guest path and open a file | `GetFullPathNameW` and `CreateFile2` | Guest `RtlGetFullPathName_U` and existing `NtCreateFile` modes | `open` for file access |
 | Use narrow file names | `CreateFileA`, `CreateDirectoryA`, `GetFileAttributesA`, `GetFileAttributesExA`, `FindFirstFileA`, `FindFirstFileExA`, `FindNextFileA`, `GetCurrentDirectoryA`, `SetCurrentDirectoryA`, and `GetFullPathNameA` | Guest `Rtl*` ANSI, OEM, and UTF-16 adapters, then the same guest NT paths as the wide entry points | `text_convert` and the existing file services |
+| Compare UTF-16 strings | `CompareStringOrdinal` | Guest `RtlCompareUnicodeString` also supports counted strings | `text_compare` |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |

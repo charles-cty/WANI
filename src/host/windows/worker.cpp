@@ -5,6 +5,7 @@
 #include <intrin.h>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
+extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE_T, PCWCH, SIZE_T, BOOLEAN);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
@@ -180,6 +181,14 @@ std::uint32_t convert_text(std::uint32_t direction, const void* source, std::uin
     if (capacity && static_cast<std::uint32_t>(status) == 0x80000005u) status = 0;
     if (!status) result_bytes = count;
     return static_cast<std::uint32_t>(status);
+}
+
+std::int32_t compare_text(bool ignore_case, const void* left, std::uint32_t left_units,
+    const void* right, std::uint32_t right_units)
+{
+    const LONG order = RtlCompareUnicodeStrings(static_cast<PCWCH>(left), left_units,
+        static_cast<PCWCH>(right), right_units, ignore_case);
+    return (order > 0) - (order < 0);
 }
 
 void destroy_worker() { destroy_heap(); }

@@ -123,6 +123,10 @@ uint32_t wani_main(void)
     wani_clock_adjustment adjustment = {99, 0, 0, 0};
     if (wani_get_clock_adjustment(0, &adjustment) != WANI_STATUS_INVALID_PARAMETER ||
         adjustment.adjustment_100ns != 99) return 51;
+    const uint16_t left[] = {0x00c4, 0, 'z'}, right[] = {0x00e4, 0, 'A'};
+    int32_t order = 99;
+    if (wani_text_compare(1, left, 3, right, 3, &order) || order != 1) return 52;
+    if (wani_text_compare(2, left, 3, right, 3, &order) != WANI_STATUS_INVALID_PARAMETER || order != 1) return 53;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

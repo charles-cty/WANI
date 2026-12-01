@@ -159,6 +159,29 @@ m3ApiRawFunction(text_convert)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(text_compare)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, ignore_case);
+    m3ApiGetArg(std::uint32_t, left);
+    m3ApiGetArg(std::uint32_t, left_units);
+    m3ApiGetArg(std::uint32_t, right);
+    m3ApiGetArg(std::uint32_t, right_units);
+    m3ApiGetArg(std::uint32_t, result);
+    if (left_units > WANI_MAX_TRANSFER_BYTES / 2 || right_units > WANI_MAX_TRANSFER_BYTES / 2 || ignore_case > 1)
+        m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    const auto left_bytes = left_units * 2, right_bytes = right_units * 2;
+    if (!range(_mem, left, left_bytes) || !range(_mem, right, right_bytes) ||
+        !range(_mem, result, sizeof(std::int32_t))) return invalid_memory;
+    auto* memory = static_cast<unsigned char*>(_mem);
+    memcpy(text_source, memory + left, left_bytes);
+    memcpy(text_destination, memory + right, right_bytes);
+    const auto order = wani::host::compare_text(ignore_case != 0, text_source, left_units, text_destination, right_units);
+    memcpy(memory + result, &order, sizeof(order));
+    m3ApiReturn(WANI_STATUS_SUCCESS);
+}
+
 m3ApiRawFunction(stream_write)
 {
     (void)runtime; (void)_ctx;
@@ -494,7 +517,7 @@ std::uint32_t execute()
         {"filesystem_info", "i(ii)", filesystem_info}, {"volume_space", "i(ii)", volume_space},
         {"clock_read", "i(ii)", clock_read}, {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},
-        {"text_convert", "i(iiiiii)", text_convert},
+        {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};

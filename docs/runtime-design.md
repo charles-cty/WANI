@@ -44,6 +44,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 | `text_convert` | Convert counted text between UTF-16 and the host's ANSI or OEM code page |
+| `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
 Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
 
@@ -75,6 +76,7 @@ clock_read(clock:i32, reading_out:i32) -> i32
 clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
+text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
 The argument and standard-stream limits and semantics are defined in the
@@ -177,6 +179,12 @@ capacity returns the full size. Other calls report the bytes converted within
 capacity. The caller includes any required terminator in the input. The worker
 copies the input before conversion and writes the result count last. Errors
 preserve both outputs. Conversion runs locally in the worker.
+
+`text_compare` accepts two UTF-16LE buffers, each at most 32,768 code units.
+Embedded NULs count as ordinary units. Set `ignore_case` to 0 or 1. On success,
+the signed 32-bit result is −1, 0, or 1 for less than, equal, or greater than.
+The worker copies both inputs before writing the result, so the inputs and
+result can overlap. Invalid count or flag values preserve the result.
 
 All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
 

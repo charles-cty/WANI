@@ -160,6 +160,9 @@ WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int
  * complete characters that fit. Buffers may overlap. */
 WANI_IMPORT("text_convert") uint32_t wani_text_convert(uint32_t direction, const void* source,
     uint32_t source_bytes, void* destination, uint32_t capacity, uint32_t* result_bytes);
+/* Compare counted UTF-16 strings. Return -1, 0, or 1 through order. */
+WANI_IMPORT("text_compare") uint32_t wani_text_compare(uint32_t ignore_case, const uint16_t* left,
+    uint32_t left_units, const uint16_t* right, uint32_t right_units, int32_t* order);
 #ifdef __cplusplus
 }
 #endif

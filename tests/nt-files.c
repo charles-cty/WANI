@@ -19,6 +19,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define FlushEx NtFlushBuffersFileEx
 #define QueryClock NtQuerySystemTime
 #define QueryCounter NtQueryPerformanceCounter
+#define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
 #define GetPreciseAdjustment GetSystemTimeAdjustmentPrecise
 #define Path RtlDosPathNameToNtPathName_U
@@ -34,6 +35,7 @@ typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
 typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
+typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef BOOL (WINAPI *PreciseAdjustmentFn)(DWORD64*,DWORD64*,BOOL*);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
@@ -45,6 +47,7 @@ static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
+static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
 static PreciseAdjustmentFn GetPreciseAdjustment;
 static PathFn Path;
@@ -54,6 +57,21 @@ static FreePathFn FreePath;
 static uint64_t file_ticks(FILETIME time)
 {
     return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
+}
+
+static int check_ordinal_comparison(void)
+{
+    WCHAR upper[] = {0x00c4, 0, 'Z', 0}, lower[] = {0x00e4, 0, 'a', 0};
+    CHECK(CompareStringOrdinal(upper, -1, lower, -1, TRUE) == CSTR_EQUAL);
+    CHECK(CompareStringOrdinal(upper, -1, lower, -1, FALSE) == CSTR_LESS_THAN);
+    CHECK(CompareStringOrdinal(upper, 3, lower, 3, TRUE) == CSTR_GREATER_THAN);
+    CHECK(CompareStringOrdinal(upper, 1, lower, 2, TRUE) == CSTR_LESS_THAN);
+    CHECK(!CompareStringOrdinal(upper, -2, lower, 3, TRUE) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(!CompareStringOrdinal(upper, 1, lower, 1, 2) && GetLastError() == ERROR_INVALID_PARAMETER);
+    const UNICODE_STRING a = {3 * sizeof(WCHAR), sizeof(upper), upper};
+    const UNICODE_STRING b = {3 * sizeof(WCHAR), sizeof(lower), lower};
+    CHECK(CompareUnicode(&a, &b, TRUE) > 0 && CompareUnicode(&a, &b, FALSE) < 0);
+    return 0;
 }
 
 static int check_clock_adjustment(void)
@@ -133,14 +151,17 @@ int main(void)
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
+    CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
     GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
         "GetSystemTimeAdjustmentPrecise");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
-    CHECK(QueryClock && QueryCounter && QuerySystem && GetPreciseAdjustment);
+    CHECK(QueryClock && QueryCounter && CompareUnicode && QuerySystem && GetPreciseAdjustment);
 #endif
+    const int text_error = check_ordinal_comparison();
+    if (text_error) return text_error;
     const int adjustment_error = check_clock_adjustment();
     if (adjustment_error) return adjustment_error;
     LARGE_INTEGER realtime, first, last, rate, frequency;
