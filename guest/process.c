@@ -282,6 +282,176 @@ void WINAPI RtlInitAnsiString(ANSI_STRING* string, const char* value)
     string->MaximumLength = value ? (USHORT)(length + 1) : 0;
 }
 
+size_t wcslen(const WCHAR* string)
+{
+    size_t length = 0;
+    while (string[length]) ++length;
+    return length;
+}
+
+/* The guest starts with an empty process environment. Each change publishes
+ * a complete block, so allocation failure preserves the previous block. */
+void WINAPI RtlAcquirePebLock(void) {}
+void WINAPI RtlReleasePebLock(void) {}
+
+static RTL_USER_PROCESS_PARAMETERS* current_parameters(void)
+{
+    return NtCurrentTeb()->Peb->ProcessParameters;
+}
+
+static WCHAR* environment_end(WCHAR* block)
+{
+    while (*block) block += wcslen(block) + 1;
+    return block;
+}
+
+static const WCHAR* environment_entry(const WCHAR* block, const UNICODE_STRING* name)
+{
+    const size_t units = name->Length / sizeof(WCHAR);
+    if (!units) return NULL;
+    for (; *block; block += wcslen(block) + 1) {
+        const WCHAR* separator = block + 1;
+        while (*separator && *separator != '=') ++separator;
+        if (!*separator || (size_t)(separator - block) != units) continue;
+        const UNICODE_STRING candidate = {name->Length, name->Length, (WCHAR*)block};
+        if (!RtlCompareUnicodeString(name, &candidate, TRUE)) return block;
+    }
+    return NULL;
+}
+
+NTSTATUS WINAPI RtlQueryEnvironmentVariable_U(WCHAR* environment, UNICODE_STRING* name, UNICODE_STRING* value)
+{
+    value->Length = 0;
+    const WCHAR* entry = environment_entry(environment ? environment : current_parameters()->Environment, name);
+    if (!entry) return STATUS_VARIABLE_NOT_FOUND;
+    const WCHAR* text = entry + name->Length / sizeof(WCHAR) + 1;
+    const size_t bytes = wcslen(text) * sizeof(WCHAR);
+    if (bytes > UINT16_MAX - 1) return STATUS_INVALID_PARAMETER;
+    value->Length = (USHORT)bytes;
+    if (bytes > value->MaximumLength) {
+        if (value->MaximumLength >= sizeof(WCHAR)) value->Buffer[0] = 0;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    if (bytes) memmove(value->Buffer, text, bytes);
+    if (value->MaximumLength - bytes >= sizeof(WCHAR)) value->Buffer[bytes / sizeof(WCHAR)] = 0;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI RtlCreateEnvironment(BOOLEAN inherit, WCHAR** result)
+{
+    WCHAR* source = inherit ? current_parameters()->Environment : NULL;
+    const size_t units = source && *source ? environment_end(source) - source + 1 : 2;
+    WCHAR* block = RtlAllocateHeap(GetProcessHeap(), 0, units * sizeof(WCHAR));
+    if (!block) return STATUS_NO_MEMORY;
+    if (source && *source) memcpy(block, source, units * sizeof(WCHAR));
+    else block[0] = block[1] = 0;
+    *result = block;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI RtlDestroyEnvironment(WCHAR* environment)
+{
+    RtlFreeHeap(GetProcessHeap(), 0, environment);
+    return STATUS_SUCCESS;
+}
+
+void WINAPI RtlSetCurrentEnvironment(WCHAR* environment, WCHAR** previous)
+{
+    RTL_USER_PROCESS_PARAMETERS* params = current_parameters();
+    WCHAR* old = params->Environment;
+    params->Environment = environment;
+    if (previous) *previous = old;
+    else if (old != environment) RtlDestroyEnvironment(old);
+}
+
+NTSTATUS WINAPI RtlSetEnvironmentVariable(WCHAR** environment, UNICODE_STRING* name, UNICODE_STRING* value)
+{
+    if (!name || !name->Buffer || !name->Length) return STATUS_INVALID_PARAMETER_1;
+    if ((name->Length & 1) || (value && (value->Length & 1))) return STATUS_INVALID_PARAMETER;
+    const size_t name_units = name->Length / sizeof(WCHAR);
+    for (size_t i = 0; i < name_units; ++i)
+        if (!name->Buffer[i] || (i && name->Buffer[i] == '=')) return STATUS_INVALID_PARAMETER;
+    const size_t value_units = value ? value->Length / sizeof(WCHAR) : 0;
+    for (size_t i = 0; i < value_units; ++i)
+        if (!value->Buffer[i]) return STATUS_INVALID_PARAMETER;
+
+    WCHAR** target = environment ? environment : &current_parameters()->Environment;
+    WCHAR* old = *target;
+    const WCHAR* entry = environment_entry(old, name);
+    if (!entry && !value) return STATUS_SUCCESS;
+    WCHAR* end = environment_end(old);
+    if (!entry) entry = end;
+    const WCHAR* tail = entry == end ? end : entry + wcslen(entry) + 1;
+    const size_t prefix = entry - old, suffix = end - tail;
+    const size_t added = value ? name_units + value_units + 2 : 0;
+    const size_t units = prefix + added + suffix;
+    WCHAR* block = RtlAllocateHeap(GetProcessHeap(), 0, (units ? units + 1 : 2) * sizeof(WCHAR));
+    if (!block) return STATUS_NO_MEMORY;
+    memcpy(block, old, prefix * sizeof(WCHAR));
+    if (value) {
+        memcpy(block + prefix, name->Buffer, name->Length);
+        block[prefix + name_units] = '=';
+        if (value_units) memcpy(block + prefix + name_units + 1, value->Buffer, value->Length);
+        block[prefix + added - 1] = 0;
+    }
+    memcpy(block + prefix + added, tail, suffix * sizeof(WCHAR));
+    block[units] = 0;
+    if (!units) block[1] = 0;
+    *target = block;
+    RtlDestroyEnvironment(old);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI RtlExpandEnvironmentStrings_U(const WCHAR* environment, const UNICODE_STRING* source,
+    UNICODE_STRING* destination, ULONG* required)
+{
+    if (!environment) environment = current_parameters()->Environment;
+    const size_t units = source->Length / sizeof(WCHAR);
+    const size_t capacity = destination->MaximumLength / sizeof(WCHAR);
+    WCHAR* output = destination->Buffer;
+    uint64_t total = 0;
+    size_t written = 0;
+    for (size_t i = 0; i < units;) {
+        const WCHAR* entry = NULL;
+        size_t end = i;
+        if (source->Buffer[i] == '%') {
+            end = i + 1;
+            while (end < units && source->Buffer[end] != '%') ++end;
+            if (end < units) {
+                const USHORT bytes = (USHORT)((end - i - 1) * sizeof(WCHAR));
+                const UNICODE_STRING name = {bytes, bytes, source->Buffer + i + 1};
+                entry = environment_entry(environment, &name);
+            }
+        }
+        if (!entry) {
+            if (written + 1 < capacity) output[written++] = source->Buffer[i];
+            ++total;
+            ++i;
+            continue;
+        }
+        const WCHAR* value = entry + (end - i);
+        const size_t length = wcslen(value);
+        if (written < capacity) {
+            if (length < capacity - written) {
+                memcpy(output + written, value, length * sizeof(WCHAR));
+                written += length;
+                output[written] = 0;
+            } else {
+                output[written] = 0;
+                written = capacity;
+            }
+        }
+        total += length;
+        i = end + 1;
+    }
+    if (total >= UINT32_MAX / sizeof(WCHAR)) return STATUS_INTEGER_OVERFLOW;
+    if (required) *required = (ULONG)((total + 1) * sizeof(WCHAR));
+    if (total >= capacity) return STATUS_BUFFER_TOO_SMALL;
+    output[total] = 0;
+    destination->Length = (USHORT)(total * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS convert_text(uint32_t direction, const void* source, ULONG length,
     void* destination, ULONG capacity, ULONG* result)
 {
@@ -405,13 +575,6 @@ NTSTATUS WINAPI RtlUnicodeStringToAnsiString(ANSI_STRING* destination, const UNI
 NTSTATUS WINAPI RtlUnicodeStringToOemString(ANSI_STRING* destination, const UNICODE_STRING* source, BOOLEAN allocate)
 {
     return unicode_string_to_multibyte(destination, source, allocate, WANI_UTF16_TO_OEM);
-}
-
-size_t wcslen(const WCHAR* string)
-{
-    size_t length = 0;
-    while (string[length]) ++length;
-    return length;
 }
 
 LONG WINAPI RtlCompareUnicodeString(const UNICODE_STRING* left, const UNICODE_STRING* right, BOOLEAN ignore_case)

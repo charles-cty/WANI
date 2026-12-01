@@ -102,10 +102,13 @@ explicitly when compiling with the pinned Wine headers.
 ## WINE compilation
 
 The build copies the complete pinned `dlls/kernelbase/file.c`,
-`dlls/kernelbase/volume.c`, and `dlls/kernelbase/memory.c` into the build tree
+`dlls/kernelbase/volume.c`, `dlls/kernelbase/memory.c`, and
+`dlls/kernelbase/process.c` into the build tree
 with `kernelbase.h`. A small checked-in source patch adapts
 search cleanup, checks critical-section allocation failure, and limits a Win9x
-pointer check to Win9x semantics. WIDL generates the COM headers referenced by the translation
+pointer check to Win9x semantics. The process patch retains WANI's startup and
+handle entry points and matches Windows' short-buffer behavior for environment reads.
+WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
 `guest/wine-platform.h` preinclude declares the UTF-16 CRT interface expected
@@ -130,6 +133,7 @@ original implementations through the guest NT layer.
 | Expand a guest path and open a file | `GetFullPathNameW` and `CreateFile2` | Guest `RtlGetFullPathName_U` and existing `NtCreateFile` modes | `open` for file access |
 | Use narrow file names | `CreateFileA`, `CreateDirectoryA`, `GetFileAttributesA`, `GetFileAttributesExA`, `FindFirstFileA`, `FindFirstFileExA`, `FindNextFileA`, `GetCurrentDirectoryA`, `SetCurrentDirectoryA`, and `GetFullPathNameA` | Guest `Rtl*` ANSI, OEM, and UTF-16 adapters, then the same guest NT paths as the wide entry points | `text_convert` and the existing file services |
 | Compare UTF-16 strings | `CompareStringOrdinal` | Guest `RtlCompareUnicodeString` also supports counted strings | `text_compare` |
+| Read or update the process environment | Wide variable get, set, and expansion, plus environment snapshot, free, and replacement | Guest RTL environment routines and guest process parameters | Guest linear memory and `text_compare` for names |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |
@@ -186,7 +190,7 @@ workflows that combine the families, using independent programs as test cases.
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, delete-on-close for new files, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
-| Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
+| Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and ANSI environment entry points |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, and clock adjustment queries | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

@@ -1,0 +1,71 @@
+diff --git a/wine-process.c b/wine-process.c
+index c58e977..5215f4e 100644
+--- a/wine-process.c
++++ b/wine-process.c
+@@ -436,6 +436,7 @@ static NTSTATUS create_cmd_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBU
+ /*********************************************************************
+  *           CloseHandle   (kernelbase.@)
+  */
++#ifndef __wasm__
+ BOOL WINAPI DECLSPEC_HOTPATCH CloseHandle( HANDLE handle )
+ {
+     if (handle == (HANDLE)STD_INPUT_HANDLE)
+@@ -447,6 +448,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH CloseHandle( HANDLE handle )
+
+     return set_ntstatus( NtClose( handle ));
+ }
++#endif
+
+
+ /**********************************************************************
+@@ -1343,6 +1345,7 @@ BOOL WINAPI BaseFlushAppcompatCache(void)
+ /***********************************************************************
+  *           GetCommandLineA   (kernelbase.@)
+  */
++#ifndef __wasm__
+ LPSTR WINAPI GetCommandLineA(void)
+ {
+     return command_lineA;
+@@ -1356,6 +1359,7 @@ LPWSTR WINAPI GetCommandLineW(void)
+ {
+     return command_lineW;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1397,6 +1401,7 @@ void WINAPI DECLSPEC_HOTPATCH GetStartupInfoW( STARTUPINFOW *info )
+ /***********************************************************************
+  *           GetStdHandle    (kernelbase.@)
+  */
++#ifndef __wasm__
+ HANDLE WINAPI DECLSPEC_HOTPATCH GetStdHandle( DWORD std_handle )
+ {
+     switch (std_handle)
+@@ -1446,6 +1451,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetStdHandleEx( DWORD std_handle, HANDLE handle, H
+     *ptr = handle;
+     return TRUE;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1682,12 +1688,16 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetEnvironmentVariableW( LPCWSTR name, LPWSTR val
+
+     RtlInitUnicodeString( &us_name, name );
+     us_value.Length = 0;
+-    us_value.MaximumLength = (size ? size - 1 : 0) * sizeof(WCHAR);
++    us_value.MaximumLength = size ? min( size - 1, UNICODE_STRING_MAX_CHARS ) * sizeof(WCHAR) : 0;
+     us_value.Buffer = val;
+
+     status = RtlQueryEnvironmentVariable_U( NULL, &us_name, &us_value );
+     len = us_value.Length / sizeof(WCHAR);
+-    if (status == STATUS_BUFFER_TOO_SMALL) return len + 1;
++    if (status == STATUS_BUFFER_TOO_SMALL)
++    {
++        if (size && val) val[0] = 0;
++        return len + 1;
++    }
+     if (!set_ntstatus( status )) return 0;
+     if (!size) return len + 1;
+     val[len] = 0;

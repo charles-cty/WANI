@@ -39,6 +39,20 @@ void* memcpy(void* destination, const void* source, size_t length)
     for (size_t index = 0; index < length; ++index) out[index] = in[index];
     return destination;
 }
+void* memmove(void* destination, const void* source, size_t length)
+{
+    unsigned char* out = destination;
+    const unsigned char* in = source;
+    if ((ULONG_PTR)out <= (ULONG_PTR)in) {
+        for (size_t i = 0; i < length; ++i) out[i] = in[i];
+    } else {
+        while (length) {
+            --length;
+            out[length] = in[length];
+        }
+    }
+    return destination;
+}
 void* memset(void* destination, int value, size_t length)
 {
     unsigned char* out = destination;

@@ -13,7 +13,7 @@ $flags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sys
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
     "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
 $units = @("$OutputDirectory\generated\wine-file.c", "$OutputDirectory\generated\wine-volume.c",
-    "$OutputDirectory\generated\wine-memory.c", "$source\guest\nt.c",
+    "$OutputDirectory\generated\wine-memory.c", "$OutputDirectory\generated\wine-process.c", "$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c")
 $objects = @()
 foreach ($unit in $units) {

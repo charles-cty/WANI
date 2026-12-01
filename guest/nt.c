@@ -15,6 +15,8 @@ static struct {
     ULONG name_bytes;
 } handles[4096];
 static PEB process_environment;
+static WCHAR empty_environment[2];
+static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
 static BOOL stdin_closed, stdout_closed, stderr_closed;
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
@@ -41,6 +43,7 @@ TEB* WINAPI NtCurrentTeb(void)
 {
     thread_environment.Peb = &process_environment;
     process_environment.ProcessHeap = (HANDLE)(uintptr_t)1;
+    process_environment.ProcessParameters = &process_parameters;
     thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;
     thread_environment.StaticUnicodeString.MaximumLength = sizeof(thread_environment.StaticUnicodeBuffer);
     return &thread_environment;
@@ -247,7 +250,9 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
+    case 0xc00000ef: return ERROR_INVALID_PARAMETER;
     case 0xc00000f0: return ERROR_INVALID_PARAMETER;
+    case 0xc0000100: return ERROR_ENVVAR_NOT_FOUND;
     case 0xc0000003: return ERROR_INVALID_PARAMETER;
     case 0xc0000004: return ERROR_BAD_LENGTH;
     case 0xc0000005: return ERROR_NOACCESS;
