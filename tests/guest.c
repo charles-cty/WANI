@@ -92,8 +92,12 @@ uint32_t wani_main(void)
     if (wani_get_file_info(metadata, &info) || info.size != 5) return 27;
     if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 28;
     if (wani_close(metadata)) return 29;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "input.bin", 9, WANI_OPEN_METADATA, &metadata) !=
-        WANI_STATUS_ACCESS_DENIED) return 30;
+    if (wani_open(WANI_OUTPUT_DIRECTORY, "output.bin", 10, WANI_OPEN_METADATA, &metadata)) return 30;
+    if (wani_get_file_info(metadata, &info) || info.size != 5) return 64;
+    if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
+        wani_write(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
+        wani_resize(metadata, 0) != WANI_STATUS_ACCESS_DENIED) return 65;
+    if (wani_close(metadata)) return 66;
     count = 77;
     if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     int64_t converted = 42;

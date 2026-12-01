@@ -241,6 +241,13 @@ int main(void)
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
+    metadata = CreateFileW(leaf, 0, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(metadata != INVALID_HANDLE_VALUE);
+    CHECK(GetFileInformationByHandleEx(metadata, FileStandardInfo, &standard, sizeof(standard)) &&
+        standard.EndOfFile.QuadPart == 7 && !standard.Directory);
+    CHECK(!ReadFile(metadata, data, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!WriteFile(metadata, "X", 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(metadata));
     CHECK(!CreateDirectoryW(L"positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
 
     HANDLE temporary = CreateFileW(L"scratch.tmp", GENERIC_READ | GENERIC_WRITE, 0, NULL,

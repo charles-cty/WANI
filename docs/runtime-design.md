@@ -19,7 +19,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
-| `open` | Open a relative UTF-8 path for input data and metadata, open a directory for listing or metadata under either grant, or create an output file or directory |
+| `open` | Open a relative UTF-8 path for input data, open a file or directory for metadata under either grant, open a directory for listing, or create an output file or directory |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
@@ -221,8 +221,9 @@ All pointer arguments are unsigned byte offsets in linear memory 0. Result point
 
 Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and allow read sharing only; concurrent write/delete access can cause native sharing errors.
 
-Mode 4 opens an existing input file for metadata queries. The resulting
-handle cannot read or write file contents. This mode requires a nonempty path.
+Mode 4 opens an existing file under either grant for metadata queries. The
+resulting handle cannot read or write file contents. This mode requires a
+nonempty path.
 
 Mode 5 exclusively creates a single directory at a nonempty relative path
 under the output grant and returns a directory handle. Its parent must exist.

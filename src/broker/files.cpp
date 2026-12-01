@@ -29,7 +29,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
         (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
         return {WANI_STATUS_INVALID_PARAMETER};
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
-        (directory == WANI_OUTPUT_DIRECTORY && !create && !list && !directory_metadata))
+        (directory == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
         return {WANI_STATUS_ACCESS_DENIED};
     // Keep the high pseudo-handle range available to guest process services.
     if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};

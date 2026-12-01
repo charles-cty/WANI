@@ -51,8 +51,8 @@ Each counts toward the handle limit and can be closed independently.
 close protection on file, directory, and available standard stream handles.
 The inheritance flag is stored in the guest. The guest has no child processes.
 
-Use zero desired access and `OPEN_EXISTING` to open an existing input file
-for metadata queries without reading file contents.
+Use zero desired access and `OPEN_EXISTING` to open an existing file under
+either grant for metadata queries. The handle permits metadata queries only.
 
 `GetCurrentDirectoryW` returns the current guest directory. It starts at
 `I:\`. Use `SetCurrentDirectoryW` to select an existing directory under either

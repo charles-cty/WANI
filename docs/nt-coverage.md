@@ -7,7 +7,7 @@ an unsupported-operation error.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Read or query metadata on an existing input file, exclusively create an output file or directory, or open an existing directory |
+| `NtCreateFile` | Read an existing input file, open an existing file for metadata under either grant, exclusively create an output file or directory, or open an existing directory |
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
@@ -32,9 +32,10 @@ FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
 The `RootDirectory` field of `OBJECT_ATTRIBUTES`, extended attributes, nonzero initial allocation sizes,
 security descriptors, and other open modes are rejected.
 
-Open an existing input file with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for
-metadata access without reading file contents. Win32 callers can open this
-kind of handle with zero desired access and `OPEN_EXISTING`.
+Open an existing file under either grant with
+`FILE_READ_ATTRIBUTES | SYNCHRONIZE` for metadata access. Win32 callers
+can open this kind of handle with zero desired access and `OPEN_EXISTING`.
+The resulting handle permits metadata queries only.
 
 An NT directory open with `SYNCHRONIZE`, zero sharing, and
 `FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT` returns a metadata handle.
@@ -175,7 +176,7 @@ original implementations through the guest NT layer.
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode, `volume_info`, and `filesystem_info` |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
-| Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
+| Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |

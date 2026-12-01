@@ -51,6 +51,8 @@ static void reparse_tests(const fs::path& root)
         wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 128);
         require(files.open(1, "junction/data", 1).status != 0, "Input junction followed");
         require(files.open(2, "junction/new", 2).status != 0, "Output junction followed");
+        require(files.open(2, "junction/data", WANI_OPEN_METADATA).status != 0,
+            "Output junction followed on a metadata open");
         require(files.open(1, "junction", WANI_OPEN_DIRECTORY).status != 0, "Input junction directory opened");
         require(files.open(2, "junction", WANI_OPEN_DIRECTORY).status != 0, "Output junction directory opened");
         require(!fs::exists(root / "external" / "new"), "External file created");
