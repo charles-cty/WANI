@@ -42,6 +42,8 @@ requires a separate listing handle.
 
 Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
 same handle needs both operations. The broker still uses exclusive creation.
+New output files also support zero sharing, the temporary attribute, and
+`FILE_DELETE_ON_CLOSE` with `DELETE` access.
 
 Path attribute queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The queries do not consume a guest
@@ -128,6 +130,7 @@ original implementations through the guest NT layer.
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
+| Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
@@ -171,7 +174,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, delete-on-close for new files, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |

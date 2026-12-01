@@ -446,23 +446,28 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    const BOOL delete_on_close = (options & FILE_DELETE_ON_CLOSE) != 0;
+    options &= ~FILE_DELETE_ON_CLOSE;
     const BOOL backup_open = options == (FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT);
     BOOL directory = backup_open || (options & FILE_DIRECTORY_FILE) != 0;
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
     const BOOL create_directory = directory && disposition == FILE_CREATE;
+    const BOOL create_file = !directory && disposition == FILE_CREATE;
+    const ULONG allowed_attributes = FILE_ATTRIBUTE_NORMAL | (create_file ? FILE_ATTRIBUTE_TEMPORARY : 0);
     const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
         access == SYNCHRONIZE && sharing == 0;
     const BOOL supported_options = backup_open || (create_directory ?
         (options == directory_options || options == (directory_options | FILE_OPEN_REPARSE_POINT)) :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
     if (ea_length || (allocation && allocation->QuadPart) ||
-        (flags != 0 && flags != FILE_ATTRIBUTE_NORMAL) ||
-        (!directory_metadata &&
+        (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
+        (!directory_metadata && !(create_file && sharing == 0) &&
          (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ)) ||
         !supported_options ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
+    if (delete_on_close && !(access & DELETE)) return io->Status = STATUS_INVALID_PARAMETER;
     unsigned slot;
     for (slot = 0; slot < 4096 && handles[slot].id; ++slot) {}
     if (slot == 4096) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
@@ -471,7 +476,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     uint32_t grant;
     NTSTATUS status = path_grant(name, &grant);
     if (status) return io->Status = status;
-    ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
     if (directory_metadata)
@@ -487,12 +492,18 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         mode = WANI_OPEN_READ;
     else if (!directory && disposition == FILE_OPEN && access == base)
         mode = WANI_OPEN_METADATA;
-    else if (!directory && disposition == FILE_CREATE && (access == (GENERIC_WRITE | base) || access == FILE_GENERIC_WRITE))
-        mode = WANI_CREATE_NEW;
-    else if (!directory && disposition == FILE_CREATE &&
-        (access == (GENERIC_READ | GENERIC_WRITE | base) || access == (FILE_GENERIC_READ | FILE_GENERIC_WRITE)))
-        mode = WANI_CREATE_READ_WRITE;
-    else return io->Status = STATUS_ACCESS_DENIED;
+    else if (create_file) {
+        const ACCESS_MASK data_access = delete_on_close ? access & ~DELETE : access;
+        if (data_access == (GENERIC_WRITE | base) || data_access == FILE_GENERIC_WRITE)
+            mode = WANI_CREATE_NEW;
+        else if (data_access == (GENERIC_READ | GENERIC_WRITE | base) ||
+                 data_access == (FILE_GENERIC_READ | FILE_GENERIC_WRITE))
+            mode = WANI_CREATE_READ_WRITE;
+        else return io->Status = STATUS_ACCESS_DENIED;
+        if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
+        if (!sharing) mode |= WANI_CREATE_NO_SHARING;
+        if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
+    } else return io->Status = STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
     status = utf8(name, path, &length);

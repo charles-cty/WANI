@@ -65,8 +65,10 @@ inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t 
 {
     return offset <= size && length <= size - offset;
 }
-inline bool valid_open(std::uint32_t mode, std::uint32_t length)
+inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
 {
+    const auto mode = open_mode & ~WANI_CREATE_FLAGS;
+    if (open_mode != mode && mode != WANI_CREATE_NEW && mode != WANI_CREATE_READ_WRITE) return false;
     return length <= WANI_MAX_PATH_BYTES &&
         (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA ||
          (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW ||

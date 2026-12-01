@@ -18,8 +18,10 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
     if (!max_handles) throw std::invalid_argument("Handle limit must be positive");
 }
 
-FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t mode)
+FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t open_mode)
 {
+    const auto mode = open_mode & ~WANI_CREATE_FLAGS;
+    if (open_mode != mode && !writable_output(mode)) return {WANI_STATUS_INVALID_PARAMETER};
     const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
     const bool directory_metadata = mode == WANI_OPEN_DIRECTORY_METADATA;
     const bool list = mode == WANI_OPEN_DIRECTORY;
@@ -32,7 +34,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     // Keep the high pseudo-handle range available to guest process services.
     if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
-    const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, mode, file);
+    const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
     const auto id = next_id_++;
     files_.emplace(id, File{std::move(file), mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode});

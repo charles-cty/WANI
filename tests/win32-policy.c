@@ -11,7 +11,7 @@ static BOOL rejected(const WCHAR* name, DWORD creation, DWORD flags, DWORD error
 int main(void)
 {
     CHECK(rejected(L"output\\denied.bin", CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, ERROR_ACCESS_DENIED), 1);
-    CHECK(rejected(L"output\\denied.bin", CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, ERROR_NOT_SUPPORTED), 2);
+    CHECK(rejected(L"input\\input.bin", OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, ERROR_NOT_SUPPORTED), 2);
     CHECK(rejected(L"output\\denied.bin", CREATE_NEW, FILE_FLAG_OVERLAPPED, ERROR_NOT_SUPPORTED), 3);
     CHECK(rejected(L"C:\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_ACCESS_DENIED), 4);
     CHECK(rejected(L"input\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_ACCESS_DENIED), 5);

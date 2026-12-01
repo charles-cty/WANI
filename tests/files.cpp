@@ -156,7 +156,16 @@ int main()
                 "Could not set up hard-link test");
             require(files.open(2, "alias", 2).status != 0, "Output hard link overwritten");
             require(files.open(2, "alias", WANI_CREATE_READ_WRITE).status != 0, "Output hard link opened for read-write");
+            require(files.open(2, "alias", WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE).status != 0,
+                "Existing hard link opened for deletion");
+            require(fs::exists(root / "output" / "alias"), "Existing hard link removed");
+            require(files.open(1, "nested/data", WANI_OPEN_READ | WANI_CREATE_DELETE_ON_CLOSE).status ==
+                WANI_STATUS_INVALID_PARAMETER, "Delete-on-close accepted for an existing input");
+            const auto temporary = files.open(2, "session.tmp", WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE);
+            require(temporary.status == 0 && files.write(temporary.value, 0, "abc", 3).value == 3,
+                "Could not create temporary output");
         }
+        require(!fs::exists(root / "output" / "session.tmp"), "Temporary output survived session cleanup");
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 4, 8);
             auto a = files.open(1, "", WANI_OPEN_DIRECTORY);

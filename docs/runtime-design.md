@@ -186,6 +186,12 @@ Enumeration requires mode 3 or a newly created directory handle.
 Mode 7 exclusively creates a new output file with read and write access on
 the returned handle. The same write budget and extent limit as mode 2 apply.
 
+Modes 2 and 7 accept three independent creation flags. Bit 8 requests
+delete-on-close, bit 9 requests no sharing, and bit 10 sets the temporary
+attribute. On Windows, the broker applies these options in the native create
+call. Normal closure and session cleanup both release the host handle. Writes
+to temporary files count toward the same cumulative budget.
+
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 
 The header names common status values. Other host NTSTATUS errors can pass through unchanged, including missing files, name collisions, and sharing violations. Guests must handle unknown failure values. Grants 1 and 2 are directory capabilities, not file handles. Closing a file invalidates its handle for the rest of that session.

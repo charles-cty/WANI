@@ -31,6 +31,11 @@ Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREA
 Use `GENERIC_READ | GENERIC_WRITE` with `CREATE_NEW` to read and write a
 new output file through the same handle. Creation fails if the name exists.
 
+Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
+output file. Use zero sharing for an exclusive handle, and
+`FILE_ATTRIBUTE_TEMPORARY` to set the temporary attribute. The host removes
+the file when it closes the handle, including during session cleanup.
+
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.
 
@@ -53,7 +58,7 @@ with null extended parameters supports the same file access modes as
 `CreateDirectoryW` with null security attributes creates a directory under
 `output/`. Create parents first. An occupied target name causes the call to fail.
 
-Overlapped I/O, deletion, overwriting existing output paths, arbitrary sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
+Overlapped I/O, deletion by path, overwriting existing output paths, other sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
 ## Rebuild and relink the library
 

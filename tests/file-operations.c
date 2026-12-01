@@ -163,6 +163,19 @@ int main(void)
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(!CreateDirectoryW(L"positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
+
+    HANDLE temporary = CreateFileW(L"scratch.tmp", GENERIC_READ | GENERIC_WRITE, 0, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(temporary != INVALID_HANDLE_VALUE);
+    CHECK(GetFileInformationByHandleEx(temporary, FileBasicInfo, &basic, sizeof(basic)));
+    CHECK(basic.FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+    CHECK(WriteFile(temporary, "abc", 3, &count, NULL) && count == 3);
+    distance.QuadPart = 1;
+    CHECK(SetFilePointerEx(temporary, distance, NULL, FILE_BEGIN));
+    CHECK(ReadFile(temporary, data, sizeof(data), &count, NULL) && count == 2 && data[0] == 'b' && data[1] == 'c');
+    CHECK(CloseHandle(temporary));
+    CHECK(GetFileAttributesW(L"scratch.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+
     CHECK(SetCurrentDirectoryW(original));
     return 0;
 }
