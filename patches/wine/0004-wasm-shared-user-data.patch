@@ -1,0 +1,13 @@
+diff --git a/wine-sync.c b/wine-sync.c
+--- a/wine-sync.c
++++ b/wine-sync.c
+@@ -39,7 +39,8 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
++/* The guest does not map the NT shared page. Keep dependent functions unresolved. */
++extern const struct _KUSER_SHARED_DATA *user_shared_data;
+
+ /* check if current version is NT or Win95 */
+ static inline BOOL is_version_nt(void)

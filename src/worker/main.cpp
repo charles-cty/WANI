@@ -105,6 +105,15 @@ m3ApiRawFunction(clock_read)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(clock_wait)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, mode);
+    m3ApiGetArg(std::uint64_t, ticks);
+    m3ApiReturn(wani::host::wait_clock(mode, ticks));
+}
+
 m3ApiRawFunction(clock_adjustment)
 {
     (void)runtime; (void)_ctx;
@@ -532,7 +541,8 @@ std::uint32_t execute()
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
         {"filesystem_info", "i(ii)", filesystem_info}, {"volume_space", "i(ii)", volume_space},
-        {"clock_read", "i(ii)", clock_read}, {"clock_adjustment", "i(ii)", clock_adjustment},
+        {"clock_read", "i(ii)", clock_read}, {"clock_wait", "i(iI)", clock_wait},
+        {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_storage", "i(iii)", file_storage},

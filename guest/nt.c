@@ -77,6 +77,18 @@ NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
     return status;
 }
 
+NTSTATUS WINAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER* timeout)
+{
+    /* The guest has no APC queue. The worker always waits without native APCs. */
+    (void)alertable;
+    LONGLONG ticks = INT64_MIN;
+    if (timeout) memcpy(&ticks, timeout, sizeof(ticks));
+    // NULL and the largest relative interval both outlast the session deadline.
+    if (ticks == INT64_MIN) return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, INT64_MAX);
+    if (ticks < 0) return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, -ticks);
+    return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_UNTIL_UTC, ticks);
+}
+
 typedef struct PreciseTimeAdjustment {
     ULONG64 adjustment, interval;
     BOOLEAN disabled;
@@ -1099,10 +1111,10 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
 {
     return transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
 }
-DWORD WINAPI WaitForSingleObject(HANDLE handle, DWORD timeout)
+NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
-    (void)handle; (void)timeout;
-    __builtin_trap(); /* Synchronous NT adapters never return STATUS_PENDING. */
+    (void)handle; (void)alertable; (void)timeout;
+    return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,

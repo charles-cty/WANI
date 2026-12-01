@@ -8,6 +8,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE_T, PCWCH, SIZE_T, BOOLEAN);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDelayExecution(BOOLEAN, const LARGE_INTEGER*);
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER*, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
@@ -100,6 +101,16 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
     }
     if (status == 0) result = {ticks.QuadPart, rate.QuadPart};
     return static_cast<std::uint32_t>(status);
+}
+
+std::uint32_t wait_clock(std::uint32_t mode, std::uint64_t ticks)
+{
+    if (ticks > INT64_MAX || (mode != WANI_CLOCK_WAIT_RELATIVE && mode != WANI_CLOCK_WAIT_UNTIL_UTC))
+        return WANI_STATUS_INVALID_PARAMETER;
+    LARGE_INTEGER timeout{};
+    timeout.QuadPart = static_cast<LONGLONG>(ticks);
+    if (mode == WANI_CLOCK_WAIT_RELATIVE) timeout.QuadPart = -timeout.QuadPart;
+    return static_cast<std::uint32_t>(NtDelayExecution(FALSE, &timeout));
 }
 
 std::uint32_t read_clock_adjustment(std::uint32_t precision, wani_clock_adjustment& result)

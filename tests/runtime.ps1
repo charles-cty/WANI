@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-integration-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory "$root\input", "$root\output" | Out-Null
 
-function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string]$ExpectedError = '') {
+function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string]$ExpectedError = '',
+    [int]$TimeoutMs = 50, [string[]]$GuestArguments = @()) {
     "Running $Module (success expected: $Success)"
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $BuildDirectory 'wani.exe'))
     $start.UseShellExecute = $false
@@ -14,7 +15,7 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
         $start.ArgumentList.Add($argument)
     }
     if ($Deadline) {
-        foreach ($argument in @('--gas', '9223372036854775807', '--timeout-ms', '50')) {
+        foreach ($argument in @('--gas', '9223372036854775807', '--timeout-ms', "$TimeoutMs")) {
             $start.ArgumentList.Add($argument)
         }
     } elseif ($Module -eq 'spin.wasm') {
@@ -28,6 +29,10 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
     if ($Module -eq 'abi_tests.wasm') {
         $start.ArgumentList.Add('--handles')
         $start.ArgumentList.Add('2')
+    }
+    if ($GuestArguments.Count) {
+        $start.ArgumentList.Add('--')
+        foreach ($argument in $GuestArguments) { $start.ArgumentList.Add($argument) }
     }
     $process = [Diagnostics.Process]::Start($start)
     try {
@@ -80,6 +85,8 @@ try {
     Invoke-Wani bad_directory_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani spin.wasm $false
     Invoke-Wani spin.wasm $false -Deadline
+    Invoke-Wani 'win32\nt-files.wasm' $false -Deadline -TimeoutMs 1500 -GuestArguments 'wait'
+    if (!(Test-Path -LiteralPath "$root\output\waiting")) { throw 'Guest deadline elapsed before the wait started' }
     # An exclusive open proves no worker or broker retains the guest input handle.
     $exclusive = [IO.File]::Open("$root\input\input.bin", 'Open', 'ReadWrite', 'None')
     $exclusive.Dispose()

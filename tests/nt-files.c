@@ -22,6 +22,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define FlushEx NtFlushBuffersFileEx
 #define QueryClock NtQuerySystemTime
 #define QueryCounter NtQueryPerformanceCounter
+#define Delay NtDelayExecution
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
 #define QueryObject NtQueryObject
@@ -41,6 +42,7 @@ typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
 typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
+typedef NTSTATUS (NTAPI *DelayFn)(BOOLEAN,const LARGE_INTEGER*);
 typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *QueryObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
@@ -56,6 +58,7 @@ static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
+static DelayFn Delay;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
 static QueryObjectFn QueryObject;
@@ -94,6 +97,23 @@ static int check_handle_flags(HANDLE handle)
 static uint64_t file_ticks(FILETIME time)
 {
     return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
+}
+
+static int check_delay(void)
+{
+    LARGE_INTEGER before, after, rate, deadline;
+    CHECK(QueryCounter(&before, &rate) == 0 && rate.QuadPart > 0);
+    Sleep(50);
+    CHECK(QueryCounter(&after, NULL) == 0);
+    CHECK(after.QuadPart - before.QuadPart >= rate.QuadPart / 50);
+    CHECK(SleepEx(0, TRUE) == 0);
+    deadline.QuadPart = 1;
+    CHECK(Delay(FALSE, &deadline) == 0);
+    CHECK(QueryCounter(&before, NULL) == 0 && QueryClock(&deadline) == 0);
+    deadline.QuadPart += 500000; /* 50 ms in 100 ns units. */
+    CHECK(Delay(FALSE, &deadline) == 0 && QueryCounter(&after, NULL) == 0);
+    CHECK(after.QuadPart - before.QuadPart >= rate.QuadPart / 50);
+    return 0;
 }
 
 static int check_ordinal_comparison(void)
@@ -175,8 +195,14 @@ static int check_calendar(uint64_t earliest, uint64_t latest)
     return 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    if (argc == 2 && argv[1][0] == 'w') {
+        HANDLE marker = CreateFileW(L"output/waiting", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, 0, NULL);
+        CHECK(marker != INVALID_HANDLE_VALUE && CloseHandle(marker));
+        Sleep(INFINITE);
+        return __LINE__;
+    }
 #ifndef __wasm__
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
     Open = (OpenFn)GetProcAddress(module, "NtOpenFile");
@@ -188,6 +214,7 @@ int main(void)
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
+    Delay = (DelayFn)GetProcAddress(module, "NtDelayExecution");
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
     QueryObject = (QueryObjectFn)GetProcAddress(module, "NtQueryObject");
@@ -198,13 +225,15 @@ int main(void)
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
-    CHECK(QueryClock && QueryCounter && CompareUnicode && QuerySystem && GetPreciseAdjustment);
+    CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
     CHECK(QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
     const int adjustment_error = check_clock_adjustment();
     if (adjustment_error) return adjustment_error;
+    const int delay_error = check_delay();
+    if (delay_error) return delay_error;
     LARGE_INTEGER realtime, first, last, rate, frequency;
     FILETIME ordinary, precise;
     CHECK(QueryClock(&realtime) == 0);

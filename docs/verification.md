@@ -13,7 +13,7 @@ use Windows-local paths.
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
 | Internal guest ABI | `wani_v1`, explicit wasm32 pointers, unsigned offsets, owned copied request data, bounded sequenced records |
 | File capabilities | `file_authority`: rights, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, and rejected-query cursor preservation |
-| Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, independent wall-clock timeout |
+| Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, wall-clock timeout during execution and indefinite sleep |
 | Resource accounting | Handle count, cumulative writes and file extent checked in `file_authority`; worker has one-process and 512 MiB job limits |
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
@@ -24,7 +24,7 @@ use Windows-local paths.
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
-| Complete WINE file, volume, memory, and process translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed patches |
+| Complete WINE file, volume, memory, process, and sync translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed patches |
 | Expanded NT file operations | `win32_application` compares file metadata, seek, resize, flush, direct NT offsets and append with native Windows; `file_authority` checks resize rights and quota boundaries |
 | Directory enumeration | `directory`: native/WASM Win32 and direct NT comparisons, scanner oracle, Unicode, wildcard and buffer boundaries, restart, independent cursors, heap exhaustion/recovery, and reparse denial |
 

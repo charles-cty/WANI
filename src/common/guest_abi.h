@@ -31,6 +31,8 @@
 #define WANI_CLOCK_MONOTONIC 3u
 #define WANI_CLOCK_ADJUSTMENT_STANDARD 1u
 #define WANI_CLOCK_ADJUSTMENT_PRECISE 2u
+#define WANI_CLOCK_WAIT_RELATIVE 1u
+#define WANI_CLOCK_WAIT_UNTIL_UTC 2u
 #define WANI_TIME_UTC_TO_LOCAL 1u
 #define WANI_TIME_LOCAL_TO_UTC 2u
 #define WANI_STREAM_DISK 1u
@@ -150,6 +152,8 @@ typedef struct wani_clock_reading {
     int64_t ticks, ticks_per_second;
 } wani_clock_reading;
 WANI_IMPORT("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
+/* Relative duration or absolute UTC time since 1601, in 100 ns units. */
+WANI_IMPORT("clock_wait") uint32_t wani_clock_wait(uint32_t mode, uint64_t ticks);
 typedef struct wani_clock_adjustment {
     uint64_t adjustment_100ns, interval_100ns;
     uint32_t disabled, reserved;

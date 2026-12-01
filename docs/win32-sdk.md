@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file, volume, memory, and process translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for arguments, the environment, streams, and exit codes.
+The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file, volume, memory, process, and sync translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for arguments, the environment, streams, and exit codes.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
 the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
@@ -135,7 +135,7 @@ for the scanner example, record classes, limits, and native comparison tests.
 The build applies a small source patch for WASM search cleanup in addition to
 the header patches; complete WINE translation units remain the build inputs.
 
-## Read time
+## Clocks and delays
 
 `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` return UTC.
 `QueryPerformanceCounter` and `QueryPerformanceFrequency` provide a
@@ -145,6 +145,8 @@ monotonic counter and its tick rate for measuring elapsed time.
 with millisecond precision.
 `GetLocalTime` returns local calendar fields. `FileTimeToLocalFileTime` and
 `LocalFileTimeToFileTime` use the host's current UTC offset.
+`Sleep` and `SleepEx` suspend guest execution for the requested time.
+`INFINITE` waits until the session deadline. The guest has no APC queue.
 
 ## Process and private heaps
 

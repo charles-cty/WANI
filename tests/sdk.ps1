@@ -49,7 +49,7 @@ int main(void) {
         }
     } finally { $captured.Dispose(); $process.Dispose() }
     [IO.File]::WriteAllText("$root\application\unsupported.c", '#include <windows.h>
-int main(void) { Sleep(1); return 0; }')
+int main(void) { return (int)GetTickCount(); }')
     $before = (Get-FileHash -LiteralPath "$root\user.wasm").Hash
     $rejected = $false
     try {

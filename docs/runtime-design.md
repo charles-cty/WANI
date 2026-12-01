@@ -42,6 +42,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC or monotonic time and its tick rate |
+| `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 | `text_convert` | Convert counted text between UTF-16 and the host's ANSI or OEM code page |
@@ -75,6 +76,7 @@ resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
+clock_wait(mode:i32, ticks:i64) -> i32
 clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
@@ -165,6 +167,12 @@ per second. Modes 1 and 2 read standard and precise UTC respectively, at
 counter with an unspecified origin and a fixed host tick rate. The worker
 reads these clocks locally. An invalid mode returns `STATUS_INVALID_PARAMETER`
 and preserves the output.
+
+`clock_wait` accepts unsigned 100 ns ticks up to `INT64_MAX`. Mode 1 waits
+for a relative duration. Mode 2 waits until a UTC time measured from
+1601-01-01 UTC. Zero or an expired deadline does not request a timed wait.
+The worker waits locally. The broker's session deadline still applies while
+the worker is waiting.
 
 `clock_adjustment` uses precision 1 for the standard query and 2 for the
 precise query. It writes a 24-byte record with the adjustment per interval
