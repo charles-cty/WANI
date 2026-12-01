@@ -128,9 +128,10 @@ int main(void)
     CHECK(WriteFile(output, "XY", 2, &count, NULL) && count == 2);
     CHECK(SetEndOfFile(output));
     CHECK(GetFileSizeEx(output, &size) && size.QuadPart == 4);
-    distance.QuadPart = 6;
-    CHECK(SetFilePointerEx(output, distance, NULL, FILE_BEGIN));
-    CHECK(SetEndOfFile(output));
+    FILE_END_OF_FILE_INFO eof;
+    eof.EndOfFile.QuadPart = 6;
+    CHECK(SetFilePointerEx(output, eof.EndOfFile, NULL, FILE_BEGIN));
+    CHECK(SetFileInformationByHandle(output, FileEndOfFileInfo, &eof, sizeof(eof)));
     CHECK(GetFileSizeEx(output, &size) && size.QuadPart == 6);
     distance.QuadPart = 0;
     CHECK(SetFilePointerEx(output, distance, &position, FILE_CURRENT) && position.QuadPart == 6);
@@ -141,7 +142,9 @@ int main(void)
     const FILETIME expected_write = {write_ticks.LowPart, write_ticks.HighPart};
     FILETIME initial_creation, updated_creation, updated_write;
     CHECK(GetFileTime(output, &initial_creation, NULL, NULL));
-    CHECK(SetFileTime(output, NULL, NULL, &expected_write));
+    basic = (FILE_BASIC_INFO){0};
+    basic.LastWriteTime.QuadPart = (LONGLONG)write_ticks.QuadPart;
+    CHECK(SetFileInformationByHandle(output, FileBasicInfo, &basic, sizeof(basic)));
     CHECK(GetFileTime(output, &updated_creation, NULL, &updated_write));
     CHECK(updated_creation.dwLowDateTime == initial_creation.dwLowDateTime &&
         updated_creation.dwHighDateTime == initial_creation.dwHighDateTime);

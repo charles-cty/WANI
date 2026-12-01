@@ -74,6 +74,8 @@ either grant, `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`.
 newly created output file while its writable handle is open. These run the
 original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.
+`SetFileInformationByHandle` accepts `FileEndOfFileInfo` and the timestamp
+fields of `FileBasicInfo` on writable output files.
 See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.
 

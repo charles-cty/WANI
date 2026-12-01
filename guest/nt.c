@@ -209,6 +209,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000023: return ERROR_INSUFFICIENT_BUFFER;
     case 0xc0000011: return ERROR_HANDLE_EOF;
     case 0xc0000022: return ERROR_ACCESS_DENIED;
+    case 0xc0000033: return ERROR_INVALID_NAME;
     case 0xc0000034: return ERROR_FILE_NOT_FOUND;
     case 0xc0000035: return ERROR_ALREADY_EXISTS;
     case 0xc000003a: return ERROR_PATH_NOT_FOUND;
@@ -319,20 +320,20 @@ ULONG WINAPI RtlGetFullPathName_U(const WCHAR* source, ULONG capacity, WCHAR* bu
     return bytes;
 }
 
-BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
+NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR* source, UNICODE_STRING* result,
     WCHAR** part, CURDIR* relative)
 {
     (void)relative;
-    if (!source) return FALSE;
+    if (!source) return STATUS_OBJECT_NAME_INVALID;
     size_t source_length = 0;
     while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
     WCHAR path_storage[DOS_PATH_CAPACITY];
     size_t length = resolve_dos_path(source, source_length, path_storage);
-    if (!length) return FALSE;
+    if (!length) return STATUS_OBJECT_NAME_INVALID;
     const size_t prefix_units = sizeof(nt_dos_prefix) / sizeof(WCHAR);
     const size_t total = prefix_units + length;
     result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (total + 1) * sizeof(WCHAR));
-    if (!result->Buffer) return FALSE;
+    if (!result->Buffer) return STATUS_NO_MEMORY;
     memcpy(result->Buffer, nt_dos_prefix, sizeof(nt_dos_prefix));
     memcpy(result->Buffer + prefix_units, path_storage, (length + 1) * sizeof(WCHAR));
     result->Length = (USHORT)(total * sizeof(WCHAR));
@@ -344,7 +345,13 @@ BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING*
             *part = result->Buffer + prefix_units + length;
         }
     }
-    return TRUE;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
+    WCHAR** part, CURDIR* relative)
+{
+    return RtlDosPathNameToNtPathName_U_WithStatus(source, result, part, relative) == STATUS_SUCCESS;
 }
 
 ULONG WINAPI RtlGetCurrentDirectory_U(ULONG capacity, WCHAR* buffer)
