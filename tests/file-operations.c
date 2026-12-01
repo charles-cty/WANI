@@ -38,6 +38,7 @@ int main(void)
     CHECK(SetFilePointerEx(input, distance, NULL, FILE_BEGIN));
     CHECK(ReadFile(input, data, 1, &count, NULL) && count == 1 && data[0] == 65);
     CHECK(!SetEndOfFile(input) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!SetFileTime(input, &created, NULL, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(CloseHandle(input));
     CHECK(!GetFileSizeEx(input, &size) && GetLastError() == ERROR_INVALID_HANDLE);
 
@@ -58,6 +59,17 @@ int main(void)
     CHECK(SetFilePointerEx(output, distance, &position, FILE_CURRENT) && position.QuadPart == 6);
     CHECK(WriteFile(output, "!", 1, &count, NULL) && count == 1);
     CHECK(FlushFileBuffers(output));
+    ULARGE_INTEGER write_ticks;
+    write_ticks.QuadPart = 132274080000000000ULL; /* 2020-02-29 00:00:00 UTC */
+    const FILETIME expected_write = {write_ticks.LowPart, write_ticks.HighPart};
+    FILETIME initial_creation, updated_creation, updated_write;
+    CHECK(GetFileTime(output, &initial_creation, NULL, NULL));
+    CHECK(SetFileTime(output, NULL, NULL, &expected_write));
+    CHECK(GetFileTime(output, &updated_creation, NULL, &updated_write));
+    CHECK(updated_creation.dwLowDateTime == initial_creation.dwLowDateTime &&
+        updated_creation.dwHighDateTime == initial_creation.dwHighDateTime);
+    CHECK(updated_write.dwLowDateTime == expected_write.dwLowDateTime &&
+        updated_write.dwHighDateTime == expected_write.dwHighDateTime);
     CHECK(CloseHandle(output));
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
     return 0;

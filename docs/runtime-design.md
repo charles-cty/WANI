@@ -29,6 +29,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_identity` | Query the volume and file identity of an open file or directory |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
+| `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -49,6 +50,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
+file_set_times(handle:i32, times:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -77,6 +79,11 @@ Kind 1 returns the alignment requirement in bytes. Kind 2 returns the
 stored size, NT compression format code, and compression unit, chunk, and
 cluster shifts. Unused and reserved fields are zero. Errors preserve the
 output. A host that cannot provide a query's metadata can reject that kind.
+
+`file_set_times` reads a 24-byte record of little-endian signed 64-bit
+creation, access, and write timestamps in NT time units. A positive value sets
+the corresponding time and zero leaves it unchanged. The broker only accepts
+live writable output file handles and rejects negative timestamps.
 
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries use NT record

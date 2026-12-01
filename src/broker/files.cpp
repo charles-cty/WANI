@@ -108,6 +108,17 @@ FileResult Files::flush(std::uint32_t id)
     return found->second.object.flush();
 }
 
+FileResult Files::set_times(std::uint32_t id, const wani_file_times& times)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (times.creation < 0 || times.access < 0 || times.write < 0)
+        return {WANI_STATUS_INVALID_PARAMETER};
+    if (!times.creation && !times.access && !times.write) return {};
+    return found->second.object.set_times(times);
+}
+
 FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity)
 {

@@ -404,6 +404,16 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     unsigned slot = find_handle(handle);
     if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
     if (handles[slot].directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (kind == FileBasicInformation) {
+        FILE_BASIC_INFORMATION basic;
+        if (length < sizeof(basic)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        memcpy(&basic, buffer, sizeof(basic));
+        if (basic.ChangeTime.QuadPart || basic.FileAttributes)
+            return io->Status = STATUS_NOT_SUPPORTED;
+        const wani_file_times times = {basic.CreationTime.QuadPart, basic.LastAccessTime.QuadPart,
+            basic.LastWriteTime.QuadPart};
+        return io->Status = (NTSTATUS)wani_set_file_times(handles[slot].id, &times);
+    }
     if (kind != FilePositionInformation && kind != FileEndOfFileInformation)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (length < sizeof(LARGE_INTEGER)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;

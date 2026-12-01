@@ -74,6 +74,9 @@ uint32_t wani_main(void)
         storage.alignment_bytes != 42) return 22;
     if (wani_get_file_storage(first, WANI_STORAGE_ALIGNMENT, &storage) != WANI_STATUS_INVALID_HANDLE ||
         storage.alignment_bytes != 42) return 23;
+    const wani_file_times times = {42, 0, 0};
+    if (wani_set_file_times(second, &times) != WANI_STATUS_ACCESS_DENIED) return 24;
+    if (wani_set_file_times(first, &times) != WANI_STATUS_INVALID_HANDLE) return 25;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

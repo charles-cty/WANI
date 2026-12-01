@@ -50,6 +50,11 @@ try {
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61625859000021') {
                 throw 'Seek, overwrite, truncate, or extension content differs'
             }
+            $expectedWriteTime = [DateTime]::new(2020, 2, 29, 0, 0, 0, [DateTimeKind]::Utc)
+            if ($nativeFiles[0].LastWriteTimeUtc -ne $expectedWriteTime -or
+                $guestFiles[0].LastWriteTimeUtc -ne $expectedWriteTime) {
+                throw 'Output last-write time did not persist'
+            }
         } else {
             $bytes = [IO.File]::ReadAllBytes($guestFiles[0].FullName)
             if ($bytes.Length -ne 131077) { throw 'Large write truncated' }

@@ -42,7 +42,9 @@ The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandleEx` for basic, standard, attribute-tag, file ID,
 alignment, and compression information,
 `GetFileAttributesExW` for input files, `SetFilePointerEx`, `SetEndOfFile`, and
-`FlushFileBuffers`. These run the original WINE implementations. Seeking and
+`FlushFileBuffers`. `SetFileTime` sets creation, access, and write times on a
+newly created output file while its writable handle is open. These run the
+original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.
 See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.

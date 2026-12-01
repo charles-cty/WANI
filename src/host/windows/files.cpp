@@ -79,7 +79,8 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, bool directory,
     IO_STATUS_BLOCK io{};
     HANDLE opened = nullptr;
     const ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES |
-        (directory ? FILE_LIST_DIRECTORY | FILE_TRAVERSE : create ? FILE_WRITE_DATA : FILE_READ_DATA);
+        (directory ? FILE_LIST_DIRECTORY | FILE_TRAVERSE :
+         create ? FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES : FILE_READ_DATA);
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
         FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
         synchronous_nonalert | open_reparse_point | (directory ? directory_file : non_directory_file),
@@ -211,6 +212,18 @@ FileResult File::flush() const
 {
     IO_STATUS_BLOCK io{};
     return {static_cast<std::uint32_t>(NtFlushBuffersFile(NativeAccess::get(object_), &io))};
+}
+
+FileResult File::set_times(const wani_file_times& times) const
+{
+    FILE_BASIC_INFO info{};
+    info.CreationTime.QuadPart = times.creation;
+    info.LastAccessTime.QuadPart = times.access;
+    info.LastWriteTime.QuadPart = times.write;
+    IO_STATUS_BLOCK io{};
+    const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(4)); // FileBasicInformation
+    return {static_cast<std::uint32_t>(status)};
 }
 
 FileResult File::query_directory(std::uint32_t options, const void* mask,

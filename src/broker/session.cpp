@@ -43,9 +43,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         check(!worker.expired(), "Session deadline exceeded");
         check(received, "Worker disconnected before completion");
         check(sequence != UINT32_MAX && wani::valid_request(request, ++sequence), "Invalid worker request");
-        if (request.operation == wani::Operation::open || request.operation == wani::Operation::directory_query || request.operation == wani::Operation::write ||
-            request.operation == wani::Operation::stream_write ||
-            request.operation == wani::Operation::finish)
+        if (wani::request_has_payload(request.operation))
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
         wani::FileResult result{};
         std::uint32_t payload_size = 0;
@@ -99,6 +97,12 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::flush: result = files.flush(request.handle); break;
+        case wani::Operation::file_set_times: {
+            wani_file_times times{};
+            memcpy(&times, payload.data(), sizeof(times));
+            result = files.set_times(request.handle, times);
+            break;
+        }
         case wani::Operation::stream_write: {
             if (request.length > stream_budget) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }
             result = host::write_stream(request.handle, payload.data(), request.length);

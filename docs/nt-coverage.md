@@ -13,7 +13,7 @@ an unsupported-operation error.
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation`, `FileAlignmentInformation`, `FileCompressionInformation` |
-| `NtSetInformationFile` | `FilePositionInformation` and `FileEndOfFileInformation` |
+| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for an existing input file |
@@ -51,6 +51,11 @@ Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
 host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
 for an already-open file or directory. The pair is suitable for identity
 comparison within the host filesystem's guarantees.
+
+Timestamp updates require a live writable output file. The supported
+`FileBasicInformation` fields are creation, access, and write time with
+positive NT timestamps. Zero leaves a field unchanged. Change time, file
+attributes, and the negative timestamp sentinels are unsupported.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -94,6 +99,7 @@ original implementations through the guest NT layer.
 | Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
+| Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
@@ -114,3 +120,19 @@ and handle lifetime. `tests/files.cpp` checks broker authority and both sides of
 the resize quota, including attempts to reclaim quota by shrinking a file.
 The runtime test checks the metadata import's memory boundary and preservation
 of result buffers after ordinary operation errors.
+
+## Coverage audit
+
+Track coverage by operation family, including the public entry points, the
+guest NT parameter modes, and the PAL capability. A passing test for one mode
+establishes coverage for that mode. To assess general use, check complete
+workflows that combine the families, using independent programs as test cases.
+
+| Family | Current evidence | Gaps to check |
+| --- | --- | --- |
+| File and directory access | Native and WASM tests cover synchronous I/O, exclusive output creation, seek, resize, and directory enumeration under grants | Metadata-only opens, directory creation, clearing and replacing outputs, rename, and removal |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
+| Startup and streams | The command-line and streams tests cover UTF-8 arguments, stdout, stderr, and exit status | Standard input, environment, and current-directory behavior |
+| Clocks | Native and WASM tests cover UTC reads and monotonic counters | Calendar conversion and local time |
+| Memory and runtime support | WINE file searches exercise the guest heap. Worker tests cover linear-memory limits | Common Win32 memory APIs, C runtime coverage, mappings, and loader behavior |
+| Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

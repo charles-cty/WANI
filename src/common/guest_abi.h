@@ -72,6 +72,11 @@ typedef struct wani_file_storage {
 } wani_file_storage;
 WANI_IMPORT("file_storage") uint32_t wani_get_file_storage(uint32_t handle,
     uint32_t kind, wani_file_storage* result);
+/* Positive NT timestamps. A zero field leaves that timestamp unchanged. */
+typedef struct wani_file_times {
+    int64_t creation, access, write;
+} wani_file_times;
+WANI_IMPORT("file_set_times") uint32_t wani_set_file_times(uint32_t handle, const wani_file_times* times);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.
