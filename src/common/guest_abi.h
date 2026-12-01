@@ -93,6 +93,11 @@ typedef struct wani_filesystem_info {
     uint16_t name[WANI_MAX_FILESYSTEM_NAME];
 } wani_filesystem_info;
 WANI_IMPORT("filesystem_info") uint32_t wani_get_filesystem_info(uint32_t handle, wani_filesystem_info* info);
+typedef struct wani_volume_space {
+    uint64_t total_units, available_units;
+    uint32_t sectors_per_unit, bytes_per_sector;
+} wani_volume_space;
+WANI_IMPORT("volume_space") uint32_t wani_get_volume_space(uint32_t handle, wani_volume_space* space);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
     uint64_t alignment_bytes;

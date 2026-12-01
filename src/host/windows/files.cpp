@@ -280,6 +280,21 @@ FileResult File::filesystem(wani_filesystem_info& result) const
     return {};
 }
 
+FileResult File::volume_space(wani_volume_space& result) const
+{
+    struct Size {
+        LARGE_INTEGER total, available;
+        ULONG sectors_per_unit, bytes_per_sector;
+    } size{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &size, sizeof(size), 3 /* FileFsSizeInformation */);
+    if (status) return {static_cast<std::uint32_t>(status)};
+    result = {static_cast<std::uint64_t>(size.total.QuadPart), static_cast<std::uint64_t>(size.available.QuadPart),
+        size.sectors_per_unit, size.bytes_per_sector};
+    return {};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

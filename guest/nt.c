@@ -806,6 +806,20 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (handle == WANI_STDOUT_HANDLE && !stdout_closed) stream = 1;
     if (handle == WANI_STDERR_HANDLE && !stderr_closed) stream = 2;
     if (stream < 0 && find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (kind == FileFsSizeInformation && stream < 0) {
+        FILE_FS_SIZE_INFORMATION info;
+        if (length < sizeof(info)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        wani_volume_space space;
+        const NTSTATUS status = (NTSTATUS)wani_get_volume_space((uint32_t)(uintptr_t)handle, &space);
+        if (status) return io->Status = status;
+        info.TotalAllocationUnits.QuadPart = (LONGLONG)space.total_units;
+        info.AvailableAllocationUnits.QuadPart = (LONGLONG)space.available_units;
+        info.SectorsPerAllocationUnit = space.sectors_per_unit;
+        info.BytesPerSector = space.bytes_per_sector;
+        memcpy(buffer, &info, sizeof(info));
+        io->Information = sizeof(info);
+        return io->Status = STATUS_SUCCESS;
+    }
     if (kind == FileFsVolumeInformation && stream < 0) {
         const ULONG header_bytes = offsetof(FILE_FS_VOLUME_INFORMATION, VolumeLabel);
         if (length < sizeof(FILE_FS_VOLUME_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;

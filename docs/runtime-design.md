@@ -34,6 +34,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `file_index` | Query the 64-bit filesystem index for an open object |
 | `volume_info` | Query the volume containing an open object |
 | `filesystem_info` | Query the name and attributes of the filesystem containing an open object |
+| `volume_space` | Query capacity and allocation-unit geometry for the volume containing an open object |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `resize` | Change the EOF of a writable file within the session quota |
@@ -63,6 +64,7 @@ file_identity(handle:i32, identity_out:i32) -> i32
 file_index(handle:i32, index_out:i32) -> i32
 volume_info(handle:i32, volume_out:i32) -> i32
 filesystem_info(handle:i32, filesystem_out:i32) -> i32
+volume_space(handle:i32, space_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
 resize(handle:i32, size:i64) -> i32
@@ -117,6 +119,13 @@ Both imports require an open session handle and preserve the result on failure.
 The query requires an open session handle and preserves the result on failure.
 The flags describe the host filesystem. The session grant still controls
 operations on that filesystem.
+
+`volume_space` writes a 24-byte record with the total and available allocation
+unit counts as 64-bit values, followed by 32-bit counts for sectors per
+allocation unit and bytes per sector. It requires an open session handle and
+preserves the result on failure. The reported space describes the backing
+volume and can change between calls. WANI enforces the session write budget
+separately.
 
 `file_storage` writes a 24-byte record for an existing session handle.
 Kind 1 returns the alignment requirement in bytes. Kind 2 returns the

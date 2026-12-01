@@ -113,6 +113,13 @@ FileResult Files::filesystem(std::uint32_t id, wani_filesystem_info& result)
     return found->second.object.filesystem(result);
 }
 
+FileResult Files::volume_space(std::uint32_t id, wani_volume_space& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object.volume_space(result);
+}
+
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);

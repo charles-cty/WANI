@@ -22,6 +22,7 @@ public:
     FileResult index(std::uint32_t id, std::uint64_t& result);
     FileResult volume(std::uint32_t id, wani_volume_info& result);
     FileResult filesystem(std::uint32_t id, wani_filesystem_info& result);
+    FileResult volume_space(std::uint32_t id, wani_volume_space& result);
     FileResult storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);

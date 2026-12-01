@@ -114,7 +114,12 @@ uint32_t wani_main(void)
     if (wani_get_filesystem_info(directory, &filesystem) || !filesystem.name_units) return 46;
     if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_ACCESS_DENIED)
         return 47;
-    if (wani_close(directory)) return 48;
+    wani_volume_space space;
+    if (wani_get_volume_space(directory, &space) || !space.total_units || !space.bytes_per_sector) return 48;
+    if (wani_close(directory)) return 49;
+    space.total_units = 99;
+    if (wani_get_volume_space(directory, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
+        return 50;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

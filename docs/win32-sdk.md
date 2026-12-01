@@ -90,6 +90,10 @@ govern file access and writes.
 roots `I:\` and `O:\` or the corresponding `input/` and `output/` aliases.
 A null root selects the current guest drive.
 
+`GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
+either grant. They report available space and capacity on the backing volume.
+Use the session's write budget to determine how much the guest may write.
+
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
 It compiles the complete `kernelbase/file.c` and `kernelbase/volume.c`
 translation units and lets the linker discard unused functions. Unsupported dependencies in retained code

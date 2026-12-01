@@ -131,19 +131,56 @@ static int check_filesystem(HANDLE handle)
     return 0;
 }
 
+static int check_volume_space(HANDLE file, const WCHAR* root, const char* narrow_root)
+{
+    struct {
+        LARGE_INTEGER total, available;
+        ULONG sectors_per_unit, bytes_per_sector;
+    } space = {0};
+    space.total.QuadPart = -1;
+    IO_STATUS_BLOCK io;
+    CHECK(QueryVolume(file, &io, &space, sizeof(space) - 1, 3 /* FileFsSizeInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(space.total.QuadPart == -1);
+    CHECK(QueryVolume(file, &io, &space, sizeof(space), 3) == 0 && io.Information == sizeof(space));
+    CHECK(space.total.QuadPart > 0 && space.available.QuadPart >= 0 && space.available.QuadPart <= space.total.QuadPart);
+    CHECK(space.sectors_per_unit && space.bytes_per_sector);
+    const uint64_t unit_bytes = (uint64_t)space.sectors_per_unit * space.bytes_per_sector;
+    const uint64_t total_bytes = (uint64_t)space.total.QuadPart * unit_bytes;
+    emit(&space.total.QuadPart, sizeof(space.total.QuadPart));
+    word(space.sectors_per_unit);
+    word(space.bytes_per_sector);
+
+    ULARGE_INTEGER available, total, free;
+    CHECK(GetDiskFreeSpaceExW(root, &available, &total, &free));
+    CHECK(total.QuadPart == total_bytes && available.QuadPart <= total_bytes && available.QuadPart <= free.QuadPart);
+    CHECK(GetDiskFreeSpaceExA(narrow_root, NULL, &total, NULL) && total.QuadPart == total_bytes);
+    DWORD sectors, bytes;
+    CHECK(GetDiskFreeSpaceW(root, &sectors, &bytes, NULL, NULL));
+    CHECK(sectors == space.sectors_per_unit && bytes == space.bytes_per_sector);
+    CHECK(GetDiskFreeSpaceA(narrow_root, &sectors, &bytes, NULL, NULL));
+    CHECK(sectors == space.sectors_per_unit && bytes == space.bytes_per_sector);
+    return 0;
+}
+
 static int check_volume_paths(HANDLE file)
 {
     WCHAR root[MAX_PATH];
+    char narrow[MAX_PATH];
 #ifdef __wasm__
     root[0] = 'I';
     root[1] = ':';
     root[2] = '\\';
     root[3] = 0;
+    narrow[0] = 'I';
+    narrow[1] = ':';
+    narrow[2] = '\\';
+    narrow[3] = 0;
 #else
     WCHAR full[MAX_PATH];
     const DWORD length = GetFullPathNameW(L"input\\file001.txt", ARRAYSIZE(full), full, NULL);
     CHECK(length && length < ARRAYSIZE(full));
     CHECK(GetVolumePathNameW(full, root, ARRAYSIZE(root)));
+    CHECK(WideCharToMultiByte(CP_ACP, 0, root, -1, narrow, ARRAYSIZE(narrow), NULL, NULL));
 #endif
     DWORD expected, maximum, flags;
     CHECK(GetVolumeInformationByHandleW(file, NULL, 0, &expected, &maximum, &flags, NULL, 0));
@@ -156,11 +193,9 @@ static int check_volume_paths(HANDLE file)
     CHECK(!GetVolumeInformationW(L"I:\\nested\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
     CHECK(!GetVolumeInformationW(L"C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
 #else
-    char narrow[MAX_PATH];
-    CHECK(WideCharToMultiByte(CP_ACP, 0, root, -1, narrow, ARRAYSIZE(narrow), NULL, NULL));
     CHECK(GetVolumeInformationA(narrow, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
 #endif
-    return 0;
+    return check_volume_space(file, root, narrow);
 }
 
 typedef struct FileIdentity {
