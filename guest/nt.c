@@ -83,6 +83,82 @@ BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER* frequency)
     return RtlQueryPerformanceFrequency(frequency);
 }
 
+static const uint8_t month_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+#define TICKS_PER_MILLISECOND INT64_C(10000)
+#define TICKS_PER_DAY (INT64_C(86400000) * TICKS_PER_MILLISECOND)
+
+static BOOL leap_year(int year)
+{
+    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+}
+
+static int days_in_month(int year, int month)
+{
+    return month_days[month - 1] + (month == 2 && leap_year(year));
+}
+
+static int days_before_year(int year)
+{
+    const int prior = year - 1;
+    return prior * 365 + prior / 4 - prior / 100 + prior / 400;
+}
+
+void WINAPI RtlTimeToTimeFields(const LARGE_INTEGER* time, TIME_FIELDS* fields)
+{
+    const int days_per_cycle = 146097;
+    LONGLONG ticks;
+    memcpy(&ticks, time, sizeof(ticks));
+    int days = (int)(ticks / TICKS_PER_DAY);
+    LONGLONG within_day = ticks % TICKS_PER_DAY;
+    if (within_day < 0) {
+        within_day += TICKS_PER_DAY;
+        --days;
+    }
+    const int milliseconds = (int)(within_day / TICKS_PER_MILLISECOND);
+    const int weekday = ((days + 1) % 7 + 7) % 7; /* 1601-01-01 was Monday. */
+
+    int day_of_cycle = days % days_per_cycle;
+    if (day_of_cycle < 0) day_of_cycle += days_per_cycle;
+    int year = 1601 + 400 * ((days - day_of_cycle) / days_per_cycle);
+    int year_length = 365 + leap_year(year);
+    while (day_of_cycle >= year_length) {
+        day_of_cycle -= year_length;
+        year_length = 365 + leap_year(++year);
+    }
+    int month = 1;
+    int month_length = days_in_month(year, month);
+    while (day_of_cycle >= month_length) {
+        day_of_cycle -= month_length;
+        month_length = days_in_month(year, ++month);
+    }
+    *fields = (TIME_FIELDS){(CSHORT)year, (CSHORT)month, (CSHORT)(day_of_cycle + 1),
+        (CSHORT)(milliseconds / 3600000), (CSHORT)(milliseconds / 60000 % 60),
+        (CSHORT)(milliseconds / 1000 % 60), (CSHORT)(milliseconds % 1000), (CSHORT)weekday};
+}
+
+BOOLEAN WINAPI RtlTimeFieldsToTime(TIME_FIELDS* fields, LARGE_INTEGER* time)
+{
+    const int year = fields->Year;
+    const int month = fields->Month;
+    if (year < 1601 || month < 1 || month > 12 ||
+        fields->Day < 1 || fields->Day > days_in_month(year, month) ||
+        fields->Hour < 0 || fields->Hour > 23 || fields->Minute < 0 || fields->Minute > 59 ||
+        fields->Second < 0 || fields->Second > 59 || fields->Milliseconds < 0 || fields->Milliseconds > 999)
+        return FALSE;
+
+    int days = days_before_year(year) - days_before_year(1601) + fields->Day - 1;
+    for (int preceding = 1; preceding < month; ++preceding)
+        days += days_in_month(year, preceding);
+
+    const int seconds = (fields->Hour * 60 + fields->Minute) * 60 + fields->Second;
+    const LONGLONG within_day = (seconds * 1000 + fields->Milliseconds) * TICKS_PER_MILLISECOND;
+    if (days > (INT64_MAX - within_day) / TICKS_PER_DAY) return FALSE;
+
+    const LONGLONG ticks = days * TICKS_PER_DAY + within_day;
+    memcpy(time, &ticks, sizeof(ticks));
+    return TRUE;
+}
+
 ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
 {
     switch ((uint32_t)status) {

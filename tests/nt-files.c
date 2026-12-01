@@ -43,6 +43,45 @@ static QueryCounterFn QueryCounter;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
+
+static uint64_t file_ticks(FILETIME time)
+{
+    return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
+}
+
+static int check_calendar(uint64_t earliest, uint64_t latest)
+{
+    const FILETIME epoch = {0, 0};
+    SYSTEMTIME fields;
+    CHECK(FileTimeToSystemTime(&epoch, &fields));
+    CHECK(fields.wYear == 1601 && fields.wMonth == 1 && fields.wDay == 1 && fields.wDayOfWeek == 1);
+
+    const SYSTEMTIME leap_day = {2020, 2, 0, 29, 23, 58, 57, 321};
+    FILETIME time;
+    CHECK(SystemTimeToFileTime(&leap_day, &time));
+    CHECK(file_ticks(time) == UINT64_C(132274943373210000));
+    CHECK(FileTimeToSystemTime(&time, &fields));
+    CHECK(fields.wYear == 2020 && fields.wMonth == 2 && fields.wDay == 29 && fields.wDayOfWeek == 6);
+    CHECK(fields.wHour == 23 && fields.wMinute == 58 && fields.wSecond == 57 && fields.wMilliseconds == 321);
+
+    fields = leap_day;
+    fields.wYear = 2000;
+    CHECK(SystemTimeToFileTime(&fields, &time));
+    fields.wYear = 1900;
+    CHECK(!SystemTimeToFileTime(&fields, &time) && GetLastError() == ERROR_INVALID_PARAMETER);
+    const FILETIME invalid = {0, 0x80000000u};
+    CHECK(!FileTimeToSystemTime(&invalid, &fields) && GetLastError() == ERROR_INVALID_PARAMETER);
+    const FILETIME last_tick = {0xffffffffu, 0x7fffffffu};
+    CHECK(FileTimeToSystemTime(&last_tick, &fields));
+    CHECK(fields.wYear == 30828 && fields.wMonth == 9 && fields.wDay == 14);
+    CHECK(fields.wHour == 2 && fields.wMinute == 48 && fields.wSecond == 5 && fields.wMilliseconds == 477);
+
+    GetSystemTime(&fields);
+    CHECK(SystemTimeToFileTime(&fields, &time));
+    CHECK(file_ticks(time) >= earliest && file_ticks(time) <= latest);
+    return 0;
+}
+
 int main(void)
 {
 #ifndef __wasm__
@@ -66,13 +105,15 @@ int main(void)
     CHECK(QueryClock(&realtime) == 0);
     GetSystemTimeAsFileTime(&ordinary);
     GetSystemTimePreciseAsFileTime(&precise);
-    const uint64_t ordinary_ticks = ((uint64_t)ordinary.dwHighDateTime << 32) | ordinary.dwLowDateTime;
-    const uint64_t precise_ticks = ((uint64_t)precise.dwHighDateTime << 32) | precise.dwLowDateTime;
+    const uint64_t ordinary_ticks = file_ticks(ordinary);
+    const uint64_t precise_ticks = file_ticks(precise);
     CHECK(realtime.QuadPart >= INT64_C(116444736000000000));
     const uint64_t earliest = (uint64_t)realtime.QuadPart - UINT64_C(600000000);
     const uint64_t latest = (uint64_t)realtime.QuadPart + UINT64_C(600000000);
     CHECK(ordinary_ticks >= earliest && ordinary_ticks <= latest);
     CHECK(precise_ticks >= earliest && precise_ticks <= latest);
+    int calendar_error = check_calendar(earliest, latest);
+    if (calendar_error) return calendar_error;
     CHECK(QueryCounter(&first, &rate) == 0 && rate.QuadPart > 0);
     CHECK(QueryPerformanceFrequency(&frequency) && frequency.QuadPart == rate.QuadPart);
     CHECK(QueryPerformanceCounter(&last) && last.QuadPart >= first.QuadPart);

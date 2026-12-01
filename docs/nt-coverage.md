@@ -109,6 +109,7 @@ original implementations through the guest NT layer.
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
+| Convert UTC calendar fields | `GetSystemTime`, `FileTimeToSystemTime`, and `SystemTimeToFileTime` | `NtQuerySystemTime` for the current time, plus guest `RtlTimeToTimeFields` and `RtlTimeFieldsToTime` | `clock_read` for the current time |
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
 
@@ -140,6 +141,6 @@ workflows that combine the families, using independent programs as test cases.
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive output creation, seek, resize, and directory enumeration under grants | Directory creation, clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
 | Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, stdout, stderr, and exit status | Console input, stream type queries, environment, and current-directory behavior |
-| Clocks | Native and WASM tests cover UTC reads and monotonic counters | Calendar conversion and local time |
+| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, and monotonic counters | Local time and time zones |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
