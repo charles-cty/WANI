@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements thirteen NT APIs. They operate on files and directories under the
+The guest implements fourteen file and directory NT APIs. They operate under the
 input and output directory grants. NT handles are guest-local IDs. Native file
 handles stay in the broker. The API count excludes functions that only return
 an unsupported-operation error.
@@ -19,6 +19,7 @@ an unsupported-operation error.
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
+| `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation` and `FileFsAttributeInformation` for file and directory handles |
 
 Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
@@ -76,7 +77,7 @@ synchronization objects are outside this implementation.
 ## Clocks
 
 The guest also implements `NtQuerySystemTime` and
-`NtQueryPerformanceCounter`. Including clocks, there are fifteen implemented
+`NtQueryPerformanceCounter`. Including clocks, there are sixteen implemented
 NT APIs. The worker gets UTC time and the monotonic counter from Windows
 through NTDLL. The counter reports its tick rate and accepts a null frequency
 output in the NT signature. The guest supplies the NT signatures and adapts

@@ -8,20 +8,25 @@
 #ifdef __wasm__
 #define TEST_ABORT() __builtin_trap()
 #define QueryDirectory NtQueryDirectoryFile
+#define QueryDirectoryEx NtQueryDirectoryFileEx
 #define QueryFile NtQueryInformationFile
 #define QueryVolume NtQueryVolumeInformationFile
 #define OpenDirectory NtOpenFile
 #define MakePath RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
+NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK,
+    PVOID, ULONG, FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
 #else
 #define TEST_ABORT() ExitProcess(250)
 #pragma warning(disable:4191)
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,BOOLEAN,PUNICODE_STRING,BOOLEAN);
+typedef NTSTATUS (NTAPI *QueryExFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,ULONG,PUNICODE_STRING);
 typedef NTSTATUS (NTAPI *MetadataFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreeFn)(PUNICODE_STRING);
 static QueryFn QueryDirectory;
+static QueryExFn QueryDirectoryEx;
 static MetadataFn QueryFile, QueryVolume;
 static OpenFn OpenDirectory;
 static PathFn MakePath;
@@ -143,6 +148,36 @@ static HANDLE directory(void)
     FreePath(&name);
     return status ? INVALID_HANDLE_VALUE : handle;
 }
+
+static int check_extended_query(void)
+{
+    HANDLE handle = directory();
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    WCHAR pattern[] = L"file00?.txt";
+    UNICODE_STRING mask = {sizeof(pattern) - sizeof(WCHAR), sizeof(pattern), pattern};
+    DWORD first[32], next[32];
+    IO_STATUS_BLOCK io;
+    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, first, sizeof(first), 12, 3, &mask) == 0);
+    CHECK(first[0] == 0 && first[2] == sizeof(pattern) - sizeof(WCHAR));
+    const ULONG first_bytes = (ULONG)io.Information;
+    CHECK(first_bytes == 12 + first[2]);
+    const unsigned char* first_name = (const unsigned char*)(first + 3);
+    const unsigned char* next_name = (const unsigned char*)(next + 3);
+    emit(first_name, first[2]);
+#ifdef __wasm__
+    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, first, sizeof(first), 12, 4, NULL) == (NTSTATUS)0xc00000bb);
+    CHECK(!io.Information);
+#endif
+    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, TRUE, NULL, FALSE) == 0);
+    CHECK(next[0] == 0 && next[2] == first[2] && io.Information == first_bytes);
+    emit(next_name, next[2]);
+    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, 1, NULL) == 0);
+    CHECK(next[0] >= first_bytes && next[0] < io.Information && next[2] == first[2]);
+    for (ULONG i = 0; i < first[2]; ++i) CHECK(next_name[i] == first_name[i]);
+    CHECK(CloseHandle(handle));
+    return 0;
+}
+
 static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single, const WCHAR* pattern, BOOLEAN restart)
 {
     UNICODE_STRING mask;
@@ -191,13 +226,16 @@ int main(void)
 #ifndef __wasm__
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
     QueryDirectory = (QueryFn)GetProcAddress(module, "NtQueryDirectoryFile");
+    QueryDirectoryEx = (QueryExFn)GetProcAddress(module, "NtQueryDirectoryFileEx");
     QueryFile = (MetadataFn)GetProcAddress(module, "NtQueryInformationFile");
     QueryVolume = (MetadataFn)GetProcAddress(module, "NtQueryVolumeInformationFile");
     OpenDirectory = (OpenFn)GetProcAddress(module, "NtOpenFile");
     MakePath = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
-    CHECK(QueryDirectory && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath);
+    CHECK(QueryDirectory && QueryDirectoryEx && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath);
 #endif
+    const int extended_error = check_extended_query();
+    if (extended_error) return extended_error;
     const int narrow_error = check_narrow_file_names();
     if (narrow_error) return narrow_error;
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,

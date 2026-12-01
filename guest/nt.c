@@ -926,6 +926,19 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     return io->Status = status;
 }
 
+NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
+    void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
+    FILE_INFORMATION_CLASS kind, ULONG flags, UNICODE_STRING* mask)
+{
+    const ULONG restart_scan = 0x01, return_single_entry = 0x02;
+    if (flags & ~(restart_scan | return_single_entry)) {
+        io->Information = 0;
+        return io->Status = STATUS_NOT_SUPPORTED;
+    }
+    return NtQueryDirectoryFile(handle, event, apc, context, io, buffer, length, kind,
+        (flags & return_single_entry) != 0, mask, (flags & restart_scan) != 0);
+}
+
 _Static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 64, "NT directory wire layout");
 _Static_assert(offsetof(FILE_FULL_DIR_INFORMATION, FileName) == 68, "NT full directory wire layout");
 _Static_assert(offsetof(FILE_BOTH_DIR_INFORMATION, FileName) == 94, "NT both directory wire layout");

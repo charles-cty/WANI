@@ -1,6 +1,6 @@
 # Directory enumeration
 
-The guest supports synchronous `NtQueryDirectoryFile` and WINE's
+The guest supports synchronous `NtQueryDirectoryFile`, `NtQueryDirectoryFileEx`, and WINE's
 `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` for granted
 directories. `GetFileInformationByHandleEx` can also enumerate a directory
 opened with `CreateFileW`, `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and
@@ -50,6 +50,13 @@ search. A failed initial match and an exhausted cursor can have different
 statuses. Small buffers can produce an error, an initial partial record with
 `STATUS_BUFFER_OVERFLOW`, or a later successful zero-byte result. Callers must
 inspect status and byte count, and provide a larger buffer when required.
+
+`NtQueryDirectoryFileEx` supports flags `SL_RESTART_SCAN` (1) and
+`SL_RETURN_SINGLE_ENTRY` (2), alone or together. Calls to both NT entry points
+on the same handle share one cursor and captured mask. Other flags return
+`STATUS_NOT_SUPPORTED` before querying the cursor. Direct SDK callers can
+declare `NtQueryDirectoryFileEx` with the Windows signature, since the pinned
+Wine header does not declare it.
 
 Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
 single components: separators, colon, NUL, and control characters are rejected.
