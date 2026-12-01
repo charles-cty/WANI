@@ -26,6 +26,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `file_duplicate` | Issue another handle with the same authority to an open file or directory |
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
+| `process_id` | Read the identifier of the current guest process |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
@@ -60,6 +61,7 @@ close(handle:i32) -> i32
 file_duplicate(handle:i32, handle_out:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
+process_id(id_out:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
@@ -92,6 +94,10 @@ word. File I/O still uses explicit offsets at the PAL boundary.
 The argument and standard-stream limits and semantics are defined in the
 [command-line contract](commandline.md). Stream identifiers 1 and 2 select
 stdout and stderr; they are separate from file handles and directory grants.
+
+`process_id` writes a nonzero 32-bit identifier and preserves the result on
+failure. The identifier is stable during the session. On Windows it is the
+worker's process ID. It grants no process access.
 
 `stream_read` requires the `--stdin` grant and a redirected input pipe or file.
 A capacity of zero checks availability without consuming input. EOF returns

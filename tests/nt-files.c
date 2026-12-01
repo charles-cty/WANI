@@ -8,6 +8,7 @@
 #define TEST_INVALID_PARAMETER ((NTSTATUS)0xc000000d)
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
 #define TEST_END_OF_FILE ((NTSTATUS)0xc0000011)
+#define TEST_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024)
 
 typedef struct TestHandleFlags { BOOLEAN inherit, protect; } TestHandleFlags;
 static const OBJECT_INFORMATION_CLASS handle_flag_information = (OBJECT_INFORMATION_CLASS)4;
@@ -29,6 +30,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define PreciseInterruptTime QueryInterruptTimePrecise
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
+#define QueryProcess NtQueryInformationProcess
 #define QueryObject NtQueryObject
 #define SetObject NtSetInformationObject
 #define DuplicateObject NtDuplicateObject
@@ -51,6 +53,7 @@ typedef ULONG (NTAPI *NtTicksFn)(void);
 typedef void (WINAPI *InterruptTimeFn)(PULONGLONG);
 typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+typedef NTSTATUS (NTAPI *QueryProcessFn)(HANDLE,PROCESSINFOCLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *QueryObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *SetObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG);
 typedef NTSTATUS (NTAPI *DuplicateObjectFn)(HANDLE,HANDLE,HANDLE,PHANDLE,ACCESS_MASK,ULONG,ULONG);
@@ -69,6 +72,7 @@ static NtTicksFn NtTicks;
 static InterruptTimeFn InterruptTime, PreciseInterruptTime;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
+static QueryProcessFn QueryProcess;
 static QueryObjectFn QueryObject;
 static SetObjectFn SetObject;
 static DuplicateObjectFn DuplicateObject;
@@ -76,6 +80,36 @@ static PreciseAdjustmentFn GetPreciseAdjustment;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
+
+static int check_process_information(HANDLE file)
+{
+    const HANDLE process = GetCurrentProcess();
+    const DWORD id = GetCurrentProcessId();
+    DWORD exit_code = 0, count = 0;
+    CHECK(id && GetProcessId(process) == id);
+    CHECK(GetExitCodeProcess(process, &exit_code) && exit_code == STILL_ACTIVE);
+    CHECK(GetProcessHandleCount(process, &count) && count > 0);
+    CHECK(!GetProcessId(file) && GetLastError() == ERROR_INVALID_HANDLE);
+    PROCESS_BASIC_INFORMATION basic;
+    ULONG returned = 99;
+    CHECK(QueryProcess(process, ProcessBasicInformation, &basic, sizeof(basic) - 1,
+        &returned) == TEST_LENGTH_MISMATCH && returned == 99);
+    CHECK(QueryProcess(file, ProcessBasicInformation, &basic, sizeof(basic),
+        &returned) == TEST_OBJECT_TYPE_MISMATCH && returned == 99);
+    CHECK(QueryProcess(process, ProcessBasicInformation, &basic, sizeof(basic), &returned) == 0);
+    CHECK(returned == sizeof(basic) && basic.UniqueProcessId == id && basic.PebBaseAddress);
+    const PROCESSINFOCLASS handle_count = (PROCESSINFOCLASS)20;
+    DWORD result = 99;
+    CHECK(QueryProcess(process, handle_count, &result, sizeof(result) + 1,
+        &returned) == TEST_LENGTH_MISMATCH && result == 99);
+    HANDLE duplicate;
+    CHECK(DuplicateHandle(process, file, process, &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(QueryProcess(process, handle_count, &result, sizeof(result), &returned) == 0);
+    CHECK(returned == sizeof(result) && result == count + 1);
+    CHECK(CloseHandle(duplicate));
+    CHECK(GetProcessHandleCount(process, &result) && result == count);
+    return 0;
+}
 
 static int check_handle_flags(HANDLE handle)
 {
@@ -245,6 +279,7 @@ int main(int argc, char** argv)
     PreciseInterruptTime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryInterruptTimePrecise");
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
+    QueryProcess = (QueryProcessFn)GetProcAddress(module, "NtQueryInformationProcess");
     QueryObject = (QueryObjectFn)GetProcAddress(module, "NtQueryObject");
     SetObject = (SetObjectFn)GetProcAddress(module, "NtSetInformationObject");
     DuplicateObject = (DuplicateObjectFn)GetProcAddress(module, "NtDuplicateObject");
@@ -254,7 +289,7 @@ int main(int argc, char** argv)
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
     CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
     CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
-    CHECK(QueryObject && SetObject && DuplicateObject);
+    CHECK(QueryProcess && QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
@@ -292,6 +327,8 @@ int main(int argc, char** argv)
     CHECK(Open(&input, FILE_GENERIC_READ, &attributes, &io,
         FILE_SHARE_READ, 0x60 /* synchronous nonalert, non-directory */) == 0);
     FreePath(&path);
+    const int process_information_error = check_process_information(input);
+    if (process_information_error) return process_information_error;
     const int handle_flags_error = check_handle_flags(input);
     if (handle_flags_error) return handle_flags_error;
     LARGE_INTEGER position;

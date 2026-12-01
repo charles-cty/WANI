@@ -140,6 +140,8 @@ WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
  */
 WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint32_t* bytes);
 WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
+/* Opaque identifier of the current guest process. */
+WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
 WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
     uint32_t length, uint32_t* transferred);

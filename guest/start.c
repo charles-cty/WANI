@@ -14,6 +14,11 @@ HANDLE WINAPI GetCurrentProcess(void)
     return NtCurrentProcess();
 }
 
+DWORD WINAPI GetCurrentProcessId(void)
+{
+    return HandleToULong(NtCurrentTeb()->ClientId.UniqueProcess);
+}
+
 /* The Windows launcher validates UTF-8 before it reaches guest memory. */
 static WCHAR* append_utf16(WCHAR* out, const unsigned char** text)
 {

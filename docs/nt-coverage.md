@@ -89,7 +89,7 @@ attributes, and the negative timestamp sentinels are unsupported.
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Delete/rename, overwrite of existing output
-files, file mapping, asynchronous I/O, processes, threads, registry access, and
+files, file mapping, asynchronous I/O, process creation, threads, registry access, and
 synchronization objects are outside this implementation.
 
 ## Handle attributes
@@ -102,12 +102,22 @@ cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. The guest has no child process creation.
 
+## Current process
+
+`NtQueryInformationProcess` accepts the current process pseudohandle.
+`ProcessBasicInformation` returns the guest PEB, a pending exit status,
+one logical processor in the guest affinity mask, normal base priority 8,
+the current process ID, and zero for the parent ID.
+`ProcessHandleCount` counts open file and directory handles and available
+standard streams. Each duplicate counts separately. Both classes require
+their exact structure length.
+
 ## Clocks
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
-`SystemTimeAdjustmentInformation`. Including handle attributes and clocks,
-there are twenty-two implemented NT APIs. The worker gets UTC time, uptime,
+`SystemTimeAdjustmentInformation`. Across these families the guest
+implements twenty-three NT APIs. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -168,6 +178,7 @@ original implementations through the guest NT layer.
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
+| Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -222,4 +233,4 @@ workflows that combine the families, using independent programs as test cases.
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Active time excluding sleep, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
-| Other host objects | File handles have a broker-owned lifetime and access policy. Handle attributes are guest-local and covered by native/WASM tests | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Other host objects | Native and WASM tests cover guest handle attributes, current process identity and exit status, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

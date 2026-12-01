@@ -60,6 +60,11 @@ static GuestStream* find_stream(HANDLE handle)
 
 TEB* WINAPI NtCurrentTeb(void)
 {
+    if (!thread_environment.ClientId.UniqueProcess) {
+        uint32_t id;
+        if (wani_process_id(&id)) __builtin_trap();
+        thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
+    }
     thread_environment.Peb = &process_environment;
     process_environment.ProcessHeap = (HANDLE)(uintptr_t)1;
     process_environment.ProcessParameters = &process_parameters;
@@ -68,6 +73,7 @@ TEB* WINAPI NtCurrentTeb(void)
     return &thread_environment;
 }
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(void*) == 4 && sizeof(LONG) == 4, "Guest Win32 data model");
+_Static_assert(offsetof(TEB, ClientId) == 8 * sizeof(void*), "WINE process identifier layout");
 _Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-error layout");
 
 NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
@@ -296,6 +302,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000103: return ERROR_DIRECTORY;
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
+    case (uint32_t)STATUS_OBJECT_TYPE_MISMATCH: return ERROR_INVALID_HANDLE;
     case (uint32_t)STATUS_HANDLE_NOT_CLOSABLE: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
     case 0xc00000ef: return ERROR_INVALID_PARAMETER;
@@ -648,6 +655,43 @@ static unsigned find_handle(HANDLE handle)
     for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
         if (id && handles[slot].id == id) return slot;
     return ARRAYSIZE(handles);
+}
+
+NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* result,
+    ULONG length, ULONG* returned_length)
+{
+    ULONG required;
+    switch (kind) {
+    case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
+    case ProcessHandleCount: required = sizeof(ULONG); break;
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
+    if (process != NtCurrentProcess()) {
+        if (find_stream(process) || find_handle(process) < ARRAYSIZE(handles)) return STATUS_OBJECT_TYPE_MISMATCH;
+        return STATUS_INVALID_HANDLE;
+    }
+    if (!result) return STATUS_ACCESS_VIOLATION;
+
+    if (kind == ProcessBasicInformation) {
+        TEB* teb = NtCurrentTeb();
+        const PROCESS_BASIC_INFORMATION info = {
+            .ExitStatus = STATUS_PENDING,
+            .PebBaseAddress = teb->Peb,
+            .AffinityMask = 1,
+            .BasePriority = 8,
+            .UniqueProcessId = HandleToULong(teb->ClientId.UniqueProcess)
+        };
+        memcpy(result, &info, sizeof(info));
+    } else {
+        ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
+            (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);
+        for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
+            if (handles[slot].id) ++count;
+        memcpy(result, &count, sizeof(count));
+    }
+    if (returned_length) *returned_length = required;
+    return STATUS_SUCCESS;
 }
 
 static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)

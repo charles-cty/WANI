@@ -54,3 +54,13 @@
  
  #define UNWIND_HISTORY_TABLE_SIZE 12
  
+--- a/include/processthreadsapi.h
++++ b/include/processthreadsapi.h
+@@ -172,6 +172,7 @@
+ WINBASEAPI BOOL        WINAPI GetExitCodeThread(HANDLE,LPDWORD);
+ WINBASEAPI HRESULT     WINAPI GetMachineTypeAttributes(USHORT,MACHINE_ATTRIBUTES *);
+ WINBASEAPI DWORD       WINAPI GetPriorityClass(HANDLE);
++WINBASEAPI BOOL        WINAPI GetProcessHandleCount(HANDLE,PDWORD);
+ WINBASEAPI DWORD       WINAPI GetProcessId(HANDLE);
+ WINBASEAPI DWORD       WINAPI GetProcessIdOfThread(HANDLE);
+ WINBASEAPI BOOL        WINAPI GetProcessInformation(HANDLE,PROCESS_INFORMATION_CLASS,void*,DWORD);

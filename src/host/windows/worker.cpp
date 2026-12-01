@@ -81,6 +81,16 @@ bool worker_modules_valid()
 {
     return native_modules_only(reinterpret_cast<PEB*>(__readgsqword(0x60)));
 }
+
+std::uint32_t current_process_id(std::uint32_t& id)
+{
+    PROCESS_BASIC_INFORMATION info{};
+    const auto status = NtQueryInformationProcess(reinterpret_cast<HANDLE>(-1), ProcessBasicInformation,
+        &info, sizeof(info), nullptr);
+    if (!status) id = static_cast<std::uint32_t>(info.UniqueProcessId);
+    return static_cast<std::uint32_t>(status);
+}
+
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
 {
     LARGE_INTEGER ticks{}, rate{};
