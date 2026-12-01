@@ -135,22 +135,33 @@ int main(void)
     CHECK(ReadFile(input, data, 1, &count, NULL) && count == 1 && data[0] == 65);
     HANDLE file_copy;
     const HANDLE process = GetCurrentProcess();
-    CHECK(DuplicateHandle(process, input, process, &file_copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    DWORD handle_flags = 0;
+    CHECK(GetHandleInformation(input, &handle_flags) && handle_flags == 0);
+    CHECK(SetHandleInformation(input, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE));
+    CHECK(!CloseHandle(input) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(DuplicateHandle(process, input, process, &file_copy, 0, TRUE, DUPLICATE_SAME_ACCESS));
+    CHECK(GetHandleInformation(file_copy, &handle_flags) && handle_flags == HANDLE_FLAG_INHERIT);
+    CHECK(GetHandleInformation(input, &handle_flags) && handle_flags == HANDLE_FLAG_PROTECT_FROM_CLOSE);
     CHECK(file_copy != input && ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 94);
     distance.QuadPart = 0;
     CHECK(SetFilePointerEx(input, distance, &position, FILE_CURRENT) && position.QuadPart == 4);
     CHECK(!SetEndOfFile(input) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!SetFileTime(input, &created, NULL, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(SetHandleInformation(input, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0));
     CHECK(CloseHandle(input));
     CHECK(!GetFileSizeEx(input, &size) && GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(!DuplicateHandle(process, input, process, &input, 0, FALSE, DUPLICATE_SAME_ACCESS) &&
         GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 123);
     CHECK(CloseHandle(file_copy));
+    CHECK(!GetHandleInformation(file_copy, &handle_flags) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(handle_flags == HANDLE_FLAG_PROTECT_FROM_CLOSE);
 
+    SECURITY_ATTRIBUTES inheritable = {sizeof(inheritable), NULL, TRUE};
     HANDLE metadata = CreateFileA("input/large.bin", 0, FILE_SHARE_READ,
-        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(metadata != INVALID_HANDLE_VALUE);
+    CHECK(GetHandleInformation(metadata, &handle_flags) && handle_flags == HANDLE_FLAG_INHERIT);
     CHECK(GetFileSizeEx(metadata, &size) && size.QuadPart == 131077);
     CHECK(!ReadFile(metadata, data, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(CloseHandle(metadata));

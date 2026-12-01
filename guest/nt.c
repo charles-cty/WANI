@@ -14,14 +14,20 @@ typedef struct GuestOpenFile {
     unsigned references;
     WCHAR name[];
 } GuestOpenFile;
-static struct {
+typedef struct GuestFileHandle {
     uint32_t id;
     GuestOpenFile* file;
-} handles[4096];
+    OBJECT_HANDLE_FLAG_INFORMATION flags;
+} GuestFileHandle;
+typedef struct GuestStream {
+    BOOL closed;
+    OBJECT_HANDLE_FLAG_INFORMATION flags;
+} GuestStream;
+static GuestFileHandle handles[4096];
+static GuestStream standard_input, standard_output, standard_error;
 static PEB process_environment;
 static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
-static BOOL stdin_closed, stdout_closed, stderr_closed;
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
@@ -34,13 +40,21 @@ HANDLE WINAPI GetStdHandle(DWORD kind)
 {
     if (kind == STD_INPUT_HANDLE) {
         uint32_t stream_kind;
-        if (stdin_closed || wani_stream_kind(0, &stream_kind)) return NULL;
+        if (standard_input.closed || wani_stream_kind(0, &stream_kind)) return NULL;
         return WANI_STDIN_HANDLE;
     }
-    if (kind == STD_OUTPUT_HANDLE) return stdout_closed ? NULL : WANI_STDOUT_HANDLE;
-    if (kind == STD_ERROR_HANDLE) return stderr_closed ? NULL : WANI_STDERR_HANDLE;
+    if (kind == STD_OUTPUT_HANDLE) return standard_output.closed ? NULL : WANI_STDOUT_HANDLE;
+    if (kind == STD_ERROR_HANDLE) return standard_error.closed ? NULL : WANI_STDERR_HANDLE;
     SetLastError(ERROR_INVALID_HANDLE);
     return INVALID_HANDLE_VALUE;
+}
+
+static GuestStream* find_stream(HANDLE handle)
+{
+    if (handle == WANI_STDIN_HANDLE && GetStdHandle(STD_INPUT_HANDLE)) return &standard_input;
+    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) return &standard_output;
+    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) return &standard_error;
+    return NULL;
 }
 
 TEB* WINAPI NtCurrentTeb(void)
@@ -253,6 +267,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000103: return ERROR_DIRECTORY;
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
+    case (uint32_t)STATUS_HANDLE_NOT_CLOSABLE: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
     case 0xc00000ef: return ERROR_INVALID_PARAMETER;
     case 0xc00000f0: return ERROR_INVALID_PARAMETER;
@@ -526,7 +541,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
          (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ)) ||
         !supported_options ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
-        attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
+        attributes->SecurityQualityOfService ||
+        (attributes->Attributes & ~OBJ_INHERIT) != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (delete_on_close && !(access & DELETE)) return io->Status = STATUS_INVALID_PARAMETER;
     const unsigned slot = free_handle_slot();
@@ -584,8 +600,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         directory = FALSE;
     }
     if (!status) {
-        handles[slot].id = id;
-        handles[slot].file = opened;
+        handles[slot] = (GuestFileHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
         opened->position = 0;
         opened->directory = directory;
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
@@ -606,12 +621,54 @@ static unsigned find_handle(HANDLE handle)
     return ARRAYSIZE(handles);
 }
 
+static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)
+{
+    GuestStream* stream = find_stream(handle);
+    if (stream) return &stream->flags;
+    const unsigned slot = find_handle(handle);
+    return slot < ARRAYSIZE(handles) ? &handles[slot].flags : NULL;
+}
+
+NTSTATUS WINAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* result,
+    ULONG length, ULONG* required)
+{
+    if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
+    const ULONG size = sizeof(OBJECT_HANDLE_FLAG_INFORMATION);
+    if (length < size) {
+        if (required) *required = size;
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+    const OBJECT_HANDLE_FLAG_INFORMATION process_flags = {0};
+    const OBJECT_HANDLE_FLAG_INFORMATION* flags =
+        handle == NtCurrentProcess() ? &process_flags : find_handle_flags(handle);
+    if (!flags) return STATUS_INVALID_HANDLE;
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    memcpy(result, flags, size);
+    if (required) *required = size;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtSetInformationObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* data, ULONG length)
+{
+    if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
+    if (length != sizeof(OBJECT_HANDLE_FLAG_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (handle == NtCurrentProcess()) return STATUS_ACCESS_DENIED;
+    OBJECT_HANDLE_FLAG_INFORMATION* flags = find_handle_flags(handle);
+    if (!flags) return STATUS_INVALID_HANDLE;
+    if (!data) return STATUS_ACCESS_VIOLATION;
+    OBJECT_HANDLE_FLAG_INFORMATION value;
+    memcpy(&value, data, sizeof(value));
+    flags->Inherit = value.Inherit != 0;
+    flags->ProtectFromClose = value.ProtectFromClose != 0;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
     HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
 {
     (void)access;
     if (source_process != NtCurrentProcess() || target_process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
-    if (attributes || !(options & DUPLICATE_SAME_ACCESS) ||
+    if ((attributes & ~(OBJ_INHERIT | OBJ_PROTECT_CLOSE)) || !(options & DUPLICATE_SAME_ACCESS) ||
         (options & ~(DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES))) return STATUS_NOT_SUPPORTED;
     if (!result) return STATUS_ACCESS_VIOLATION;
     const unsigned source_slot = find_handle(source);
@@ -624,33 +681,30 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
     if (status) return status;
     GuestOpenFile* file = handles[source_slot].file;
     ++file->references;
-    handles[target_slot].id = id;
-    handles[target_slot].file = file;
+    const OBJECT_HANDLE_FLAG_INFORMATION flags = {
+        (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
+    handles[target_slot] = (GuestFileHandle){id, file,
+        options & DUPLICATE_SAME_ATTRIBUTES ? handles[source_slot].flags : flags};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtClose(HANDLE handle)
 {
-    if (handle == WANI_STDIN_HANDLE) {
-        if (!GetStdHandle(STD_INPUT_HANDLE)) return STATUS_INVALID_HANDLE;
-        stdin_closed = TRUE;
-        return STATUS_SUCCESS;
-    }
-    if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
-        BOOL* closed = handle == WANI_STDOUT_HANDLE ? &stdout_closed : &stderr_closed;
-        if (*closed) return STATUS_INVALID_HANDLE;
-        *closed = TRUE;
+    GuestStream* stream = find_stream(handle);
+    if (stream) {
+        if (stream->flags.ProtectFromClose) return STATUS_HANDLE_NOT_CLOSABLE;
+        stream->closed = TRUE;
         return STATUS_SUCCESS;
     }
     unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    if (handles[slot].flags.ProtectFromClose) return STATUS_HANDLE_NOT_CLOSABLE;
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
     if (!status) {
         GuestOpenFile* file = handles[slot].file;
         if (!--file->references) RtlFreeHeap(GetProcessHeap(), 0, file);
-        handles[slot].file = NULL;
-        handles[slot].id = 0;
+        handles[slot] = (GuestFileHandle){0};
     }
     return status;
 }
@@ -904,9 +958,9 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
 {
     io->Information = 0;
     int stream = -1;
-    if (handle == WANI_STDIN_HANDLE && !stdin_closed) stream = 0;
-    if (handle == WANI_STDOUT_HANDLE && !stdout_closed) stream = 1;
-    if (handle == WANI_STDERR_HANDLE && !stderr_closed) stream = 2;
+    if (handle == WANI_STDIN_HANDLE && !standard_input.closed) stream = 0;
+    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) stream = 1;
+    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) stream = 2;
     if (stream < 0 && find_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (kind == FileFsSizeInformation && stream < 0) {
         FILE_FS_SIZE_INFORMATION info;
@@ -975,7 +1029,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
 {
     io->Information = 0;
     if (handle == WANI_STDIN_HANDLE) {
-        if (stdin_closed) return io->Status = STATUS_INVALID_HANDLE;
+        if (standard_input.closed) return io->Status = STATUS_INVALID_HANDLE;
         if (writing) return io->Status = STATUS_ACCESS_DENIED;
         if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
         uint32_t count = 0;
@@ -985,7 +1039,8 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         return io->Status = status;
     }
     if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
-        if (handle == WANI_STDOUT_HANDLE ? stdout_closed : stderr_closed) return io->Status = STATUS_INVALID_HANDLE;
+        if (handle == WANI_STDOUT_HANDLE ? standard_output.closed : standard_error.closed)
+            return io->Status = STATUS_INVALID_HANDLE;
         if (!writing) return io->Status = STATUS_ACCESS_DENIED;
         if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
         NTSTATUS status;

@@ -35,6 +35,11 @@ int main(int argc, char** argv)
     }
     if (argv[1][0] == 'c') {
         if (GetFileType(output) != FILE_TYPE_PIPE || GetFileType(error) != FILE_TYPE_PIPE) return 39;
+        DWORD flags = 0;
+        if (!SetHandleInformation(output, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE) ||
+            !GetHandleInformation(output, &flags) || flags != HANDLE_FLAG_PROTECT_FROM_CLOSE) return 41;
+        if (CloseHandle(output) || GetLastError() != ERROR_INVALID_HANDLE) return 42;
+        if (!SetHandleInformation(output, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0)) return 43;
         if (!CloseHandle(output) || GetStdHandle(STD_OUTPUT_HANDLE) != NULL) return 21;
         if (GetFileType(output) != FILE_TYPE_UNKNOWN || GetLastError() != ERROR_INVALID_HANDLE) return 40;
         if (WriteFile(output, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_HANDLE) return 22;

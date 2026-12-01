@@ -8,6 +8,9 @@
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
 #define TEST_END_OF_FILE ((NTSTATUS)0xc0000011)
 
+typedef struct TestHandleFlags { BOOLEAN inherit, protect; } TestHandleFlags;
+static const OBJECT_INFORMATION_CLASS handle_flag_information = (OBJECT_INFORMATION_CLASS)4;
+
 #ifdef __wasm__
 typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Open NtOpenFile
@@ -21,6 +24,9 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define QueryCounter NtQueryPerformanceCounter
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
+#define QueryObject NtQueryObject
+#define SetObject NtSetInformationObject
+#define DuplicateObject NtDuplicateObject
 #define GetPreciseAdjustment GetSystemTimeAdjustmentPrecise
 #define Path RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
@@ -37,6 +43,9 @@ typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
 typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+typedef NTSTATUS (NTAPI *QueryObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+typedef NTSTATUS (NTAPI *SetObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG);
+typedef NTSTATUS (NTAPI *DuplicateObjectFn)(HANDLE,HANDLE,HANDLE,PHANDLE,ACCESS_MASK,ULONG,ULONG);
 typedef BOOL (WINAPI *PreciseAdjustmentFn)(DWORD64*,DWORD64*,BOOL*);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreePathFn)(PUNICODE_STRING);
@@ -49,10 +58,38 @@ static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
+static QueryObjectFn QueryObject;
+static SetObjectFn SetObject;
+static DuplicateObjectFn DuplicateObject;
 static PreciseAdjustmentFn GetPreciseAdjustment;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
+
+static int check_handle_flags(HANDLE handle)
+{
+    const HANDLE process = GetCurrentProcess();
+    TestHandleFlags flags = {9, 9};
+    ULONG required = 0;
+    CHECK(QueryObject(handle, handle_flag_information, &flags, 1, &required) == TEST_LENGTH_MISMATCH);
+    CHECK(required == sizeof(flags) && flags.inherit == 9 && flags.protect == 9);
+    CHECK(QueryObject(process, handle_flag_information, &flags, sizeof(flags), NULL) == 0);
+    CHECK(!flags.inherit && !flags.protect);
+    flags = (TestHandleFlags){1, 1};
+    CHECK(SetObject(handle, handle_flag_information, &flags, sizeof(flags) + 1) == TEST_LENGTH_MISMATCH);
+    CHECK(SetObject(handle, handle_flag_information, &flags, sizeof(flags)) == 0);
+    HANDLE duplicate;
+    CHECK(DuplicateObject(process, handle, process, &duplicate, 0, 0, DUPLICATE_SAME_ACCESS | 4u) == 0);
+    DWORD duplicate_flags;
+    CHECK(GetHandleInformation(duplicate, &duplicate_flags) &&
+        duplicate_flags == (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE));
+    CHECK(SetHandleInformation(duplicate, HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE, 0));
+    CHECK(CloseHandle(duplicate));
+    CHECK(QueryObject(handle, handle_flag_information, &flags, sizeof(flags), &required) == 0);
+    CHECK(required == sizeof(flags) && flags.inherit && flags.protect);
+    CHECK(SetHandleInformation(handle, HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE, 0));
+    return 0;
+}
 
 static uint64_t file_ticks(FILETIME time)
 {
@@ -153,12 +190,16 @@ int main(void)
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
+    QueryObject = (QueryObjectFn)GetProcAddress(module, "NtQueryObject");
+    SetObject = (SetObjectFn)GetProcAddress(module, "NtSetInformationObject");
+    DuplicateObject = (DuplicateObjectFn)GetProcAddress(module, "NtDuplicateObject");
     GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
         "GetSystemTimeAdjustmentPrecise");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
     CHECK(QueryClock && QueryCounter && CompareUnicode && QuerySystem && GetPreciseAdjustment);
+    CHECK(QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
@@ -194,6 +235,8 @@ int main(void)
     CHECK(Open(&input, FILE_GENERIC_READ, &attributes, &io,
         FILE_SHARE_READ, 0x60 /* synchronous nonalert, non-directory */) == 0);
     FreePath(&path);
+    const int handle_flags_error = check_handle_flags(input);
+    if (handle_flags_error) return handle_flags_error;
     LARGE_INTEGER position;
     position.QuadPart = 2;
     unsigned char data[8] = {0};

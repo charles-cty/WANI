@@ -48,9 +48,10 @@ New output files also support zero sharing, the temporary attribute, and
 
 Duplicate an open file or directory with the current process pseudohandle
 as both process arguments. The duplicate has the original access and shares
-its file position or directory cursor. The supported options are
-`DUPLICATE_SAME_ACCESS` and optional `DUPLICATE_SAME_ATTRIBUTES`, with zero
-handle attributes. Each handle can close independently.
+its file position or directory cursor. Use `DUPLICATE_SAME_ACCESS` and
+select the duplicate's inherit and close-protection flags with
+`OBJ_INHERIT` and `OBJ_PROTECT_CLOSE`. Add `DUPLICATE_SAME_ATTRIBUTES`
+to copy the source flags. Each handle can close independently.
 
 Path attribute queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The queries do not consume a guest
@@ -91,11 +92,21 @@ are rejected. Delete/rename, overwrite of existing output
 files, file mapping, asynchronous I/O, processes, threads, registry access, and
 synchronization objects are outside this implementation.
 
+## Handle attributes
+
+`NtQueryObject` and `NtSetInformationObject` support
+`ObjectHandleFlagInformation` for files, directories, and available standard
+streams. Both flags are local to the guest handle. Protecting a handle from
+close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
+cleared. The current process pseudohandle reports both flags clear and
+returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
+for inspection and copying. The guest has no child process creation.
+
 ## Clocks
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 and `NtQuerySystemInformation` for `SystemTimeAdjustmentInformation`.
-Including clocks, there are eighteen implemented
+Including handle attributes and clocks, there are twenty implemented
 NT APIs. The worker gets UTC time and the monotonic counter from Windows
 through NTDLL. The counter reports its tick rate and accepts a null frequency
 output in the NT signature. The guest supplies the NT signatures and adapts
@@ -149,6 +160,7 @@ original implementations through the guest NT layer.
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
+| Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -201,4 +213,4 @@ workflows that combine the families, using independent programs as test cases.
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, and clock adjustment queries | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
-| Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Other host objects | File handles have a broker-owned lifetime and access policy. Handle attributes are guest-local and covered by native/WASM tests | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

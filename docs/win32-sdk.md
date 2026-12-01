@@ -43,10 +43,13 @@ output file. Use zero sharing for an exclusive handle, and
 the file when it closes the last handle to that open file, including during
 session cleanup.
 
-Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments,
-false inheritance, and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
+Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments
+and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
 directory handle. Both handles share the file position or directory cursor.
 Each counts toward the handle limit and can be closed independently.
+`GetHandleInformation` and `SetHandleInformation` support inheritance and
+close protection on file, directory, and available standard stream handles.
+The inheritance flag is stored in the guest. The guest has no child processes.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.
