@@ -262,6 +262,52 @@ static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
     return written;
 }
 
+ULONG WINAPI RtlGetFullPathName_U(const WCHAR* source, ULONG capacity, WCHAR* buffer, WCHAR** part)
+{
+    if (!source || !*source) return 0;
+    if (part) *part = NULL;
+    size_t source_length = 0;
+    while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
+    WCHAR path[DOS_PATH_CAPACITY];
+    const size_t length = resolve_dos_path(source, source_length, path);
+    if (!length || (path[0] != 'I' && path[0] != 'i' && path[0] != 'O' && path[0] != 'o')) return 0;
+
+    /* Normalize the displayed DOS path without performing any filesystem operation. */
+    size_t write = 3;
+    for (size_t read = 3; read < length;) {
+        if (path[read] == '\\') {
+            ++read;
+            continue;
+        }
+        const size_t start = read;
+        while (read < length && path[read] != '\\') ++read;
+        const size_t count = read - start;
+        if (count == 1 && path[start] == '.') continue;
+        if (count == 2 && path[start] == '.' && path[start + 1] == '.') {
+            while (write > 3 && path[write - 1] != '\\') --write;
+            if (write > 3) --write;
+            continue;
+        }
+        if (write > 3) path[write++] = '\\';
+        for (size_t index = 0; index < count; ++index) path[write++] = path[start + index];
+    }
+    if (write > 3 && path_separator(source[source_length - 1])) {
+        if (write == DOS_PATH_CAPACITY - 1) return 0;
+        path[write++] = '\\';
+    }
+    path[write] = 0;
+
+    const ULONG bytes = write * sizeof(WCHAR);
+    const ULONG required = bytes + sizeof(WCHAR);
+    if (capacity < required) return required;
+    memcpy(buffer, path, required);
+    if (part && path[write - 1] != '\\') {
+        while (path[write - 1] != '\\') --write;
+        *part = buffer + write;
+    }
+    return bytes;
+}
+
 BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING* result,
     WCHAR** part, CURDIR* relative)
 {

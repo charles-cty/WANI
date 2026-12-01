@@ -34,6 +34,14 @@ directory. A leading single separator uses the current drive's root. Explicit
 directory. The broker resolves and authorizes each operation. Drive-relative
 forms such as `I:file`, UNC paths, and parent traversal are unsupported.
 
+`GetFullPathNameW` computes an absolute guest path without opening a file.
+It normalizes separators and dot components within the selected grant.
+If the buffer is too small, it returns the normalized length including the
+terminating NUL.
+File operations authorize the resulting path when it is used. `CreateFile2`
+with null extended parameters supports the same file access modes as
+`CreateFileW`.
+
 `CreateDirectoryW` with null security attributes creates a directory under
 `output/`. Create parents first. An occupied target name causes the call to fail.
 

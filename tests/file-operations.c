@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
+#include <fileapi.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
 static int check_process_heap(void)
@@ -96,8 +97,18 @@ int main(void)
     CHECK(!SetCurrentDirectoryW(L"missing") && GetLastError() == ERROR_FILE_NOT_FOUND);
     WCHAR short_buffer[1] = {L'X'};
     CHECK(GetCurrentDirectoryW(1, short_buffer) == length + 1);
-    HANDLE output = CreateFileW(L".\\positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
-        NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    WCHAR full[MAX_PATH], *part = NULL;
+    const WCHAR leaf[] = L"positions.bin";
+    const WCHAR source[] = L".\\unused\\..\\positions.bin";
+    DWORD full_length = GetFullPathNameW(source, MAX_PATH, full, &part);
+    const DWORD expected_length = length + sizeof(leaf) / sizeof(leaf[0]);
+    CHECK(full_length == expected_length && part == full + length + 1);
+    for (DWORD index = 0; index < length; ++index) CHECK(full[index] == active[index]);
+    CHECK(full[length] == '\\');
+    for (DWORD index = 0; index < sizeof(leaf) / sizeof(leaf[0]); ++index) CHECK(part[index] == leaf[index]);
+    CHECK(GetFullPathNameW(source, 1, short_buffer, NULL) > full_length);
+    CHECK(GetFullPathNameW(leaf, 1, short_buffer, NULL) == expected_length + 1);
+    HANDLE output = CreateFile2(full, GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, NULL);
     CHECK(output != INVALID_HANDLE_VALUE);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
     distance.QuadPart = 2;

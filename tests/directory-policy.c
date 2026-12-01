@@ -21,6 +21,12 @@ int main(void)
     CHECK(!SetCurrentDirectoryW(L"input/plain"));
     CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'I' && current[3] == 0);
     CHECK(!CreateDirectoryW(L"denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    WCHAR full[MAX_PATH];
+    WCHAR* part = full;
+    CHECK(GetFullPathNameW(L"output/../../", MAX_PATH, full, &part) == 3);
+    CHECK(full[0] == L'O' && full[1] == L':' && full[2] == L'\\' && !full[3] && !part);
+    CHECK(!GetFullPathNameW(L"C:\\outside", MAX_PATH, full, &part));
+    CHECK(!GetFullPathNameW(L"\\\\host\\share\\outside", MAX_PATH, full, &part));
     /* Invalid heap pointers must report invalid handles without touching memory. */
     CHECK(!FindClose((HANDLE)(ULONG_PTR)0xfffffff0) && GetLastError() == ERROR_INVALID_HANDLE);
     search = FindFirstFileW(L"input/plain", &data);
