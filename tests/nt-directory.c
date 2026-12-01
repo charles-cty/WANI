@@ -89,6 +89,43 @@ static int check_metadata_buffers(HANDLE file)
     return 0;
 }
 
+static int check_filesystem(HANDLE handle)
+{
+    DWORD serial = 0, max_component = 0, flags = 0;
+    WCHAR label[257] = {0}, name[257] = {0};
+    CHECK(GetVolumeInformationByHandleW(handle, label, ARRAYSIZE(label), &serial,
+        &max_component, &flags, name, ARRAYSIZE(name)));
+    CHECK(max_component > 0 && name[0]);
+    word(serial);
+    word(max_component);
+    word(flags);
+
+    struct {
+        ULONG flags, max_component, name_bytes;
+        WCHAR name[257];
+    } info = {0};
+    IO_STATUS_BLOCK io;
+    CHECK(QueryVolume(handle, &io, &info, sizeof(info), 5 /* FileFsAttributeInformation */) == 0);
+    CHECK(info.flags == flags && info.max_component == max_component);
+    const ULONG name_bytes = info.name_bytes;
+    CHECK(name_bytes > 0 && name_bytes < sizeof(info.name) && !(name_bytes & 1));
+    CHECK(io.Information == 12 + name_bytes && !name[name_bytes / sizeof(WCHAR)]);
+    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) CHECK(info.name[i] == name[i]);
+    emit(name, name_bytes);
+
+    info.name_bytes = UINT32_MAX;
+    CHECK(QueryVolume(handle, &io, &info, 15, 5) == TEST_LENGTH_MISMATCH);
+    CHECK(info.name_bytes == UINT32_MAX);
+    const ULONG copied = name_bytes < 5 ? name_bytes : 5;
+    const NTSTATUS status = QueryVolume(handle, &io, &info, 17, 5);
+    CHECK(status == (name_bytes > 5 ? TEST_BUFFER_OVERFLOW : 0));
+    CHECK(io.Information == 12 + copied && info.name_bytes == copied);
+    for (ULONG i = 0; i < copied; ++i)
+        CHECK(((const unsigned char*)info.name)[i] == ((const unsigned char*)name)[i]);
+    CHECK(!GetVolumeInformationByHandleW(handle, NULL, 0, NULL, NULL, NULL, name, 1));
+    return 0;
+}
+
 typedef struct FileIdentity {
     uint64_t volume;
     unsigned char id[16];
@@ -168,6 +205,8 @@ int main(void)
     CHECK(file != INVALID_HANDLE_VALUE);
     const int metadata_error = check_metadata_buffers(file);
     if (metadata_error) return metadata_error;
+    int filesystem_error = check_filesystem(file);
+    if (filesystem_error) return filesystem_error;
     FileIdentity identity = {0};
     CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     emit(&identity, sizeof(identity));
@@ -234,6 +273,8 @@ int main(void)
     HANDLE handle = CreateFileW(L"input", FILE_LIST_DIRECTORY, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     CHECK(handle != INVALID_HANDLE_VALUE);
+    filesystem_error = check_filesystem(handle);
+    if (filesystem_error) return filesystem_error;
     CHECK(GetFileInformationByHandleEx(handle, FileIdBothDirectoryRestartInfo, buffer, sizeof(buffer)));
     CHECK(GetFileInformationByHandleEx(handle, FileIdExtdDirectoryRestartInfo, buffer, sizeof(buffer)));
     CHECK(CloseHandle(handle));

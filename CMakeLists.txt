@@ -92,7 +92,7 @@ endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
 if(WASI_SDK_DIR)
     set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
-    if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c")
+    if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c")
         message(FATAL_ERROR "Initialize the WINE submodule with git submodule update --init")
     endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
@@ -116,7 +116,8 @@ if(WASI_SDK_DIR)
             tests/file-operations.c tests/nt-files.c
             tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
             patches/wine/0002-wasm-directory-search.patch
-            "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" VERBATIM)
+            "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
+            "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" VERBATIM)
     add_custom_target(win32_guests ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
         "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
         "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"

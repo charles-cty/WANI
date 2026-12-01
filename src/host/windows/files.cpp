@@ -256,6 +256,29 @@ FileResult File::volume(wani_volume_info& result) const
     return {};
 }
 
+FileResult File::filesystem(wani_filesystem_info& result) const
+{
+    struct Attributes {
+        ULONG flags;
+        LONG max_component_units;
+        ULONG name_bytes;
+        WCHAR name[WANI_MAX_FILESYSTEM_NAME];
+    } info{};
+    static_assert(offsetof(Attributes, name) == 12);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &info, sizeof(info), 5 /* FileFsAttributeInformation */);
+    if (status) return {static_cast<std::uint32_t>(status)};
+    if (info.name_bytes > sizeof(info.name) || info.name_bytes % sizeof(WCHAR) || info.max_component_units < 0)
+        return {WANI_STATUS_INVALID_PARAMETER};
+    result = {};
+    result.attributes = info.flags;
+    result.max_component_units = static_cast<std::uint32_t>(info.max_component_units);
+    result.name_units = static_cast<std::uint16_t>(info.name_bytes / sizeof(WCHAR));
+    memcpy(result.name, info.name, info.name_bytes);
+    return {};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

@@ -19,7 +19,7 @@ an unsupported-operation error.
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation` for file and directory handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation` and `FileFsAttributeInformation` for file and directory handles |
 
 Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -54,7 +54,7 @@ Seeking changes the guest position without changing file size. Resizing requires
 write authority. Extension is charged against the remaining cumulative write
 budget and the maximum file extent. Truncation does not refund that budget and
 does not change the current position. Fixed-size metadata queries preserve the
-result on failure. File name, combined information, and volume queries can
+result on failure. File name, combined information, volume, and filesystem queries can
 return partial variable-length data with `STATUS_BUFFER_OVERFLOW`. The host
 validates the complete metadata destination before dispatch.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
@@ -84,8 +84,8 @@ the Wine real-time and performance counter entry points.
 
 ## WINE compilation
 
-The build copies the complete pinned `dlls/kernelbase/file.c` and its
-`kernelbase.h` into the build tree. No function extraction is performed. A small checked-in source patch adapts
+The build copies the complete pinned `dlls/kernelbase/file.c` and
+`dlls/kernelbase/volume.c`, with `kernelbase.h`, into the build tree. A small checked-in source patch adapts
 search cleanup, checks critical-section allocation failure, and limits a Win9x
 pointer check to Win9x semantics. WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
@@ -94,8 +94,8 @@ context/TEB declarations and excludes native unwind declarations. The
 by WINE and selects Windows NT version semantics. WINE's debug trace and warning
 messages are disabled with its own build switches.
 
-Clang compiles the complete translation unit to an object. The guest archive
-contains that object, the NT adapters, startup, last-error accessors, memory primitives, and single-threaded
+Clang compiles each complete translation unit to an object. The guest archive
+contains those objects, the NT adapters, startup, last-error accessors, memory primitives, and single-threaded
 heap/critical-section support. The WASM linker discards unreachable functions. A reachable function
 with a missing dependency fails to link. Compiling the complete file does not
 make every Win32 export usable.
@@ -114,6 +114,7 @@ original implementations through the guest NT layer.
 | Use narrow file names | `CreateFileA`, `CreateDirectoryA`, `GetFileAttributesA`, `GetFileAttributesExA`, `FindFirstFileA`, `FindFirstFileExA`, `FindNextFileA`, `GetCurrentDirectoryA`, `SetCurrentDirectoryA`, and `GetFullPathNameA` | Guest `Rtl*` ANSI, OEM, and UTF-16 adapters, then the same guest NT paths as the wide entry points | `text_convert` and the existing file services |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
+| Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -137,6 +138,8 @@ truncation, extension, flush, and stale handles. The host compares resulting
 files against both native output and independently specified bytes.
 The directory suite compares the encoded names returned by Wine's narrow
 enumeration functions with native Windows in both ANSI and OEM modes.
+It compares the filesystem name, flags, and maximum name length returned on
+open file and directory handles, and checks native NT short-buffer behavior.
 
 `tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
 functions in the WASM run. It checks direct opens, attribute queries, explicit
@@ -156,7 +159,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, and output timestamp updates | Volume capacity, filesystem capabilities, and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes, and output timestamp updates | Volume capacity, path-based volume queries, and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |

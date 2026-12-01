@@ -792,6 +792,21 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
         io->Information = header_bytes + copied;
         return io->Status = copied == header.VolumeLabelLength ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
     }
+    if (kind == FileFsAttributeInformation && stream < 0) {
+        if (length < sizeof(FILE_FS_ATTRIBUTE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        wani_filesystem_info info;
+        const NTSTATUS status = (NTSTATUS)wani_get_filesystem_info((uint32_t)(uintptr_t)handle, &info);
+        if (status) return io->Status = status;
+        const ULONG header_bytes = offsetof(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
+        const ULONG name_bytes = info.name_units * sizeof(WCHAR);
+        const ULONG available = length - header_bytes;
+        const ULONG copied = name_bytes < available ? name_bytes : available;
+        FILE_FS_ATTRIBUTE_INFORMATION header = {info.attributes, (LONG)info.max_component_units, copied, {0}};
+        memcpy(buffer, &header, header_bytes);
+        memcpy((unsigned char*)buffer + header_bytes, info.name, copied);
+        io->Information = header_bytes + copied;
+        return io->Status = copied == name_bytes ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
+    }
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     FILE_FS_DEVICE_INFORMATION device = {FILE_DEVICE_DISK, 0};

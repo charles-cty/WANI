@@ -17,6 +17,7 @@ int wcsncmp(const WCHAR*, const WCHAR*, size_t);
 int wcsnicmp(const WCHAR*, const WCHAR*, size_t);
 int wcsicmp(const WCHAR*, const WCHAR*);
 int swprintf(WCHAR*, size_t, const WCHAR*, ...);
+WCHAR towupper(WCHAR);
 /* The guest platform implements Windows NT 10 semantics. */
 #define GetVersion() 0x00000a00u
 #endif

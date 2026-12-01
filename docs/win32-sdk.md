@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file translation unit. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
+The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file and volume translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
 the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
@@ -80,9 +80,14 @@ information-class, path, and quota limits.
 `FileNameInfo` reports the spelling used to open the file, relative to the
 guest drive root. It starts with a backslash and omits the drive letter.
 
+`GetVolumeInformationByHandleW` returns the host volume label and serial
+number, filesystem name and flags, and maximum component length for an open
+file or directory handle. These values are descriptive. WANI grants and quotas
+govern file access and writes.
+
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
-It compiles the complete `kernelbase/file.c` translation unit and lets the
-linker discard unused functions. Unsupported dependencies in retained code
+It compiles the complete `kernelbase/file.c` and `kernelbase/volume.c`
+translation units and lets the linker discard unused functions. Unsupported dependencies in retained code
 remain link errors; API declarations alone do not establish support.
 
 ## Discover input files

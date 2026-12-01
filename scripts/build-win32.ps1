@@ -12,14 +12,15 @@ $flags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sys
     '-O2', '-ffreestanding', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
     "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
-$units = @("$OutputDirectory\generated\wine-file.c", "$source\guest\nt.c",
+$units = @("$OutputDirectory\generated\wine-file.c", "$OutputDirectory\generated\wine-volume.c", "$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c")
 $objects = @()
 foreach ($unit in $units) {
     $object = Join-Path $OutputDirectory ([IO.Path]::GetFileNameWithoutExtension($unit) + '.o')
     $internal = @()
-    if ([IO.Path]::GetFileName($unit) -in @('wine-file.c', 'nt.c', 'process.c')) { $internal = @('-D__WINESRC__') }
-    if ([IO.Path]::GetFileName($unit) -eq 'wine-file.c') { $internal += @('-include', "$source\guest\wine-platform.h") }
+    $name = [IO.Path]::GetFileName($unit)
+    if ($name -in @('wine-file.c', 'wine-volume.c', 'nt.c', 'process.c')) { $internal = @('-D__WINESRC__') }
+    if ($name -in @('wine-file.c', 'wine-volume.c')) { $internal += @('-include', "$source\guest\wine-platform.h") }
     & "$WasiSdkDirectory\bin\clang.exe" @flags @internal -c $unit -o $object
     $objects += $object
 }
