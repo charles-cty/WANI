@@ -101,6 +101,31 @@ static void reparse_tests(const fs::path& root)
     require(RemoveDirectoryW((root / "output" / "junction").c_str()) != 0, "Cannot remove output junction");
 }
 
+static void share_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 2, 8);
+    const auto path = root / "input" / "nested" / "data";
+    const auto open_for_update = [&] {
+        return wani::UniqueHandle(CreateFileW(path.c_str(), FILE_WRITE_DATA | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    };
+    const auto default_reader = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    require(default_reader.status == 0, "Default read open failed");
+    require(!open_for_update() && GetLastError() == ERROR_SHARING_VIOLATION,
+        "Default read open shared write or delete");
+    require(files.close(default_reader.value).status == 0, "Default reader close failed");
+    const auto shared_reader = files.open(WANI_INPUT_DIRECTORY, "nested/data",
+        WANI_OPEN_READ | WANI_OPEN_SHARING | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE);
+    require(shared_reader.status == 0, "Explicit read open failed");
+    require(files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ).status == 0xc0000043u,
+        "Explicit read open did not deny read sharing");
+    const auto updater = open_for_update();
+    require(static_cast<bool>(updater), "Explicit read open blocked write or delete sharing");
+    require(files.write(shared_reader.value, 0, "X", 1).status == WANI_STATUS_ACCESS_DENIED,
+        "Share flags granted data write access");
+}
+
 int main()
 {
     const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
@@ -111,6 +136,7 @@ int main()
         std::ofstream(root / "input" / "nested" / "data", std::ios::binary).write("aBc\0tail", 8);
         std::ofstream(root / "outside") << "private";
         reparse_tests(root);
+        share_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
             for (const char* path : {"../outside", "/outside", "nested/../data", "nested//data", "C:outside",

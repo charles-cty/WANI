@@ -551,6 +551,15 @@ static unsigned free_handle_slot(void)
     return slot;
 }
 
+static uint32_t read_sharing(ULONG sharing)
+{
+    uint32_t flags = WANI_OPEN_SHARING;
+    if (sharing & FILE_SHARE_READ) flags |= WANI_OPEN_SHARE_READ;
+    if (sharing & FILE_SHARE_WRITE) flags |= WANI_OPEN_SHARE_WRITE;
+    if (sharing & FILE_SHARE_DELETE) flags |= WANI_OPEN_SHARE_DELETE;
+    return flags;
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
@@ -565,17 +574,20 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
     const BOOL create_directory = directory && disposition == FILE_CREATE;
     const BOOL create_file = !directory && disposition == FILE_CREATE;
+    const BOOL open_file = !directory && disposition == FILE_OPEN;
+    const ULONG all_sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const ULONG allowed_attributes = FILE_ATTRIBUTE_NORMAL | (create_file ? FILE_ATTRIBUTE_TEMPORARY : 0);
     const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
         access == SYNCHRONIZE && sharing == 0;
     const BOOL supported_options = backup_open || (create_directory ?
         (options == directory_options || options == (directory_options | FILE_OPEN_REPARSE_POINT)) :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
+    const BOOL supported_sharing = open_file ? !(sharing & ~all_sharing) :
+        sharing == FILE_SHARE_READ || (directory && sharing == all_sharing) ||
+        ((directory_metadata || create_file) && !sharing);
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
-        (!directory_metadata && !(create_file && sharing == 0) &&
-         (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ)) ||
-        !supported_options ||
+        !supported_sharing || !supported_options ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_INHERIT) != OBJ_CASE_INSENSITIVE)
@@ -600,10 +612,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         (access == (FILE_LIST_DIRECTORY | SYNCHRONIZE) || access == FILE_GENERIC_READ ||
          (backup_open && (read_file || access == (FILE_LIST_DIRECTORY | base)))))
         mode = WANI_OPEN_DIRECTORY;
-    else if (!directory && disposition == FILE_OPEN && read_file)
-        mode = WANI_OPEN_READ;
-    else if (!directory && disposition == FILE_OPEN && access == base)
-        mode = WANI_OPEN_METADATA;
+    else if (open_file && read_file)
+        mode = WANI_OPEN_READ | read_sharing(sharing);
+    else if (open_file && access == base)
+        mode = WANI_OPEN_METADATA | read_sharing(sharing);
     else if (create_file) {
         const ACCESS_MASK data_access = delete_on_close ? access & ~DELETE : access;
         if (data_access == (GENERIC_WRITE | base) || data_access == FILE_GENERIC_WRITE)
@@ -630,9 +642,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
 
     status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
-    if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && sharing == FILE_SHARE_READ &&
-        !trailing_separator) {
-        status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ, &id);
+    if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && !trailing_separator) {
+        status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ | read_sharing(sharing), &id);
         directory = FALSE;
     }
     if (!status) {

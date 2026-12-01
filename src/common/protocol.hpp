@@ -65,15 +65,28 @@ inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t 
 {
     return offset <= size && length <= size - offset;
 }
+inline bool valid_open_mode(std::uint32_t open_mode)
+{
+    const auto mode = open_mode & ~WANI_OPEN_FLAGS;
+    const auto flags = open_mode & WANI_OPEN_FLAGS;
+    switch (mode) {
+    case WANI_OPEN_READ:
+    case WANI_OPEN_METADATA:
+        return !(flags & WANI_CREATE_FLAGS) && (!flags || (flags & WANI_OPEN_SHARING));
+    case WANI_CREATE_NEW:
+    case WANI_CREATE_READ_WRITE:
+        return !(flags & WANI_OPEN_SHARE_FLAGS);
+    case WANI_OPEN_DIRECTORY:
+    case WANI_OPEN_DIRECTORY_METADATA:
+    case WANI_CREATE_DIRECTORY:
+        return !flags;
+    }
+    return false;
+}
 inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
 {
-    const auto mode = open_mode & ~WANI_CREATE_FLAGS;
-    if (open_mode != mode && mode != WANI_CREATE_NEW && mode != WANI_CREATE_READ_WRITE) return false;
-    return length <= WANI_MAX_PATH_BYTES &&
-        (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA ||
-         (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW ||
-                     mode == WANI_OPEN_METADATA || mode == WANI_CREATE_DIRECTORY ||
-                     mode == WANI_CREATE_READ_WRITE)));
+    return length <= WANI_MAX_PATH_BYTES && valid_open_mode(open_mode) &&
+        (length || open_mode == WANI_OPEN_DIRECTORY || open_mode == WANI_OPEN_DIRECTORY_METADATA);
 }
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {

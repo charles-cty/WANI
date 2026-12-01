@@ -94,7 +94,7 @@ int main(void)
     if (heap_error) return heap_error;
     heap_error = check_private_heaps();
     if (heap_error) return heap_error;
-    HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ,
+    HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(input != INVALID_HANDLE_VALUE);
     LARGE_INTEGER size, distance, position;
@@ -241,7 +241,8 @@ int main(void)
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
-    metadata = CreateFileW(leaf, 0, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    metadata = CreateFileW(leaf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(metadata != INVALID_HANDLE_VALUE);
     CHECK(GetFileInformationByHandleEx(metadata, FileStandardInfo, &standard, sizeof(standard)) &&
         standard.EndOfFile.QuadPart == 7 && !standard.Directory);

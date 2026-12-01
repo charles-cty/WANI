@@ -53,6 +53,8 @@ The inheritance flag is stored in the guest. The guest has no child processes.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing file under
 either grant for metadata queries. The handle permits metadata queries only.
+For existing ordinary files, read and metadata opens accept any combination
+of `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`.
 
 `GetCurrentDirectoryW` returns the current guest directory. It starts at
 `I:\`. Use `SetCurrentDirectoryW` to select an existing directory under either
@@ -73,7 +75,7 @@ with null extended parameters supports the same file access modes as
 `CreateDirectoryW` with null security attributes creates a directory under
 `output/`. Create parents first. An occupied target name causes the call to fail.
 
-Overlapped I/O, deletion by path, overwriting existing output paths, other sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
+Overlapped I/O, deletion by path, overwriting existing output paths, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
 ## Rebuild and relink the library
 

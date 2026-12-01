@@ -98,6 +98,9 @@ uint32_t wani_main(void)
         wani_write(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
         wani_resize(metadata, 0) != WANI_STATUS_ACCESS_DENIED) return 65;
     if (wani_close(metadata)) return 66;
+    metadata = 99;
+    if (wani_open(WANI_OUTPUT_DIRECTORY, "share.bin", 9, WANI_CREATE_NEW | WANI_OPEN_SHARING |
+        WANI_OPEN_SHARE_WRITE, &metadata) != WANI_STATUS_INVALID_PARAMETER || metadata != 99) return 67;
     count = 77;
     if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     int64_t converted = 42;

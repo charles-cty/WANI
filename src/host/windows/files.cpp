@@ -71,7 +71,7 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
 }
 
 NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, ULONG type_options,
-    UniqueHandle& result, std::uint32_t create_flags = 0)
+    UniqueHandle& result, std::uint32_t open_flags = 0)
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
     const bool writable = mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
@@ -89,12 +89,18 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     if (writable) access |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     ULONG options = synchronous_nonalert | open_reparse_point | type_options;
-    if (create_flags & WANI_CREATE_DELETE_ON_CLOSE) {
+    if (open_flags & WANI_CREATE_DELETE_ON_CLOSE) {
         options |= delete_on_close;
         access |= DELETE;
     }
-    const ULONG file_attributes = (create_flags & WANI_CREATE_TEMPORARY) ? FILE_ATTRIBUTE_TEMPORARY : FILE_ATTRIBUTE_NORMAL;
-    const ULONG sharing = (create_flags & WANI_CREATE_NO_SHARING) ? 0 : FILE_SHARE_READ;
+    const ULONG file_attributes = (open_flags & WANI_CREATE_TEMPORARY) ? FILE_ATTRIBUTE_TEMPORARY : FILE_ATTRIBUTE_NORMAL;
+    ULONG sharing = (open_flags & WANI_CREATE_NO_SHARING) ? 0 : FILE_SHARE_READ;
+    if (open_flags & WANI_OPEN_SHARING) {
+        sharing = 0;
+        if (open_flags & WANI_OPEN_SHARE_READ) sharing |= FILE_SHARE_READ;
+        if (open_flags & WANI_OPEN_SHARE_WRITE) sharing |= FILE_SHARE_WRITE;
+        if (open_flags & WANI_OPEN_SHARE_DELETE) sharing |= FILE_SHARE_DELETE;
+    }
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
         file_attributes, sharing, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */, options, nullptr, 0);
     if (status < 0) return status;
@@ -123,7 +129,7 @@ std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result
 
 std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, File& result, bool path_query) const
 {
-    const auto mode = open_mode & ~WANI_CREATE_FLAGS;
+    const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const bool trailing_separator = path_query && path.size() > 1 && (path.back() == '/' || path.back() == '\\');
     if (trailing_separator) path.remove_suffix(1);
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY ||
@@ -146,7 +152,7 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     }
     UniqueHandle file;
     const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, type_options, file,
-        open_mode & WANI_CREATE_FLAGS);
+        open_mode & WANI_OPEN_FLAGS);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = std::move(ancestors);

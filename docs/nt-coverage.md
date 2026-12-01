@@ -23,7 +23,7 @@ an unsupported-operation error.
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, and `FileFsSizeInformation` for file and directory handles |
 
-Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
+Open calls accept case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
 FILE_NON_DIRECTORY_FILE`. WINE's path adapter also maps the relative `input/`
 and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
@@ -36,6 +36,9 @@ Open an existing file under either grant with
 `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for metadata access. Win32 callers
 can open this kind of handle with zero desired access and `OPEN_EXISTING`.
 The resulting handle permits metadata queries only.
+Ordinary read and metadata opens accept any combination of `FILE_SHARE_READ`,
+`FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`, including zero. The mask applies
+to the file handle. Parent directory handles retain their own sharing policy.
 
 An NT directory open with `SYNCHRONIZE`, zero sharing, and
 `FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT` returns a metadata handle.
@@ -59,9 +62,9 @@ A trailing separator requires a directory. The queries do not consume a guest
 handle or change the rights granted by an open call.
 
 Synchronous, read-only opens with `FILE_OPEN_FOR_BACKUP_INTENT` can open an
-existing directory. A generic-read open with read sharing can also open an
-existing input file in this mode. The broker applies the same grant and path
-checks to both cases.
+existing directory. A generic-read open with read sharing or all three share
+bits can also open an existing input file in this mode. The broker applies the
+same grant and path checks to both cases.
 
 A successful nonempty explicit-offset transfer updates the synchronous handle's
 current position. Zero-byte transfers preserve it. Reads can return a short count; a subsequent read at EOF returns

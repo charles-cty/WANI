@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "files.hpp"
+#include "common/protocol.hpp"
 #include <stdexcept>
 
 namespace wani {
@@ -20,14 +21,11 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
 
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t open_mode)
 {
-    const auto mode = open_mode & ~WANI_CREATE_FLAGS;
-    if (open_mode != mode && !writable_output(mode)) return {WANI_STATUS_INVALID_PARAMETER};
-    const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
-    const bool directory_metadata = mode == WANI_OPEN_DIRECTORY_METADATA;
-    const bool list = mode == WANI_OPEN_DIRECTORY;
-    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !list && !directory_metadata) ||
+    if (!valid_open_mode(open_mode) ||
         (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
         return {WANI_STATUS_INVALID_PARAMETER};
+    const auto mode = open_mode & ~WANI_OPEN_FLAGS;
+    const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
         (directory == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
         return {WANI_STATUS_ACCESS_DENIED};

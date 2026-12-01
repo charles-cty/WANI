@@ -219,11 +219,16 @@ result can overlap. Invalid count or flag values preserve the result.
 
 All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
 
-Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and allow read sharing only; concurrent write/delete access can cause native sharing errors.
+Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and default to read sharing.
 
 Mode 4 opens an existing file under either grant for metadata queries. The
 resulting handle cannot read or write file contents. This mode requires a
 nonempty path.
+
+Modes 1 and 4 also accept an explicit sharing mask. Set bit 11 to enable
+it. Bits 12, 13, and 14 then allow concurrent read, write, and delete access
+respectively. The mask only affects sharing for the opened file. Set just
+bit 11 to pass a zero share mask to the host.
 
 Mode 5 exclusively creates a single directory at a nonempty relative path
 under the output grant and returns a directory handle. Its parent must exist.
