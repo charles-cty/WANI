@@ -24,7 +24,7 @@ use Windows-local paths.
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
-| Complete WINE file and volume translation units | `prepare-wine.ps1` copies both full pinned sources and applies the reviewed header and file-source patches |
+| Complete WINE file, volume, and memory translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed header and file-source patches |
 | Expanded NT file operations | `win32_application` compares file metadata, seek, resize, flush, direct NT offsets and append with native Windows; `file_authority` checks resize rights and quota boundaries |
 | Directory enumeration | `directory`: native/WASM Win32 and direct NT comparisons, scanner oracle, Unicode, wildcard and buffer boundaries, restart, independent cursors, heap exhaustion/recovery, and reparse denial |
 

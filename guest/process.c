@@ -3,39 +3,63 @@
 #include <stdint.h>
 #include "common/guest_abi.h"
 
-/* A single-threaded free-list heap backed only by guest linear memory. */
+/* All heap storage belongs to guest linear memory. Free private regions keep
+ * their owner until the heap is destroyed. */
+#define HEAP_BLOCK_FREE UINT32_MAX
+static const HANDLE process_heap = (HANDLE)(uintptr_t)1;
 typedef struct HeapBlock {
     uint32_t capacity;
     uint32_t size;
     struct HeapBlock* next;
-    BOOL allocated;
+    HANDLE owner;
 } HeapBlock;
+typedef struct PrivateHeap {
+    struct PrivateHeap* next;
+    BOOL growable;
+} PrivateHeap;
 static HeapBlock* blocks;
+static PrivateHeap* private_heaps;
+_Static_assert(sizeof(HeapBlock) == 16, "Heap block alignment");
 
-static HeapBlock* find_live_block(const void* pointer)
+static PrivateHeap** find_private_heap(HANDLE heap)
+{
+    PrivateHeap** link = &private_heaps;
+    while (*link && *link != heap) link = &(*link)->next;
+    return link;
+}
+
+static HeapBlock* find_live_block(HANDLE heap, const void* pointer)
 {
     for (HeapBlock* block = blocks; block; block = block->next)
-        if (block + 1 == pointer && block->allocated) return block;
+        if (block + 1 == pointer && block->owner == heap && block->size != HEAP_BLOCK_FREE) return block;
     return NULL;
 }
 
 BOOL wani_heap_contains(const void* pointer, size_t minimum)
 {
-    const HeapBlock* block = find_live_block(pointer);
+    const HeapBlock* block = find_live_block(process_heap, pointer);
     return block && minimum <= block->size;
 }
 
-void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
+static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
 {
-    if (heap != (HANDLE)(uintptr_t)1 || (flags & ~HEAP_ZERO_MEMORY)) return NULL;
+    const PrivateHeap* private_heap = heap == process_heap ? NULL : *find_private_heap(heap);
+    if (heap != process_heap && !private_heap) return NULL;
     if (size > UINT32_MAX - 65536 - sizeof(HeapBlock)) return NULL;
-    uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
+    const uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
+    const HANDLE free_owner = private_heap ? heap : NULL;
+    HeapBlock* shared = NULL;
     HeapBlock* selected = NULL;
     HeapBlock* tail = NULL;
     for (HeapBlock* block = blocks; block; block = block->next) {
-        if (!block->allocated && block->capacity >= capacity) { selected = block; break; }
+        if (block->size == HEAP_BLOCK_FREE && block->capacity >= capacity) {
+            if (block->owner == free_owner) { selected = block; break; }
+            if (!block->owner && !shared) shared = block;
+        }
         tail = block;
     }
+    if (!selected && private_heap && !private_heap->growable) return NULL;
+    if (!selected) selected = shared;
     if (!selected) {
         uint32_t pages = (capacity + sizeof(HeapBlock) + 65535) / 65536;
         size_t previous = __builtin_wasm_memory_grow(0, pages);
@@ -43,46 +67,63 @@ void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
         selected = (HeapBlock*)(uintptr_t)(previous * 65536);
         selected->capacity = pages * 65536 - sizeof(HeapBlock);
         selected->next = NULL;
+        selected->owner = NULL;
         if (tail) tail->next = selected;
         else blocks = selected;
     }
     if (selected->capacity >= capacity + sizeof(HeapBlock) + 16) {
         HeapBlock* rest = (HeapBlock*)((unsigned char*)(selected + 1) + capacity);
         rest->capacity = selected->capacity - capacity - sizeof(HeapBlock);
-        rest->allocated = FALSE;
+        rest->size = HEAP_BLOCK_FREE;
+        rest->owner = selected->owner;
         rest->next = selected->next;
         selected->capacity = capacity;
         selected->next = rest;
     }
-    selected->allocated = TRUE;
+    selected->owner = heap;
     selected->size = size;
-    void* result = selected + 1;
+    return selected;
+}
+
+void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
+{
+    if (flags & ~(HEAP_ZERO_MEMORY | HEAP_NO_SERIALIZE)) return NULL;
+    HeapBlock* block = allocate_block(heap, size);
+    if (!block) return NULL;
+    void* result = block + 1;
     if (flags & HEAP_ZERO_MEMORY) memset(result, 0, size);
     return result;
 }
 
-BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
+static void coalesce_free_blocks(void)
 {
-    if (heap != (HANDLE)(uintptr_t)1 || flags) return FALSE;
-    if (!pointer) return TRUE;
-    HeapBlock* released = find_live_block(pointer);
-    if (!released) return FALSE;
-    released->allocated = FALSE;
     for (HeapBlock* block = blocks; block && block->next;) {
         HeapBlock* next = block->next;
-        if (!block->allocated && !next->allocated &&
+        if (block->size == HEAP_BLOCK_FREE && next->size == HEAP_BLOCK_FREE && block->owner == next->owner &&
             (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
             block->capacity += sizeof(HeapBlock) + next->capacity;
             block->next = next->next;
         } else block = next;
     }
+}
+
+BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
+{
+    if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
+    if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
+    if (!pointer) return TRUE;
+    HeapBlock* released = find_live_block(heap, pointer);
+    if (!released) return FALSE;
+    released->size = HEAP_BLOCK_FREE;
+    if (heap == process_heap) released->owner = NULL;
+    coalesce_free_blocks();
     return TRUE;
 }
 
 void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
 {
-    if (heap != GetProcessHeap() || (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY))) return NULL;
-    HeapBlock* block = find_live_block(pointer);
+    if (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY | HEAP_NO_SERIALIZE)) return NULL;
+    HeapBlock* block = find_live_block(heap, pointer);
     if (!block) return NULL;
     const SIZE_T old_size = block->size;
     if (size <= block->capacity) {
@@ -101,9 +142,47 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
 
 SIZE_T WINAPI RtlSizeHeap(HANDLE heap, ULONG flags, const void* pointer)
 {
-    if (heap != GetProcessHeap() || flags) return (SIZE_T)-1;
-    const HeapBlock* block = find_live_block(pointer);
+    if (flags & ~HEAP_NO_SERIALIZE) return (SIZE_T)-1;
+    const HeapBlock* block = find_live_block(heap, pointer);
     return block ? block->size : (SIZE_T)-1;
+}
+
+HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T commit,
+    void* lock, RTL_HEAP_PARAMETERS* parameters)
+{
+    if ((flags & ~(HEAP_NO_SERIALIZE | HEAP_GROWABLE)) || base || lock || parameters) return NULL;
+    if (reserve && commit > reserve) return NULL;
+    PrivateHeap* heap = RtlAllocateHeap(process_heap, 0, sizeof(*heap));
+    if (!heap) return NULL;
+    const SIZE_T initial = reserve ? reserve : commit;
+    if (initial) {
+        HeapBlock* block = allocate_block(process_heap, initial);
+        if (!block) {
+            RtlFreeHeap(process_heap, 0, heap);
+            return NULL;
+        }
+        block->owner = heap;
+        block->size = HEAP_BLOCK_FREE;
+    }
+    heap->growable = !reserve || (flags & HEAP_GROWABLE);
+    heap->next = private_heaps;
+    private_heaps = heap;
+    return heap;
+}
+
+HANDLE WINAPI RtlDestroyHeap(HANDLE heap)
+{
+    PrivateHeap** link = find_private_heap(heap);
+    if (!*link) return heap;
+    *link = (*link)->next;
+    for (HeapBlock* block = blocks; block; block = block->next) {
+        if (block->owner == heap) {
+            block->owner = NULL;
+            block->size = HEAP_BLOCK_FREE;
+        }
+    }
+    RtlFreeHeap(process_heap, 0, heap);
+    return NULL;
 }
 
 NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, ULONG spin, ULONG flags)

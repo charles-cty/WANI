@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file and volume translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
+The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file, volume, and memory translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
 the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
@@ -103,7 +103,7 @@ either grant. They report available space and capacity on the backing volume.
 Use the session's write budget to determine how much the guest may write.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
-It compiles the complete `kernelbase/file.c` and `kernelbase/volume.c`
+It compiles the complete `kernelbase/file.c`, `kernelbase/volume.c`, and `kernelbase/memory.c`
 translation units and lets the linker discard unused functions. Unsupported dependencies in retained code
 remain link errors; API declarations alone do not establish support.
 
@@ -131,11 +131,16 @@ with millisecond precision.
 `GetLocalTime` returns local calendar fields. `FileTimeToLocalFileTime` and
 `LocalFileTimeToFileTime` use the host's current UTC offset.
 
-## Process heap
+## Process and private heaps
 
-`GetProcessHeap` provides the guest's single process heap. Use `HeapAlloc`,
-`HeapReAlloc`, `HeapSize`, and `HeapFree` on that handle. Allocation supports
-`HEAP_ZERO_MEMORY`. Reallocation also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and
-preserves the original allocation on failure. Size queries and free require
-zero flags. The heap shares the guest linear-memory limit with the rest of
-the application.
+`GetProcessHeap` provides the default heap. `HeapCreate` creates a private
+heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed
+capacity. The guest reserves the fixed capacity at creation. Block headers
+and alignment consume part of that capacity. `HeapDestroy` returns a private
+heap's storage to the guest allocator and invalidates its outstanding allocations.
+
+Use `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` with the heap that
+owns the allocation. Allocation supports `HEAP_ZERO_MEMORY`. Reallocation
+also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and preserves the original
+allocation on failure. `HEAP_NO_SERIALIZE` is accepted in the single-threaded
+guest. All heaps share the guest linear-memory limit.

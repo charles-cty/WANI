@@ -101,8 +101,9 @@ explicitly when compiling with the pinned Wine headers.
 
 ## WINE compilation
 
-The build copies the complete pinned `dlls/kernelbase/file.c` and
-`dlls/kernelbase/volume.c`, with `kernelbase.h`, into the build tree. A small checked-in source patch adapts
+The build copies the complete pinned `dlls/kernelbase/file.c`,
+`dlls/kernelbase/volume.c`, and `dlls/kernelbase/memory.c` into the build tree
+with `kernelbase.h`. A small checked-in source patch adapts
 search cleanup, checks critical-section allocation failure, and limits a Win9x
 pointer check to Win9x semantics. WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
@@ -114,8 +115,7 @@ messages are disabled with its own build switches.
 Clang compiles each complete translation unit to an object. The guest archive
 contains those objects, the NT adapters, startup, last-error accessors, memory primitives, and single-threaded
 heap/critical-section support. The WASM linker discards unreachable functions. A reachable function
-with a missing dependency fails to link. Compiling the complete file does not
-make every Win32 export usable.
+with a missing dependency fails to link.
 
 The tested Win32 additions are `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandleEx` for the listed classes, `GetFileAttributesW`, `GetFileAttributesExW`,
@@ -151,6 +151,7 @@ original implementations through the guest NT layer.
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
 | Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
+| Create and destroy private heaps | `HeapCreate` and `HeapDestroy` | `RtlCreateHeap` and `RtlDestroyHeap` | Guest linear memory |
 
 ## Verification
 
@@ -185,5 +186,5 @@ workflows that combine the families, using independent programs as test cases.
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, and clock adjustment queries | Named time zones and historical rules |
-| Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

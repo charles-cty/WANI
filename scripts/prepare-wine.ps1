@@ -16,6 +16,7 @@ if (git.exe -C $WineDirectory status --porcelain) {
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\file.c") -Destination (Join-Path $OutputDirectory "wine-file.c") -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\volume.c") -Destination (Join-Path $OutputDirectory "wine-volume.c") -Force
+Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\memory.c") -Destination (Join-Path $OutputDirectory "wine-memory.c") -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\kernelbase.h") -Destination $OutputDirectory -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory 'include') -Destination $OutputDirectory -Recurse -Force
 $patch = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0001-wasm32-headers.patch'

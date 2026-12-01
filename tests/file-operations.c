@@ -32,9 +32,44 @@ static int check_process_heap(void)
     return 0;
 }
 
+static int check_private_heaps(void)
+{
+    HANDLE fixed = HeapCreate(HEAP_NO_SERIALIZE, 4096, 262144);
+    HANDLE growing = HeapCreate(0, 0, 0);
+    CHECK(fixed && growing && fixed != growing && fixed != GetProcessHeap());
+    unsigned char* data = HeapAlloc(fixed, HEAP_ZERO_MEMORY, 17);
+    CHECK(data && HeapSize(fixed, 0, data) == 17 && data[0] == 0 && data[16] == 0);
+    data[16] = 77;
+    unsigned char* larger = HeapReAlloc(fixed, HEAP_ZERO_MEMORY, data, 4097);
+    CHECK(larger && larger[16] == 77 && larger[17] == 0 && larger[4096] == 0);
+    CHECK(!HeapAlloc(fixed, 0, 524288));
+    CHECK(HeapSize(fixed, 0, larger) == 4097);
+#ifdef __wasm__
+    CHECK(HeapSize(growing, 0, larger) == (SIZE_T)-1);
+    CHECK(!HeapFree(growing, 0, larger));
+#endif
+    unsigned char* other = HeapAlloc(growing, 0, 524288);
+    CHECK(other && HeapSize(growing, 0, other) == 524288);
+    other[524287] = 61;
+    CHECK(HeapDestroy(fixed));
+    CHECK(other[524287] == 61 && HeapFree(growing, 0, other));
+    CHECK(HeapDestroy(growing));
+#ifdef __wasm__
+    CHECK(!HeapAlloc(fixed, 0, 32));
+    CHECK(!HeapDestroy(growing) && GetLastError() == ERROR_INVALID_HANDLE);
+    const size_t pages = __builtin_wasm_memory_size(0);
+    void* reclaimed = HeapAlloc(GetProcessHeap(), 0, 524288);
+    CHECK(reclaimed && __builtin_wasm_memory_size(0) == pages);
+    CHECK(HeapFree(GetProcessHeap(), 0, reclaimed));
+#endif
+    return 0;
+}
+
 int main(void)
 {
     int heap_error = check_process_heap();
+    if (heap_error) return heap_error;
+    heap_error = check_private_heaps();
     if (heap_error) return heap_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
