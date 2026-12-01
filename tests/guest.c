@@ -68,6 +68,12 @@ uint32_t wani_main(void)
     wani_clock_reading clock = {42, 99};
     if (wani_clock_read(0, &clock) != WANI_STATUS_INVALID_PARAMETER ||
         clock.ticks != 42 || clock.ticks_per_second != 99) return 21;
+    wani_file_storage storage = {0};
+    storage.alignment_bytes = 42;
+    if (wani_get_file_storage(second, 0, &storage) != WANI_STATUS_INVALID_PARAMETER ||
+        storage.alignment_bytes != 42) return 22;
+    if (wani_get_file_storage(first, WANI_STORAGE_ALIGNMENT, &storage) != WANI_STATUS_INVALID_HANDLE ||
+        storage.alignment_bytes != 42) return 23;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

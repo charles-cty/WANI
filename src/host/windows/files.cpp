@@ -178,6 +178,25 @@ FileResult File::identity(wani_file_identity& result) const
     return {};
 }
 
+FileResult File::storage(std::uint32_t kind, wani_file_storage& result) const
+{
+    const auto handle = NativeAccess::get(object_);
+    IO_STATUS_BLOCK io{};
+    if (kind == WANI_STORAGE_ALIGNMENT) {
+        ULONG mask = 0;
+        const auto status = NtQueryInformationFile(handle, &io, &mask, sizeof(mask),
+            static_cast<FILE_INFORMATION_CLASS>(17)); // FileAlignmentInformation
+        if (status == 0) result = {static_cast<std::uint64_t>(mask) + 1, 0, 0, 0, 0, 0, {}};
+        return {static_cast<std::uint32_t>(status)};
+    }
+    FILE_COMPRESSION_INFO info{};
+    const auto status = NtQueryInformationFile(handle, &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(28)); // FileCompressionInformation
+    if (status == 0) result = {0, info.CompressedFileSize.QuadPart, info.CompressionFormat,
+        info.CompressionUnitShift, info.ChunkShift, info.ClusterShift, {}};
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

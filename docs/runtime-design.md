@@ -28,6 +28,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_identity` | Query the volume and file identity of an open file or directory |
+| `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -47,6 +48,7 @@ arguments_get(buffer:i32, capacity:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
+file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -69,6 +71,12 @@ adapter and complete WINE translation-unit build.
 and 16 file ID bytes. It accepts an open session handle and preserves the result
 on failure. The pair identifies an object for comparison. Access still requires
 a session handle issued by the broker.
+
+`file_storage` writes a 24-byte record for an existing session handle.
+Kind 1 returns the alignment requirement in bytes. Kind 2 returns the
+stored size, NT compression format code, and compression unit, chunk, and
+cluster shifts. Unused and reserved fields are zero. Errors preserve the
+output. A host that cannot provide a query's metadata can reject that kind.
 
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries use NT record

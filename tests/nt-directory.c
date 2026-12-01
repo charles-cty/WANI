@@ -104,6 +104,17 @@ int main(void)
     FileIdentity identity = {0};
     CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     emit(&identity, sizeof(identity));
+    DWORD alignment = 0;
+    FILE_COMPRESSION_INFO compression;
+    CHECK(GetFileInformationByHandleEx(file, FileAlignmentInfo, &alignment, sizeof(alignment)));
+    CHECK(GetFileInformationByHandleEx(file, FileCompressionInfo, &compression, sizeof(compression)));
+    word(alignment);
+    emit(&compression.CompressedFileSize, sizeof(compression.CompressedFileSize));
+    word(compression.CompressionFormat);
+    word(compression.CompressionUnitShift);
+    word(compression.ChunkShift);
+    word(compression.ClusterShift);
+    CHECK(!GetFileInformationByHandleEx(file, FileCompressionInfo, &compression, sizeof(compression) - 1));
     CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity) - 1));
     CHECK(CloseHandle(file));
     CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));

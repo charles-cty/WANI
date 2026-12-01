@@ -18,6 +18,7 @@ public:
     FileResult close(std::uint32_t id);
     FileResult information(std::uint32_t id, wani_file_info& info);
     FileResult identity(std::uint32_t id, wani_file_identity& result);
+    FileResult storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);
     FileResult query_directory(std::uint32_t id, std::uint32_t options,

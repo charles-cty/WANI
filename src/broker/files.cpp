@@ -76,6 +76,13 @@ FileResult Files::identity(std::uint32_t id, wani_file_identity& result)
     return found->second.object.identity(result);
 }
 
+FileResult Files::storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object.storage(kind, result);
+}
+
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);

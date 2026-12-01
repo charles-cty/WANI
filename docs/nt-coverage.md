@@ -12,7 +12,7 @@ an unsupported-operation error.
 | `NtReadFile` | Synchronous reads; current position, explicit nonnegative offset, or `FILE_USE_FILE_POINTER_POSITION` |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
-| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation` |
+| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation`, `FileAlignmentInformation`, `FileCompressionInformation` |
 | `NtSetInformationFile` | `FilePositionInformation` and `FileEndOfFileInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
@@ -93,6 +93,7 @@ original implementations through the guest NT layer.
 | --- | --- | --- | --- |
 | Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
+| Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |

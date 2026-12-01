@@ -89,6 +89,15 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
+        case wani::Operation::file_storage: {
+            wani_file_storage storage{};
+            result = files.storage(request.handle, request.flags, storage);
+            if (!result.status) {
+                payload_size = sizeof(storage);
+                memcpy(payload.data(), &storage, payload_size);
+            }
+            break;
+        }
         case wani::Operation::flush: result = files.flush(request.handle); break;
         case wani::Operation::stream_write: {
             if (request.length > stream_budget) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }

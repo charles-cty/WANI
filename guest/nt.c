@@ -326,9 +326,31 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileStandardInformation: required = sizeof(FILE_STANDARD_INFORMATION); break;
     case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
     case FileIdInformation: required = sizeof(FILE_ID_INFORMATION); break;
+    case FileAlignmentInformation: required = sizeof(FILE_ALIGNMENT_INFORMATION); break;
+    case FileCompressionInformation: required = sizeof(FILE_COMPRESSION_INFO); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileAlignmentInformation || kind == FileCompressionInformation) {
+        wani_file_storage storage;
+        const uint32_t query = kind == FileAlignmentInformation ? WANI_STORAGE_ALIGNMENT : WANI_STORAGE_COMPRESSION;
+        NTSTATUS status = (NTSTATUS)wani_get_file_storage(handles[slot].id, query, &storage);
+        if (status) return io->Status = status;
+        if (kind == FileAlignmentInformation) {
+            FILE_ALIGNMENT_INFORMATION output = {(ULONG)(storage.alignment_bytes - 1)};
+            memcpy(buffer, &output, sizeof(output));
+        } else {
+            FILE_COMPRESSION_INFO output = {0};
+            output.CompressedFileSize.QuadPart = storage.stored_size;
+            output.CompressionFormat = storage.compression_format;
+            output.CompressionUnitShift = storage.unit_shift;
+            output.ChunkShift = storage.chunk_shift;
+            output.ClusterShift = storage.cluster_shift;
+            memcpy(buffer, &output, sizeof(output));
+        }
+        io->Information = required;
+        return io->Status = STATUS_SUCCESS;
+    }
     if (kind == FileIdInformation) {
         wani_file_identity identity;
         NTSTATUS status = (NTSTATUS)wani_get_file_identity(handles[slot].id, &identity);

@@ -20,6 +20,8 @@
 #define WANI_CLOCK_REALTIME 1u
 #define WANI_CLOCK_REALTIME_PRECISE 2u
 #define WANI_CLOCK_MONOTONIC 3u
+#define WANI_STORAGE_ALIGNMENT 1u
+#define WANI_STORAGE_COMPRESSION 2u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
 #define WANI_STATUS_END_OF_FILE UINT32_C(0xc0000011)
 #define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
@@ -60,6 +62,16 @@ typedef struct wani_file_identity {
     uint8_t file[16];
 } wani_file_identity;
 WANI_IMPORT("file_identity") uint32_t wani_get_file_identity(uint32_t handle, wani_file_identity* identity);
+/* The selected fields are returned on success. All other fields are zero. */
+typedef struct wani_file_storage {
+    uint64_t alignment_bytes;
+    int64_t stored_size;
+    uint16_t compression_format;
+    uint8_t unit_shift, chunk_shift, cluster_shift;
+    uint8_t reserved[3];
+} wani_file_storage;
+WANI_IMPORT("file_storage") uint32_t wani_get_file_storage(uint32_t handle,
+    uint32_t kind, wani_file_storage* result);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.
