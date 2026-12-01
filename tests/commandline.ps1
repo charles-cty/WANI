@@ -13,7 +13,8 @@ try {
         if ($kind -eq 'wani') {
             foreach ($argument in @('run', "$BuildDirectory\win32\commandline.wasm", "$root\input", "$root\output", '--')) { $start.ArgumentList.Add($argument) }
         }
-        foreach ($argument in @('', 'two words', '--option')) { $start.ArgumentList.Add($argument) }
+        $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
+        foreach ($argument in @('', 'two words', '--option', 'a"b\', $unicode)) { $start.ArgumentList.Add($argument) }
         $process = [Diagnostics.Process]::Start($start)
         $output = [IO.MemoryStream]::new()
         try {

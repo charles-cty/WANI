@@ -34,7 +34,9 @@ int main(void) {
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    foreach ($argument in @('run', "$build\win32\commandline.wasm", "$root\input", "$root\output", '--', '', 'two words', '--option')) { $start.ArgumentList.Add($argument) }
+    $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
+    foreach ($argument in @('run', "$build\win32\commandline.wasm", "$root\input", "$root\output",
+        '--', '', 'two words', '--option', 'a"b\', $unicode)) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)
     $captured = [IO.MemoryStream]::new()
     try {

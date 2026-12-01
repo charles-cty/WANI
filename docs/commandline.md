@@ -6,6 +6,11 @@ WANI supports C command-line applications with arguments, Win32 file access, red
 
 SDK startup uses the internal `arguments_size` and `arguments_get` imports to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Both standard C main forms are supported through Clang's wasm entry symbols. The compiler uses hosted C entry lowering without linking a host C runtime. All external calls still require an explicit implementation.
 
+`GetCommandLineW` returns a stable UTF-16 string built from those original
+guest arguments using Windows quoting rules. The program argument is the module
+path. The string preserves argument values, including empty arguments and
+literal quotes. It can use different quoting from the launcher's command line.
+
 `GetStdHandle(STD_OUTPUT_HANDLE)` and `GetStdHandle(STD_ERROR_HANDLE)` return guest-local stream handles. `WriteFile` routes writes through the broker. Redirected outputs preserve bytes and keep channels separate. No host standard handles enter guest memory. Closing a guest stream disables it locally. Writing to a closed pipe reports `ERROR_BROKEN_PIPE`. Console output uses the host console's byte encoding.
 
 Pass `--stdin` before `--` to grant access to the launcher's redirected standard
