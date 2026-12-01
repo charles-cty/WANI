@@ -573,10 +573,11 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     BOOL directory = backup_open || (options & FILE_DIRECTORY_FILE) != 0;
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
     const BOOL create_directory = directory && disposition == FILE_CREATE;
-    const BOOL create_file = !directory && disposition == FILE_CREATE;
+    const BOOL create_file = !directory &&
+        (disposition == FILE_CREATE || disposition == FILE_OPEN_IF || disposition == FILE_OVERWRITE_IF);
     const BOOL open_file = !directory && disposition == FILE_OPEN;
     const ULONG all_sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    const ULONG allowed_attributes = FILE_ATTRIBUTE_NORMAL | (create_file ? FILE_ATTRIBUTE_TEMPORARY : 0);
+    const ULONG allowed_attributes = create_file ? WANI_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
     const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
         access == SYNCHRONIZE && sharing == 0;
     const BOOL supported_options = backup_open || (create_directory ?
@@ -627,6 +628,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
         if (!sharing) mode |= WANI_CREATE_NO_SHARING;
         if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
+        mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
     } else return io->Status = STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
@@ -642,6 +644,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
 
     status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
+    if (status == STATUS_OBJECT_NAME_COLLISION && create_file && disposition != FILE_CREATE)
+        status = STATUS_ACCESS_DENIED;
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && !trailing_separator) {
         status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ | read_sharing(sharing), &id);
         directory = FALSE;
@@ -656,7 +660,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->name_bytes = name_bytes;
         opened->references = 1;
         *result = (HANDLE)(uintptr_t)id;
-        io->Information = disposition == FILE_CREATE ? FILE_CREATED : FILE_OPENED;
+        io->Information = create_file || create_directory ? FILE_CREATED : FILE_OPENED;
     } else RtlFreeHeap(GetProcessHeap(), 0, opened);
     return io->Status = status;
 }

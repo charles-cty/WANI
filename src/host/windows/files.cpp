@@ -93,7 +93,9 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
         options |= delete_on_close;
         access |= DELETE;
     }
-    const ULONG file_attributes = (open_flags & WANI_CREATE_TEMPORARY) ? FILE_ATTRIBUTE_TEMPORARY : FILE_ATTRIBUTE_NORMAL;
+    ULONG file_attributes = (open_flags >> WANI_CREATE_ATTR_SHIFT) & WANI_CREATE_ATTRIBUTES;
+    if (open_flags & WANI_CREATE_TEMPORARY) file_attributes |= FILE_ATTRIBUTE_TEMPORARY;
+    if (!file_attributes) file_attributes = FILE_ATTRIBUTE_NORMAL;
     ULONG sharing = (open_flags & WANI_CREATE_NO_SHARING) ? 0 : FILE_SHARE_READ;
     if (open_flags & WANI_OPEN_SHARING) {
         sharing = 0;

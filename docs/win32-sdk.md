@@ -32,10 +32,14 @@ NUL-terminated string.
 null default-character arguments. It accepts up to 32,767 UTF-16 units per call
 and writes up to 65,535 bytes.
 
-Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
+Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
 
 Use `GENERIC_READ | GENERIC_WRITE` with `CREATE_NEW` to read and write a
 new output file through the same handle. Creation fails if the name exists.
+With `OPEN_ALWAYS` or `CREATE_ALWAYS`, an absent output file is created
+and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
+File creation supports the read-only, hidden, system, archive, and temporary
+attributes.
 
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and

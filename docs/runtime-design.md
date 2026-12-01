@@ -250,11 +250,13 @@ Enumeration requires mode 3 or a newly created directory handle.
 Mode 7 exclusively creates a new output file with read and write access on
 the returned handle. The same write budget and extent limit as mode 2 apply.
 
-Modes 2 and 7 accept three independent creation flags. Bit 8 requests
+Modes 2 and 7 accept independent creation flags. Bit 8 requests
 delete-on-close, bit 9 requests no sharing, and bit 10 sets the temporary
-attribute. On Windows, the broker applies these options in the native create
-call. Normal closure and session cleanup both release the host handle. Writes
-to temporary files count toward the same cumulative budget.
+attribute. For read-only, hidden, system, and archive, shift the supported
+NT attribute bits left by 16. On Windows, the broker applies these flags in
+the native create call. Normal closure and session cleanup both release
+the host handle. Writes to temporary files count toward the same cumulative
+budget.
 
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 

@@ -18,11 +18,22 @@
 #define WANI_CREATE_DIRECTORY 5u
 #define WANI_OPEN_DIRECTORY_METADATA 6u
 #define WANI_CREATE_READ_WRITE 7u
+/* File attribute subset using NT bit values. */
+#define WANI_FILE_ATTR_READONLY 0x0001u
+#define WANI_FILE_ATTR_HIDDEN 0x0002u
+#define WANI_FILE_ATTR_SYSTEM 0x0004u
+#define WANI_FILE_ATTR_ARCHIVE 0x0020u
+#define WANI_FILE_ATTR_NORMAL 0x0080u
+#define WANI_FILE_ATTR_TEMPORARY 0x0100u
+#define WANI_CREATE_ATTRIBUTES (WANI_FILE_ATTR_READONLY | WANI_FILE_ATTR_HIDDEN | WANI_FILE_ATTR_SYSTEM | WANI_FILE_ATTR_ARCHIVE)
+#define WANI_FILE_ATTRIBUTES (WANI_CREATE_ATTRIBUTES | WANI_FILE_ATTR_NORMAL | WANI_FILE_ATTR_TEMPORARY)
 /* Optional bits for exclusive creation of a new output file. */
 #define WANI_CREATE_DELETE_ON_CLOSE 0x0100u
 #define WANI_CREATE_NO_SHARING 0x0200u
 #define WANI_CREATE_TEMPORARY 0x0400u
-#define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY)
+#define WANI_CREATE_ATTR_SHIFT 16u
+#define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY | \
+    (WANI_CREATE_ATTRIBUTES << WANI_CREATE_ATTR_SHIFT))
 /* Optional explicit sharing mask for existing ordinary files. */
 #define WANI_OPEN_SHARING 0x0800u
 #define WANI_OPEN_SHARE_READ 0x1000u
@@ -132,15 +143,7 @@ typedef struct wani_file_times {
     int64_t creation, access, write;
 } wani_file_times;
 WANI_IMPORT("file_set_times") uint32_t wani_set_file_times(uint32_t handle, const wani_file_times* times);
-/* Zero leaves a field unchanged. This attribute subset uses NT bit values. */
-#define WANI_FILE_ATTR_READONLY 0x0001u
-#define WANI_FILE_ATTR_HIDDEN 0x0002u
-#define WANI_FILE_ATTR_SYSTEM 0x0004u
-#define WANI_FILE_ATTR_ARCHIVE 0x0020u
-#define WANI_FILE_ATTR_NORMAL 0x0080u
-#define WANI_FILE_ATTR_TEMPORARY 0x0100u
-#define WANI_FILE_ATTRIBUTES (WANI_FILE_ATTR_READONLY | WANI_FILE_ATTR_HIDDEN | WANI_FILE_ATTR_SYSTEM | \
-    WANI_FILE_ATTR_ARCHIVE | WANI_FILE_ATTR_NORMAL | WANI_FILE_ATTR_TEMPORARY)
+/* Zero leaves a field unchanged. */
 typedef struct wani_file_basic_update {
     wani_file_times times;
     int64_t change;

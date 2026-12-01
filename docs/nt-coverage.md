@@ -28,7 +28,8 @@ Open calls accept case-insensitive absolute guest paths on I:
 FILE_NON_DIRECTORY_FILE`. WINE's path adapter also maps the relative `input/`
 and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
 or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
-FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
+FILE_READ_ATTRIBUTES`. Open calls accept zero or `FILE_ATTRIBUTE_NORMAL`
+when opening an existing file.
 The `RootDirectory` field of `OBJECT_ATTRIBUTES`, extended attributes, nonzero initial allocation sizes,
 security descriptors, and other open modes are rejected.
 
@@ -47,8 +48,11 @@ requires a separate listing handle.
 
 Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
 same handle needs both operations. The broker still uses exclusive creation.
-New output files also support zero sharing, the temporary attribute, and
-`FILE_DELETE_ON_CLOSE` with `DELETE` access.
+`FILE_OPEN_IF` and `FILE_OVERWRITE_IF` can create an absent output file.
+They return `STATUS_ACCESS_DENIED` on an existing-file name collision.
+New output files support zero sharing, the read-only, hidden, system,
+archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE` with
+`DELETE` access.
 
 Duplicate an open file or directory with the current process pseudohandle
 as both process arguments. The duplicate has the original access and shares
@@ -183,6 +187,7 @@ original implementations through the guest NT layer.
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
+| Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |

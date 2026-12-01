@@ -199,8 +199,9 @@ int main(void)
     for (DWORD index = 0; index < sizeof(leaf) / sizeof(leaf[0]); ++index) CHECK(part[index] == leaf[index]);
     CHECK(GetFullPathNameW(source, 1, short_buffer, NULL) > full_length);
     CHECK(GetFullPathNameW(leaf, 1, short_buffer, NULL) == expected_length + 1);
-    HANDLE output = CreateFile2(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, NULL);
-    CHECK(output != INVALID_HANDLE_VALUE);
+    SetLastError(ERROR_GEN_FAILURE);
+    HANDLE output = CreateFile2(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE && GetLastError() == ERROR_SUCCESS);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
     distance.QuadPart = 2;
     CHECK(SetFilePointerEx(output, distance, NULL, FILE_BEGIN));
@@ -244,6 +245,12 @@ int main(void)
     const HANDLE occupied = CreateFileW(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(occupied == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS);
+#ifdef __wasm__
+    CHECK(CreateFileW(full, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CreateFileW(full, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+#endif
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(attributes.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN);
@@ -258,11 +265,14 @@ int main(void)
     CHECK(CloseHandle(metadata));
     CHECK(!CreateDirectoryW(L"positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
 
+    SetLastError(ERROR_GEN_FAILURE);
     HANDLE temporary = CreateFileW(L"scratch.tmp", GENERIC_READ | GENERIC_WRITE, 0, NULL,
-        CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    CHECK(temporary != INVALID_HANDLE_VALUE);
+        OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
+        FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(temporary != INVALID_HANDLE_VALUE && GetLastError() == ERROR_SUCCESS);
     CHECK(GetFileInformationByHandleEx(temporary, FileBasicInfo, &basic, sizeof(basic)));
-    CHECK(basic.FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+    const DWORD temporary_attributes = FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    CHECK((basic.FileAttributes & temporary_attributes) == temporary_attributes);
     CHECK(WriteFile(temporary, "abc", 3, &count, NULL) && count == 3);
     distance.QuadPart = 1;
     CHECK(SetFilePointerEx(temporary, distance, NULL, FILE_BEGIN));
