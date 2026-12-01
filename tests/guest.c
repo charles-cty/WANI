@@ -77,6 +77,13 @@ uint32_t wani_main(void)
     const wani_file_times times = {42, 0, 0};
     if (wani_set_file_times(second, &times) != WANI_STATUS_ACCESS_DENIED) return 24;
     if (wani_set_file_times(first, &times) != WANI_STATUS_INVALID_HANDLE) return 25;
+    uint32_t metadata;
+    if (wani_open(WANI_INPUT_DIRECTORY, "input.bin", 9, WANI_OPEN_METADATA, &metadata)) return 26;
+    if (wani_get_file_info(metadata, &info) || info.size != 5) return 27;
+    if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 28;
+    if (wani_close(metadata)) return 29;
+    if (wani_open(WANI_OUTPUT_DIRECTORY, "input.bin", 9, WANI_OPEN_METADATA, &metadata) !=
+        WANI_STATUS_ACCESS_DENIED) return 30;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

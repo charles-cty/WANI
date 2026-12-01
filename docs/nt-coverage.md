@@ -7,8 +7,8 @@ an unsupported-operation error.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Existing read-only input or exclusive creation of writable output; synchronous files or existing directories |
-| `NtOpenFile` | Existing read-only input with the same path and sharing policy |
+| `NtCreateFile` | Read or query metadata on an existing input file, exclusively create a writable output file, or open an existing directory |
+| `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads; current position, explicit nonnegative offset, or `FILE_USE_FILE_POINTER_POSITION` |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
@@ -29,6 +29,10 @@ or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
 FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
 Root-directory handles, extended attributes, nonzero initial allocation sizes,
 security descriptors, and other open modes are rejected.
+
+Open an existing input file with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for
+metadata access without reading file contents. Win32 callers can open this
+kind of handle with zero desired access and `OPEN_EXISTING`.
 
 Synchronous, read-only opens with `FILE_OPEN_FOR_BACKUP_INTENT` can open an
 existing directory. A generic-read open with read sharing can also open an
@@ -98,6 +102,7 @@ original implementations through the guest NT layer.
 | --- | --- | --- | --- |
 | Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
+| Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
@@ -130,7 +135,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, exclusive output creation, seek, resize, and directory enumeration under grants | Metadata-only opens, directory creation, clearing and replacing outputs, rename, and removal |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive output creation, seek, resize, and directory enumeration under grants | Directory creation, clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
 | Startup and streams | The command-line and streams tests cover UTF-8 arguments, stdout, stderr, and exit status | Standard input, environment, and current-directory behavior |
 | Clocks | Native and WASM tests cover UTC reads and monotonic counters | Calendar conversion and local time |

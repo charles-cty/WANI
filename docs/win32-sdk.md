@@ -23,6 +23,9 @@ Relative `input/` and `output/` prefixes identify the input and output directory
 
 Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
 
+Use zero desired access and `OPEN_EXISTING` to open an existing input file
+for metadata queries without reading file contents.
+
 Overlapped I/O, deletion, overwriting existing output paths, arbitrary sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
 ## Rebuild and relink the library

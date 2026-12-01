@@ -19,7 +19,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
-| `open` | Open a relative UTF-8 path under input grant 1 for reading, or create a new file under output grant 2 for writing |
+| `open` | Open a relative UTF-8 path for input data and metadata, open a directory under either grant, or create a new output file |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
@@ -104,6 +104,9 @@ and preserves the output.
 All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
 
 Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and allow read sharing only; concurrent write/delete access can cause native sharing errors.
+
+Mode 4 opens an existing input file for metadata queries. The resulting
+handle cannot read or write file contents. This mode requires a nonempty path.
 
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 

@@ -67,9 +67,10 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
     return true;
 }
 
-NTSTATUS relative_open(HANDLE parent, const std::wstring& name, bool directory,
-    bool create, UniqueHandle& result)
+NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, UniqueHandle& result)
 {
+    const bool directory = mode == WANI_OPEN_DIRECTORY;
+    const bool create = mode == WANI_CREATE_NEW;
     UNICODE_STRING string{};
     string.Buffer = const_cast<PWSTR>(name.data());
     string.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
@@ -78,9 +79,10 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, bool directory,
     InitializeObjectAttributes(&attributes, &string, OBJ_CASE_INSENSITIVE | dont_reparse, parent, nullptr);
     IO_STATUS_BLOCK io{};
     HANDLE opened = nullptr;
-    const ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES |
-        (directory ? FILE_LIST_DIRECTORY | FILE_TRAVERSE :
-         create ? FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES : FILE_READ_DATA);
+    ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    if (directory) access |= FILE_LIST_DIRECTORY | FILE_TRAVERSE;
+    if (create) access |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
+    if (mode == WANI_OPEN_READ) access |= FILE_READ_DATA;
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
         FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
         synchronous_nonalert | open_reparse_point | (directory ? directory_file : non_directory_file),
@@ -114,14 +116,13 @@ std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result
     // Retain every ancestor without delete sharing for the opened object's life.
     for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
         UniqueHandle child;
-        const auto status = relative_open(parent, parts[index], true, false, child);
+        const auto status = relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, child);
         if (status < 0) return static_cast<std::uint32_t>(status);
         parent = child.get();
         ancestors.push_back(NativeAccess::adopt(child.release()));
     }
     UniqueHandle file;
-    const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), directory,
-        mode == WANI_CREATE_NEW, file);
+    const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, file);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = std::move(ancestors);

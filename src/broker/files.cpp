@@ -15,7 +15,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
 {
     const bool create = mode == WANI_CREATE_NEW;
     const bool is_directory = mode == WANI_OPEN_DIRECTORY;
-    if ((mode != WANI_OPEN_READ && !create && !is_directory) ||
+    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !is_directory) ||
         (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
         return {WANI_STATUS_INVALID_PARAMETER};
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
@@ -26,7 +26,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::move(file), create, is_directory});
+    files_.emplace(id, File{std::move(file), mode});
     return {WANI_STATUS_SUCCESS, id};
 }
 
@@ -34,8 +34,8 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (found->second.directory) return {0xc00000ba}; // STATUS_FILE_IS_A_DIRECTORY
-    if (found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode == WANI_OPEN_DIRECTORY) return {0xc00000ba}; // STATUS_FILE_IS_A_DIRECTORY
+    if (found->second.mode != WANI_OPEN_READ) return {WANI_STATUS_ACCESS_DENIED};
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!length) return {};
@@ -46,7 +46,7 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (length > write_budget_ || offset > max_file_bytes_ || length > max_file_bytes_ - offset)
@@ -87,7 +87,7 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (size > max_file_bytes_) return {WANI_STATUS_QUOTA_EXCEEDED};
     wani_file_info current{};
@@ -104,7 +104,7 @@ FileResult Files::flush(std::uint32_t id)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.object.flush();
 }
 
@@ -112,7 +112,7 @@ FileResult Files::set_times(std::uint32_t id, const wani_file_times& times)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!found->second.writable) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
     if (times.creation < 0 || times.access < 0 || times.write < 0)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!times.creation && !times.access && !times.write) return {};
@@ -124,7 +124,7 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!found->second.directory) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
+    if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
     const auto kind = options >> 8;
     if (kind != 1 && kind != 2 && kind != 3 && kind != 12 && kind != 37 && kind != 60)
         return {0xc0000003}; // STATUS_INVALID_INFO_CLASS

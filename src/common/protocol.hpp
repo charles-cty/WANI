@@ -61,15 +61,19 @@ inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t 
 {
     return offset <= size && length <= size - offset;
 }
+inline bool valid_open(std::uint32_t mode, std::uint32_t length)
+{
+    return length <= WANI_MAX_PATH_BYTES &&
+        (mode == WANI_OPEN_DIRECTORY ||
+         (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW || mode == WANI_OPEN_METADATA)));
+}
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {
     if (request.magic != protocol_magic || request.version != WANI_ABI_VERSION ||
         request.sequence != expected_sequence || request.reserved != 0) return false;
     switch (request.operation) {
     case Operation::open:
-        return request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES &&
-            ((request.length > 0 && (request.flags == WANI_OPEN_READ || request.flags == WANI_CREATE_NEW)) ||
-             request.flags == WANI_OPEN_DIRECTORY);
+        return request.offset == 0 && valid_open(request.flags, request.length);
     case Operation::directory_query:
         return request.offset <= WANI_MAX_TRANSFER_BYTES && request.length <= 510 &&
             !(request.length & 1) && !(request.flags & ~0xff07u) &&

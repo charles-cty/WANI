@@ -126,9 +126,7 @@ m3ApiRawFunction(open_file)
     m3ApiGetArg(std::uint32_t, mode);
     m3ApiGetArg(std::uint32_t, result);
     if (!range(_mem, path, length) || !range(_mem, result, 4)) return invalid_memory;
-    if ((!length && mode != WANI_OPEN_DIRECTORY) || length > WANI_MAX_PATH_BYTES ||
-        (mode != WANI_OPEN_READ && mode != WANI_CREATE_NEW && mode != WANI_OPEN_DIRECTORY))
-        m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    if (!wani::valid_open(mode, length)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     memcpy(channel.payload, static_cast<unsigned char*>(_mem) + path, length);
     wani::Request request{};
     request.operation = wani::Operation::open;

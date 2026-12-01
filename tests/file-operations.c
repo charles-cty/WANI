@@ -42,6 +42,13 @@ int main(void)
     CHECK(CloseHandle(input));
     CHECK(!GetFileSizeEx(input, &size) && GetLastError() == ERROR_INVALID_HANDLE);
 
+    HANDLE metadata = CreateFileW(L"input/large.bin", 0, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(metadata != INVALID_HANDLE_VALUE);
+    CHECK(GetFileSizeEx(metadata, &size) && size.QuadPart == 131077);
+    CHECK(!ReadFile(metadata, data, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(metadata));
+
     HANDLE output = CreateFileW(L"output/positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
         NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(output != INVALID_HANDLE_VALUE);

@@ -28,8 +28,7 @@ public:
 private:
     struct File {
         host::File object;
-        bool writable;
-        bool directory;
+        std::uint32_t mode;
     };
     host::File input_;
     host::File output_;

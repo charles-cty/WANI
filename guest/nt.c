@@ -217,6 +217,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         mode = WANI_OPEN_DIRECTORY;
     else if (!directory && disposition == FILE_OPEN && read_file)
         mode = WANI_OPEN_READ;
+    else if (!directory && disposition == FILE_OPEN && access == base)
+        mode = WANI_OPEN_METADATA;
     else if (!directory && disposition == FILE_CREATE && (access == (GENERIC_WRITE | base) || access == FILE_GENERIC_WRITE))
         mode = WANI_CREATE_NEW;
     else return io->Status = STATUS_ACCESS_DENIED;
