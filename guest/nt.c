@@ -672,6 +672,20 @@ static unsigned find_handle(HANDLE handle)
     return ARRAYSIZE(handles);
 }
 
+static NTSTATUS check_current_process(HANDLE process)
+{
+    if (process == NtCurrentProcess()) return STATUS_SUCCESS;
+    if (find_stream(process) || find_handle(process) < ARRAYSIZE(handles)) return STATUS_OBJECT_TYPE_MISMATCH;
+    return STATUS_INVALID_HANDLE;
+}
+
+NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
+{
+    const NTSTATUS access = check_current_process(process);
+    if (access) return access;
+    wani_process_exit((uint32_t)status);
+}
+
 NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* result,
     ULONG length, ULONG* returned_length)
 {
@@ -683,10 +697,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
-    if (process != NtCurrentProcess()) {
-        if (find_stream(process) || find_handle(process) < ARRAYSIZE(handles)) return STATUS_OBJECT_TYPE_MISMATCH;
-        return STATUS_INVALID_HANDLE;
-    }
+    const NTSTATUS access = check_current_process(process);
+    if (access) return access;
     if (!result) return STATUS_ACCESS_VIOLATION;
 
     if (kind == ProcessBasicInformation) {

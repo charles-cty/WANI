@@ -104,8 +104,22 @@ static int check_ansi_environment(void)
     return 0;
 }
 
+static int check_explicit_exit(const char* action)
+{
+    HANDLE file = CreateFileW(L"output/exit.tmp", GENERIC_WRITE, 0, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 82;
+    if (TerminateProcess(file, 55) || GetLastError() != ERROR_INVALID_HANDLE) return 83;
+    DWORD count;
+    if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "before", 6, &count, NULL) || count != 6) return 84;
+    const DWORD code = 0xf1234567u;
+    if (equal(action, "exit")) ExitProcess(code);
+    return TerminateProcess(GetCurrentProcess(), code) ? 85 : 86;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc == 2 && (equal(argv[1], "exit") || equal(argv[1], "terminate"))) return check_explicit_exit(argv[1]);
     if (argc != 6 || !argv[0][0] || argv[argc] || !equal(argv[1], "") ||
         !equal(argv[2], "two words") || !equal(argv[3], "--option") || !equal(argv[4], "a\"b\\")) return 10;
     argv[2][0] = 'T';

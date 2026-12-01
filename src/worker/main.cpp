@@ -103,6 +103,14 @@ m3ApiRawFunction(process_id)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(process_exit)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    m3ApiGetArg(std::uint32_t, code);
+    application_exit = code;
+    return m3Err_trapExit;
+}
+
 m3ApiRawFunction(process_times)
 {
     (void)runtime; (void)_ctx;
@@ -568,7 +576,8 @@ std::uint32_t execute()
         {"write", "i(iIiii)", write_file}, {"close", "i(i)", close_file},
         {"file_duplicate", "i(ii)", file_duplicate},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
-        {"process_id", "i(i)", process_id}, {"process_times", "i(i)", process_times},
+        {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
+        {"process_times", "i(i)", process_times},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"path_info", "i(iiii)", path_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
@@ -593,10 +602,9 @@ std::uint32_t execute()
     if (!error && (m3_GetArgCount(entry) != 0 || m3_GetRetCount(entry) != 1 ||
         m3_GetRetType(entry, 0) != c_m3Type_i32)) error = "Invalid entry signature";
     if (!error) error = m3_CallV(entry);
-    std::uint32_t result = 0;
-    if (!error) error = m3_GetResultsV(entry, &result);
+    if (error == m3Err_trapExit) error = nullptr;
+    else if (!error) error = m3_GetResultsV(entry, &application_exit);
     const std::uint32_t status = error == m3Err_trapOutOfGas ? 16 : error ? 12 : 0;
-    if (!error) application_exit = result;
     if (error) {
         unsigned index = 0;
         while (error[index] && index + 1 < sizeof(diagnostic)) {

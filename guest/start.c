@@ -19,6 +19,16 @@ DWORD WINAPI GetCurrentProcessId(void)
     return HandleToULong(NtCurrentTeb()->ClientId.UniqueProcess);
 }
 
+void WINAPI RtlExitUserProcess(ULONG status)
+{
+    wani_process_exit(status);
+}
+
+void WINAPI ExitProcess(DWORD code)
+{
+    RtlExitUserProcess(code);
+}
+
 /* The Windows launcher validates UTF-8 before it reaches guest memory. */
 static WCHAR* append_utf16(WCHAR* out, const unsigned char** text)
 {

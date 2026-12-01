@@ -167,6 +167,13 @@ WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint
 WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
 /* Opaque identifier of the current guest process. */
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
+/* End the current guest with a 32-bit application exit code. */
+#if defined(__cplusplus)
+[[noreturn]]
+#else
+_Noreturn
+#endif
+WANI_IMPORT("process_exit") void wani_process_exit(uint32_t code);
 /* Creation time since 1601 UTC and cumulative CPU durations, in 100 ns units. */
 typedef struct wani_process_times {
     int64_t creation, kernel, user;

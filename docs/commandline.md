@@ -41,6 +41,11 @@ open standard stream handles. Unavailable or closed stream handles report
 
 The two output streams share a cumulative budget equal to `--write-mib`, separate from the file-write budget. Individual broker requests remain limited to 65,536 bytes. Guest file I/O still uses the existing capability and streaming implementation.
 
-The launcher returns normal application exit values. Engine and transport failures produce runtime diagnostics. The version 2 startup transport carries application status separately from worker status at completion. The internal guest import module is `wani_v1`.
+The launcher returns all 32 bits of the application exit code. Return from
+`main`, call `ExitProcess`, or call `TerminateProcess` with
+`GetCurrentProcess()`. Session completion releases remaining file handles,
+including handles marked for deletion on close. Engine and transport
+failures produce runtime diagnostics. The version 2 startup transport
+carries application status separately from worker status at completion.
 
 The `arguments` suite checks empty strings, quotes, spaces, Unicode, exact argument-count and byte limits, and overflow rejection. `commandline` compares ordinary C/Win32 source built natively and for WANI, including binary stdout, separate stderr, and exit code 37. `streams` checks binary stdin, EOF, the input grant, shared output quotas, closure, broken pipes, and blocked reads and writes.

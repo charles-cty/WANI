@@ -14,8 +14,9 @@ Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
 uses the remaining imports for file, directory, and stream operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
 the [Win32 SDK](win32-sdk.md), whose startup exports `wani_main() -> i32` and
-returns the result of the application's `main`. Every `wani_v1` import returns
-an NTSTATUS encoded as an unsigned 32-bit value.
+returns the result of the application's `main`. Imports that return use
+NTSTATUS encoded as an unsigned 32-bit value. `process_exit` ends guest
+execution without returning.
 
 | Import | Authority and behavior |
 | --- | --- |
@@ -27,6 +28,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `process_id` | Read the identifier of the current guest process |
+| `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
@@ -64,6 +66,7 @@ file_duplicate(handle:i32, handle_out:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 process_id(id_out:i32) -> i32
+process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -102,6 +105,10 @@ stdout and stderr; they are separate from file handles and directory grants.
 `process_id` writes a nonzero 32-bit identifier and preserves the result on
 failure. The identifier is stable during the session. On Windows it is the
 worker's process ID. It grants no process access.
+
+`process_exit` ends execution and reports the supplied 32-bit application
+code through normal session completion. The broker releases open file handles
+as it does after `wani_main` returns.
 
 `process_times` writes three signed 64-bit fields in 100 ns units. The
 first is the creation time since 1601-01-01 UTC. The other two are cumulative
