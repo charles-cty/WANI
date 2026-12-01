@@ -56,6 +56,50 @@ NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
     return status;
 }
 
+typedef struct PreciseTimeAdjustment {
+    ULONG64 adjustment, interval;
+    BOOLEAN disabled;
+} PreciseTimeAdjustment;
+
+NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* buffer, ULONG length, ULONG* required)
+{
+    if (kind != SystemTimeAdjustmentInformation) return STATUS_INVALID_INFO_CLASS;
+    const BOOL precise = length == sizeof(PreciseTimeAdjustment);
+    const ULONG size = precise ? sizeof(PreciseTimeAdjustment) : sizeof(SYSTEM_TIME_ADJUSTMENT_QUERY);
+    if (length != size) {
+        if (required) *required = size;
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+
+    wani_clock_adjustment adjustment;
+    const NTSTATUS status = (NTSTATUS)wani_get_clock_adjustment(
+        precise ? WANI_CLOCK_ADJUSTMENT_PRECISE : WANI_CLOCK_ADJUSTMENT_STANDARD, &adjustment);
+    if (status) return status;
+    if (precise) {
+        const PreciseTimeAdjustment result = {adjustment.adjustment_100ns, adjustment.interval_100ns, adjustment.disabled != 0};
+        memcpy(buffer, &result, offsetof(PreciseTimeAdjustment, disabled) + sizeof(result.disabled));
+    } else {
+        const SYSTEM_TIME_ADJUSTMENT_QUERY result = {
+            (ULONG)adjustment.adjustment_100ns, (ULONG)adjustment.interval_100ns, adjustment.disabled != 0};
+        memcpy(buffer, &result, offsetof(SYSTEM_TIME_ADJUSTMENT_QUERY, TimeAdjustmentDisabled) +
+            sizeof(result.TimeAdjustmentDisabled));
+    }
+    if (required) *required = size;
+    return STATUS_SUCCESS;
+}
+
+BOOL WINAPI GetSystemTimeAdjustmentPrecise(DWORD64* adjustment, DWORD64* interval, BOOL* disabled)
+{
+    PreciseTimeAdjustment info;
+    const NTSTATUS status = NtQuerySystemInformation(SystemTimeAdjustmentInformation, &info, sizeof(info), NULL);
+    if (!set_ntstatus(status)) return FALSE;
+    *adjustment = info.adjustment;
+    *interval = info.interval;
+    *disabled = info.disabled;
+    return TRUE;
+}
+
 static NTSTATUS convert_clock(uint32_t direction, const LARGE_INTEGER* time, LARGE_INTEGER* result)
 {
     int64_t ticks, converted;

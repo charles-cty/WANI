@@ -105,6 +105,20 @@ m3ApiRawFunction(clock_read)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(clock_adjustment)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, precision);
+    m3ApiGetArg(std::uint32_t, result);
+    wani_clock_adjustment adjustment;
+    static_assert(sizeof(adjustment) == 24 && offsetof(wani_clock_adjustment, disabled) == 16);
+    if (!range(_mem, result, sizeof(adjustment))) return invalid_memory;
+    const auto status = wani::host::read_clock_adjustment(precision, adjustment);
+    if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &adjustment, sizeof(adjustment));
+    m3ApiReturn(status);
+}
+
 m3ApiRawFunction(clock_convert)
 {
     (void)runtime; (void)_ctx;
@@ -478,7 +492,8 @@ std::uint32_t execute()
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
         {"filesystem_info", "i(ii)", filesystem_info}, {"volume_space", "i(ii)", volume_space},
-        {"clock_read", "i(ii)", clock_read}, {"clock_convert", "i(iIi)", clock_convert},
+        {"clock_read", "i(ii)", clock_read}, {"clock_adjustment", "i(ii)", clock_adjustment},
+        {"clock_convert", "i(iIi)", clock_convert},
         {"text_convert", "i(iiiiii)", text_convert},
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},

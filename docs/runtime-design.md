@@ -41,6 +41,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC or monotonic time and its tick rate |
+| `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 | `text_convert` | Convert counted text between UTF-16 and the host's ANSI or OEM code page |
 
@@ -71,6 +72,7 @@ resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
+clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 ```
@@ -153,6 +155,13 @@ per second. Modes 1 and 2 read standard and precise UTC respectively, at
 counter with an unspecified origin and a fixed host tick rate. The worker
 reads these clocks locally. An invalid mode returns `STATUS_INVALID_PARAMETER`
 and preserves the output.
+
+`clock_adjustment` uses precision 1 for the standard query and 2 for the
+precise query. It writes a 24-byte record with the adjustment per interval
+and interval length in 100 ns units, both unsigned 64-bit fields. Two 32-bit
+fields follow. The first is 1 when periodic adjustment is disabled and 0
+otherwise. The second is reserved and zero. The worker reads these values
+locally. Errors preserve the record.
 
 `clock_convert` takes signed 100 ns ticks. Direction 1 converts UTC ticks to
 local ticks. Direction 2 converts local ticks to UTC. The worker uses the

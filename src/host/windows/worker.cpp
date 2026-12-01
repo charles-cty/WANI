@@ -100,6 +100,27 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
     if (status == 0) result = {ticks.QuadPart, rate.QuadPart};
     return static_cast<std::uint32_t>(status);
 }
+
+std::uint32_t read_clock_adjustment(std::uint32_t precision, wani_clock_adjustment& result)
+{
+    constexpr auto time_adjustment = static_cast<SYSTEM_INFORMATION_CLASS>(28);
+    if (precision == WANI_CLOCK_ADJUSTMENT_STANDARD) {
+        struct Adjustment { ULONG adjustment, interval; BOOLEAN disabled; } info{};
+        static_assert(sizeof(info) == 12);
+        const auto status = NtQuerySystemInformation(time_adjustment, &info, sizeof(info), nullptr);
+        if (!status) result = {info.adjustment, info.interval, info.disabled != 0, 0};
+        return static_cast<std::uint32_t>(status);
+    }
+    if (precision == WANI_CLOCK_ADJUSTMENT_PRECISE) {
+        struct Adjustment { ULONGLONG adjustment, interval; BOOLEAN disabled; } info{};
+        static_assert(sizeof(info) == 24);
+        const auto status = NtQuerySystemInformation(time_adjustment, &info, sizeof(info), nullptr);
+        if (!status) result = {info.adjustment, info.interval, info.disabled != 0, 0};
+        return static_cast<std::uint32_t>(status);
+    }
+    return WANI_STATUS_INVALID_PARAMETER;
+}
+
 std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::int64_t& result)
 {
     LARGE_INTEGER source{}, converted{};

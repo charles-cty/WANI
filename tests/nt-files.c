@@ -19,8 +19,11 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define FlushEx NtFlushBuffersFileEx
 #define QueryClock NtQuerySystemTime
 #define QueryCounter NtQueryPerformanceCounter
+#define QuerySystem NtQuerySystemInformation
+#define GetPreciseAdjustment GetSystemTimeAdjustmentPrecise
 #define Path RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
+BOOL WINAPI GetSystemTimeAdjustmentPrecise(DWORD64*, DWORD64*, BOOL*);
 #else
 typedef FILE_BASIC_INFO TestBasicInfo;
 #pragma warning(disable:4191) /* GetProcAddress uses an untyped function pointer. */
@@ -31,6 +34,8 @@ typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
 typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
+typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+typedef BOOL (WINAPI *PreciseAdjustmentFn)(DWORD64*,DWORD64*,BOOL*);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreePathFn)(PUNICODE_STRING);
 static OpenFn Open;
@@ -40,6 +45,8 @@ static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
+static QuerySystemFn QuerySystem;
+static PreciseAdjustmentFn GetPreciseAdjustment;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
@@ -47,6 +54,32 @@ static FreePathFn FreePath;
 static uint64_t file_ticks(FILETIME time)
 {
     return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
+}
+
+static int check_clock_adjustment(void)
+{
+    const SYSTEM_INFORMATION_CLASS kind = (SYSTEM_INFORMATION_CLASS)28;
+    struct { DWORD adjustment, interval; BOOLEAN disabled; } standard = {0};
+    struct { DWORD64 adjustment, interval; BOOLEAN disabled; } exact = {0};
+    ULONG required = 0;
+    CHECK(QuerySystem(kind, &exact, sizeof(standard) + 1, &required) == TEST_LENGTH_MISMATCH);
+    CHECK(required == sizeof(standard) && exact.interval == 0);
+
+    CHECK(QuerySystem(kind, &standard, sizeof(standard), &required) == 0);
+    CHECK(required == sizeof(standard) && standard.interval);
+    DWORD adjustment, interval;
+    BOOL disabled;
+    CHECK(GetSystemTimeAdjustment(&adjustment, &interval, &disabled) && interval == standard.interval);
+
+    CHECK(QuerySystem(kind, &exact, sizeof(exact), &required) == 0);
+    CHECK(required == sizeof(exact) && exact.interval);
+    DWORD64 precise_adjustment, precise_interval;
+    CHECK(GetPreciseAdjustment(&precise_adjustment, &precise_interval, &disabled));
+    CHECK(precise_interval == exact.interval);
+#ifdef __wasm__
+    CHECK(QuerySystem((SYSTEM_INFORMATION_CLASS)5, &exact, sizeof(exact), &required) == (NTSTATUS)0xc0000003);
+#endif
+    return 0;
 }
 
 static int check_calendar(uint64_t earliest, uint64_t latest)
@@ -100,11 +133,16 @@ int main(void)
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
+    QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
+    GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),
+        "GetSystemTimeAdjustmentPrecise");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
-    CHECK(QueryClock && QueryCounter);
+    CHECK(QueryClock && QueryCounter && QuerySystem && GetPreciseAdjustment);
 #endif
+    const int adjustment_error = check_clock_adjustment();
+    if (adjustment_error) return adjustment_error;
     LARGE_INTEGER realtime, first, last, rate, frequency;
     FILETIME ordinary, precise;
     CHECK(QueryClock(&realtime) == 0);

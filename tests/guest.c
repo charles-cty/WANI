@@ -120,6 +120,9 @@ uint32_t wani_main(void)
     space.total_units = 99;
     if (wani_get_volume_space(directory, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
         return 50;
+    wani_clock_adjustment adjustment = {99, 0, 0, 0};
+    if (wani_get_clock_adjustment(0, &adjustment) != WANI_STATUS_INVALID_PARAMETER ||
+        adjustment.adjustment_100ns != 99) return 51;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

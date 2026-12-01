@@ -86,12 +86,18 @@ synchronization objects are outside this implementation.
 
 ## Clocks
 
-The guest also implements `NtQuerySystemTime` and
-`NtQueryPerformanceCounter`. Including clocks, there are sixteen implemented
+The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
+and `NtQuerySystemInformation` for `SystemTimeAdjustmentInformation`.
+Including clocks, there are seventeen implemented
 NT APIs. The worker gets UTC time and the monotonic counter from Windows
 through NTDLL. The counter reports its tick rate and accepts a null frequency
 output in the NT signature. The guest supplies the NT signatures and adapts
 the Wine real-time and performance counter entry points.
+
+The clock adjustment query accepts the 12-byte standard layout and the
+24-byte precise layout. Other lengths report an NT length mismatch.
+`GetSystemTimeAdjustmentPrecise` uses the Windows signature. Declare it
+explicitly when compiling with the pinned Wine headers.
 
 ## WINE compilation
 
@@ -143,6 +149,7 @@ original implementations through the guest NT layer.
 | Convert UTC calendar fields | `GetSystemTime`, `FileTimeToSystemTime`, and `SystemTimeToFileTime` | `NtQuerySystemTime` for the current time, plus guest `RtlTimeToTimeFields` and `RtlTimeFieldsToTime` | `clock_read` for the current time |
 | Convert to or from local time | `GetLocalTime`, `FileTimeToLocalFileTime`, and `LocalFileTimeToFileTime` | `RtlSystemTimeToLocalTime` and `RtlLocalTimeToSystemTime` | `clock_convert` |
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
+| Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
 
 ## Verification
@@ -177,6 +184,6 @@ workflows that combine the families, using independent programs as test cases.
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, delete-on-close for new files, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
-| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |
+| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, and clock adjustment queries | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
