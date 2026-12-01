@@ -63,8 +63,9 @@ The build copies WINE headers into its output tree before applying the patch. Or
 The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandle` and `GetFileInformationByHandleEx` for basic, standard, file name, attribute-tag, file ID,
 alignment, and compression information,
-`GetFileAttributesExW` for input files, `SetFilePointerEx`, `SetEndOfFile`, and
-`FlushFileBuffers`. `SetFileTime` sets creation, access, and write times on a
+`GetFileAttributesW` and `GetFileAttributesExW` for files and directories under
+either grant, `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`.
+`SetFileTime` sets creation, access, and write times on a
 newly created output file while its writable handle is open. These run the
 original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.

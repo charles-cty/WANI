@@ -24,6 +24,7 @@ public:
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
+    FileResult path_information(std::string_view path, wani_file_info& info) const;
     FileResult identity(wani_file_identity& result) const;
     FileResult index(std::uint64_t& result) const;
     FileResult volume(wani_volume_info& result) const;
@@ -35,6 +36,7 @@ public:
     FileResult query_directory(std::uint32_t options, const void* mask,
         std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;
 private:
+    std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query) const;
     Object object_;
     std::vector<Object> ancestors_;
 };

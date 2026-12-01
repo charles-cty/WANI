@@ -11,7 +11,7 @@ constexpr std::uint32_t transport_version = 2;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
-    file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info
+    file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -50,7 +50,7 @@ struct Startup {
 };
 inline bool request_has_payload(Operation operation)
 {
-    return operation == Operation::open || operation == Operation::directory_query ||
+    return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_times || operation == Operation::finish;
 }
@@ -76,6 +76,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     switch (request.operation) {
     case Operation::open:
         return request.offset == 0 && valid_open(request.flags, request.length);
+    case Operation::path_info:
+        return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::directory_query:
         return request.offset <= WANI_MAX_TRANSFER_BYTES && request.length <= 510 &&
             !(request.length & 1) && !(request.flags & ~0xff07u) &&

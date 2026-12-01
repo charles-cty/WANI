@@ -69,7 +69,8 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
     return true;
 }
 
-NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, UniqueHandle& result)
+NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, ULONG type_options,
+    UniqueHandle& result)
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
     const bool create = mode == WANI_CREATE_NEW || mode == WANI_CREATE_DIRECTORY;
@@ -87,7 +88,7 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     if (mode == WANI_OPEN_READ) access |= FILE_READ_DATA;
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
         FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
-        synchronous_nonalert | open_reparse_point | (directory ? directory_file : non_directory_file),
+        synchronous_nonalert | open_reparse_point | type_options,
         nullptr, 0);
     if (status < 0) return status;
     result.reset(opened);
@@ -110,23 +111,32 @@ File File::grant(const std::filesystem::path& path)
 
 std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result) const
 {
-    const bool directory = mode == WANI_OPEN_DIRECTORY;
+    return open_path(path, mode, result, false);
+}
+
+std::uint32_t File::open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query) const
+{
+    const bool trailing_separator = path_query && path.size() > 1 && (path.back() == '/' || path.back() == '\\');
+    if (trailing_separator) path.remove_suffix(1);
+    const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || path_query);
+    const bool directory = root || trailing_separator || mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
+    const ULONG type_options = directory ? directory_file : path_query ? 0 : non_directory_file;
     std::vector<std::wstring> parts;
-    if (!(directory && path.empty()) && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
+    if (!root && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
     HANDLE parent = NativeAccess::get(object_);
     std::vector<Object> ancestors;
     // Retain every ancestor without delete sharing for the opened object's life.
     for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
         UniqueHandle child;
         const auto status = static_cast<std::uint32_t>(
-            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, child));
+            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, directory_file, child));
         if (status == 0xc0000034u) return 0xc000003au; // Missing ancestor is a path error.
         if (status) return status;
         parent = child.get();
         ancestors.push_back(NativeAccess::adopt(child.release()));
     }
     UniqueHandle file;
-    const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, file);
+    const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, type_options, file);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = std::move(ancestors);
@@ -169,6 +179,15 @@ FileResult File::information(wani_file_info& info) const
         basic.created.QuadPart, basic.accessed.QuadPart, basic.written.QuadPart, basic.changed.QuadPart,
         basic.attributes, standard.links};
     return {};
+}
+
+FileResult File::path_information(std::string_view path, wani_file_info& info) const
+{
+    if (path.size() > WANI_MAX_PATH_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
+    File file;
+    const auto status = open_path(path, WANI_OPEN_METADATA, file, true);
+    if (status) return {status};
+    return file.information(info);
 }
 
 FileResult File::identity(wani_file_identity& result) const

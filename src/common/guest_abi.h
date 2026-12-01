@@ -63,6 +63,8 @@ typedef struct wani_file_info {
     uint32_t attributes, links;
 } wani_file_info;
 WANI_IMPORT("file_info") uint32_t wani_get_file_info(uint32_t handle, wani_file_info* info);
+WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t directory, const char* path,
+    uint32_t path_bytes, wani_file_info* info);
 /* Opaque volume and file identities for an open object. Compare for equality. */
 typedef struct wani_file_identity {
     uint64_t volume;

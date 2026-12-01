@@ -29,6 +29,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
+| `path_info` | Query the same metadata for a relative path under either grant |
 | `file_identity` | Query the volume and file identity of an open file or directory |
 | `file_index` | Query the 64-bit filesystem index for an open object |
 | `volume_info` | Query the volume containing an open object |
@@ -55,6 +56,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
+path_info(directory:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
 file_index(handle:i32, index_out:i32) -> i32
 volume_info(handle:i32, volume_out:i32) -> i32
@@ -88,6 +90,12 @@ unaligned. Errors preserve the record. Resize extension consumes the cumulative
 write budget; shrinking does not refund it. Both resize and flush require
 output-file write authority. See [NT coverage](nt-coverage.md) for the guest NT
 adapter and complete WINE translation-unit build.
+
+`path_info` accepts the same grant IDs and UTF-8 path components as `open`.
+An empty path selects the grant root. A trailing slash or backslash requires a
+directory. The broker opens the object with metadata access, queries it, and
+closes it within the request. No session handle is issued. The worker validates
+both buffers and copies the path before writing a successful result.
 
 `file_identity` writes a 24-byte record with a little-endian 64-bit volume ID
 and 16 file ID bytes. It accepts an open session handle and preserves the result

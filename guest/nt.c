@@ -399,6 +399,18 @@ static NTSTATUS utf8(const UNICODE_STRING* source, char* output, uint32_t* size)
     *size = used;
     return STATUS_SUCCESS;
 }
+
+static NTSTATUS path_grant(const UNICODE_STRING* name, uint32_t* grant)
+{
+    if (name->Length < 3 * sizeof(WCHAR) || (name->Length & 1) || name->Buffer[1] != ':' ||
+        !path_separator(name->Buffer[2])) return STATUS_OBJECT_PATH_NOT_FOUND;
+    const WCHAR drive = name->Buffer[0];
+    if (drive == 'I' || drive == 'i') *grant = WANI_INPUT_DIRECTORY;
+    else if (drive == 'O' || drive == 'o') *grant = WANI_OUTPUT_DIRECTORY;
+    else return STATUS_ACCESS_DENIED;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
@@ -424,11 +436,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     for (slot = 0; slot < 4096 && handles[slot].id; ++slot) {}
     if (slot == 4096) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
     const UNICODE_STRING* name = attributes->ObjectName;
-    if (name->Length < 6 || (name->Length & 1) || name->Buffer[1] != ':' ||
-        (name->Buffer[2] != '/' && name->Buffer[2] != '\\')) return io->Status = STATUS_OBJECT_PATH_NOT_FOUND;
-    WCHAR drive = name->Buffer[0];
-    uint32_t grant = drive == 'I' || drive == 'i' ? 1 : drive == 'O' || drive == 'o' ? 2 : 0;
-    if (!grant) return io->Status = STATUS_ACCESS_DENIED;
+    uint32_t grant;
+    NTSTATUS status = path_grant(name, &grant);
+    if (status) return io->Status = status;
     ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
@@ -448,7 +458,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     else return io->Status = STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
-    NTSTATUS status = utf8(name, path, &length);
+    status = utf8(name, path, &length);
     if (status) return io->Status = status;
     const BOOL trailing_separator = length && (path[length - 1] == '/' || path[length - 1] == '\\');
     if (directory && trailing_separator) --length;
@@ -519,15 +529,28 @@ NTSTATUS WINAPI NtOpenFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES
 
 static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* info)
 {
-    OBJECT_ATTRIBUTES copied = *attributes;
-    HANDLE handle;
-    IO_STATUS_BLOCK io;
-    NTSTATUS status = NtOpenFile(&handle, GENERIC_READ | SYNCHRONIZE | FILE_READ_ATTRIBUTES,
-        &copied, &io, FILE_SHARE_READ, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+        attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
+    const UNICODE_STRING* name = attributes->ObjectName;
+    uint32_t grant;
+    NTSTATUS status = path_grant(name, &grant);
     if (status) return status;
-    status = (NTSTATUS)wani_get_file_info((uint32_t)(uintptr_t)handle, info);
-    NtClose(handle);
-    return status;
+    char path[WANI_MAX_PATH_BYTES];
+    uint32_t length;
+    status = utf8(name, path, &length);
+    if (status) return status;
+    return (NTSTATUS)wani_get_path_info(grant, path, length, info);
+}
+
+static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
+{
+    FILE_BASIC_INFORMATION basic = {0};
+    basic.CreationTime.QuadPart = info->creation_time;
+    basic.LastAccessTime.QuadPart = info->access_time;
+    basic.LastWriteTime.QuadPart = info->write_time;
+    basic.ChangeTime.QuadPart = info->change_time;
+    basic.FileAttributes = info->attributes;
+    return basic;
 }
 
 NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_BASIC_INFORMATION* basic)
@@ -535,12 +558,7 @@ NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_
     wani_file_info info;
     NTSTATUS status = query_path(attributes, &info);
     if (status) return status;
-    memset(basic, 0, sizeof(*basic));
-    basic->CreationTime.QuadPart = info.creation_time;
-    basic->LastAccessTime.QuadPart = info.access_time;
-    basic->LastWriteTime.QuadPart = info.write_time;
-    basic->ChangeTime.QuadPart = info.change_time;
-    basic->FileAttributes = info.attributes;
+    *basic = basic_information(&info);
     return STATUS_SUCCESS;
 }
 
@@ -558,17 +576,6 @@ NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, F
     full->EndOfFile.QuadPart = info.size;
     full->FileAttributes = info.attributes;
     return STATUS_SUCCESS;
-}
-
-static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
-{
-    FILE_BASIC_INFORMATION basic = {0};
-    basic.CreationTime.QuadPart = info->creation_time;
-    basic.LastAccessTime.QuadPart = info->access_time;
-    basic.LastWriteTime.QuadPart = info->write_time;
-    basic.ChangeTime.QuadPart = info->change_time;
-    basic.FileAttributes = info->attributes;
-    return basic;
 }
 
 static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, BOOL directory)

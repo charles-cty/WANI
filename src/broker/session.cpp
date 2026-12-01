@@ -68,9 +68,15 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             payload_size = result.value;
             break;
         }
-        case wani::Operation::file_info: {
+        case wani::Operation::file_info:
+        case wani::Operation::path_info: {
             wani_file_info info{};
-            result = files.information(request.handle, info);
+            if (request.operation == wani::Operation::file_info) {
+                result = files.information(request.handle, info);
+            } else {
+                const std::string_view path(reinterpret_cast<char*>(payload.data()), request.length);
+                result = files.path_information(request.handle, path, info);
+            }
             if (!result.status) {
                 payload_size = sizeof(info);
                 memcpy(payload.data(), &info, payload_size);

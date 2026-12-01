@@ -16,8 +16,8 @@ an unsupported-operation error.
 | `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
-| `NtQueryAttributesFile` | Basic metadata for an existing input file |
-| `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for an existing input file |
+| `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
+| `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation` for file and directory handles |
 
@@ -33,6 +33,10 @@ security descriptors, and other open modes are rejected.
 Open an existing input file with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for
 metadata access without reading file contents. Win32 callers can open this
 kind of handle with zero desired access and `OPEN_EXISTING`.
+
+Path attribute queries accept both grant roots, ordinary files, and directories.
+A trailing separator requires a directory. The queries do not consume a guest
+handle or change the rights granted by an open call.
 
 Synchronous, read-only opens with `FILE_OPEN_FOR_BACKUP_INTENT` can open an
 existing directory. A generic-read open with read sharing can also open an
@@ -96,7 +100,7 @@ with a missing dependency fails to link. Compiling the complete file does not
 make every Win32 export usable.
 
 The tested Win32 additions are `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
-`GetFileInformationByHandleEx` for the listed classes, `GetFileAttributesExW`,
+`GetFileInformationByHandleEx` for the listed classes, `GetFileAttributesW`, `GetFileAttributesExW`,
 `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`. These execute WINE's
 original implementations through the guest NT layer.
 
@@ -109,6 +113,7 @@ original implementations through the guest NT layer.
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
+| Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |

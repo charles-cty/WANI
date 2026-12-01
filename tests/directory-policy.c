@@ -11,6 +11,8 @@ int main(void)
     CHECK(FindFirstFileW(L"input/junction/*", &data) == INVALID_HANDLE_VALUE);
     CHECK(FindFirstFileW(L"input/../external/*", &data) == INVALID_HANDLE_VALUE);
     CHECK(FindFirstFileW(L"output/junction/*", &data) == INVALID_HANDLE_VALUE);
+    CHECK(GetFileAttributesW(L"input/junction") == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(L"output/junction/secret") == INVALID_FILE_ATTRIBUTES);
     CHECK(!CreateDirectoryW(L"input/denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!CreateDirectoryW(L"output/junction/denied", NULL));
     CHECK(!CreateDirectoryW(L"output/../external/denied", NULL));

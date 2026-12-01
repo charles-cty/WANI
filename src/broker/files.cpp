@@ -69,6 +69,13 @@ FileResult Files::information(std::uint32_t id, wani_file_info& info)
     return found->second.object.information(info);
 }
 
+FileResult Files::path_information(std::uint32_t directory, std::string_view path, wani_file_info& info)
+{
+    if (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY)
+        return {WANI_STATUS_INVALID_PARAMETER};
+    return (directory == WANI_INPUT_DIRECTORY ? input_ : output_).path_information(path, info);
+}
+
 FileResult Files::identity(std::uint32_t id, wani_file_identity& result)
 {
     const auto found = files_.find(id);

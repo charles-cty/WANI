@@ -17,6 +17,7 @@ public:
     FileResult write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length);
     FileResult close(std::uint32_t id);
     FileResult information(std::uint32_t id, wani_file_info& info);
+    FileResult path_information(std::uint32_t directory, std::string_view path, wani_file_info& info);
     FileResult identity(std::uint32_t id, wani_file_identity& result);
     FileResult index(std::uint32_t id, std::uint64_t& result);
     FileResult volume(std::uint32_t id, wani_volume_info& result);

@@ -37,7 +37,7 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::directory_query) {
         if (response.value > request.offset || response.payload_bytes != response.value ||
             (response.status != 0 && response.status != 0x80000005 && response.value)) return false;
-    } else if (request.operation == wani::Operation::file_info) {
+    } else if (request.operation == wani::Operation::file_info || request.operation == wani::Operation::path_info) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
     } else if (request.operation == wani::Operation::file_identity) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_identity))) return false;
@@ -198,6 +198,28 @@ m3ApiRawFunction(open_file)
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (response.status == 0) result_word(_mem, result, response.value);
+    m3ApiReturn(response.status);
+}
+
+m3ApiRawFunction(path_info)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, directory);
+    m3ApiGetArg(std::uint32_t, path);
+    m3ApiGetArg(std::uint32_t, length);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, path, length) || !range(_mem, result, sizeof(wani_file_info))) return invalid_memory;
+    if (length > WANI_MAX_PATH_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    memcpy(channel.payload, static_cast<unsigned char*>(_mem) + path, length);
+    wani::Request request{};
+    request.operation = wani::Operation::path_info;
+    request.handle = directory;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status)
+        memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, sizeof(wani_file_info));
     m3ApiReturn(response.status);
 }
 
@@ -409,6 +431,7 @@ std::uint32_t execute()
         {"write", "i(iIiii)", write_file}, {"close", "i(i)", close_file},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
+        {"path_info", "i(iiii)", path_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},

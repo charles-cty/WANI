@@ -44,6 +44,8 @@ int main(void)
     WIN32_FILE_ATTRIBUTE_DATA attributes;
     CHECK(GetFileAttributesExW(L"input/large.bin", GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 131077);
+    CHECK(GetFileAttributesW(L"input/large.bin") == attributes.dwFileAttributes);
+    CHECK(GetFileAttributesW(L"input/large.bin/") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_DIRECTORY);
     CHECK(!GetFileAttributesExW(L"input/missing.bin", GetFileExInfoStandard, &attributes));
     CHECK(GetLastError() == ERROR_FILE_NOT_FOUND);
     CHECK(GetFileType(input) == FILE_TYPE_DISK);
@@ -86,6 +88,8 @@ int main(void)
     CHECK(CreateDirectoryW(L"output/tree", NULL));
     CHECK(!CreateDirectoryW(L"output/tree", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
     CHECK(CreateDirectoryW(L"output/tree/child", NULL));
+    CHECK(GetFileAttributesExW(L"output/tree/child/", GetFileExInfoStandard, &attributes));
+    CHECK(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
     WCHAR original[MAX_PATH], active[MAX_PATH];
     DWORD length = GetCurrentDirectoryW(MAX_PATH, original);
     CHECK(length && length < MAX_PATH);
@@ -136,6 +140,8 @@ int main(void)
     CHECK(updated_write.dwLowDateTime == expected_write.dwLowDateTime &&
         updated_write.dwHighDateTime == expected_write.dwHighDateTime);
     CHECK(CloseHandle(output));
+    CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
+    CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(!CreateDirectoryW(L"positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
     CHECK(SetCurrentDirectoryW(original));

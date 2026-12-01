@@ -25,6 +25,10 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
         $start.ArgumentList.Add('--memory-mib')
         $start.ArgumentList.Add('1')
     }
+    if ($Module -eq 'abi_tests.wasm') {
+        $start.ArgumentList.Add('--handles')
+        $start.ArgumentList.Add('2')
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $errors = $process.StandardError.ReadToEndAsync()
