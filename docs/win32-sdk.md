@@ -75,3 +75,12 @@ the header patches; complete WINE translation units remain the build inputs.
 `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` return UTC.
 `QueryPerformanceCounter` and `QueryPerformanceFrequency` provide a
 monotonic counter and its tick rate for measuring elapsed time.
+
+## Process heap
+
+`GetProcessHeap` provides the guest's single process heap. Use `HeapAlloc`,
+`HeapReAlloc`, `HeapSize`, and `HeapFree` on that handle. Allocation supports
+`HEAP_ZERO_MEMORY`. Reallocation also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and
+preserves the original allocation on failure. Size queries and free require
+zero flags. The heap shares the guest linear-memory limit with the rest of
+the application.

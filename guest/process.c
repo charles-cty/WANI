@@ -5,17 +5,23 @@
 /* A single-threaded free-list heap backed only by guest linear memory. */
 typedef struct HeapBlock {
     uint32_t capacity;
-    uint32_t used;
+    uint32_t size;
     struct HeapBlock* next;
-    uint32_t reserved;
+    BOOL allocated;
 } HeapBlock;
 static HeapBlock* blocks;
 
-BOOL wani_heap_contains(const void* pointer, size_t minimum)
+static HeapBlock* find_live_block(const void* pointer)
 {
     for (HeapBlock* block = blocks; block; block = block->next)
-        if (block + 1 == pointer) return block->used && minimum <= block->used;
-    return FALSE;
+        if (block + 1 == pointer && block->allocated) return block;
+    return NULL;
+}
+
+BOOL wani_heap_contains(const void* pointer, size_t minimum)
+{
+    const HeapBlock* block = find_live_block(pointer);
+    return block && minimum <= block->size;
 }
 
 void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
@@ -26,7 +32,7 @@ void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
     HeapBlock* selected = NULL;
     HeapBlock* tail = NULL;
     for (HeapBlock* block = blocks; block; block = block->next) {
-        if (!block->used && block->capacity >= capacity) { selected = block; break; }
+        if (!block->allocated && block->capacity >= capacity) { selected = block; break; }
         tail = block;
     }
     if (!selected) {
@@ -42,12 +48,13 @@ void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
     if (selected->capacity >= capacity + sizeof(HeapBlock) + 16) {
         HeapBlock* rest = (HeapBlock*)((unsigned char*)(selected + 1) + capacity);
         rest->capacity = selected->capacity - capacity - sizeof(HeapBlock);
-        rest->used = 0;
+        rest->allocated = FALSE;
         rest->next = selected->next;
         selected->capacity = capacity;
         selected->next = rest;
     }
-    selected->used = size ? size : 1;
+    selected->allocated = TRUE;
+    selected->size = size;
     void* result = selected + 1;
     if (flags & HEAP_ZERO_MEMORY) memset(result, 0, size);
     return result;
@@ -57,16 +64,45 @@ BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
 {
     if (heap != (HANDLE)(uintptr_t)1 || flags) return FALSE;
     if (!pointer) return TRUE;
-    if (!wani_heap_contains(pointer, 0)) return FALSE;
-    ((HeapBlock*)pointer - 1)->used = 0;
+    HeapBlock* released = find_live_block(pointer);
+    if (!released) return FALSE;
+    released->allocated = FALSE;
     for (HeapBlock* block = blocks; block && block->next;) {
         HeapBlock* next = block->next;
-        if (!block->used && !next->used && (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
+        if (!block->allocated && !next->allocated &&
+            (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
             block->capacity += sizeof(HeapBlock) + next->capacity;
             block->next = next->next;
         } else block = next;
     }
     return TRUE;
+}
+
+void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
+{
+    if (heap != GetProcessHeap() || (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY))) return NULL;
+    HeapBlock* block = find_live_block(pointer);
+    if (!block) return NULL;
+    const SIZE_T old_size = block->size;
+    if (size <= block->capacity) {
+        if ((flags & HEAP_ZERO_MEMORY) && size > old_size)
+            memset((unsigned char*)pointer + old_size, 0, size - old_size);
+        block->size = size;
+        return pointer;
+    }
+    if (flags & HEAP_REALLOC_IN_PLACE_ONLY) return NULL;
+    void* replacement = RtlAllocateHeap(heap, flags, size);
+    if (!replacement) return NULL;
+    memcpy(replacement, pointer, old_size);
+    RtlFreeHeap(heap, 0, pointer);
+    return replacement;
+}
+
+SIZE_T WINAPI RtlSizeHeap(HANDLE heap, ULONG flags, const void* pointer)
+{
+    if (heap != GetProcessHeap() || flags) return (SIZE_T)-1;
+    const HeapBlock* block = find_live_block(pointer);
+    return block ? block->size : (SIZE_T)-1;
 }
 
 NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, ULONG spin, ULONG flags)

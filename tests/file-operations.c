@@ -1,8 +1,40 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+
+static int check_process_heap(void)
+{
+    HANDLE heap = GetProcessHeap();
+    CHECK(heap != NULL);
+    unsigned char* data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 17);
+    CHECK(data && HeapSize(heap, 0, data) == 17);
+    for (unsigned i = 0; i < 17; ++i) {
+        CHECK(data[i] == 0);
+        data[i] = (unsigned char)(i + 13);
+    }
+    void* neighbor = HeapAlloc(heap, 0, 32);
+    CHECK(neighbor != NULL);
+    unsigned char* grown = HeapReAlloc(heap, HEAP_ZERO_MEMORY, data, 4096);
+    CHECK(grown && HeapSize(heap, 0, grown) == 4096);
+    for (unsigned i = 0; i < 17; ++i) CHECK(grown[i] == (unsigned char)(i + 13));
+    for (unsigned i = 17; i < 4096; ++i) CHECK(grown[i] == 0);
+    volatile SIZE_T unavailable = (SIZE_T)-1;
+    CHECK(!HeapReAlloc(heap, 0, grown, unavailable));
+    CHECK(HeapSize(heap, 0, grown) == 4096 && grown[16] == 29);
+    CHECK(HeapReAlloc(heap, HEAP_REALLOC_IN_PLACE_ONLY, grown, 17) == grown);
+    CHECK(HeapSize(heap, 0, grown) == 17 && grown[16] == 29);
+    CHECK(HeapFree(heap, 0, neighbor));
+    CHECK(HeapFree(heap, 0, grown));
+    void* empty = HeapAlloc(heap, 0, 0);
+    CHECK(empty && HeapSize(heap, 0, empty) == 0);
+    CHECK(HeapFree(heap, 0, empty));
+    return 0;
+}
+
 int main(void)
 {
+    int heap_error = check_process_heap();
+    if (heap_error) return heap_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(input != INVALID_HANDLE_VALUE);

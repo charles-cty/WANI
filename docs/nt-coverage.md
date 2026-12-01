@@ -110,6 +110,7 @@ original implementations through the guest NT layer.
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
+| Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
 
 ## Verification
 
@@ -140,5 +141,5 @@ workflows that combine the families, using independent programs as test cases.
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
 | Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, stdout, stderr, and exit status | Console input, stream type queries, environment, and current-directory behavior |
 | Clocks | Native and WASM tests cover UTC reads and monotonic counters | Calendar conversion and local time |
-| Memory and runtime support | WINE file searches exercise the guest heap. Worker tests cover linear-memory limits | Common Win32 memory APIs, C runtime coverage, mappings, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
