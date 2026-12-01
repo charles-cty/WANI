@@ -497,6 +497,81 @@ NTSTATUS WINAPI RtlOemStringToUnicodeString(UNICODE_STRING* destination, const A
     return multibyte_string_to_unicode(destination, source, allocate, WANI_OEM_TO_UTF16);
 }
 
+BOOLEAN WINAPI RtlCreateUnicodeStringFromAsciiz(UNICODE_STRING* result, const char* source)
+{
+    *result = (UNICODE_STRING){0};
+    size_t length = 0;
+    if (source) {
+        while (length < UINT16_MAX && source[length]) ++length;
+        if (length == UINT16_MAX) return FALSE;
+    }
+    const ANSI_STRING narrow = {(USHORT)length, (USHORT)(length + 1), (char*)source};
+    return RtlAnsiStringToUnicodeString(result, &narrow, TRUE) == STATUS_SUCCESS;
+}
+
+INT WINAPI WideCharToMultiByte(UINT page, DWORD flags, const WCHAR* source, INT units,
+    char* output, INT capacity, const char* default_character, BOOL* used_default)
+{
+    if (flags) {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
+    if ((page != CP_ACP && page != CP_OEMCP) || !source || units < -1 || units == 0 || capacity < 0 ||
+        (capacity && (!output || (const void*)source == (void*)output)) || default_character || used_default) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    const uint32_t direction = page == CP_ACP ? WANI_UTF16_TO_ANSI : WANI_UTF16_TO_OEM;
+    const size_t length = units == -1 ? wcslen(source) + 1 : (size_t)units;
+    if (length > UINT16_MAX / sizeof(WCHAR)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    const ULONG source_bytes = length * sizeof(WCHAR);
+    ULONG required;
+    NTSTATUS status = convert_text(direction, source, source_bytes, NULL, 0, &required);
+    if (!set_ntstatus(status)) return 0;
+    if (!capacity) return required;
+    if ((ULONG)capacity < required || required > UINT16_MAX) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    ULONG written;
+    status = convert_text(direction, source, source_bytes, output, required, &written);
+    return set_ntstatus(status) ? (INT)written : 0;
+}
+
+DWORD WINAPI GetEnvironmentVariableA(const char* name, char* output, DWORD capacity)
+{
+    if (!name || !*name) {
+        SetLastError(ERROR_ENVVAR_NOT_FOUND);
+        return 0;
+    }
+    UNICODE_STRING wide_name;
+    if (!RtlCreateUnicodeStringFromAsciiz(&wide_name, name)) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    const WCHAR* entry = environment_entry(current_parameters()->Environment, &wide_name);
+    const size_t value_offset = wide_name.Length / sizeof(WCHAR) + 1;
+    RtlFreeUnicodeString(&wide_name);
+    if (!entry) {
+        SetLastError(ERROR_ENVVAR_NOT_FOUND);
+        return 0;
+    }
+    const WCHAR* value = entry + value_offset;
+    const INT required = WideCharToMultiByte(CP_ACP, 0, value, -1, NULL, 0, NULL, NULL);
+    if (!required) return 0;
+    if (capacity < (DWORD)required) return (DWORD)required;
+    const INT written = WideCharToMultiByte(CP_ACP, 0, value, -1, output, required, NULL, NULL);
+    return written ? (DWORD)(written - 1) : 0;
+}
+
+BOOL WINAPI FreeEnvironmentStringsA(char* block)
+{
+    return FreeEnvironmentStringsW((WCHAR*)block);
+}
+
 NTSTATUS WINAPI RtlUnicodeToMultiByteSize(ULONG* result, const WCHAR* source, ULONG length)
 {
     return convert_text(WANI_UTF16_TO_ANSI, source, length & ~1u, NULL, 0, result);

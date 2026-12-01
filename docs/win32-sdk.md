@@ -28,6 +28,9 @@ page. `SetFileApisToOEM` selects the host OEM code page for these functions.
 `CompareStringOrdinal` compares up to 32,768 UTF-16 units per string.
 Explicit lengths include any embedded NULs. A length of −1 selects a
 NUL-terminated string.
+`WideCharToMultiByte` supports `CP_ACP` and `CP_OEMCP` with zero flags and
+null default-character arguments. It accepts up to 32,767 UTF-16 units per call
+and writes up to 65,535 bytes.
 
 Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
 

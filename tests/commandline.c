@@ -63,6 +63,47 @@ static int check_environment(void)
     return 0;
 }
 
+static int check_ansi_environment(void)
+{
+    const WCHAR key[] = L"WANI_TEST_ANSI";
+    const WCHAR wide[] = L"\x4e2d" L"a";
+    char expected[16], result[16] = {'X','Y'};
+    const int needed = WideCharToMultiByte(CP_ACP, 0, wide, -1, expected, sizeof(expected), NULL, NULL);
+    if (needed < 3 || !SetEnvironmentVariableW(key, wide)) return 70;
+    if (GetEnvironmentVariableA("wani_test_ansi", NULL, 0) != (DWORD)needed) return 71;
+    if (GetEnvironmentVariableA("wani_test_ansi", result, needed - 1) != (DWORD)needed ||
+        result[0] != 'X' || result[1] != 'Y') return 72;
+    if (GetEnvironmentVariableA("wani_test_ansi", result, needed) != (DWORD)needed - 1 ||
+        !equal(result, expected)) return 73;
+
+    if (ExpandEnvironmentStringsA("%WANI_TEST_ANSI%", result, needed - 1) != (DWORD)needed + 1 || result[0])
+        return 74;
+    if (ExpandEnvironmentStringsA("%WANI_TEST_ANSI%", result, needed) != (DWORD)needed || !equal(result, expected))
+        return 75;
+    const WCHAR entry[] = L"WANI_TEST_ANSI=\x4e2d" L"a";
+    char expected_entry[32];
+    if (!WideCharToMultiByte(CP_OEMCP, 0, entry, -1, expected_entry, sizeof(expected_entry), NULL, NULL))
+        return 76;
+    char* snapshot = GetEnvironmentStringsA();
+    if (!snapshot) return 77;
+    BOOL found = FALSE;
+    for (const char* item = snapshot; *item;) {
+        if (equal(item, expected_entry)) found = TRUE;
+        while (*item) ++item;
+        ++item;
+    }
+    if (!FreeEnvironmentStringsA(snapshot) || !found) return 78;
+    WCHAR value[8];
+    if (!SetEnvironmentVariableA("wani_test_ansi", expected) ||
+        GetEnvironmentVariableA("wani_test_ansi", result, needed) != (DWORD)needed - 1 ||
+        !equal(result, expected)) return 81;
+    if (!SetEnvironmentVariableA("wani_test_ansi", "next") ||
+        GetEnvironmentVariableW(key, value, 8) != 4 || value[0] != 'n' || value[4]) return 79;
+    if (!SetEnvironmentVariableA("wani_test_ansi", NULL) ||
+        GetEnvironmentVariableW(key, value, 8) || GetLastError() != ERROR_ENVVAR_NOT_FOUND) return 80;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 6 || !argv[0][0] || argv[argc] || !equal(argv[1], "") ||
@@ -79,6 +120,8 @@ int main(int argc, char** argv)
     if (GetCommandLineW() != line) return 15;
     const int environment_error = check_environment();
     if (environment_error) return environment_error;
+    const int ansi_error = check_ansi_environment();
+    if (ansi_error) return ansi_error;
     DWORD count;
     const unsigned char bytes[] = {0, 255, 'O', '\n'};
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes, sizeof(bytes), &count, NULL) || count != sizeof(bytes)) return 11;

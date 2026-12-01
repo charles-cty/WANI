@@ -21,6 +21,12 @@ the block with a double-NUL-terminated list of `name=value` entries.
 guest block, preserves unknown names, and returns the required length
 including the terminating NUL.
 
+`GetEnvironmentVariableA`, `SetEnvironmentVariableA`, and
+`ExpandEnvironmentStringsA` use the host ANSI code page. ANSI query lengths
+count bytes. `GetEnvironmentStringsA` returns an OEM-encoded snapshot,
+which can be released with `FreeEnvironmentStringsA`. Use
+`SetEnvironmentStringsW` to replace the complete block.
+
 `GetStdHandle(STD_OUTPUT_HANDLE)` and `GetStdHandle(STD_ERROR_HANDLE)` return guest-local stream handles. `WriteFile` routes writes through the broker. Redirected outputs preserve bytes and keep channels separate. No host standard handles enter guest memory. Closing a guest stream disables it locally. Writing to a closed pipe reports `ERROR_BROKEN_PIPE`. Console output uses the host console's byte encoding.
 
 Pass `--stdin` before `--` to grant access to the launcher's redirected standard
