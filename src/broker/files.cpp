@@ -13,20 +13,20 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
 
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t mode)
 {
-    const bool create = mode == WANI_CREATE_NEW;
-    const bool is_directory = mode == WANI_OPEN_DIRECTORY;
-    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !is_directory) ||
+    const bool create = mode == WANI_CREATE_NEW || mode == WANI_CREATE_DIRECTORY;
+    const bool list = mode == WANI_OPEN_DIRECTORY;
+    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !list) ||
         (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
         return {WANI_STATUS_INVALID_PARAMETER};
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
-        (directory == WANI_OUTPUT_DIRECTORY && !create && !is_directory)) return {WANI_STATUS_ACCESS_DENIED};
+        (directory == WANI_OUTPUT_DIRECTORY && !create && !list)) return {WANI_STATUS_ACCESS_DENIED};
     // Keep the high pseudo-handle range available to guest process services.
     if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::move(file), mode});
+    files_.emplace(id, File{std::move(file), mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode});
     return {WANI_STATUS_SUCCESS, id};
 }
 

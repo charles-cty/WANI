@@ -74,5 +74,9 @@ try {
     [IO.File]::WriteAllText("$root\external\secret", 'outside')
     New-Item -ItemType Junction -Path "$root\input\junction", "$root\output\junction" -Target "$root\external" | Out-Null
     $null = Run 'directory-policy' $true
+    if ((Test-Path -LiteralPath "$root\input\denied") -or
+        (Test-Path -LiteralPath "$root\external\denied")) {
+        throw 'Directory creation escaped the output grant'
+    }
     'Directory search and scanner native/WASM comparisons passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

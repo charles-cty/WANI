@@ -26,6 +26,9 @@ Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREA
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.
 
+`CreateDirectoryW` with null security attributes creates a directory under
+`output/`. Create parents first. An occupied target name causes the call to fail.
+
 Overlapped I/O, deletion, overwriting existing output paths, arbitrary sharing modes, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
 ## Rebuild and relink the library

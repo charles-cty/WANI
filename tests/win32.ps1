@@ -31,10 +31,14 @@ try {
                 Invoke-Application $Runtime @('run', "$BuildDirectory\$case.wasm", "$directory\input", "$directory\output") $directory
             }
         }
-        $nativeFiles = @(Get-ChildItem "$root\$case-native\output" -File)
-        $guestFiles = @(Get-ChildItem "$root\$case-wani\output" -File)
+        $nativeOutput = "$root\$case-native\output"
+        $guestOutput = "$root\$case-wani\output"
+        $nativeFiles = @(Get-ChildItem $nativeOutput -Recurse -File)
+        $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File)
         if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }
-        if ($nativeFiles[0].Name -cne $guestFiles[0].Name) { throw 'Unicode output name mismatch' }
+        $nativePath = [IO.Path]::GetRelativePath($nativeOutput, $nativeFiles[0].FullName)
+        $guestPath = [IO.Path]::GetRelativePath($guestOutput, $guestFiles[0].FullName)
+        if ($nativePath -cne $guestPath) { throw 'Output path mismatch' }
         if ((Get-FileHash $nativeFiles[0].FullName).Hash -ne (Get-FileHash $guestFiles[0].FullName).Hash) {
             throw 'Native/guest output mismatch'
         }
@@ -50,6 +54,7 @@ try {
                 throw 'Native and guest local-time conversions differ'
             }
         } elseif ($case -eq 'file-operations') {
+            if ($guestPath -cne 'tree\child\positions.bin') { throw 'Nested output missing' }
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61625859000021') {
                 throw 'Seek, overwrite, truncate, or extension content differs'
             }

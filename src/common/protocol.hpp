@@ -65,7 +65,8 @@ inline bool valid_open(std::uint32_t mode, std::uint32_t length)
 {
     return length <= WANI_MAX_PATH_BYTES &&
         (mode == WANI_OPEN_DIRECTORY ||
-         (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW || mode == WANI_OPEN_METADATA)));
+         (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW ||
+                     mode == WANI_OPEN_METADATA || mode == WANI_CREATE_DIRECTORY)));
 }
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {

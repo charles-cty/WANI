@@ -292,11 +292,14 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const BOOL backup_open = options == (FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT);
     BOOL directory = backup_open || (options & FILE_DIRECTORY_FILE) != 0;
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    const BOOL create_directory = directory && disposition == FILE_CREATE;
+    const BOOL supported_options = backup_open || (create_directory ?
+        (options == directory_options || options == (directory_options | FILE_OPEN_REPARSE_POINT)) :
+        (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags != 0 && flags != FILE_ATTRIBUTE_NORMAL) ||
         (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ) ||
-        (!backup_open && (directory ? ((options & ~FILE_OPEN_FOR_BACKUP_INTENT) != directory_options)
-                                   : options != allowed_options)) ||
+        !supported_options ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
@@ -312,7 +315,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
-    if (directory && disposition == FILE_OPEN &&
+    if (create_directory && !backup_open && sharing == FILE_SHARE_READ &&
+        (access == (GENERIC_READ | SYNCHRONIZE) || read_file))
+        mode = WANI_CREATE_DIRECTORY;
+    else if (directory && disposition == FILE_OPEN &&
         (access == (FILE_LIST_DIRECTORY | SYNCHRONIZE) || access == FILE_GENERIC_READ ||
          (backup_open && (read_file || access == (FILE_LIST_DIRECTORY | base)))))
         mode = WANI_OPEN_DIRECTORY;

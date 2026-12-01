@@ -4,9 +4,9 @@ The guest supports synchronous `NtQueryDirectoryFile` and WINE's
 `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` for granted
 directories. `GetFileInformationByHandleEx` can also enumerate a directory
 opened with `CreateFileW`, `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and
-`FILE_FLAG_BACKUP_SEMANTICS`. Directory
-creation, rename, delete, notifications, and asynchronous queries remain
-unsupported.
+`FILE_FLAG_BACKUP_SEMANTICS`. Use `CreateDirectoryW` with null security
+attributes to create a new directory under the output grant. Rename, delete,
+notifications, and asynchronous queries remain unsupported.
 
 ## Authority and lifetime
 
@@ -17,8 +17,8 @@ is accepted without adding authority. Sharing can be read-only or all three
 share bits. The broker uses stricter read sharing and holds ancestors without
 delete sharing for the opened handle's lifetime.
 
-Both grants permit listing. The output grant still permits file writes only
-through exclusive creation of new files. Each opened directory has its own
+Both grants permit listing. The output grant permits exclusive creation of
+new files and directories. Each opened directory has its own
 host cursor, including repeated opens of a grant root. Directory handles count
 toward the session handle limit. Close or session exit releases the cursor and
 ancestor handles. File reads, writes, and resizing cannot use directory handles.
@@ -61,6 +61,8 @@ then retries, continues, and restarts each search.
 
 `wani_open` mode `WANI_OPEN_DIRECTORY` (3) opens a directory. An empty relative
 path selects the grant root; other paths use the normal component policy.
+`WANI_CREATE_DIRECTORY` (5) creates one new output directory and opens a cursor
+on it. The relative path must be nonempty and its parent must exist.
 `wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
 transferred)` performs one query. The record class occupies options bits 8–15;
 bits 0, 1, and 2 specify single-entry, restart, and mask presence. This permits a

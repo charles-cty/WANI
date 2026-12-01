@@ -7,7 +7,7 @@ an unsupported-operation error.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Read or query metadata on an existing input file, exclusively create a writable output file, or open an existing directory |
+| `NtCreateFile` | Read or query metadata on an existing input file, exclusively create an output file or directory, or open an existing directory |
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
@@ -63,7 +63,7 @@ attributes, and the negative timestamp sentinels are unsupported.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
-are rejected. Directory creation, delete/rename, overwrite of existing output
+are rejected. Delete/rename, overwrite of existing output
 files, file mapping, asynchronous I/O, processes, threads, registry access, and
 synchronization objects are outside this implementation.
 
@@ -101,6 +101,7 @@ original implementations through the guest NT layer.
 | Operation | Win32 entry or mode | Guest NT path | WANI service |
 | --- | --- | --- | --- |
 | Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
+| Create a directory | `CreateDirectoryW` | Synchronous `NtCreateFile` with `FILE_CREATE` and `FILE_DIRECTORY_FILE` | `open` in directory creation mode |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -139,7 +140,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive output creation, seek, resize, and directory enumeration under grants | Directory creation, clearing and replacing outputs, rename, and removal |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
 | Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, stdout, stderr, and exit status | Console input, stream type queries, environment, and current-directory behavior |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |

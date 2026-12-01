@@ -81,7 +81,11 @@ int main(void)
     CHECK(!ReadFile(metadata, data, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(CloseHandle(metadata));
 
-    HANDLE output = CreateFileW(L"output/positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
+    CHECK(!CreateDirectoryW(L"output/missing/child", NULL) && GetLastError() == ERROR_PATH_NOT_FOUND);
+    CHECK(CreateDirectoryW(L"output/tree", NULL));
+    CHECK(!CreateDirectoryW(L"output/tree", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(CreateDirectoryW(L"output/tree/child", NULL));
+    HANDLE output = CreateFileW(L"output/tree/child/positions.bin", GENERIC_WRITE, FILE_SHARE_READ,
         NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(output != INVALID_HANDLE_VALUE);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
@@ -111,5 +115,6 @@ int main(void)
         updated_write.dwHighDateTime == expected_write.dwHighDateTime);
     CHECK(CloseHandle(output));
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(!CreateDirectoryW(L"output/tree/child/positions.bin", NULL) && GetLastError() == ERROR_ALREADY_EXISTS);
     return 0;
 }
