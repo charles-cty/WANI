@@ -31,7 +31,7 @@ bool exchange(wani::Request request, wani::Response& response)
     if (!channel.connection.receive(&response, sizeof(response))) return false;
     if (response.magic != wani::protocol_magic || response.version != WANI_ABI_VERSION ||
         response.sequence != request.sequence || response.payload_bytes > WANI_MAX_TRANSFER_BYTES) return false;
-    if (request.operation == wani::Operation::read) {
+    if (request.operation == wani::Operation::read || request.operation == wani::Operation::stream_read) {
         if (response.value > request.length || response.payload_bytes != response.value ||
             (response.status != 0 && response.value != 0)) return false;
     } else if (request.operation == wani::Operation::directory_query) {
@@ -113,6 +113,29 @@ m3ApiRawFunction(stream_write)
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (!response.status) result_word(_mem, result, response.value);
+    m3ApiReturn(response.status);
+}
+
+m3ApiRawFunction(stream_read)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, buffer);
+    m3ApiGetArg(std::uint32_t, capacity);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, buffer, capacity) || !range(_mem, result, sizeof(std::uint32_t)))
+        return invalid_memory;
+    if (capacity > WANI_MAX_TRANSFER_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+
+    wani::Request request{};
+    request.operation = wani::Operation::stream_read;
+    request.length = capacity;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (response.status == WANI_STATUS_SUCCESS || response.status == WANI_STATUS_END_OF_FILE) {
+        memcpy(static_cast<unsigned char*>(_mem) + buffer, channel.payload, response.value);
+        result_word(_mem, result, response.value);
+    }
     m3ApiReturn(response.status);
 }
 
@@ -340,7 +363,7 @@ std::uint32_t execute()
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"clock_read", "i(ii)", clock_read}, {"file_storage", "i(iii)", file_storage},
-        {"file_set_times", "i(ii)", file_set_times}};
+        {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read}};
     for (const auto& import : imports) {
         if (error) break;
         error = m3_LinkRawFunction(module, "wani_v1", import.name, import.signature, import.function);

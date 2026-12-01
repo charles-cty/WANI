@@ -26,6 +26,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
+| `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_identity` | Query the volume and file identity of an open file or directory |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
@@ -47,6 +48,7 @@ close(handle:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
+stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
@@ -60,6 +62,11 @@ clock_read(clock:i32, reading_out:i32) -> i32
 The argument and standard-stream limits and semantics are defined in the
 [command-line contract](commandline.md). Stream identifiers 1 and 2 select
 stdout and stderr; they are separate from file handles and directory grants.
+
+`stream_read` requires the `--stdin` grant and a redirected input pipe or file.
+A capacity of zero checks availability without consuming input. EOF returns
+`STATUS_END_OF_FILE` and writes a zero count. Other errors preserve the buffer
+and count. The worker writes the count after the bytes when they overlap.
 
 `file_info` writes the 56-byte `wani_file_info` record,
 with little-endian 64-bit size/allocation fields, four signed 64-bit NT
@@ -151,6 +158,7 @@ The bundled `build/win32/uppercase.wasm` example reads `input.bin` and creates `
 | `--handles` | 64 | 4,096 |
 | `--write-mib` | 64 | 4,096 |
 | `--timeout-ms` | 30,000 | 3,600,000 |
+| `--stdin` | Off | Allow redirected standard input |
 
 Options require positive decimal values. Gas is an engine-specific weighted execution budget, not a raw WASM instruction count. Worker process memory also has a 512 MiB job limit. The broker preserves application exit codes without adding diagnostics. Engine failures produce a bounded error string returned by the trusted worker. Arguments and standard streams are described in the [command-line contract](commandline.md).
 

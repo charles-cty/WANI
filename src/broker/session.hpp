@@ -11,6 +11,7 @@ struct Limits {
     std::uint32_t timeout_ms = 30000;
     std::uint64_t gas = 10000000000;
     std::uint64_t write_bytes = 64 * 1024 * 1024;
+    bool stdin_enabled = false;
 };
 struct Arguments {
     std::vector<char> bytes;

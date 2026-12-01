@@ -3,6 +3,27 @@
 #include <windows.h>
 
 namespace wani::host {
+FileResult read_stdin(void* buffer, std::uint32_t capacity)
+{
+    const HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
+    const DWORD kind = GetFileType(handle);
+    if (kind != FILE_TYPE_DISK && kind != FILE_TYPE_PIPE) return {WANI_STATUS_INVALID_HANDLE};
+    if (!capacity) return {};
+
+    DWORD count = 0;
+    if (ReadFile(handle, buffer, capacity, &count, nullptr))
+        return count ? FileResult{WANI_STATUS_SUCCESS, count} : FileResult{WANI_STATUS_END_OF_FILE};
+
+    switch (GetLastError()) {
+    case ERROR_MORE_DATA: return {WANI_STATUS_SUCCESS, count};
+    case ERROR_HANDLE_EOF:
+    case ERROR_BROKEN_PIPE: return {WANI_STATUS_END_OF_FILE};
+    case ERROR_ACCESS_DENIED: return {WANI_STATUS_ACCESS_DENIED};
+    case ERROR_INVALID_HANDLE: return {WANI_STATUS_INVALID_HANDLE};
+    default: return {0xc0000001}; // STATUS_UNSUCCESSFUL
+    }
+}
+
 FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t length)
 {
     const HANDLE handle = GetStdHandle(stream == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);

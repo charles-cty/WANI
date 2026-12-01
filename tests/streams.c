@@ -7,6 +7,24 @@ int main(int argc, char** argv)
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
+    if (argv[1][0] == 'u') return GetStdHandle(STD_INPUT_HANDLE) == NULL ? 0 : 28;
+    if (argv[1][0] == 'i' || argv[1][0] == 'w') {
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        if (!input || input == INVALID_HANDLE_VALUE) return 29;
+        if (!ReadFile(input, block, 0, &count, NULL) || count) return 30;
+        if (WriteFile(input, "X", 1, &count, NULL) || GetLastError() != ERROR_ACCESS_DENIED) return 31;
+        if (argv[1][0] == 'w' && (!WriteFile(output, "ready", 5, &count, NULL) || count != 5)) return 36;
+        do {
+            if (!ReadFile(input, block, sizeof(block), &count, NULL)) return 32;
+            if (count) {
+                DWORD written = 0;
+                if (!WriteFile(output, block, count, &written, NULL) || written != count) return 33;
+            }
+        } while (count);
+        if (!CloseHandle(input) || GetStdHandle(STD_INPUT_HANDLE) != NULL) return 34;
+        if (ReadFile(input, block, 1, &count, NULL) || count || GetLastError() != ERROR_INVALID_HANDLE) return 35;
+        return 0;
+    }
     if (argv[1][0] == 'c') {
         if (!CloseHandle(output) || GetStdHandle(STD_OUTPUT_HANDLE) != NULL) return 21;
         if (WriteFile(output, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_HANDLE) return 22;

@@ -9,7 +9,7 @@ an unsupported-operation error.
 | --- | --- |
 | `NtCreateFile` | Read or query metadata on an existing input file, exclusively create a writable output file, or open an existing directory |
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
-| `NtReadFile` | Synchronous reads; current position, explicit nonnegative offset, or `FILE_USE_FILE_POINTER_POSITION` |
+| `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation`, `FileAlignmentInformation`, `FileCompressionInformation` |
@@ -105,6 +105,7 @@ original implementations through the guest NT layer.
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
+| Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
@@ -137,7 +138,7 @@ workflows that combine the families, using independent programs as test cases.
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive output creation, seek, resize, and directory enumeration under grants | Directory creation, clearing and replacing outputs, rename, and removal |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
-| Startup and streams | The command-line and streams tests cover UTF-8 arguments, stdout, stderr, and exit status | Standard input, environment, and current-directory behavior |
+| Startup and streams | The command-line and streams tests cover UTF-8 arguments, redirected standard input, stdout, stderr, and exit status | Console input, stream type queries, environment, and current-directory behavior |
 | Clocks | Native and WASM tests cover UTC reads and monotonic counters | Calendar conversion and local time |
 | Memory and runtime support | WINE file searches exercise the guest heap. Worker tests cover linear-memory limits | Common Win32 memory APIs, C runtime coverage, mappings, and loader behavior |
 | Other host objects | File handles have a broker-owned lifetime and access policy | Registry, process objects, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

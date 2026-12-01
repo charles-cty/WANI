@@ -15,4 +15,5 @@ private:
     std::uintptr_t input_ = 0, output_ = 0;
 };
 FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t length);
+FileResult read_stdin(void* buffer, std::uint32_t capacity);
 }

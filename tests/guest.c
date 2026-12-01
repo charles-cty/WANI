@@ -84,6 +84,8 @@ uint32_t wani_main(void)
     if (wani_close(metadata)) return 29;
     if (wani_open(WANI_OUTPUT_DIRECTORY, "input.bin", 9, WANI_OPEN_METADATA, &metadata) !=
         WANI_STATUS_ACCESS_DENIED) return 30;
+    count = 77;
+    if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

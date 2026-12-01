@@ -8,12 +8,18 @@
 static TEB thread_environment;
 static struct { uint32_t id; uint64_t position; BOOL directory; } handles[4096];
 static PEB process_environment;
-static BOOL stdout_closed, stderr_closed;
+static BOOL stdin_closed, stdout_closed, stderr_closed;
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)0xfffffff1u)
+#define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)0xfffffff2u)
 
 HANDLE WINAPI GetStdHandle(DWORD kind)
 {
+    if (kind == STD_INPUT_HANDLE) {
+        uint32_t count;
+        if (stdin_closed || wani_stream_read(NULL, 0, &count)) return NULL;
+        return WANI_STDIN_HANDLE;
+    }
     if (kind == STD_OUTPUT_HANDLE) return stdout_closed ? NULL : WANI_STDOUT_HANDLE;
     if (kind == STD_ERROR_HANDLE) return stderr_closed ? NULL : WANI_STDERR_HANDLE;
     SetLastError(ERROR_INVALID_HANDLE);
@@ -251,6 +257,11 @@ static unsigned find_handle(HANDLE handle)
 }
 NTSTATUS WINAPI NtClose(HANDLE handle)
 {
+    if (handle == WANI_STDIN_HANDLE) {
+        if (!GetStdHandle(STD_INPUT_HANDLE)) return STATUS_INVALID_HANDLE;
+        stdin_closed = TRUE;
+        return STATUS_SUCCESS;
+    }
     if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
         BOOL* closed = handle == WANI_STDOUT_HANDLE ? &stdout_closed : &stderr_closed;
         if (*closed) return STATUS_INVALID_HANDLE;
@@ -464,6 +475,16 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
     IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key, BOOL writing)
 {
     io->Information = 0;
+    if (handle == WANI_STDIN_HANDLE) {
+        if (stdin_closed) return io->Status = STATUS_INVALID_HANDLE;
+        if (writing) return io->Status = STATUS_ACCESS_DENIED;
+        if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
+        uint32_t count = 0;
+        uint32_t capacity = length < WANI_MAX_TRANSFER_BYTES ? length : WANI_MAX_TRANSFER_BYTES;
+        NTSTATUS status = (NTSTATUS)wani_stream_read(buffer, capacity, &count);
+        io->Information = count;
+        return io->Status = status;
+    }
     if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
         if (handle == WANI_STDOUT_HANDLE ? stdout_closed : stderr_closed) return io->Status = STATUS_INVALID_HANDLE;
         if (!writing) return io->Status = STATUS_ACCESS_DENIED;

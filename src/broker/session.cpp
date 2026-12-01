@@ -109,6 +109,11 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             stream_budget -= result.value;
             break;
         }
+        case wani::Operation::stream_read:
+            result = config.stdin_enabled ? host::read_stdin(payload.data(), request.length) :
+                FileResult{WANI_STATUS_INVALID_HANDLE};
+            payload_size = result.value;
+            break;
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

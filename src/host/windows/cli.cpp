@@ -46,21 +46,25 @@ int wmain(int argc, wchar_t** argv)
     }
     if (argc < 5 || std::wstring_view(argv[1]) != L"run") {
         std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
-            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N\n";
+            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin\n";
         return 2;
     }
     try {
         wani::Limits limits;
         wani::Arguments arguments;
         append(arguments, argv[2]);
-        for (int index = 5; index < argc; index += 2) {
-            if (std::wstring_view(argv[index]) == L"--") {
-                for (++index; index < argc; ++index) append(arguments, argv[index]);
+        for (int index = 5; index < argc;) {
+            const std::wstring_view name = argv[index++];
+            if (name == L"--") {
+                for (; index < argc; ++index) append(arguments, argv[index]);
                 break;
             }
-            check(index + 1 < argc, "Missing option value");
-            const std::wstring_view name = argv[index];
-            const std::wstring_view value = argv[index + 1];
+            if (name == L"--stdin") {
+                limits.stdin_enabled = true;
+                continue;
+            }
+            check(index < argc, "Missing option value");
+            const std::wstring_view value = argv[index++];
             if (name == L"--gas") limits.gas = positive_integer(value, INT64_MAX);
             else if (name == L"--memory-mib") limits.memory_bytes = static_cast<std::uint32_t>(positive_integer(value, 256)) * 1024 * 1024;
             else if (name == L"--handles") limits.handles = static_cast<std::uint32_t>(positive_integer(value, 4096));

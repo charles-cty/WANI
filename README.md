@@ -33,6 +33,7 @@ wani --version
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Engine-weighted execution budget |
 | `--timeout-ms` | 30,000 | Session deadline, up to one hour |
+| `--stdin` | Off | Grant the guest read access to redirected standard input |
 
 The command preserves the application's 32-bit exit value. Runtime failures return nonzero and include engine trap details when available. Application arguments follow `--`; stdout and stderr remain separate and support byte-preserving redirection. See the [command-line contract](docs/commandline.md).
 
