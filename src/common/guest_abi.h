@@ -142,6 +142,11 @@ WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint
 WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
 /* Opaque identifier of the current guest process. */
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
+/* Creation time since 1601 UTC and cumulative CPU durations, in 100 ns units. */
+typedef struct wani_process_times {
+    int64_t creation, kernel, user;
+} wani_process_times;
+WANI_IMPORT("process_times") uint32_t wani_get_process_times(wani_process_times* times);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
 WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
     uint32_t length, uint32_t* transferred);

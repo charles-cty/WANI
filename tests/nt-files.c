@@ -141,6 +141,28 @@ static uint64_t file_ticks(FILETIME time)
     return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
 }
 
+static int check_process_times(void)
+{
+    const HANDLE process = GetCurrentProcess();
+    const PROCESSINFOCLASS process_times = (PROCESSINFOCLASS)4;
+    struct { LARGE_INTEGER creation, exit, kernel, user; } times = {0};
+    ULONG returned = 99;
+    CHECK(QueryProcess(process, process_times, &times, sizeof(times) + 1, &returned) ==
+        TEST_LENGTH_MISMATCH && returned == 99 && times.creation.QuadPart == 0);
+    CHECK(QueryProcess(process, process_times, &times, sizeof(times), &returned) == 0);
+    CHECK(returned == sizeof(times) && times.creation.QuadPart > 0 && times.exit.QuadPart == 0);
+    CHECK(times.kernel.QuadPart >= 0 && times.user.QuadPart >= 0);
+
+    FILETIME creation, exit, kernel, user;
+    CHECK(GetProcessTimes(process, &creation, &exit, &kernel, &user));
+    CHECK(file_ticks(creation) == (uint64_t)times.creation.QuadPart && file_ticks(exit) == 0);
+    CHECK(file_ticks(kernel) >= (uint64_t)times.kernel.QuadPart);
+    CHECK(file_ticks(user) >= (uint64_t)times.user.QuadPart);
+    LARGE_INTEGER now;
+    CHECK(QueryClock(&now) == 0 && now.QuadPart >= times.creation.QuadPart);
+    return 0;
+}
+
 static int check_delay(void)
 {
     LARGE_INTEGER before, after, rate, deadline;
@@ -297,6 +319,8 @@ int main(int argc, char** argv)
     if (adjustment_error) return adjustment_error;
     const int delay_error = check_delay();
     if (delay_error) return delay_error;
+    const int process_times_error = check_process_times();
+    if (process_times_error) return process_times_error;
     LARGE_INTEGER realtime, first, last, rate, frequency;
     FILETIME ordinary, precise;
     CHECK(QueryClock(&realtime) == 0);

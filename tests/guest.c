@@ -137,6 +137,9 @@ uint32_t wani_main(void)
         uptime.ticks_per_second != 10000000) return 61;
     uint32_t process_id = 0;
     if (wani_process_id(&process_id) || !process_id) return 62;
+    wani_process_times process_times;
+    if (wani_get_process_times(&process_times) || process_times.creation <= 0 ||
+        process_times.kernel < 0 || process_times.user < 0) return 63;
     const uint16_t left[] = {0x00c4, 0, 'z'}, right[] = {0x00e4, 0, 'A'};
     int32_t order = 99;
     if (wani_text_compare(1, left, 3, right, 3, &order) || order != 1) return 52;

@@ -103,6 +103,19 @@ m3ApiRawFunction(process_id)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(process_times)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, result);
+    wani_process_times times;
+    static_assert(sizeof(times) == 24 && offsetof(wani_process_times, user) == 16);
+    if (!range(_mem, result, sizeof(times))) return invalid_memory;
+    const auto status = wani::host::current_process_times(times);
+    if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &times, sizeof(times));
+    m3ApiReturn(status);
+}
+
 m3ApiRawFunction(clock_read)
 {
     (void)runtime; (void)_ctx;
@@ -547,7 +560,7 @@ std::uint32_t execute()
         {"write", "i(iIiii)", write_file}, {"close", "i(i)", close_file},
         {"file_duplicate", "i(ii)", file_duplicate},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
-        {"process_id", "i(i)", process_id},
+        {"process_id", "i(i)", process_id}, {"process_times", "i(i)", process_times},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"path_info", "i(iiii)", path_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},

@@ -155,9 +155,10 @@ with millisecond precision.
 ## Process and private heaps
 
 `GetCurrentProcessId` returns the guest's process identifier.
-`GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount`
+`GetProcessId`, `GetExitCodeProcess`, `GetProcessHandleCount`, and `GetProcessTimes`
 accept the pseudohandle from `GetCurrentProcess()`. The handle count
 includes file and directory handles and available standard streams.
+Process CPU time includes the worker's startup and interpreter work.
 
 `GetProcessHeap` provides the default heap. `HeapCreate` creates a private
 heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed

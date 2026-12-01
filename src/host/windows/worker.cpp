@@ -91,6 +91,17 @@ std::uint32_t current_process_id(std::uint32_t& id)
     return static_cast<std::uint32_t>(status);
 }
 
+std::uint32_t current_process_times(wani_process_times& times)
+{
+    constexpr auto process_times = static_cast<PROCESSINFOCLASS>(4);
+    struct Times { LARGE_INTEGER creation, exit, kernel, user; } info{};
+    static_assert(sizeof(info) == 32);
+    const auto status = NtQueryInformationProcess(reinterpret_cast<HANDLE>(-1), process_times,
+        &info, sizeof(info), nullptr);
+    if (!status) times = {info.creation.QuadPart, info.kernel.QuadPart, info.user.QuadPart};
+    return static_cast<std::uint32_t>(status);
+}
+
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
 {
     LARGE_INTEGER ticks{}, rate{};

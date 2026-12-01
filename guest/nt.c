@@ -663,6 +663,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     ULONG required;
     switch (kind) {
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
+    case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
     default: return STATUS_INVALID_INFO_CLASS;
     }
@@ -682,6 +683,15 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
             .BasePriority = 8,
             .UniqueProcessId = HandleToULong(teb->ClientId.UniqueProcess)
         };
+        memcpy(result, &info, sizeof(info));
+    } else if (kind == ProcessTimes) {
+        wani_process_times times;
+        const NTSTATUS status = (NTSTATUS)wani_get_process_times(&times);
+        if (status) return status;
+        KERNEL_USER_TIMES info = {0};
+        info.CreateTime.QuadPart = times.creation;
+        info.KernelTime.QuadPart = times.kernel;
+        info.UserTime.QuadPart = times.user;
         memcpy(result, &info, sizeof(info));
     } else {
         ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
