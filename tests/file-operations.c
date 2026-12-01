@@ -88,8 +88,13 @@ static int check_private_heaps(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    if (argc == 2 && argv[1][0] == 'q') {
+        CHECK(!CopyFileW(L"input/large.bin", L"output/partial.bin", FALSE));
+        CHECK(GetLastError() == ERROR_NOT_ENOUGH_QUOTA);
+        return 0;
+    }
     int heap_error = check_process_heap();
     if (heap_error) return heap_error;
     heap_error = check_private_heaps();
@@ -284,5 +289,14 @@ int main(void)
     CHECK(GetFileAttributesW(L"scratch.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
 
     CHECK(SetCurrentDirectoryW(original));
+    const WCHAR copied_path[] = L"output/tree/child/copy.bin";
+    CHECK(CopyFileW(L"input/large.bin", copied_path, FALSE));
+    COPYFILE2_EXTENDED_PARAMETERS copy_parameters = {sizeof(copy_parameters), COPY_FILE_FAIL_IF_EXISTS, NULL, NULL, NULL};
+    CHECK(CopyFile2(L"input/input.bin", copied_path, &copy_parameters) == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+#ifdef __wasm__
+    CHECK(!CopyFileW(L"input/input.bin", copied_path, FALSE) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!CopyFileExW(L"input/input.bin", L"output/unsupported.bin", NULL, NULL, NULL, COPY_FILE_RESTARTABLE) &&
+        GetLastError() == ERROR_NOT_SUPPORTED);
+#endif
     return 0;
 }

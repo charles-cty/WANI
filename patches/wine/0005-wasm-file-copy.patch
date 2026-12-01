@@ -1,0 +1,140 @@
+--- a/wine-file.c
++++ b/wine-file.c
+@@ -478,20 +478,6 @@
+ }
+
+
+-/***********************************************************************
+- *           is_same_file
+- */
+-static BOOL is_same_file( HANDLE h1, HANDLE h2 )
+-{
+-    FILE_OBJECTID_BUFFER id1, id2;
+-    IO_STATUS_BLOCK io;
+-
+-    return (!NtFsControlFile( h1, 0, NULL, NULL, &io, FSCTL_GET_OBJECT_ID, NULL, 0, &id1, sizeof(id1) ) &&
+-            !NtFsControlFile( h2, 0, NULL, NULL, &io, FSCTL_GET_OBJECT_ID, NULL, 0, &id2, sizeof(id2) ) &&
+-            !memcmp( &id1.ObjectId, &id2.ObjectId, sizeof(id1.ObjectId) ));
+-}
+-
+-
+ /******************************************************************************
+  *	AreFileApisANSI   (kernelbase.@)
+  */
+@@ -517,10 +503,11 @@
+     BOOL ret = FALSE;
+     char *buffer;
+
+-    if (cancel_ptr)
+-        FIXME("pfCancel is not supported\n");
+-    if (progress)
+-        FIXME("PCOPYFILE2_PROGRESS_ROUTINE is not supported\n");
++    if (cancel_ptr || progress || (flags & ~COPY_FILE_FAIL_IF_EXISTS))
++    {
++        SetLastError( ERROR_NOT_SUPPORTED );
++        return FALSE;
++    }
+
+     if (!source || !dest)
+     {
+@@ -535,13 +522,6 @@
+
+     TRACE("%s -> %s, %lx\n", debugstr_w(source), debugstr_w(dest), flags);
+
+-    if (flags & COPY_FILE_RESTARTABLE)
+-        FIXME("COPY_FILE_RESTARTABLE is not supported\n");
+-    if (flags & COPY_FILE_COPY_SYMLINK)
+-        FIXME("COPY_FILE_COPY_SYMLINK is not supported\n");
+-    if (flags & COPY_FILE_OPEN_SOURCE_FOR_WRITE)
+-        FIXME("COPY_FILE_OPEN_SOURCE_FOR_WRITE is not supported\n");
+-
+     if ((h1 = CreateFileW( source, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, 0, 0 )) == INVALID_HANDLE_VALUE)
+     {
+@@ -558,25 +538,10 @@
+         return FALSE;
+     }
+
+-    if (!(flags & COPY_FILE_FAIL_IF_EXISTS))
+-    {
+-        BOOL same_file = FALSE;
+-        h2 = CreateFileW( dest, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );
+-        if (h2 != INVALID_HANDLE_VALUE)
+-        {
+-            same_file = is_same_file( h1, h2 );
+-            CloseHandle( h2 );
+-        }
+-        if (same_file)
+-        {
+-            HeapFree( GetProcessHeap(), 0, buffer );
+-            CloseHandle( h1 );
+-            SetLastError( ERROR_SHARING_VIOLATION );
+-            return FALSE;
+-        }
+-    }
+-
+-    if ((h2 = CreateFileW( dest, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
++    /* The broker creates only a new file and excludes concurrent writers. */
++    info.FileAttributes &= FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
++                           FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_TEMPORARY;
++    if ((h2 = CreateFileW( dest, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                            (flags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
+                            info.FileAttributes, h1 )) == INVALID_HANDLE_VALUE)
+     {
+@@ -586,22 +551,26 @@
+         return FALSE;
+     }
+
+-    while (ReadFile( h1, buffer, buffer_size, &count, NULL ) && count)
++    for (;;)
+     {
+         char *p = buffer;
++        if (!ReadFile( h1, buffer, buffer_size, &count, NULL )) goto done;
++        if (!count) break;
+         while (count != 0)
+         {
+             DWORD res;
+-            if (!WriteFile( h2, p, count, &res, NULL ) || !res) goto done;
++            if (!WriteFile( h2, p, count, &res, NULL )) goto done;
++            if (!res)
++            {
++                SetLastError( ERROR_WRITE_FAULT );
++                goto done;
++            }
+             p += res;
+             count -= res;
+         }
+     }
+-    ret = TRUE;
++    ret = set_ntstatus( NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation ) );
+ done:
+-    /* Maintain the timestamp of source file to destination file and read-only attribute */
+-    info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
+-    NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
+     HeapFree( GetProcessHeap(), 0, buffer );
+     CloseHandle( h1 );
+     CloseHandle( h2 );
+@@ -614,6 +583,7 @@
+  */
+ HRESULT WINAPI CopyFile2( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params )
+ {
++    if (params && params->dwSize != sizeof(*params)) return E_INVALIDARG;
+     return copy_file(source, dest, params) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+ }
+
+@@ -626,10 +596,11 @@
+ {
+     COPYFILE2_EXTENDED_PARAMETERS params;
+
+-    if (progress)
+-        FIXME("LPPROGRESS_ROUTINE is not supported\n");
+-    if (cancel_ptr)
+-        FIXME("cancel_ptr is not supported\n");
++    if (progress || cancel_ptr)
++    {
++        SetLastError( ERROR_NOT_SUPPORTED );
++        return FALSE;
++    }
+
+     params.dwSize = sizeof(params);
+     params.dwCopyFlags = flags;

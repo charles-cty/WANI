@@ -25,6 +25,11 @@ try {
             $large = [byte[]]::new(131077)
             for ($index = 0; $index -lt $large.Length; ++$index) { $large[$index] = ($index * 29 + 7) % 256 }
             [IO.File]::WriteAllBytes("$directory\input\large.bin", $large)
+            if ($case -eq 'file-operations') {
+                [IO.File]::SetLastWriteTimeUtc("$directory\input\large.bin",
+                    [DateTime]::new(2021, 7, 9, 0, 0, 0, [DateTimeKind]::Utc))
+                [IO.File]::SetAttributes("$directory\input\large.bin", 'Hidden, Archive')
+            }
             if ($kind -eq 'native') {
                 Invoke-Application "$BuildDirectory\$case-native.exe" @() $directory
             } else {
@@ -35,6 +40,19 @@ try {
         $guestOutput = "$root\$case-wani\output"
         $nativeFiles = @(Get-ChildItem $nativeOutput -Recurse -File -Force)
         $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File -Force)
+        if ($case -eq 'file-operations') {
+            foreach ($kind in @('native', 'wani')) {
+                $copy = Get-Item -LiteralPath "$root\$case-$kind\output\tree\child\copy.bin" -Force
+                $source = Get-Item -LiteralPath "$root\$case-$kind\input\large.bin" -Force
+                if ((Get-FileHash -LiteralPath $copy.FullName).Hash -ne (Get-FileHash -LiteralPath $source.FullName).Hash -or
+                    $copy.LastWriteTimeUtc -ne $source.LastWriteTimeUtc -or
+                    !($copy.Attributes -band [IO.FileAttributes]::Hidden)) {
+                    throw "File copy results differ from the source in the $kind run"
+                }
+            }
+            $nativeFiles = @($nativeFiles | Where-Object FullName -ne "$nativeOutput\tree\child\copy.bin")
+            $guestFiles = @($guestFiles | Where-Object FullName -ne "$guestOutput\tree\child\copy.bin")
+        }
         if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }
         $nativePath = [IO.Path]::GetRelativePath($nativeOutput, $nativeFiles[0].FullName)
         $guestPath = [IO.Path]::GetRelativePath($guestOutput, $guestFiles[0].FullName)
@@ -82,5 +100,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $boundaryDirectory ('a' * 86)), 'X')
     Invoke-Application $Runtime @('run', "$BuildDirectory\win32-policy.wasm", "$policy\input", "$policy\output") $policy
     if (@(Get-ChildItem "$policy\output" -File).Count) { throw 'Denied operation created output' }
+    $quota = Join-Path $root 'quota'
+    New-Item -ItemType Directory "$quota\input", "$quota\output" | Out-Null
+    [IO.File]::WriteAllBytes("$quota\input\large.bin", [byte[]]::new(1MB + 1))
+    Invoke-Application $Runtime @('run', "$BuildDirectory\file-operations.wasm", "$quota\input", "$quota\output",
+        '--write-mib', '1', '--', 'quota') $quota
+    if ((Get-Item -LiteralPath "$quota\output\partial.bin").Length -ne 1MB) {
+        throw 'Copy exceeded the write quota or lost an earlier successful transfer'
+    }
     'Native and WANI Win32 application checks passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

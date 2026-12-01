@@ -41,6 +41,13 @@ and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
+`CopyFileW`, `CopyFileExW`, and `CopyFile2` copy an ordinary input file to
+an absent output path. They copy the file data, basic timestamps, and the
+supported attributes. `CopyFileExW` and `CopyFile2` accept zero flags or
+`COPY_FILE_FAIL_IF_EXISTS` and return an error for progress or cancellation
+arguments. An existing output is rejected. A failed copy can leave partial
+output from earlier successful transfers.
+
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and
 `FILE_ATTRIBUTE_TEMPORARY` to set the temporary attribute. The host removes
