@@ -7,6 +7,7 @@ namespace wani::host {
 bool initialize_worker(Channel& channel);
 bool worker_modules_valid();
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result);
+std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::int64_t& result);
 void destroy_worker();
 [[noreturn]] void exit_worker(std::uint32_t status);
 }

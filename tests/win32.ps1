@@ -46,6 +46,9 @@ try {
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61626321') {
                 throw 'Explicit-offset or append content differs'
             }
+            if ($nativeFiles[0].LastWriteTimeUtc -ne $guestFiles[0].LastWriteTimeUtc) {
+                throw 'Native and guest local-time conversions differ'
+            }
         } elseif ($case -eq 'file-operations') {
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes($guestFiles[0].FullName)) -ne '61625859000021') {
                 throw 'Seek, overwrite, truncate, or extension content differs'

@@ -43,6 +43,25 @@ NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
     return status;
 }
 
+static NTSTATUS convert_clock(uint32_t direction, const LARGE_INTEGER* time, LARGE_INTEGER* result)
+{
+    int64_t ticks, converted;
+    memcpy(&ticks, time, sizeof(ticks));
+    const NTSTATUS status = (NTSTATUS)wani_clock_convert(direction, ticks, &converted);
+    if (!status) memcpy(result, &converted, sizeof(converted));
+    return status;
+}
+
+NTSTATUS WINAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER* utc, LARGE_INTEGER* local)
+{
+    return convert_clock(WANI_TIME_UTC_TO_LOCAL, utc, local);
+}
+
+NTSTATUS WINAPI RtlLocalTimeToSystemTime(const LARGE_INTEGER* local, LARGE_INTEGER* utc)
+{
+    return convert_clock(WANI_TIME_LOCAL_TO_UTC, local, utc);
+}
+
 LONGLONG WINAPI RtlGetSystemTimePrecise(void)
 {
     wani_clock_reading reading;

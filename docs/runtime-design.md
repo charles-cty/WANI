@@ -35,6 +35,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC or monotonic time and its tick rate |
+| `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 
 Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
 
@@ -57,6 +58,7 @@ resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
+clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 ```
 
 The argument and standard-stream limits and semantics are defined in the
@@ -107,6 +109,12 @@ per second. Modes 1 and 2 read standard and precise UTC respectively, at
 counter with an unspecified origin and a fixed host tick rate. The worker
 reads these clocks locally. An invalid mode returns `STATUS_INVALID_PARAMETER`
 and preserves the output.
+
+`clock_convert` takes signed 100 ns ticks. Direction 1 converts UTC ticks to
+local ticks. Direction 2 converts local ticks to UTC. The worker uses the
+host's current UTC offset. Historical time zone rules are outside this
+operation. The result is one little-endian signed 64-bit value, preserved on
+failure.
 
 All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
 

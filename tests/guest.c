@@ -86,6 +86,8 @@ uint32_t wani_main(void)
         WANI_STATUS_ACCESS_DENIED) return 30;
     count = 77;
     if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
+    int64_t converted = 42;
+    if (wani_clock_convert(0, 0, &converted) != WANI_STATUS_INVALID_PARAMETER || converted != 42) return 32;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

@@ -95,6 +95,20 @@ m3ApiRawFunction(clock_read)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(clock_convert)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, direction);
+    m3ApiGetArg(std::int64_t, ticks);
+    m3ApiGetArg(std::uint32_t, result);
+    std::int64_t converted;
+    if (!range(_mem, result, sizeof(converted))) return invalid_memory;
+    const auto status = wani::host::convert_clock(direction, ticks, converted);
+    if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &converted, sizeof(converted));
+    m3ApiReturn(status);
+}
+
 m3ApiRawFunction(stream_write)
 {
     (void)runtime; (void)_ctx;
@@ -362,7 +376,8 @@ std::uint32_t execute()
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
-        {"clock_read", "i(ii)", clock_read}, {"file_storage", "i(iii)", file_storage},
+        {"clock_read", "i(ii)", clock_read}, {"clock_convert", "i(iIi)", clock_convert},
+        {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read}};
     for (const auto& import : imports) {
         if (error) break;

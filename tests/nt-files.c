@@ -79,6 +79,11 @@ static int check_calendar(uint64_t earliest, uint64_t latest)
     GetSystemTime(&fields);
     CHECK(SystemTimeToFileTime(&fields, &time));
     CHECK(file_ticks(time) >= earliest && file_ticks(time) <= latest);
+    GetLocalTime(&fields);
+    FILETIME local, utc;
+    CHECK(SystemTimeToFileTime(&fields, &local));
+    CHECK(LocalFileTimeToFileTime(&local, &utc));
+    CHECK(file_ticks(utc) >= earliest && file_ticks(utc) <= latest);
     return 0;
 }
 
@@ -170,6 +175,13 @@ int main(void)
     CHECK(FlushEx(output, 1, NULL, 0, &io) == (NTSTATUS)0xc00000bb && io.Information == 0);
 #endif
     CHECK(FlushEx(output, 0, NULL, 0, &io) == 0);
+    const SYSTEMTIME sample_date = {2020, 2, 0, 29, 16, 35, 10, 123};
+    FILETIME sample_utc, sample_local, roundtrip;
+    CHECK(SystemTimeToFileTime(&sample_date, &sample_utc));
+    CHECK(FileTimeToLocalFileTime(&sample_utc, &sample_local));
+    CHECK(LocalFileTimeToFileTime(&sample_local, &roundtrip));
+    CHECK(file_ticks(roundtrip) == file_ticks(sample_utc));
+    CHECK(SetFileTime(output, NULL, NULL, &sample_local));
     CHECK(CloseHandle(output));
     return 0;
 }

@@ -21,6 +21,8 @@
 #define WANI_CLOCK_REALTIME 1u
 #define WANI_CLOCK_REALTIME_PRECISE 2u
 #define WANI_CLOCK_MONOTONIC 3u
+#define WANI_TIME_UTC_TO_LOCAL 1u
+#define WANI_TIME_LOCAL_TO_UTC 2u
 #define WANI_STORAGE_ALIGNMENT 1u
 #define WANI_STORAGE_COMPRESSION 2u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
@@ -104,6 +106,8 @@ typedef struct wani_clock_reading {
     int64_t ticks, ticks_per_second;
 } wani_clock_reading;
 WANI_IMPORT("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
+/* Convert 100 ns ticks using the host's current local UTC offset. */
+WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
 #ifdef __cplusplus
 }
 #endif

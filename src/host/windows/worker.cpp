@@ -8,6 +8,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER*, PLARGE_INTEGER);
 bool initialize_heap();
 void destroy_heap();
 
@@ -90,6 +91,24 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
         return WANI_STATUS_INVALID_PARAMETER;
     }
     if (status == 0) result = {ticks.QuadPart, rate.QuadPart};
+    return static_cast<std::uint32_t>(status);
+}
+std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::int64_t& result)
+{
+    LARGE_INTEGER source{}, converted{};
+    source.QuadPart = ticks;
+    NTSTATUS status;
+    switch (direction) {
+    case WANI_TIME_UTC_TO_LOCAL:
+        status = RtlSystemTimeToLocalTime(&source, &converted);
+        break;
+    case WANI_TIME_LOCAL_TO_UTC:
+        status = RtlLocalTimeToSystemTime(&source, &converted);
+        break;
+    default:
+        return WANI_STATUS_INVALID_PARAMETER;
+    }
+    if (!status) result = converted.QuadPart;
     return static_cast<std::uint32_t>(status);
 }
 void destroy_worker() { destroy_heap(); }

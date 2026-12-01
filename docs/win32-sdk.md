@@ -78,6 +78,8 @@ monotonic counter and its tick rate for measuring elapsed time.
 `GetSystemTime` returns UTC calendar fields. `FileTimeToSystemTime` and
 `SystemTimeToFileTime` convert between UTC calendar fields and file timestamps
 with millisecond precision.
+`GetLocalTime` returns local calendar fields. `FileTimeToLocalFileTime` and
+`LocalFileTimeToFileTime` use the host's current UTC offset.
 
 ## Process heap
 
