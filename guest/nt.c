@@ -17,6 +17,7 @@ static struct {
 static PEB process_environment;
 static BOOL stdin_closed, stdout_closed, stderr_closed;
 #define DOS_PATH_CAPACITY 4096u
+static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
 static size_t current_directory_length = 3;
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
@@ -328,15 +329,20 @@ BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING*
     WCHAR path_storage[DOS_PATH_CAPACITY];
     size_t length = resolve_dos_path(source, source_length, path_storage);
     if (!length) return FALSE;
-    result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR));
+    const size_t prefix_units = sizeof(nt_dos_prefix) / sizeof(WCHAR);
+    const size_t total = prefix_units + length;
+    result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (total + 1) * sizeof(WCHAR));
     if (!result->Buffer) return FALSE;
-    memcpy(result->Buffer, path_storage, (length + 1) * sizeof(WCHAR));
-    result->Length = (USHORT)(length * 2);
-    result->MaximumLength = (USHORT)((length + 1) * 2);
+    memcpy(result->Buffer, nt_dos_prefix, sizeof(nt_dos_prefix));
+    memcpy(result->Buffer + prefix_units, path_storage, (length + 1) * sizeof(WCHAR));
+    result->Length = (USHORT)(total * sizeof(WCHAR));
+    result->MaximumLength = (USHORT)((total + 1) * sizeof(WCHAR));
     if (part) {
-        *part = result->Buffer + 3;
-        for (size_t index = 3; index < length; ++index)
-            if (path_storage[index] == '/' || path_storage[index] == '\\') *part = result->Buffer + index + 1;
+        *part = NULL;
+        if (path_storage[length - 1] != '\\') {
+            while (path_storage[length - 1] != '\\') --length;
+            *part = result->Buffer + prefix_units + length;
+        }
     }
     return TRUE;
 }
@@ -414,6 +420,18 @@ static NTSTATUS path_grant(const UNICODE_STRING* name, uint32_t* grant)
     return STATUS_SUCCESS;
 }
 
+static UNICODE_STRING dos_object_path(const UNICODE_STRING* name)
+{
+    UNICODE_STRING path = *name;
+    if (path.Length >= sizeof(nt_dos_prefix) && path.Buffer[0] == '\\' &&
+        path.Buffer[1] == '?' && path.Buffer[2] == '?' && path.Buffer[3] == '\\') {
+        path.Buffer += sizeof(nt_dos_prefix) / sizeof(WCHAR);
+        path.Length -= sizeof(nt_dos_prefix);
+        path.MaximumLength = path.Length;
+    }
+    return path;
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
@@ -425,12 +443,15 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     BOOL directory = backup_open || (options & FILE_DIRECTORY_FILE) != 0;
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
     const BOOL create_directory = directory && disposition == FILE_CREATE;
+    const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
+        access == SYNCHRONIZE && sharing == 0;
     const BOOL supported_options = backup_open || (create_directory ?
         (options == directory_options || options == (directory_options | FILE_OPEN_REPARSE_POINT)) :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags != 0 && flags != FILE_ATTRIBUTE_NORMAL) ||
-        (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ) ||
+        (!directory_metadata &&
+         (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ)) ||
         !supported_options ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
@@ -438,14 +459,17 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     unsigned slot;
     for (slot = 0; slot < 4096 && handles[slot].id; ++slot) {}
     if (slot == 4096) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
-    const UNICODE_STRING* name = attributes->ObjectName;
+    const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);
+    const UNICODE_STRING* name = &path_name;
     uint32_t grant;
     NTSTATUS status = path_grant(name, &grant);
     if (status) return io->Status = status;
     ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
-    if (create_directory && !backup_open && sharing == FILE_SHARE_READ &&
+    if (directory_metadata)
+        mode = WANI_OPEN_DIRECTORY_METADATA;
+    else if (create_directory && !backup_open && sharing == FILE_SHARE_READ &&
         (access == (GENERIC_READ | SYNCHRONIZE) || read_file))
         mode = WANI_CREATE_DIRECTORY;
     else if (directory && disposition == FILE_OPEN &&
@@ -534,7 +558,8 @@ static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* 
 {
     if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
-    const UNICODE_STRING* name = attributes->ObjectName;
+    const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);
+    const UNICODE_STRING* name = &path_name;
     uint32_t grant;
     NTSTATUS status = path_grant(name, &grant);
     if (status) return status;

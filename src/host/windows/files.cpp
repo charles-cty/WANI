@@ -118,9 +118,10 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t mode, File& r
 {
     const bool trailing_separator = path_query && path.size() > 1 && (path.back() == '/' || path.back() == '\\');
     if (trailing_separator) path.remove_suffix(1);
-    const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || path_query);
-    const bool directory = root || trailing_separator || mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
-    const ULONG type_options = directory ? directory_file : path_query ? 0 : non_directory_file;
+    const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY ||
+        mode == WANI_OPEN_DIRECTORY_METADATA;
+    const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA || path_query);
+    const ULONG type_options = directory || root || trailing_separator ? directory_file : path_query ? 0 : non_directory_file;
     std::vector<std::wstring> parts;
     if (!root && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
     HANDLE parent = NativeAccess::get(object_);

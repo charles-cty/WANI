@@ -28,12 +28,17 @@ FILE_NON_DIRECTORY_FILE`. WINE's path adapter also maps the relative `input/`
 and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
 or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
 FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
-Root-directory handles, extended attributes, nonzero initial allocation sizes,
+The `RootDirectory` field of `OBJECT_ATTRIBUTES`, extended attributes, nonzero initial allocation sizes,
 security descriptors, and other open modes are rejected.
 
 Open an existing input file with `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for
 metadata access without reading file contents. Win32 callers can open this
 kind of handle with zero desired access and `OPEN_EXISTING`.
+
+An NT directory open with `SYNCHRONIZE`, zero sharing, and
+`FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT` returns a metadata handle.
+It can query the directory and its volume under either grant. Enumeration
+requires a separate listing handle.
 
 Path attribute queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The queries do not consume a guest
@@ -116,6 +121,7 @@ original implementations through the guest NT layer.
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |
+| Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode, `volume_info`, and `filesystem_info` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -160,7 +166,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes, and output timestamp updates | Volume capacity, path-based volume queries, and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, and output timestamp updates | Volume capacity and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |

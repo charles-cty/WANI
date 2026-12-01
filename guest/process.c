@@ -289,6 +289,11 @@ size_t wcslen(const WCHAR* string)
     while (string[length]) ++length;
     return length;
 }
+WCHAR* wcschr(const WCHAR* string, WCHAR value)
+{
+    while (*string && *string != value) ++string;
+    return *string == value ? (WCHAR*)string : NULL;
+}
 WCHAR* wcspbrk(const WCHAR* string, const WCHAR* choices)
 {
     for (; *string; ++string)

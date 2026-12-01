@@ -14,12 +14,14 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t mode)
 {
     const bool create = mode == WANI_CREATE_NEW || mode == WANI_CREATE_DIRECTORY;
+    const bool directory_metadata = mode == WANI_OPEN_DIRECTORY_METADATA;
     const bool list = mode == WANI_OPEN_DIRECTORY;
-    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !list) ||
+    if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !list && !directory_metadata) ||
         (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
         return {WANI_STATUS_INVALID_PARAMETER};
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
-        (directory == WANI_OUTPUT_DIRECTORY && !create && !list)) return {WANI_STATUS_ACCESS_DENIED};
+        (directory == WANI_OUTPUT_DIRECTORY && !create && !list && !directory_metadata))
+        return {WANI_STATUS_ACCESS_DENIED};
     // Keep the high pseudo-handle range available to guest process services.
     if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
@@ -152,6 +154,7 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
     if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
     const auto kind = options >> 8;
     if (kind != 1 && kind != 2 && kind != 3 && kind != 12 && kind != 37 && kind != 60)

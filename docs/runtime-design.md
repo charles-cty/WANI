@@ -19,7 +19,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
-| `open` | Open a relative UTF-8 path for input data and metadata, open a directory under either grant, or create an output file or directory |
+| `open` | Open a relative UTF-8 path for input data and metadata, open a directory for listing or metadata under either grant, or create an output file or directory |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
@@ -169,6 +169,10 @@ handle cannot read or write file contents. This mode requires a nonempty path.
 
 Mode 5 exclusively creates a single directory at a nonempty relative path
 under the output grant and returns a directory handle. Its parent must exist.
+
+Mode 6 opens an existing directory for metadata under either grant. An empty
+path selects the grant root. The handle can query file and volume metadata.
+Enumeration requires mode 3 or a newly created directory handle.
 
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 

@@ -131,6 +131,38 @@ static int check_filesystem(HANDLE handle)
     return 0;
 }
 
+static int check_volume_paths(HANDLE file)
+{
+    WCHAR root[MAX_PATH];
+#ifdef __wasm__
+    root[0] = 'I';
+    root[1] = ':';
+    root[2] = '\\';
+    root[3] = 0;
+#else
+    WCHAR full[MAX_PATH];
+    const DWORD length = GetFullPathNameW(L"input\\file001.txt", ARRAYSIZE(full), full, NULL);
+    CHECK(length && length < ARRAYSIZE(full));
+    CHECK(GetVolumePathNameW(full, root, ARRAYSIZE(root)));
+#endif
+    DWORD expected, maximum, flags;
+    CHECK(GetVolumeInformationByHandleW(file, NULL, 0, &expected, &maximum, &flags, NULL, 0));
+    DWORD serial, max_component, attributes;
+    CHECK(GetVolumeInformationW(root, NULL, 0, &serial, &max_component, &attributes, NULL, 0));
+    CHECK(serial == expected && max_component == maximum && attributes == flags);
+    CHECK(GetVolumeInformationW(NULL, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
+#ifdef __wasm__
+    CHECK(GetVolumeInformationA("output/", NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
+    CHECK(!GetVolumeInformationW(L"I:\\nested\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
+    CHECK(!GetVolumeInformationW(L"C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
+#else
+    char narrow[MAX_PATH];
+    CHECK(WideCharToMultiByte(CP_ACP, 0, root, -1, narrow, ARRAYSIZE(narrow), NULL, NULL));
+    CHECK(GetVolumeInformationA(narrow, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
+#endif
+    return 0;
+}
+
 typedef struct FileIdentity {
     uint64_t volume;
     unsigned char id[16];
@@ -245,6 +277,8 @@ int main(void)
     if (metadata_error) return metadata_error;
     int filesystem_error = check_filesystem(file);
     if (filesystem_error) return filesystem_error;
+    const int volume_path_error = check_volume_paths(file);
+    if (volume_path_error) return volume_path_error;
     FileIdentity identity = {0};
     CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     emit(&identity, sizeof(identity));

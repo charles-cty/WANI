@@ -84,6 +84,9 @@ guest drive root. It starts with a backslash and omits the drive letter.
 number, filesystem name and flags, and maximum component length for an open
 file or directory handle. These values are descriptive. WANI grants and quotas
 govern file access and writes.
+`GetVolumeInformationW` and `GetVolumeInformationA` accept the guest drive
+roots `I:\` and `O:\` or the corresponding `input/` and `output/` aliases.
+A null root selects the current guest drive.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
 It compiles the complete `kernelbase/file.c` and `kernelbase/volume.c`

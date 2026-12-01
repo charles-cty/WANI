@@ -66,7 +66,7 @@ inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t 
 inline bool valid_open(std::uint32_t mode, std::uint32_t length)
 {
     return length <= WANI_MAX_PATH_BYTES &&
-        (mode == WANI_OPEN_DIRECTORY ||
+        (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA ||
          (length && (mode == WANI_OPEN_READ || mode == WANI_CREATE_NEW ||
                      mode == WANI_OPEN_METADATA || mode == WANI_CREATE_DIRECTORY)));
 }
