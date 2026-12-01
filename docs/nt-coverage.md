@@ -40,6 +40,9 @@ An NT directory open with `SYNCHRONIZE`, zero sharing, and
 It can query the directory and its volume under either grant. Enumeration
 requires a separate listing handle.
 
+Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
+same handle needs both operations. The broker still uses exclusive creation.
+
 Path attribute queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The queries do not consume a guest
 handle or change the rights granted by an open call.
@@ -124,6 +127,7 @@ original implementations through the guest NT layer.
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode, `volume_info`, and `filesystem_info` |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
+| Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |

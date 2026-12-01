@@ -3,6 +3,13 @@
 #include <stdexcept>
 
 namespace wani {
+namespace {
+bool writable_output(std::uint32_t mode)
+{
+    return mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
+}
+}
+
 Files::Files(const std::filesystem::path& input, const std::filesystem::path& output,
     std::uint32_t max_handles, std::uint64_t write_budget)
     : input_(host::File::grant(input)), output_(host::File::grant(output)), max_handles_(max_handles),
@@ -13,7 +20,7 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
 
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t mode)
 {
-    const bool create = mode == WANI_CREATE_NEW || mode == WANI_CREATE_DIRECTORY;
+    const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
     const bool directory_metadata = mode == WANI_OPEN_DIRECTORY_METADATA;
     const bool list = mode == WANI_OPEN_DIRECTORY;
     if ((mode != WANI_OPEN_READ && mode != WANI_OPEN_METADATA && !create && !list && !directory_metadata) ||
@@ -37,7 +44,8 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (found->second.mode == WANI_OPEN_DIRECTORY) return {0xc00000ba}; // STATUS_FILE_IS_A_DIRECTORY
-    if (found->second.mode != WANI_OPEN_READ) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_OPEN_READ && found->second.mode != WANI_CREATE_READ_WRITE)
+        return {WANI_STATUS_ACCESS_DENIED};
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!length) return {};
@@ -48,7 +56,7 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (length > write_budget_ || offset > max_file_bytes_ || length > max_file_bytes_ - offset)
@@ -124,7 +132,7 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (size > max_file_bytes_) return {WANI_STATUS_QUOTA_EXCEEDED};
     wani_file_info current{};
@@ -141,7 +149,7 @@ FileResult Files::flush(std::uint32_t id)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.object.flush();
 }
 
@@ -149,7 +157,7 @@ FileResult Files::set_times(std::uint32_t id, const wani_file_times& times)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (found->second.mode != WANI_CREATE_NEW) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     if (times.creation < 0 || times.access < 0 || times.write < 0)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!times.creation && !times.access && !times.write) return {};

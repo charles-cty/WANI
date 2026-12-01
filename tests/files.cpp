@@ -115,6 +115,7 @@ int main()
                 "nested/data:stream", "nested/.", "nested/data.", "nested/data "})
                 require(files.open(1, path, 1).status != 0, "Invalid path accepted");
             require(files.open(1, "data", 2).status == WANI_STATUS_ACCESS_DENIED, "Input write accepted");
+            require(files.open(1, "new", WANI_CREATE_READ_WRITE).status == WANI_STATUS_ACCESS_DENIED, "Input read-write creation accepted");
             require(files.open(2, "data", 1).status == WANI_STATUS_ACCESS_DENIED, "Output read accepted");
             const auto input = files.open(1, "nested/data", 1);
             require(input.status == 0, "Nested input open failed");
@@ -154,6 +155,7 @@ int main()
             require(CreateHardLinkW((root / "output" / "alias").c_str(), (root / "outside").c_str(), nullptr) != 0,
                 "Could not set up hard-link test");
             require(files.open(2, "alias", 2).status != 0, "Output hard link overwritten");
+            require(files.open(2, "alias", WANI_CREATE_READ_WRITE).status != 0, "Output hard link opened for read-write");
         }
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 4, 8);

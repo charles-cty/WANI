@@ -120,7 +120,7 @@ int main(void)
     for (DWORD index = 0; index < sizeof(leaf) / sizeof(leaf[0]); ++index) CHECK(part[index] == leaf[index]);
     CHECK(GetFullPathNameW(source, 1, short_buffer, NULL) > full_length);
     CHECK(GetFullPathNameW(leaf, 1, short_buffer, NULL) == expected_length + 1);
-    HANDLE output = CreateFile2(full, GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, NULL);
+    HANDLE output = CreateFile2(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, NULL);
     CHECK(output != INVALID_HANDLE_VALUE);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
     distance.QuadPart = 2;
@@ -136,6 +136,11 @@ int main(void)
     distance.QuadPart = 0;
     CHECK(SetFilePointerEx(output, distance, &position, FILE_CURRENT) && position.QuadPart == 6);
     CHECK(WriteFile(output, "!", 1, &count, NULL) && count == 1);
+    distance.QuadPart = -3;
+    CHECK(SetFilePointerEx(output, distance, NULL, FILE_END));
+    CHECK(ReadFile(output, data, sizeof(data), &count, NULL) && count == 3);
+    CHECK(data[0] == 0 && data[1] == 0 && data[2] == '!');
+    CHECK(ReadFile(output, data, 1, &count, NULL) && !count);
     CHECK(FlushFileBuffers(output));
     ULARGE_INTEGER write_ticks;
     write_ticks.QuadPart = 132274080000000000ULL; /* 2020-02-29 00:00:00 UTC */
@@ -151,6 +156,9 @@ int main(void)
     CHECK(updated_write.dwLowDateTime == expected_write.dwLowDateTime &&
         updated_write.dwHighDateTime == expected_write.dwHighDateTime);
     CHECK(CloseHandle(output));
+    const HANDLE occupied = CreateFileW(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(occupied == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS);
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);

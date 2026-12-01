@@ -183,6 +183,9 @@ Mode 6 opens an existing directory for metadata under either grant. An empty
 path selects the grant root. The handle can query file and volume metadata.
 Enumeration requires mode 3 or a newly created directory handle.
 
+Mode 7 exclusively creates a new output file with read and write access on
+the returned handle. The same write budget and extent limit as mode 2 apply.
+
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 
 The header names common status values. Other host NTSTATUS errors can pass through unchanged, including missing files, name collisions, and sharing violations. Guests must handle unknown failure values. Grants 1 and 2 are directory capabilities, not file handles. Closing a file invalidates its handle for the rest of that session.

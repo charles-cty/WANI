@@ -28,6 +28,9 @@ page. `SetFileApisToOEM` selects the host OEM code page for these functions.
 
 Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREATE_NEW` for output. Use `FILE_SHARE_READ`, `FILE_ATTRIBUTE_NORMAL`, and null security and template arguments. Other modes are rejected. Each opened file has its own current position. Synchronous reads translate NT EOF to a successful zero-byte result. Large reads and writes are split into bounded broker transfers. A failed large write can leave data already written by earlier transfers. Output publication is not transactional.
 
+Use `GENERIC_READ | GENERIC_WRITE` with `CREATE_NEW` to read and write a
+new output file through the same handle. Creation fails if the name exists.
+
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.
 

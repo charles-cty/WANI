@@ -73,7 +73,8 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     UniqueHandle& result)
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
-    const bool create = mode == WANI_CREATE_NEW || mode == WANI_CREATE_DIRECTORY;
+    const bool writable = mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
+    const bool create = writable || mode == WANI_CREATE_DIRECTORY;
     UNICODE_STRING string{};
     string.Buffer = const_cast<PWSTR>(name.data());
     string.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
@@ -84,8 +85,8 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     HANDLE opened = nullptr;
     ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     if (directory) access |= FILE_LIST_DIRECTORY | FILE_TRAVERSE;
-    if (mode == WANI_CREATE_NEW) access |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
-    if (mode == WANI_OPEN_READ) access |= FILE_READ_DATA;
+    if (writable) access |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
+    if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
         FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */,
         synchronous_nonalert | open_reparse_point | type_options,
