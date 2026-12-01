@@ -165,6 +165,19 @@ FileResult File::information(wani_file_info& info) const
     return {};
 }
 
+FileResult File::identity(wani_file_identity& result) const
+{
+    FILE_ID_INFO info{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(59)); // FileIdInformation
+    if (status < 0) return {static_cast<std::uint32_t>(status)};
+    result.volume = info.VolumeSerialNumber;
+    static_assert(sizeof(result.file) == sizeof(info.FileId.Identifier));
+    memcpy(result.file, info.FileId.Identifier, sizeof(result.file));
+    return {};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

@@ -16,6 +16,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Query NtQueryInformationFile
 #define Set NtSetInformationFile
 #define QueryAttributes NtQueryAttributesFile
+#define FlushEx NtFlushBuffersFileEx
 #define Path RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
 #else
@@ -25,12 +26,14 @@ typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_S
 typedef NTSTATUS (NTAPI *ReadFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,PLARGE_INTEGER,PULONG);
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
+typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreePathFn)(PUNICODE_STRING);
 static OpenFn Open;
 static ReadFn Read, Write;
 static QueryFn Query, Set;
 static AttributesFn QueryAttributes;
+static FlushExFn FlushEx;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
@@ -44,9 +47,10 @@ int main(void)
     Query = (QueryFn)GetProcAddress(module, "NtQueryInformationFile");
     Set = (QueryFn)GetProcAddress(module, "NtSetInformationFile");
     QueryAttributes = (AttributesFn)GetProcAddress(module, "NtQueryAttributesFile");
+    FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
-    CHECK(Open && Read && Write && Query && Set && QueryAttributes && Path && FreePath);
+    CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
 #endif
     UNICODE_STRING path;
     CHECK(Path(L"input/large.bin", &path, NULL, NULL));
@@ -95,6 +99,10 @@ int main(void)
     position.QuadPart = 1;
     CHECK(Write(output, NULL, NULL, NULL, &io, data, 0, &position, NULL) == 0 && io.Information == 0);
     CHECK(Query(output, &io, &position, sizeof(position), 14) == 0 && position.QuadPart == 4);
+#ifdef __wasm__
+    CHECK(FlushEx(output, 1, NULL, 0, &io) == (NTSTATUS)0xc00000bb && io.Information == 0);
+#endif
+    CHECK(FlushEx(output, 0, NULL, 0, &io) == 0);
     CHECK(CloseHandle(output));
     return 0;
 }

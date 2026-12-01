@@ -27,6 +27,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
+| `file_identity` | Query the volume and file identity of an open file or directory |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -44,6 +45,7 @@ arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
+file_identity(handle:i32, identity_out:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -61,9 +63,14 @@ write budget; shrinking does not refund it. Both resize and flush require
 output-file write authority. See [NT coverage](nt-coverage.md) for the guest NT
 adapter and complete WINE translation-unit build.
 
+`file_identity` writes a 24-byte record with a little-endian 64-bit volume ID
+and 16 file ID bytes. It accepts an open session handle and preserves the result
+on failure. The pair identifies an object for comparison. Access still requires
+a session handle issued by the broker.
+
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries use NT record
-classes 1, 2, 3, and 12, a mask of at most 510 UTF-16 bytes, and at most 65,536
+classes 1, 2, 3, 12, 37, and 60, a mask of at most 510 UTF-16 bytes, and at most 65,536
 output bytes. Options encode the record class in bits 8–15 and single-entry,
 restart, and mask-presence flags in bits 0–2. Returned records contain no host
 pointers. Success and buffer-overflow results copy the returned bytes; other

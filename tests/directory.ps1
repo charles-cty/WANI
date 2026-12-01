@@ -60,7 +60,7 @@ try {
     $nativeTrace = Run 'nt-directory' $false
     $guestTrace = Run 'nt-directory' $true
     if ([Convert]::ToHexString($nativeTrace) -cne [Convert]::ToHexString($guestTrace)) {
-        throw 'NT directory statuses, counts, names, or cursor behavior differ'
+        throw 'NT directory statuses, counts, names, file IDs, or cursor behavior differ'
     }
     $native = Records (Run 'scan' $false)
     $guest = Records (Run 'scan' $true)

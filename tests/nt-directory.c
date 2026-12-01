@@ -28,6 +28,10 @@ static void emit(const void* bytes, DWORD length)
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes, length, &count, NULL) || count != length) TEST_ABORT();
 }
 static void word(uint32_t value) { emit(&value, sizeof(value)); }
+typedef struct FileIdentity {
+    uint64_t volume;
+    unsigned char id[16];
+} FileIdentity;
 static HANDLE directory(void)
 {
     UNICODE_STRING name;
@@ -54,16 +58,27 @@ static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single,
         single, pattern ? &mask : NULL, restart);
     word((uint32_t)status);
     word((uint32_t)io.Information);
-    /* Compare names and linkage lengths, not timestamps or filesystem IDs. */
+    /* The native and guest runs use the same directory entries. */
     if ((status == 0 || (uint32_t)status == 0x80000005) && io.Information) {
         ULONG position = 0;
-        ULONG name_offset = kind == 12 ? 12 : kind == 1 ? 64 : kind == 2 ? 68 : 94;
+        ULONG name_offset;
+        switch (kind) {
+        case 1: name_offset = 64; break;
+        case 2: name_offset = 68; break;
+        case 3: name_offset = 94; break;
+        case 12: name_offset = 12; break;
+        case 37: name_offset = 104; break;
+        case 60: name_offset = 88; break;
+        default: TEST_ABORT();
+        }
         ULONG length_offset = kind == 12 ? 8 : 60;
         for (;;) {
             if (position + name_offset > io.Information) break;
             uint32_t next = *(uint32_t*)(buffer + position);
             uint32_t bytes = *(uint32_t*)(buffer + position + length_offset);
             word(bytes);
+            if (kind == 37) emit(buffer + position + 96, 8);
+            if (kind == 60) emit(buffer + position + 72, 16);
             ULONG available = (ULONG)io.Information - position - name_offset;
             emit(buffer + position + name_offset, bytes < available ? bytes : available);
             if (!next) break;
@@ -83,9 +98,24 @@ int main(void)
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(QueryDirectory && OpenDirectory && MakePath && FreePath);
 #endif
-    const ULONG classes[] = {1, 2, 3, 12};
-    const ULONG capacities[] = {0, 11, 12, 13, 14, 63, 64, 67, 68, 93, 94, 95, 96, 128};
-    for (unsigned c = 0; c < 4; ++c) {
+    HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    FileIdentity identity = {0};
+    CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
+    emit(&identity, sizeof(identity));
+    CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity) - 1));
+    CHECK(CloseHandle(file));
+    CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
+    file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
+    emit(&identity, sizeof(identity));
+    CHECK(CloseHandle(file));
+    const ULONG classes[] = {1, 2, 3, 12, 37, 60};
+    const ULONG capacities[] = {0, 11, 12, 13, 14, 63, 64, 67, 68, 87, 88, 93, 94, 95, 96, 103, 104, 105, 128};
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); ++c) {
         for (unsigned n = 0; n < sizeof(capacities) / sizeof(capacities[0]); ++n) {
             HANDLE handle = directory();
             CHECK(handle != INVALID_HANDLE_VALUE);
@@ -103,7 +133,13 @@ int main(void)
         query(handle, classes[c], 65536, FALSE, NULL, TRUE);
         CHECK(CloseHandle(handle));
     }
-    HANDLE handle = directory();
+    HANDLE handle = CreateFileW(L"input", FILE_LIST_DIRECTORY, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    CHECK(GetFileInformationByHandleEx(handle, FileIdBothDirectoryRestartInfo, buffer, sizeof(buffer)));
+    CHECK(GetFileInformationByHandleEx(handle, FileIdExtdDirectoryRestartInfo, buffer, sizeof(buffer)));
+    CHECK(CloseHandle(handle));
+    handle = directory();
     CHECK(handle != INVALID_HANDLE_VALUE);
     query(handle, 12, 512, FALSE, L"absent*", TRUE);
     query(handle, 12, 512, FALSE, NULL, FALSE);

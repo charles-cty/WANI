@@ -75,8 +75,8 @@ BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING*
             if (character != roots[root][index]) break;
             ++index;
         }
-        if (!roots[root][index] && (source[index] == '/' || source[index] == '\\')) {
-            prefix = index + 1;
+        if (!roots[root][index] && (!source[index] || source[index] == '/' || source[index] == '\\')) {
+            prefix = index + (source[index] != 0);
             path_storage[0] = root ? 'O' : 'I';
             path_storage[1] = ':';
             path_storage[2] = '\\';
@@ -139,12 +139,14 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
-    const BOOL directory = (options & FILE_DIRECTORY_FILE) != 0;
+    const BOOL backup_open = options == (FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT);
+    BOOL directory = backup_open || (options & FILE_DIRECTORY_FILE) != 0;
     const ULONG directory_options = FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags != 0 && flags != FILE_ATTRIBUTE_NORMAL) ||
         (directory ? (sharing != FILE_SHARE_READ && sharing != 7) : sharing != FILE_SHARE_READ) ||
-        (directory ? ((options & ~FILE_OPEN_FOR_BACKUP_INTENT) != directory_options) : options != allowed_options) ||
+        (!backup_open && (directory ? ((options & ~FILE_OPEN_FOR_BACKUP_INTENT) != directory_options)
+                                   : options != allowed_options)) ||
         attributes->RootDirectory || attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
@@ -159,10 +161,12 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (!grant) return io->Status = STATUS_ACCESS_DENIED;
     ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
+    const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
     if (directory && disposition == FILE_OPEN &&
-        (access == (FILE_LIST_DIRECTORY | SYNCHRONIZE) || access == FILE_GENERIC_READ))
+        (access == (FILE_LIST_DIRECTORY | SYNCHRONIZE) || access == FILE_GENERIC_READ ||
+         (backup_open && (read_file || access == (FILE_LIST_DIRECTORY | base)))))
         mode = WANI_OPEN_DIRECTORY;
-    else if (!directory && disposition == FILE_OPEN && (access == (GENERIC_READ | base) || access == FILE_GENERIC_READ))
+    else if (!directory && disposition == FILE_OPEN && read_file)
         mode = WANI_OPEN_READ;
     else if (!directory && disposition == FILE_CREATE && (access == (GENERIC_WRITE | base) || access == FILE_GENERIC_WRITE))
         mode = WANI_CREATE_NEW;
@@ -170,8 +174,14 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
     NTSTATUS status = utf8(name, path, &length);
-    if (directory && length && (path[length - 1] == '/' || path[length - 1] == '\\')) --length;
+    const BOOL trailing_separator = length && (path[length - 1] == '/' || path[length - 1] == '\\');
+    if (directory && trailing_separator) --length;
     if (!status) status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
+    if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && sharing == FILE_SHARE_READ &&
+        !trailing_separator) {
+        status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ, &id);
+        directory = FALSE;
+    }
     if (!status) {
         handles[slot].id = id;
         handles[slot].position = 0;
@@ -266,9 +276,20 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileBasicInformation: required = sizeof(FILE_BASIC_INFORMATION); break;
     case FileStandardInformation: required = sizeof(FILE_STANDARD_INFORMATION); break;
     case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
+    case FileIdInformation: required = sizeof(FILE_ID_INFORMATION); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileIdInformation) {
+        wani_file_identity identity;
+        NTSTATUS status = (NTSTATUS)wani_get_file_identity(handles[slot].id, &identity);
+        if (status) return io->Status = status;
+        FILE_ID_INFORMATION* output = buffer;
+        output->VolumeSerialNumber = identity.volume;
+        memcpy(output->FileId.Identifier, identity.file, sizeof(identity.file));
+        io->Information = required;
+        return io->Status = STATUS_SUCCESS;
+    }
     wani_file_info info;
     if (kind != FilePositionInformation) {
         NTSTATUS status = (NTSTATUS)wani_get_file_info(handles[slot].id, &info);
@@ -330,6 +351,16 @@ NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
     unsigned slot = find_handle(handle);
     if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
     return io->Status = (NTSTATUS)wani_flush(handles[slot].id);
+}
+
+NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameters,
+    ULONG parameter_length, IO_STATUS_BLOCK* io)
+{
+    if (flags || parameters || parameter_length) {
+        io->Information = 0;
+        return io->Status = STATUS_NOT_SUPPORTED;
+    }
+    return NtFlushBuffersFile(handle, io);
 }
 
 NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
@@ -426,7 +457,8 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     if (!handles[slot].directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     if (kind != FileDirectoryInformation && kind != FileFullDirectoryInformation &&
-        kind != FileBothDirectoryInformation && kind != FileNamesInformation)
+        kind != FileBothDirectoryInformation && kind != FileNamesInformation &&
+        kind != FileIdBothDirectoryInformation && kind != FileIdExtdDirectoryInformation)
         return io->Status = STATUS_INVALID_INFO_CLASS;
     uint32_t options = (uint32_t)kind << 8;
     if (single) options |= WANI_DIRECTORY_SINGLE;
@@ -443,3 +475,5 @@ _Static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 64, "NT directo
 _Static_assert(offsetof(FILE_FULL_DIR_INFORMATION, FileName) == 68, "NT full directory wire layout");
 _Static_assert(offsetof(FILE_BOTH_DIR_INFORMATION, FileName) == 94, "NT both directory wire layout");
 _Static_assert(offsetof(FILE_NAMES_INFORMATION, FileName) == 12, "NT names wire layout");
+_Static_assert(offsetof(FILE_ID_BOTH_DIRECTORY_INFORMATION, FileName) == 104, "NT ID both directory wire layout");
+_Static_assert(offsetof(FILE_ID_EXTD_DIRECTORY_INFORMATION, FileName) == 88, "NT ID extended directory wire layout");

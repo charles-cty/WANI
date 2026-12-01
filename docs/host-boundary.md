@@ -6,6 +6,14 @@ implementation details, and preserve the Windows execution path's performance.
 The boundary uses existing NT operations, status values, and records as its
 contract. New services extend the supported NT subset when a caller needs them.
 
+For coverage work, group NT entry points and information classes by operation
+family. For each family, trace the Wine exports to their NT dependencies and
+record the supported parameter modes in the [coverage table](nt-coverage.md).
+Reuse a host service when it already expresses the operation. Add an import for
+a distinct capability with fixed-width values, bounded buffers, and explicit
+authority. This follows the WALI approach of a narrow WebAssembly host interface
+while keeping WANI's operations above the native syscall layer.
+
 ## Responsibilities
 
 Win32 applications call the WINE functions linked by the guest SDK. The guest
@@ -52,10 +60,12 @@ lifetime, so NT-only startup needs no global destructor registration.
 ## NT contract
 
 NTSTATUS remains the operation-result vocabulary. File metadata retains NT time
-units and attribute meanings. Directory queries retain the four supported NT
+units and attribute meanings. Directory queries retain six supported NT
 information classes, UTF-16 masks and names, and fixed-width linked records.
 Windows can fill the transport buffer through `NtQueryDirectoryFile` directly;
 another host must produce the same selected record formats.
+File identity uses an opaque volume and file pair. A host with a different
+filesystem can supply the pair from its own object identifiers.
 
 The host contract carries fixed-width records and opaque object owners. Native
 pointers, handles, `OBJECT_ATTRIBUTES`, security descriptors, APCs, and SDK control
@@ -93,7 +103,7 @@ own implementation and acceptance tests.
 
 ## Performance and verification
 
-Boundary changes must preserve the number of guest imports, IPC round trips,
+For an existing operation, preserve the number of guest calls, IPC round trips,
 native I/O calls, and file-content copies for the same operation. Read and write
 must not acquire new heap allocations. Directory records remain batched and use
 the caller's output buffer. Existing metadata queries remain aggregated behind

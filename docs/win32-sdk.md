@@ -39,11 +39,11 @@ The build copies WINE headers into its output tree before applying the patch. Or
 ## File metadata and positioning
 
 The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
-`GetFileInformationByHandleEx` for basic/standard/attribute-tag information,
+`GetFileInformationByHandleEx` for basic, standard, attribute-tag, and file ID information,
 `GetFileAttributesExW` for input files, `SetFilePointerEx`, `SetEndOfFile`, and
 `FlushFileBuffers`. These run the original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.
-See [NT API coverage](nt-coverage.md) for the twelve implemented NT APIs and
+See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
@@ -54,7 +54,11 @@ remain link errors; API declarations alone do not establish support.
 ## Discover input files
 
 `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` enumerate
-existing directories under either grant. Wildcard matching and cursor semantics
+existing directories under either grant. `CreateFileW` can open a directory with
+`FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and `FILE_FLAG_BACKUP_SEMANTICS`.
+`GetFileInformationByHandleEx` supports the full, ID-both, and ID-extended
+directory query classes and their restart variants on these handles.
+Wildcard matching and cursor semantics
 come from the host NT kernel. See [directory enumeration](directory-enumeration.md)
 for the scanner example, record classes, limits, and native comparison tests.
 The build applies a small source patch for WASM search cleanup in addition to

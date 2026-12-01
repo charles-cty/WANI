@@ -24,6 +24,7 @@ public:
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
+    FileResult identity(wani_file_identity& result) const;
     FileResult resize(std::uint64_t size) const;
     FileResult flush() const;
     // Produces the selected NT records directly in the caller's buffer.

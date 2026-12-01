@@ -51,9 +51,15 @@ typedef struct wani_file_info {
     uint32_t attributes, links;
 } wani_file_info;
 WANI_IMPORT("file_info") uint32_t wani_get_file_info(uint32_t handle, wani_file_info* info);
+/* Opaque volume and file identities for an open object. Compare for equality. */
+typedef struct wani_file_identity {
+    uint64_t volume;
+    uint8_t file[16];
+} wani_file_identity;
+WANI_IMPORT("file_identity") uint32_t wani_get_file_identity(uint32_t handle, wani_file_identity* identity);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
-/* NT directory record classes 1, 2, 3, 12; UTF-16 mask, counted in bytes.
+/* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.
  * Flags occupy bits 0..2, record class bits 8..15. Mask presence is explicit.
  * Success and BUFFER_OVERFLOW copy returned bytes; count is always written.
  * An empty path with OPEN_DIRECTORY opens the grant root with a fresh cursor. */

@@ -62,6 +62,9 @@ uint32_t wani_main(void)
     data[0] = 99;
     if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_INVALID_HANDLE ||
         count != 0 || data[0] != 99) return 19;
+    wani_file_identity identity = {42, {99}};
+    if (wani_get_file_identity(first, &identity) != WANI_STATUS_INVALID_HANDLE ||
+        identity.volume != 42 || identity.file[0] != 99) return 20;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

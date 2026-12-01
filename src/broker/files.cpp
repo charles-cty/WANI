@@ -69,6 +69,13 @@ FileResult Files::information(std::uint32_t id, wani_file_info& info)
     return found->second.object.information(info);
 }
 
+FileResult Files::identity(std::uint32_t id, wani_file_identity& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object.identity(result);
+}
+
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);
@@ -101,7 +108,8 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!found->second.directory) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
     const auto kind = options >> 8;
-    if (kind != 1 && kind != 2 && kind != 3 && kind != 12) return {0xc0000003};
+    if (kind != 1 && kind != 2 && kind != 3 && kind != 12 && kind != 37 && kind != 60)
+        return {0xc0000003}; // STATUS_INVALID_INFO_CLASS
     if (options & ~0xff07u || mask_bytes > 510 || (mask_bytes & 1) ||
         (!(options & WANI_DIRECTORY_MASK) && mask_bytes) || capacity > WANI_MAX_TRANSFER_BYTES)
         return {WANI_STATUS_INVALID_PARAMETER};

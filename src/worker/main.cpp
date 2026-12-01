@@ -41,6 +41,8 @@ bool exchange(wani::Request request, wani::Response& response)
             (response.status != 0 && response.status != 0x80000005 && response.value)) return false;
     } else if (request.operation == wani::Operation::file_info) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
+    } else if (request.operation == wani::Operation::file_identity) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_identity))) return false;
     } else if (response.payload_bytes != 0) return false;
     if ((request.operation == wani::Operation::write || request.operation == wani::Operation::stream_write) &&
         response.value > request.length) return false;
@@ -191,20 +193,29 @@ m3ApiRawFunction(directory_query)
     result_word(_mem, result, response.value);
     m3ApiReturn(response.status);
 }
-m3ApiRawFunction(file_info)
+const void* file_metadata(std::uint64_t* stack, void* memory, wani::Operation operation, std::uint32_t size)
 {
-    (void)runtime; (void)_ctx;
-    m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, handle);
-    m3ApiGetArg(std::uint32_t, result);
-    if (!range(_mem, result, sizeof(wani_file_info))) return invalid_memory;
+    const auto handle = static_cast<std::uint32_t>(stack[1]);
+    const auto result = static_cast<std::uint32_t>(stack[2]);
+    if (!range(memory, result, size)) return invalid_memory;
     wani::Request request{};
-    request.operation = wani::Operation::file_info;
+    request.operation = operation;
     request.handle = handle;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    if (!response.status) memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, sizeof(wani_file_info));
-    m3ApiReturn(response.status);
+    if (!response.status) memcpy(static_cast<unsigned char*>(memory) + result, channel.payload, size);
+    stack[0] = response.status;
+    return nullptr;
+}
+m3ApiRawFunction(file_info)
+{
+    (void)runtime; (void)_ctx;
+    return file_metadata(_sp, _mem, wani::Operation::file_info, sizeof(wani_file_info));
+}
+m3ApiRawFunction(file_identity)
+{
+    (void)runtime; (void)_ctx;
+    return file_metadata(_sp, _mem, wani::Operation::file_identity, sizeof(wani_file_identity));
 }
 m3ApiRawFunction(resize_file)
 {
@@ -279,7 +290,7 @@ std::uint32_t execute()
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
-        {"directory_query", "i(iiiiiii)", directory_query}};
+        {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity}};
     for (const auto& import : imports) {
         if (error) break;
         error = m3_LinkRawFunction(module, "wani_v1", import.name, import.signature, import.function);

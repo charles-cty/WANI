@@ -2,7 +2,9 @@
 
 The guest supports synchronous `NtQueryDirectoryFile` and WINE's
 `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` for granted
-directories. This brings the implemented NT API count to twelve. Directory
+directories. `GetFileInformationByHandleEx` can also enumerate a directory
+opened with `CreateFileW`, `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and
+`FILE_FLAG_BACKUP_SEMANTICS`. Directory
 creation, rename, delete, notifications, and asynchronous queries remain
 unsupported.
 
@@ -32,9 +34,10 @@ follow host NT behavior.
 ## NT records and cursor semantics
 
 Supported classes are `FileDirectoryInformation` (1),
-`FileFullDirectoryInformation` (2), `FileBothDirectoryInformation` (3), and
-`FileNamesInformation` (12). They contain fixed-width fields and UTF-16 names;
-name offsets are 64, 68, 94, and 12 bytes respectively. Guest compile-time
+`FileFullDirectoryInformation` (2), `FileBothDirectoryInformation` (3),
+`FileNamesInformation` (12), `FileIdBothDirectoryInformation` (37), and
+`FileIdExtdDirectoryInformation` (60). They contain fixed-width fields and UTF-16 names.
+Name offsets are 64, 68, 94, 12, 104, and 88 bytes respectively. Guest compile-time
 assertions verify these offsets. Records use the NT `NextEntryOffset` chain,
 without native pointers or handles. The broker clears its output buffer before
 calling NT so padding cannot expose prior host contents.
@@ -51,7 +54,7 @@ inspect status and byte count, and provide a larger buffer when required.
 Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
 single components: separators, colon, NUL, and control characters are rejected.
 Other record classes and event/APC completion are rejected. The direct native
-comparison covers all four classes and buffer sizes around their fixed headers,
+comparison covers all six classes and buffer sizes around their fixed headers,
 then retries, continues, and restarts each search.
 
 ## Internal WANI ABI

@@ -48,6 +48,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             request.operation == wani::Operation::finish)
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
         wani::FileResult result{};
+        std::uint32_t payload_size = 0;
         switch (request.operation) {
         case wani::Operation::open:
             result = files.open(request.handle,
@@ -55,6 +56,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         case wani::Operation::read:
             result = files.read(request.handle, request.offset, payload.data(), request.length);
+            payload_size = result.value;
             break;
         case wani::Operation::write:
             result = files.write(request.handle, request.offset, payload.data(), request.length);
@@ -65,12 +67,25 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             const std::vector<unsigned char> mask(payload.begin(), payload.begin() + request.length);
             result = files.query_directory(request.handle, request.flags, mask.data(), request.length,
                 payload.data(), static_cast<std::uint32_t>(request.offset));
+            payload_size = result.value;
             break;
         }
         case wani::Operation::file_info: {
             wani_file_info info{};
             result = files.information(request.handle, info);
-            if (!result.status) memcpy(payload.data(), &info, sizeof(info));
+            if (!result.status) {
+                payload_size = sizeof(info);
+                memcpy(payload.data(), &info, payload_size);
+            }
+            break;
+        }
+        case wani::Operation::file_identity: {
+            wani_file_identity identity{};
+            result = files.identity(request.handle, identity);
+            if (!result.status) {
+                payload_size = sizeof(identity);
+                memcpy(payload.data(), &identity, payload_size);
+            }
             break;
         }
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
@@ -83,9 +98,6 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         }
         case wani::Operation::finish: break;
         }
-        const auto payload_size = request.operation == wani::Operation::read ||
-            request.operation == wani::Operation::directory_query ? result.value :
-            request.operation == wani::Operation::file_info && !result.status ? static_cast<std::uint32_t>(sizeof(wani_file_info)) : 0;
         check(!worker.expired(), "Session deadline exceeded");
         wani::Response response{wani::protocol_magic, WANI_ABI_VERSION, sequence, result.status, result.value, payload_size};
         check(worker.send(&response, sizeof(response)) &&

@@ -1,6 +1,6 @@
 # Guest NT file API coverage
 
-The guest implements twelve NT APIs. They operate on files and directories under the
+The guest implements thirteen NT APIs. They operate on files and directories under the
 input and output directory grants. NT handles are guest-local IDs. Native file
 handles stay in the broker. The API count excludes functions that only return
 an unsupported-operation error.
@@ -12,12 +12,13 @@ an unsupported-operation error.
 | `NtReadFile` | Synchronous reads; current position, explicit nonnegative offset, or `FILE_USE_FILE_POINTER_POSITION` |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
-| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation` |
+| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation` |
 | `NtSetInformationFile` | `FilePositionInformation` and `FileEndOfFileInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
+| `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for an existing input file |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for an existing input file |
-| `NtQueryDirectoryFile` | Synchronous enumeration: directory, full, both, and names record classes |
+| `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for ordinary file handles |
 
 Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
@@ -28,6 +29,11 @@ or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
 FILE_READ_ATTRIBUTES`. Attributes can be zero or `FILE_ATTRIBUTE_NORMAL`.
 Root-directory handles, extended attributes, nonzero initial allocation sizes,
 security descriptors, and other open modes are rejected.
+
+Synchronous, read-only opens with `FILE_OPEN_FOR_BACKUP_INTENT` can open an
+existing directory. A generic-read open with read sharing can also open an
+existing input file in this mode. The broker applies the same grant and path
+checks to both cases.
 
 A successful nonempty explicit-offset transfer updates the synchronous handle's
 current position. Zero-byte transfers preserve it. Reads can return a short count; a subsequent read at EOF returns
@@ -42,7 +48,9 @@ budget and the maximum file extent. Truncation does not refund that budget and
 does not change the current position. Metadata buffers are written only on
 success. The host validates the complete metadata destination before dispatch.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
-host file.
+host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
+for an already-open file or directory. The pair is suitable for identity
+comparison within the host filesystem's guarantees.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -71,6 +79,13 @@ The tested Win32 additions are `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandleEx` for the listed classes, `GetFileAttributesExW`,
 `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`. These execute WINE's
 original implementations through the guest NT layer.
+
+| Operation | Win32 entry or mode | Guest NT path | WANI service |
+| --- | --- | --- | --- |
+| Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
+| Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
+| Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
+| Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
 
 ## Verification
 

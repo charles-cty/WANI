@@ -9,8 +9,11 @@ namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
 constexpr std::uint32_t transport_version = 2;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
-enum class Operation : std::uint32_t { open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query };
+enum class Operation : std::uint32_t {
+    open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity
+};
 static_assert(sizeof(wani_file_info) == 56);
+static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
 
 // Fixed-width, little-endian records. No pointers or native handles cross IPC.
 struct Request {
@@ -68,6 +71,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             request.offset <= INT64_MAX && request.length <= INT64_MAX - request.offset;
     case Operation::close:
     case Operation::file_info:
+    case Operation::file_identity:
     case Operation::flush:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::resize:
