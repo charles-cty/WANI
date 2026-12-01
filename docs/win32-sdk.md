@@ -54,6 +54,14 @@ output file. Use zero sharing for an exclusive handle, and
 the file when it closes the last handle to that open file, including during
 session cleanup.
 
+`GetTempPathW/A` and `GetTempPath2W/A` use the first nonempty value of
+`TMP`, `TEMP`, and `USERPROFILE` in the guest environment. The fallback is
+`O:\`, the output grant. Querying a path grants no file access.
+`GetTempFileNameW/A` with zero as the unique value creates an empty output
+file. Use a nonzero unique value to obtain a candidate name, then use
+`CREATE_NEW` with `FILE_FLAG_DELETE_ON_CLOSE` when the application needs to
+write a disposable file.
+
 Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments
 and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
 directory handle. Both handles share the file position or directory cursor.

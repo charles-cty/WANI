@@ -1,0 +1,144 @@
+--- a/wine-file.c
++++ b/wine-file.c
+@@ -2447,19 +2447,45 @@
+ {
+     WCHAR *pathW, *prefixW = NULL;
+     WCHAR bufferW[MAX_PATH];
+-    UINT ret;
++    UINT prefix_units = 0, required, ret = 0;
+
++    if (!path || !buffer)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return 0;
++    }
+     if (!(pathW = file_name_AtoW( path, FALSE ))) return 0;
+     if (prefix && !(prefixW = file_name_AtoW( prefix, TRUE ))) return 0;
+
+-    ret = GetTempFileNameW( pathW, prefixW, unique, bufferW );
+-    if (ret) file_name_WtoA( bufferW, -1, buffer, MAX_PATH );
++    while (prefixW && prefix_units < 3 && prefixW[prefix_units]) ++prefix_units;
++    required = file_name_WtoA( pathW, -1, NULL, 0 );
++    if (prefix_units) required += file_name_WtoA( prefixW, prefix_units, NULL, 0 );
++    if (required + 9 > MAX_PATH) SetLastError( ERROR_FILENAME_EXCED_RANGE );
++    else
++    {
++        ret = GetTempFileNameW( pathW, prefixW, unique, bufferW );
++        if (ret) file_name_WtoA( bufferW, -1, buffer, MAX_PATH );
++    }
+
+     HeapFree( GetProcessHeap(), 0, prefixW );
+     return ret;
+ }
+
+
++static void write_temp_suffix( WCHAR *suffix, UINT unique )
++{
++    WCHAR digits[4];
++    unsigned count = 0;
++
++    do
++    {
++        digits[count++] = L"0123456789ABCDEF"[unique & 0xf];
++        unique >>= 4;
++    } while (unique);
++    while (count) *suffix++ = digits[--count];
++    memcpy( suffix, L".tmp", sizeof(L".tmp") );
++}
++
+ /***********************************************************************
+  *	GetTempFileNameW   (kernelbase.@)
+  */
+@@ -2468,12 +2494,19 @@
+     int i;
+     LPWSTR p;
+     DWORD attr;
++    size_t length;
+
+     if (!path || !buffer)
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return 0;
+     }
++    length = wcslen( path );
++    if (length > MAX_PATH - 14)
++    {
++        SetLastError( ERROR_FILENAME_EXCED_RANGE );
++        return 0;
++    }
+
+     /* ensure that the provided directory exists */
+     attr = GetFileAttributesW( path );
+@@ -2484,16 +2517,16 @@
+         return 0;
+     }
+
+-    lstrcpyW( buffer, path );
+-    p = buffer + lstrlenW(buffer);
++    memcpy( buffer, path, length * sizeof(WCHAR) );
++    p = buffer + length;
+
+     /* add a \, if there isn't one  */
+-    if ((p == buffer) || (p[-1] != '\\')) *p++ = '\\';
++    if (!length || (p[-1] != '\\' && p[-1] != '/')) *p++ = '\\';
+
+     if (prefix) for (i = 3; (i > 0) && (*prefix); i--) *p++ = *prefix++;
+
+     unique &= 0xffff;
+-    if (unique) swprintf( p, MAX_PATH - (p - buffer), L"%X.tmp", unique );
++    if (unique) write_temp_suffix( p, unique );
+     else
+     {
+         /* get a "random" unique number and try to create the file */
+@@ -2502,12 +2535,12 @@
+         static UINT last;
+
+         /* avoid using the same name twice in a short interval */
+-        if (last - num < 10) num = last + 1;
++        if (last - num < 10) num = (last + 1) & 0xffff;
+         if (!num) num = 1;
+         unique = num;
+         do
+         {
+-            swprintf( p, MAX_PATH - (p - buffer), L"%X.tmp", unique );
++            write_temp_suffix( p, unique );
+             handle = CreateFileW( buffer, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0 );
+             if (handle != INVALID_HANDLE_VALUE)
+             {  /* We created it */
+@@ -2516,9 +2549,10 @@
+                 break;
+             }
+             if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_SHARING_VIOLATION)
+-                break;  /* No need to go on */
+-            if (!(++unique & 0xffff)) unique = 1;
++                return 0;
++            unique = unique == 0xffff ? 1 : unique + 1;
+         } while (unique != num);
++        if (handle == INVALID_HANDLE_VALUE) return 0;
+     }
+     TRACE( "returning %s\n", debugstr_w( buffer ));
+     return unique;
+@@ -2553,11 +2587,10 @@
+
+     if (!(ret = GetEnvironmentVariableW( L"TMP", tmp_path, MAX_PATH )) &&
+         !(ret = GetEnvironmentVariableW( L"TEMP", tmp_path, MAX_PATH )) &&
+-        !(ret = GetEnvironmentVariableW( L"USERPROFILE", tmp_path, MAX_PATH )) &&
+-        !(ret = GetWindowsDirectoryW( tmp_path, MAX_PATH )))
+-        return 0;
++        !(ret = GetEnvironmentVariableW( L"USERPROFILE", tmp_path, MAX_PATH )))
++        memcpy( tmp_path, L"O:\\", sizeof(L"O:\\") );
+
+-    if (ret > MAX_PATH)
++    if (ret >= MAX_PATH)
+     {
+         SetLastError( ERROR_FILENAME_EXCED_RANGE );
+         return 0;
+@@ -2579,7 +2612,7 @@
+     ret++; /* add space for terminating 0 */
+     if (count >= ret)
+     {
+-        lstrcpynW( path, tmp_path, count );
++        memcpy( path, tmp_path, ret * sizeof(WCHAR) );
+         /* the remaining buffer must be zeroed up to 32766 bytes in XP or 32767
+          * bytes after it, we will assume the > XP behavior for now */
+         memset( path + ret, 0, (min(count, 32767) - ret) * sizeof(WCHAR) );

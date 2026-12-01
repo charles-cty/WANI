@@ -88,6 +88,41 @@ static int check_private_heaps(void)
     return 0;
 }
 
+static int check_temporary_paths(void)
+{
+    WCHAR path[MAX_PATH], output[MAX_PATH];
+#ifdef __wasm__
+    CHECK(GetTempPathW(MAX_PATH, path) == 3 && path[0] == 'O' && path[1] == ':' && path[2] == '\\' && !path[3]);
+#endif
+    const DWORD units = GetFullPathNameW(L"output\\", MAX_PATH, output, NULL);
+    CHECK(units && units < MAX_PATH);
+    CHECK(SetEnvironmentVariableW(L"TMP", output));
+    CHECK(GetTempPathW(0, NULL) == units + 1);
+    CHECK(GetTempPathW(MAX_PATH, path) == units);
+    for (DWORD index = 0; index <= units; ++index) CHECK(path[index] == output[index]);
+#ifdef __wasm__
+    CHECK(GetTempPath2W(MAX_PATH, path) == units);
+#endif
+    char narrow[MAX_PATH];
+    CHECK(GetTempPathA(MAX_PATH, narrow) == units);
+
+    char candidate[MAX_PATH];
+    CHECK(GetTempFileNameA(narrow, "named", 0xabcd, candidate) == 0xabcd);
+    CHECK(GetFileAttributesA(candidate) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+    HANDLE file = CreateFileA(candidate, GENERIC_WRITE, 0, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    CHECK(GetFileAttributesA(candidate) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+
+    WCHAR generated[MAX_PATH];
+    CHECK(GetTempFileNameW(path, L"generated", 0, generated) != 0);
+    CHECK(GetFileAttributesW(generated) != INVALID_FILE_ATTRIBUTES);
+#ifdef __wasm__
+    CHECK(GetTempFileNameW(L"input", L"gen", 0, generated) == 0 && GetLastError() == ERROR_ACCESS_DENIED);
+#endif
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') {
@@ -95,6 +130,8 @@ int main(int argc, char** argv)
         CHECK(GetLastError() == ERROR_NOT_ENOUGH_QUOTA);
         return 0;
     }
+    const int temporary_paths_error = check_temporary_paths();
+    if (temporary_paths_error) return temporary_paths_error;
     int heap_error = check_process_heap();
     if (heap_error) return heap_error;
     heap_error = check_private_heaps();

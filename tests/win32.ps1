@@ -42,6 +42,10 @@ try {
         $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File -Force)
         if ($case -eq 'file-operations') {
             foreach ($kind in @('native', 'wani')) {
+                $generated = @(Get-ChildItem -LiteralPath "$root\$case-$kind\output" -Filter 'gen*.tmp' -File)
+                if ($generated.Count -ne 1 -or $generated[0].Length -ne 0) {
+                    throw "Temporary file was not created empty in the $kind run"
+                }
                 $copy = Get-Item -LiteralPath "$root\$case-$kind\output\tree\child\copy.bin" -Force
                 $source = Get-Item -LiteralPath "$root\$case-$kind\input\large.bin" -Force
                 if ((Get-FileHash -LiteralPath $copy.FullName).Hash -ne (Get-FileHash -LiteralPath $source.FullName).Hash -or
@@ -50,8 +54,12 @@ try {
                     throw "File copy results differ from the source in the $kind run"
                 }
             }
-            $nativeFiles = @($nativeFiles | Where-Object FullName -ne "$nativeOutput\tree\child\copy.bin")
-            $guestFiles = @($guestFiles | Where-Object FullName -ne "$guestOutput\tree\child\copy.bin")
+            $nativeFiles = @($nativeFiles | Where-Object {
+                $_.FullName -ne "$nativeOutput\tree\child\copy.bin" -and $_.Name -notlike 'gen*.tmp'
+            })
+            $guestFiles = @($guestFiles | Where-Object {
+                $_.FullName -ne "$guestOutput\tree\child\copy.bin" -and $_.Name -notlike 'gen*.tmp'
+            })
         }
         if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }
         $nativePath = [IO.Path]::GetRelativePath($nativeOutput, $nativeFiles[0].FullName)
