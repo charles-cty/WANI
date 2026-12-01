@@ -133,10 +133,20 @@ int main(void)
     distance.QuadPart = 2;
     CHECK(SetFilePointerEx(input, distance, NULL, FILE_BEGIN));
     CHECK(ReadFile(input, data, 1, &count, NULL) && count == 1 && data[0] == 65);
+    HANDLE file_copy;
+    const HANDLE process = GetCurrentProcess();
+    CHECK(DuplicateHandle(process, input, process, &file_copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(file_copy != input && ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 94);
+    distance.QuadPart = 0;
+    CHECK(SetFilePointerEx(input, distance, &position, FILE_CURRENT) && position.QuadPart == 4);
     CHECK(!SetEndOfFile(input) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!SetFileTime(input, &created, NULL, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(CloseHandle(input));
     CHECK(!GetFileSizeEx(input, &size) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(!DuplicateHandle(process, input, process, &input, 0, FALSE, DUPLICATE_SAME_ACCESS) &&
+        GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 123);
+    CHECK(CloseHandle(file_copy));
 
     HANDLE metadata = CreateFileA("input/large.bin", 0, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -231,7 +241,10 @@ int main(void)
     distance.QuadPart = 1;
     CHECK(SetFilePointerEx(temporary, distance, NULL, FILE_BEGIN));
     CHECK(ReadFile(temporary, data, sizeof(data), &count, NULL) && count == 2 && data[0] == 'b' && data[1] == 'c');
+    CHECK(DuplicateHandle(process, temporary, process, &file_copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
     CHECK(CloseHandle(temporary));
+    CHECK(GetFileSizeEx(file_copy, &size) && size.QuadPart == 3);
+    CHECK(CloseHandle(file_copy));
     CHECK(GetFileAttributesW(L"scratch.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
 
     CHECK(SetCurrentDirectoryW(original));

@@ -9,6 +9,11 @@ extern int __main_void(void) __attribute__((weak));
 static char argument_bytes[WANI_MAX_ARGUMENT_BYTES];
 static char* argument_values[WANI_MAX_ARGUMENTS + 1];
 
+HANDLE WINAPI GetCurrentProcess(void)
+{
+    return NtCurrentProcess();
+}
+
 /* The Windows launcher validates UTF-8 before it reaches guest memory. */
 static WCHAR* append_utf16(WCHAR* out, const unsigned char** text)
 {

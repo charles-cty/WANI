@@ -6,13 +6,17 @@
 
 /* Single-threaded guest state. Broker IDs remain monotonic across slot reuse. */
 static TEB thread_environment;
-static struct {
-    uint32_t id;
+typedef struct GuestOpenFile {
     uint64_t position;
     BOOL directory;
     ACCESS_MASK access;
-    WCHAR* name;
     ULONG name_bytes;
+    unsigned references;
+    WCHAR name[];
+} GuestOpenFile;
+static struct {
+    uint32_t id;
+    GuestOpenFile* file;
 } handles[4096];
 static PEB process_environment;
 static WCHAR empty_environment[2];
@@ -489,6 +493,13 @@ static UNICODE_STRING dos_object_path(const UNICODE_STRING* name)
     return path;
 }
 
+static unsigned free_handle_slot(void)
+{
+    unsigned slot = 0;
+    while (slot < ARRAYSIZE(handles) && handles[slot].id) ++slot;
+    return slot;
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
@@ -518,9 +529,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         attributes->SecurityQualityOfService || attributes->Attributes != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (delete_on_close && !(access & DELETE)) return io->Status = STATUS_INVALID_PARAMETER;
-    unsigned slot;
-    for (slot = 0; slot < 4096 && handles[slot].id; ++slot) {}
-    if (slot == 4096) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
+    const unsigned slot = free_handle_slot();
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
     const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);
     const UNICODE_STRING* name = &path_name;
     uint32_t grant;
@@ -562,10 +572,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (directory && trailing_separator) --length;
     ULONG name_bytes = name->Length - 2 * sizeof(WCHAR);
     if (directory && trailing_separator && name_bytes > sizeof(WCHAR)) name_bytes -= sizeof(WCHAR);
-    WCHAR* opened_name = RtlAllocateHeap(GetProcessHeap(), 0, name_bytes);
-    if (!opened_name) return io->Status = STATUS_NO_MEMORY;
+    GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + name_bytes);
+    if (!opened) return io->Status = STATUS_NO_MEMORY;
     for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index)
-        opened_name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
+        opened->name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
 
     status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && sharing == FILE_SHARE_READ &&
@@ -575,25 +585,51 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     }
     if (!status) {
         handles[slot].id = id;
-        handles[slot].position = 0;
-        handles[slot].directory = directory;
-        handles[slot].access = access & ~(GENERIC_READ | GENERIC_WRITE);
-        if (access & GENERIC_READ) handles[slot].access |= FILE_GENERIC_READ;
-        if (access & GENERIC_WRITE) handles[slot].access |= FILE_GENERIC_WRITE;
-        handles[slot].name = opened_name;
-        handles[slot].name_bytes = name_bytes;
+        handles[slot].file = opened;
+        opened->position = 0;
+        opened->directory = directory;
+        opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
+        if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
+        if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
+        opened->name_bytes = name_bytes;
+        opened->references = 1;
         *result = (HANDLE)(uintptr_t)id;
         io->Information = disposition == FILE_CREATE ? FILE_CREATED : FILE_OPENED;
-    } else RtlFreeHeap(GetProcessHeap(), 0, opened_name);
+    } else RtlFreeHeap(GetProcessHeap(), 0, opened);
     return io->Status = status;
 }
 static unsigned find_handle(HANDLE handle)
 {
     uint32_t id = (uint32_t)(uintptr_t)handle;
-    for (unsigned slot = 0; slot < 4096; ++slot)
+    for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
         if (id && handles[slot].id == id) return slot;
-    return 4096;
+    return ARRAYSIZE(handles);
 }
+
+NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
+    HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
+{
+    (void)access;
+    if (source_process != NtCurrentProcess() || target_process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (attributes || !(options & DUPLICATE_SAME_ACCESS) ||
+        (options & ~(DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES))) return STATUS_NOT_SUPPORTED;
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    const unsigned source_slot = find_handle(source);
+    if (source_slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    const unsigned target_slot = free_handle_slot();
+    if (target_slot == ARRAYSIZE(handles)) return STATUS_TOO_MANY_OPENED_FILES;
+
+    uint32_t id;
+    const NTSTATUS status = (NTSTATUS)wani_file_duplicate(handles[source_slot].id, &id);
+    if (status) return status;
+    GuestOpenFile* file = handles[source_slot].file;
+    ++file->references;
+    handles[target_slot].id = id;
+    handles[target_slot].file = file;
+    *result = (HANDLE)(uintptr_t)id;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtClose(HANDLE handle)
 {
     if (handle == WANI_STDIN_HANDLE) {
@@ -608,10 +644,12 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
         return STATUS_SUCCESS;
     }
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return STATUS_INVALID_HANDLE;
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
     if (!status) {
-        RtlFreeHeap(GetProcessHeap(), 0, handles[slot].name);
+        GuestOpenFile* file = handles[slot].file;
+        if (!--file->references) RtlFreeHeap(GetProcessHeap(), 0, file);
+        handles[slot].file = NULL;
         handles[slot].id = 0;
     }
     return status;
@@ -690,9 +728,9 @@ static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info
 static NTSTATUS append_file_name(unsigned slot, IO_STATUS_BLOCK* io, unsigned char* output,
     ULONG remaining, ULONG header_bytes)
 {
-    const ULONG size = handles[slot].name_bytes;
+    const ULONG size = handles[slot].file->name_bytes;
     const ULONG copied = size < remaining ? size : remaining & ~1u;
-    memcpy(output, handles[slot].name, copied);
+    memcpy(output, handles[slot].file->name, copied);
     io->Information = header_bytes + copied;
     return io->Status = copied == size ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }
@@ -702,7 +740,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
 {
     io->Information = 0;
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     ULONG required;
     switch (kind) {
     case FilePositionInformation: required = sizeof(FILE_POSITION_INFORMATION); break;
@@ -720,7 +758,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     if (kind == FileNameInformation) {
         const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
-        memcpy(buffer, &handles[slot].name_bytes, header_bytes);
+        memcpy(buffer, &handles[slot].file->name_bytes, header_bytes);
         return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
             length - header_bytes, header_bytes);
     }
@@ -743,13 +781,13 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         if (status) return io->Status = status;
         FILE_ALL_INFORMATION all = {0};
         all.BasicInformation = basic_information(&info);
-        all.StandardInformation = standard_information(&info, handles[slot].directory);
+        all.StandardInformation = standard_information(&info, handles[slot].file->directory);
         all.InternalInformation = internal;
-        all.AccessInformation.AccessFlags = handles[slot].access;
-        all.PositionInformation.CurrentByteOffset.QuadPart = handles[slot].position;
+        all.AccessInformation.AccessFlags = handles[slot].file->access;
+        all.PositionInformation.CurrentByteOffset.QuadPart = handles[slot].file->position;
         all.ModeInformation.Mode = FILE_SYNCHRONOUS_IO_NONALERT;
         all.AlignmentInformation.AlignmentRequirement = (ULONG)(storage.alignment_bytes - 1);
-        all.NameInformation.FileNameLength = handles[slot].name_bytes;
+        all.NameInformation.FileNameLength = handles[slot].file->name_bytes;
         const ULONG header_bytes = offsetof(FILE_ALL_INFORMATION, NameInformation.FileName);
         memcpy(buffer, &all, header_bytes);
         return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
@@ -793,7 +831,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     memset(buffer, 0, required);
     switch (kind) {
     case FilePositionInformation:
-        ((FILE_POSITION_INFORMATION*)buffer)->CurrentByteOffset.QuadPart = handles[slot].position;
+        ((FILE_POSITION_INFORMATION*)buffer)->CurrentByteOffset.QuadPart = handles[slot].file->position;
         break;
     case FileBasicInformation: {
         const FILE_BASIC_INFORMATION basic = basic_information(&info);
@@ -801,7 +839,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         break;
     }
     case FileStandardInformation: {
-        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].directory);
+        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].file->directory);
         memcpy(buffer, &standard, sizeof(standard));
         break;
     }
@@ -819,8 +857,8 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
 {
     io->Information = 0;
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
-    if (handles[slot].directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind == FileBasicInformation) {
         FILE_BASIC_INFORMATION basic;
         if (length < sizeof(basic)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
@@ -839,7 +877,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     if (value.QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
     if (kind == FileEndOfFileInformation)
         return io->Status = (NTSTATUS)wani_resize(handles[slot].id, value.QuadPart);
-    handles[slot].position = value.QuadPart;
+    handles[slot].file->position = value.QuadPart;
     return io->Status = STATUS_SUCCESS;
 }
 
@@ -847,7 +885,7 @@ NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 {
     io->Information = 0;
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     return io->Status = (NTSTATUS)wani_flush(handles[slot].id);
 }
 
@@ -869,7 +907,7 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (handle == WANI_STDIN_HANDLE && !stdin_closed) stream = 0;
     if (handle == WANI_STDOUT_HANDLE && !stdout_closed) stream = 1;
     if (handle == WANI_STDERR_HANDLE && !stderr_closed) stream = 2;
-    if (stream < 0 && find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (stream < 0 && find_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (kind == FileFsSizeInformation && stream < 0) {
         FILE_FS_SIZE_INFORMATION info;
         if (length < sizeof(info)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
@@ -963,9 +1001,9 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         return io->Status = status;
     }
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (event || apc || context || key) return io->Status = STATUS_NOT_SUPPORTED;
-    uint64_t position = handles[slot].position;
+    uint64_t position = handles[slot].file->position;
     if (offset && offset->QuadPart != -2) {
         if (offset->QuadPart == -1 && writing) {
             wani_file_info info;
@@ -990,7 +1028,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             break;
         }
         position += count;
-        if (count) handles[slot].position = position;
+        if (count) handles[slot].file->position = position;
         io->Information += count;
         if (count < chunk || !chunk) break;
     } while (io->Information < length);
@@ -1018,8 +1056,8 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
 {
     io->Information = 0;
     unsigned slot = find_handle(handle);
-    if (slot == 4096) return io->Status = STATUS_INVALID_HANDLE;
-    if (!handles[slot].directory) return io->Status = STATUS_NOT_A_DIRECTORY;
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (!handles[slot].file->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     if (kind != FileDirectoryInformation && kind != FileFullDirectoryInformation &&
         kind != FileBothDirectoryInformation && kind != FileNamesInformation &&

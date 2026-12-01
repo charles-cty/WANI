@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements fourteen file and directory NT APIs. They operate under the
+The guest implements fifteen file and directory NT APIs. They operate under the
 input and output directory grants. NT handles are guest-local IDs. Native file
 handles stay in the broker. The API count excludes functions that only return
 an unsupported-operation error.
@@ -12,6 +12,7 @@ an unsupported-operation error.
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
+| `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
 | `NtQueryInformationFile` | Basic, standard, position, attribute tag, file name, internal index, all information, file ID, alignment, and compression classes |
 | `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
@@ -44,6 +45,12 @@ Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
 same handle needs both operations. The broker still uses exclusive creation.
 New output files also support zero sharing, the temporary attribute, and
 `FILE_DELETE_ON_CLOSE` with `DELETE` access.
+
+Duplicate an open file or directory with the current process pseudohandle
+as both process arguments. The duplicate has the original access and shares
+its file position or directory cursor. The supported options are
+`DUPLICATE_SAME_ACCESS` and optional `DUPLICATE_SAME_ATTRIBUTES`, with zero
+handle attributes. Each handle can close independently.
 
 Path attribute queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The queries do not consume a guest
@@ -88,7 +95,7 @@ synchronization objects are outside this implementation.
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 and `NtQuerySystemInformation` for `SystemTimeAdjustmentInformation`.
-Including clocks, there are seventeen implemented
+Including clocks, there are eighteen implemented
 NT APIs. The worker gets UTC time and the monotonic counter from Windows
 through NTDLL. The counter reports its tick rate and accepts a null frequency
 output in the NT signature. The guest supplies the NT signatures and adapts
@@ -141,6 +148,7 @@ original implementations through the guest NT layer.
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
+| Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |

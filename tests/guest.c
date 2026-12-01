@@ -52,8 +52,9 @@ uint32_t wani_main(void)
     if (wani_flush(second) != WANI_STATUS_ACCESS_DENIED) return 14;
     uint32_t directory;
     if (wani_open(1, "", 0, WANI_OPEN_DIRECTORY, &directory)) return 15;
-    uint32_t extra;
+    uint32_t extra = 99;
     if (wani_open(1, "input.bin", 9, WANI_OPEN_METADATA, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES) return 35;
+    if (wani_file_duplicate(second, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES || extra != 99) return 54;
     if (wani_get_path_info(1, "", 0, &info) || !(info.attributes & 0x10u)) return 36;
     if (wani_get_path_info(2, "output.bin", 10, &info) || info.size != 5 || (info.attributes & 0x10u)) return 37;
     if (wani_get_path_info(1, "../secret", 9, &info) != WANI_STATUS_INVALID_PARAMETER || info.size != 5) return 38;
@@ -64,6 +65,10 @@ uint32_t wani_main(void)
         (const uint16_t*)data, sizeof(mask), data, sizeof(data), &count) || count != 30) return 16;
     if (data[12] != 'i' || data[13] != 0 || data[28] != 'n') return 17;
     if (wani_close(directory)) return 18;
+    if (wani_file_duplicate(first, &extra) != WANI_STATUS_INVALID_HANDLE || extra != 99) return 55;
+    if (wani_file_duplicate(second, &extra) || extra == second || extra == first) return 56;
+    if (wani_read(extra, 1, data, 1, &count) || count != 1 || data[0] != 'B') return 57;
+    if (wani_write(extra, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED || wani_close(extra)) return 58;
     data[0] = 99;
     if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_INVALID_HANDLE ||
         count != 0 || data[0] != 99) return 19;

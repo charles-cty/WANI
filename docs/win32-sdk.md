@@ -40,7 +40,13 @@ new output file through the same handle. Creation fails if the name exists.
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and
 `FILE_ATTRIBUTE_TEMPORARY` to set the temporary attribute. The host removes
-the file when it closes the handle, including during session cleanup.
+the file when it closes the last handle to that open file, including during
+session cleanup.
+
+Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments,
+false inheritance, and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
+directory handle. Both handles share the file position or directory cursor.
+Each counts toward the handle limit and can be closed independently.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing input file
 for metadata queries without reading file contents.

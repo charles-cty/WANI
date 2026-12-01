@@ -231,17 +231,21 @@ static int check_extended_query(void)
     const unsigned char* first_name = (const unsigned char*)(first + 3);
     const unsigned char* next_name = (const unsigned char*)(next + 3);
     emit(first_name, first[2]);
+    HANDLE copy;
+    const HANDLE process = GetCurrentProcess();
+    CHECK(DuplicateHandle(process, handle, process, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
 #ifdef __wasm__
     CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, first, sizeof(first), 12, 4, NULL) == (NTSTATUS)0xc00000bb);
     CHECK(!io.Information);
 #endif
-    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, TRUE, NULL, FALSE) == 0);
+    CHECK(QueryDirectory(copy, NULL, NULL, NULL, &io, next, sizeof(next), 12, TRUE, NULL, FALSE) == 0);
     CHECK(next[0] == 0 && next[2] == first[2] && io.Information == first_bytes);
     emit(next_name, next[2]);
     CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, 1, NULL) == 0);
     CHECK(next[0] >= first_bytes && next[0] < io.Information && next[2] == first[2]);
     for (ULONG i = 0; i < first[2]; ++i) CHECK(next_name[i] == first_name[i]);
     CHECK(CloseHandle(handle));
+    CHECK(CloseHandle(copy));
     return 0;
 }
 

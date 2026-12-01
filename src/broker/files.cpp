@@ -37,7 +37,8 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::move(file), mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode});
+    files_.emplace(id, File{std::make_shared<host::File>(std::move(file)),
+        mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode});
     return {WANI_STATUS_SUCCESS, id};
 }
 
@@ -51,7 +52,7 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!length) return {};
-    return found->second.object.read(offset, buffer, length);
+    return found->second.object->read(offset, buffer, length);
 }
 
 FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length)
@@ -64,7 +65,7 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
     if (length > write_budget_ || offset > max_file_bytes_ || length > max_file_bytes_ - offset)
         return {WANI_STATUS_QUOTA_EXCEEDED};
     if (!length) return {};
-    const auto result = found->second.object.write(offset, buffer, length);
+    const auto result = found->second.object->write(offset, buffer, length);
     write_budget_ -= result.value;
     return result;
 }
@@ -74,11 +75,21 @@ FileResult Files::close(std::uint32_t id)
     return {files_.erase(id) ? WANI_STATUS_SUCCESS : WANI_STATUS_INVALID_HANDLE};
 }
 
+FileResult Files::duplicate(std::uint32_t id)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
+    const auto duplicate = next_id_++;
+    files_.emplace(duplicate, found->second);
+    return {WANI_STATUS_SUCCESS, duplicate};
+}
+
 FileResult Files::information(std::uint32_t id, wani_file_info& info)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.information(info);
+    return found->second.object->information(info);
 }
 
 FileResult Files::path_information(std::uint32_t directory, std::string_view path, wani_file_info& info)
@@ -92,42 +103,42 @@ FileResult Files::identity(std::uint32_t id, wani_file_identity& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.identity(result);
+    return found->second.object->identity(result);
 }
 
 FileResult Files::storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.storage(kind, result);
+    return found->second.object->storage(kind, result);
 }
 
 FileResult Files::index(std::uint32_t id, std::uint64_t& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.index(result);
+    return found->second.object->index(result);
 }
 
 FileResult Files::volume(std::uint32_t id, wani_volume_info& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.volume(result);
+    return found->second.object->volume(result);
 }
 
 FileResult Files::filesystem(std::uint32_t id, wani_filesystem_info& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.filesystem(result);
+    return found->second.object->filesystem(result);
 }
 
 FileResult Files::volume_space(std::uint32_t id, wani_volume_space& result)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object.volume_space(result);
+    return found->second.object->volume_space(result);
 }
 
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
@@ -142,7 +153,7 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
     if (queried.status) return queried;
     const auto growth = size > current.size ? size - current.size : 0;
     if (growth > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
-    const auto result = found->second.object.resize(size);
+    const auto result = found->second.object->resize(size);
     if (static_cast<std::int32_t>(result.status) >= 0) write_budget_ -= growth;
     return result;
 }
@@ -152,7 +163,7 @@ FileResult Files::flush(std::uint32_t id)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.object.flush();
+    return found->second.object->flush();
 }
 
 FileResult Files::set_times(std::uint32_t id, const wani_file_times& times)
@@ -163,7 +174,7 @@ FileResult Files::set_times(std::uint32_t id, const wani_file_times& times)
     if (times.creation < 0 || times.access < 0 || times.write < 0)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!times.creation && !times.access && !times.write) return {};
-    return found->second.object.set_times(times);
+    return found->second.object->set_times(times);
 }
 
 FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
@@ -186,6 +197,6 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
         if (character < 32 || character == '/' || character == '\\' || character == ':')
             return {WANI_STATUS_INVALID_PARAMETER};
     }
-    return found->second.object.query_directory(options, mask, mask_bytes, buffer, capacity);
+    return found->second.object->query_directory(options, mask, mask_bytes, buffer, capacity);
 }
 }

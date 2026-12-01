@@ -23,6 +23,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
+| `file_duplicate` | Issue another handle with the same authority to an open file or directory |
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
@@ -55,6 +56,7 @@ open(directory:i32, path:i32, path_bytes:i32, mode:i32, handle_out:i32) -> i32
 read(handle:i32, offset:i64, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 write(handle:i32, offset:i64, buffer:i32, length:i32, transferred_out:i32) -> i32
 close(handle:i32) -> i32
+file_duplicate(handle:i32, handle_out:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
@@ -78,6 +80,12 @@ clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
+
+`file_duplicate` consumes one handle slot and issues a new ID. Both IDs
+share the underlying open file or directory, including the directory cursor.
+Each ID can be closed separately. The last close releases the underlying
+object and its authority anchors. A failed duplicate preserves the result
+word. File I/O still uses explicit offsets at the PAL boundary.
 
 The argument and standard-stream limits and semantics are defined in the
 [command-line contract](commandline.md). Stream identifiers 1 and 2 select

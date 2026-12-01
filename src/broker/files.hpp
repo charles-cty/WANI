@@ -2,6 +2,7 @@
 #pragma once
 #include "host/files.hpp"
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <unordered_map>
 #include "common/guest_abi.h"
@@ -16,6 +17,7 @@ public:
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
     FileResult write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length);
     FileResult close(std::uint32_t id);
+    FileResult duplicate(std::uint32_t id);
     FileResult information(std::uint32_t id, wani_file_info& info);
     FileResult path_information(std::uint32_t directory, std::string_view path, wani_file_info& info);
     FileResult identity(std::uint32_t id, wani_file_identity& result);
@@ -32,7 +34,7 @@ public:
     std::size_t size() const noexcept { return files_.size(); }
 private:
     struct File {
-        host::File object;
+        std::shared_ptr<host::File> object;
         std::uint32_t mode;
     };
     host::File input_;
