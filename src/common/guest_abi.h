@@ -17,6 +17,9 @@
 #define WANI_DIRECTORY_SINGLE 1u
 #define WANI_DIRECTORY_RESTART 2u
 #define WANI_DIRECTORY_MASK 4u
+#define WANI_CLOCK_REALTIME 1u
+#define WANI_CLOCK_REALTIME_PRECISE 2u
+#define WANI_CLOCK_MONOTONIC 3u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
 #define WANI_STATUS_END_OF_FILE UINT32_C(0xc0000011)
 #define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
@@ -75,6 +78,12 @@ WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t 
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
 WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
     uint32_t length, uint32_t* transferred);
+/* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
+ * unspecified origin and reports its fixed tick rate in ticks per second. */
+typedef struct wani_clock_reading {
+    int64_t ticks, ticks_per_second;
+} wani_clock_reading;
+WANI_IMPORT("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
 #ifdef __cplusplus
 }
 #endif

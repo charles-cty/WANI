@@ -63,3 +63,9 @@ come from the host NT kernel. See [directory enumeration](directory-enumeration.
 for the scanner example, record classes, limits, and native comparison tests.
 The build applies a small source patch for WASM search cleanup in addition to
 the header patches; complete WINE translation units remain the build inputs.
+
+## Read time
+
+`GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` return UTC.
+`QueryPerformanceCounter` and `QueryPerformanceFrequency` provide a
+monotonic counter and its tick rate for measuring elapsed time.

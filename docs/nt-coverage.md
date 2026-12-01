@@ -1,4 +1,4 @@
-# Guest NT file API coverage
+# Guest NT API coverage
 
 The guest implements thirteen NT APIs. They operate on files and directories under the
 input and output directory grants. NT handles are guest-local IDs. Native file
@@ -58,6 +58,15 @@ are rejected. Directory creation, delete/rename, overwrite of existing output
 files, file mapping, asynchronous I/O, processes, threads, registry access, and
 synchronization objects are outside this implementation.
 
+## Clocks
+
+The guest also implements `NtQuerySystemTime` and
+`NtQueryPerformanceCounter`. Including clocks, there are fifteen implemented
+NT APIs. The worker gets UTC time and the monotonic counter from Windows
+through NTDLL. The counter reports its tick rate and accepts a null frequency
+output in the NT signature. The guest supplies the NT signatures and adapts
+the Wine real-time and performance counter entry points.
+
 ## WINE compilation
 
 The build copies the complete pinned `dlls/kernelbase/file.c` and its
@@ -86,6 +95,8 @@ original implementations through the guest NT layer.
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
+| Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
+| Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
 
 ## Verification
 

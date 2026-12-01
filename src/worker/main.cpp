@@ -81,6 +81,20 @@ m3ApiRawFunction(arguments_get)
     m3ApiReturn(WANI_STATUS_SUCCESS);
 }
 
+m3ApiRawFunction(clock_read)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, clock);
+    m3ApiGetArg(std::uint32_t, result);
+    wani_clock_reading reading;
+    static_assert(sizeof(reading) == 16 && offsetof(wani_clock_reading, ticks_per_second) == 8);
+    if (!range(_mem, result, sizeof(reading))) return invalid_memory;
+    const auto status = wani::host::read_clock(clock, reading);
+    if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &reading, sizeof(reading));
+    m3ApiReturn(status);
+}
+
 m3ApiRawFunction(stream_write)
 {
     (void)runtime; (void)_ctx;
@@ -290,7 +304,8 @@ std::uint32_t execute()
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
-        {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity}};
+        {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
+        {"clock_read", "i(ii)", clock_read}};
     for (const auto& import : imports) {
         if (error) break;
         error = m3_LinkRawFunction(module, "wani_v1", import.name, import.signature, import.function);

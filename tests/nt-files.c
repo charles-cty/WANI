@@ -17,6 +17,8 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Set NtSetInformationFile
 #define QueryAttributes NtQueryAttributesFile
 #define FlushEx NtFlushBuffersFileEx
+#define QueryClock NtQuerySystemTime
+#define QueryCounter NtQueryPerformanceCounter
 #define Path RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
 #else
@@ -27,6 +29,8 @@ typedef NTSTATUS (NTAPI *ReadFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
+typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
+typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreePathFn)(PUNICODE_STRING);
 static OpenFn Open;
@@ -34,6 +38,8 @@ static ReadFn Read, Write;
 static QueryFn Query, Set;
 static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
+static QueryClockFn QueryClock;
+static QueryCounterFn QueryCounter;
 static PathFn Path;
 static FreePathFn FreePath;
 #endif
@@ -48,10 +54,30 @@ int main(void)
     Set = (QueryFn)GetProcAddress(module, "NtSetInformationFile");
     QueryAttributes = (AttributesFn)GetProcAddress(module, "NtQueryAttributesFile");
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
+    QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
+    QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
+    CHECK(QueryClock && QueryCounter);
 #endif
+    LARGE_INTEGER realtime, first, last, rate, frequency;
+    FILETIME ordinary, precise;
+    CHECK(QueryClock(&realtime) == 0);
+    GetSystemTimeAsFileTime(&ordinary);
+    GetSystemTimePreciseAsFileTime(&precise);
+    const uint64_t ordinary_ticks = ((uint64_t)ordinary.dwHighDateTime << 32) | ordinary.dwLowDateTime;
+    const uint64_t precise_ticks = ((uint64_t)precise.dwHighDateTime << 32) | precise.dwLowDateTime;
+    CHECK(realtime.QuadPart >= INT64_C(116444736000000000));
+    const uint64_t earliest = (uint64_t)realtime.QuadPart - UINT64_C(600000000);
+    const uint64_t latest = (uint64_t)realtime.QuadPart + UINT64_C(600000000);
+    CHECK(ordinary_ticks >= earliest && ordinary_ticks <= latest);
+    CHECK(precise_ticks >= earliest && precise_ticks <= latest);
+    CHECK(QueryCounter(&first, &rate) == 0 && rate.QuadPart > 0);
+    CHECK(QueryPerformanceFrequency(&frequency) && frequency.QuadPart == rate.QuadPart);
+    CHECK(QueryPerformanceCounter(&last) && last.QuadPart >= first.QuadPart);
+    CHECK(QueryCounter(&first, NULL) == 0 && first.QuadPart >= last.QuadPart);
+
     UNICODE_STRING path;
     CHECK(Path(L"input/large.bin", &path, NULL, NULL));
     OBJECT_ATTRIBUTES attributes;

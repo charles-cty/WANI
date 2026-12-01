@@ -65,6 +65,9 @@ uint32_t wani_main(void)
     wani_file_identity identity = {42, {99}};
     if (wani_get_file_identity(first, &identity) != WANI_STATUS_INVALID_HANDLE ||
         identity.volume != 42 || identity.file[0] != 99) return 20;
+    wani_clock_reading clock = {42, 99};
+    if (wani_clock_read(0, &clock) != WANI_STATUS_INVALID_PARAMETER ||
+        clock.ticks != 42 || clock.ticks_per_second != 99) return 21;
     /* Leave a live handle deliberately: session cleanup must release it. */
     return 0;
 #endif

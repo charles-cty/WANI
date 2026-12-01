@@ -6,6 +6,8 @@
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
+extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
 bool initialize_heap();
 void destroy_heap();
 
@@ -67,6 +69,28 @@ bool initialize_worker(Channel& channel)
 bool worker_modules_valid()
 {
     return native_modules_only(reinterpret_cast<PEB*>(__readgsqword(0x60)));
+}
+std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
+{
+    LARGE_INTEGER ticks{}, rate{};
+    NTSTATUS status = 0;
+    switch (clock) {
+    case WANI_CLOCK_REALTIME:
+        status = NtQuerySystemTime(&ticks);
+        rate.QuadPart = 10000000;
+        break;
+    case WANI_CLOCK_REALTIME_PRECISE:
+        ticks.QuadPart = RtlGetSystemTimePrecise();
+        rate.QuadPart = 10000000;
+        break;
+    case WANI_CLOCK_MONOTONIC:
+        status = NtQueryPerformanceCounter(&ticks, &rate);
+        break;
+    default:
+        return WANI_STATUS_INVALID_PARAMETER;
+    }
+    if (status == 0) result = {ticks.QuadPart, rate.QuadPart};
+    return static_cast<std::uint32_t>(status);
 }
 void destroy_worker() { destroy_heap(); }
 [[noreturn]] void exit_worker(std::uint32_t status)

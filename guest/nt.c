@@ -28,6 +28,55 @@ TEB* WINAPI NtCurrentTeb(void)
 }
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(void*) == 4 && sizeof(LONG) == 4, "Guest Win32 data model");
 _Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-error layout");
+
+NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
+{
+    wani_clock_reading reading;
+    NTSTATUS status = (NTSTATUS)wani_clock_read(WANI_CLOCK_REALTIME, &reading);
+    if (!status) memcpy(time, &reading.ticks, sizeof(reading.ticks));
+    return status;
+}
+
+LONGLONG WINAPI RtlGetSystemTimePrecise(void)
+{
+    wani_clock_reading reading;
+    if (wani_clock_read(WANI_CLOCK_REALTIME_PRECISE, &reading)) __builtin_trap();
+    return reading.ticks;
+}
+
+NTSTATUS WINAPI NtQueryPerformanceCounter(LARGE_INTEGER* counter, LARGE_INTEGER* frequency)
+{
+    wani_clock_reading reading;
+    NTSTATUS status = (NTSTATUS)wani_clock_read(WANI_CLOCK_MONOTONIC, &reading);
+    if (!status) {
+        counter->QuadPart = reading.ticks;
+        if (frequency) frequency->QuadPart = reading.ticks_per_second;
+    }
+    return status;
+}
+
+BOOL WINAPI RtlQueryPerformanceCounter(LARGE_INTEGER* counter)
+{
+    return NtQueryPerformanceCounter(counter, NULL) == STATUS_SUCCESS;
+}
+
+BOOL WINAPI RtlQueryPerformanceFrequency(LARGE_INTEGER* frequency)
+{
+    LARGE_INTEGER counter;
+    return NtQueryPerformanceCounter(&counter, frequency) == STATUS_SUCCESS;
+}
+
+/* These kernelbase exports forward to NTDLL in WINE's spec. */
+BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* counter)
+{
+    return RtlQueryPerformanceCounter(counter);
+}
+
+BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER* frequency)
+{
+    return RtlQueryPerformanceFrequency(frequency);
+}
+
 ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
 {
     switch ((uint32_t)status) {

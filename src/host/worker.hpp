@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "channel.hpp"
+#include "common/guest_abi.h"
 
 namespace wani::host {
 bool initialize_worker(Channel& channel);
 bool worker_modules_valid();
+std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result);
 void destroy_worker();
 [[noreturn]] void exit_worker(std::uint32_t status);
 }
