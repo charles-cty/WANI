@@ -30,6 +30,8 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_identity` | Query the volume and file identity of an open file or directory |
+| `file_index` | Query the 64-bit filesystem index for an open object |
+| `volume_info` | Query the volume containing an open object |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `resize` | Change the EOF of a writable file within the session quota |
@@ -54,6 +56,8 @@ stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
+file_index(handle:i32, index_out:i32) -> i32
+volume_info(handle:i32, volume_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
 resize(handle:i32, size:i64) -> i32
@@ -89,6 +93,11 @@ adapter and complete WINE translation-unit build.
 and 16 file ID bytes. It accepts an open session handle and preserves the result
 on failure. The pair identifies an object for comparison. Access still requires
 a session handle issued by the broker.
+
+`file_index` writes the 64-bit index used by the Win32 handle information API.
+`volume_info` writes the volume creation time and 32-bit serial number, a count
+of UTF-16 label units, a flag for object support, and up to 256 label units.
+Both imports require an open session handle and preserve the result on failure.
 
 `file_storage` writes a 24-byte record for an existing session handle.
 Kind 1 returns the alignment requirement in bytes. Kind 2 returns the

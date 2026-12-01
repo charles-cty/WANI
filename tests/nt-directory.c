@@ -3,9 +3,13 @@
 #include <winternl.h>
 #include <stdint.h>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
+#define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
+#define TEST_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
 #ifdef __wasm__
 #define TEST_ABORT() __builtin_trap()
 #define QueryDirectory NtQueryDirectoryFile
+#define QueryFile NtQueryInformationFile
+#define QueryVolume NtQueryVolumeInformationFile
 #define OpenDirectory NtOpenFile
 #define MakePath RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
@@ -13,10 +17,12 @@
 #define TEST_ABORT() ExitProcess(250)
 #pragma warning(disable:4191)
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,BOOLEAN,PUNICODE_STRING,BOOLEAN);
+typedef NTSTATUS (NTAPI *MetadataFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreeFn)(PUNICODE_STRING);
 static QueryFn QueryDirectory;
+static MetadataFn QueryFile, QueryVolume;
 static OpenFn OpenDirectory;
 static PathFn MakePath;
 static FreeFn FreePath;
@@ -28,6 +34,27 @@ static void emit(const void* bytes, DWORD length)
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes, length, &count, NULL) || count != length) TEST_ABORT();
 }
 static void word(uint32_t value) { emit(&value, sizeof(value)); }
+
+static int check_metadata_buffers(HANDLE file)
+{
+    IO_STATUS_BLOCK io;
+    uint64_t result[67] = {UINT64_MAX};
+    CHECK(QueryFile(file, &io, result, 7, 9 /* FileNameInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(QueryFile(file, &io, result, 103, 18 /* FileAllInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(QueryVolume(file, &io, result, 23, 1 /* FileFsVolumeInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(result[0] == UINT64_MAX);
+    CHECK(QueryFile(file, &io, result, 9, 9) == TEST_BUFFER_OVERFLOW && io.Information == 8);
+    CHECK(QueryFile(file, &io, result, 105, 18) == TEST_BUFFER_OVERFLOW && io.Information == 104);
+    CHECK(QueryVolume(file, &io, result, sizeof(result), 1) == 0);
+    const ULONG full_size = (ULONG)io.Information;
+    CHECK(full_size >= 18 && full_size <= sizeof(result));
+    emit((const unsigned char*)result + 18, full_size - 18);
+    const NTSTATUS status = QueryVolume(file, &io, result, 25, 1);
+    CHECK(status == (full_size > 25 ? TEST_BUFFER_OVERFLOW : 0));
+    CHECK(io.Information == (full_size > 25 ? 25 : full_size));
+    return 0;
+}
+
 typedef struct FileIdentity {
     uint64_t volume;
     unsigned char id[16];
@@ -93,17 +120,40 @@ int main(void)
 #ifndef __wasm__
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
     QueryDirectory = (QueryFn)GetProcAddress(module, "NtQueryDirectoryFile");
+    QueryFile = (MetadataFn)GetProcAddress(module, "NtQueryInformationFile");
+    QueryVolume = (MetadataFn)GetProcAddress(module, "NtQueryVolumeInformationFile");
     OpenDirectory = (OpenFn)GetProcAddress(module, "NtOpenFile");
     MakePath = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
-    CHECK(QueryDirectory && OpenDirectory && MakePath && FreePath);
+    CHECK(QueryDirectory && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath);
 #endif
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
+    const int metadata_error = check_metadata_buffers(file);
+    if (metadata_error) return metadata_error;
     FileIdentity identity = {0};
     CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     emit(&identity, sizeof(identity));
+    BY_HANDLE_FILE_INFORMATION combined;
+    CHECK(GetFileInformationByHandle(file, &combined));
+    word(combined.dwVolumeSerialNumber);
+    word(combined.nFileIndexHigh);
+    word(combined.nFileIndexLow);
+    word(combined.nNumberOfLinks);
+    word(combined.dwFileAttributes);
+    CHECK(combined.nFileSizeHigh == 0 && combined.nFileSizeLow == 1);
+    struct { DWORD length; WCHAR name[512]; } full_name;
+    const WCHAR suffix[] = L"\\file001.txt";
+    const size_t suffix_units = sizeof(suffix) / sizeof(suffix[0]) - 1;
+    CHECK(GetFileInformationByHandleEx(file, FileNameInfo, &full_name, sizeof(full_name)));
+    size_t units = full_name.length / sizeof(WCHAR);
+    CHECK(units >= suffix_units && units <= sizeof(full_name.name) / sizeof(full_name.name[0]));
+    for (size_t i = 0; i < suffix_units; ++i) CHECK(full_name.name[units - suffix_units + i] == suffix[i]);
+#ifdef __wasm__
+    CHECK(units == suffix_units);
+#endif
+    CHECK(!GetFileInformationByHandleEx(file, FileNameInfo, &full_name, sizeof(DWORD) + sizeof(WCHAR)));
     DWORD alignment = 0;
     FILE_COMPRESSION_INFO compression;
     CHECK(GetFileInformationByHandleEx(file, FileAlignmentInfo, &alignment, sizeof(alignment)));
@@ -117,6 +167,7 @@ int main(void)
     CHECK(!GetFileInformationByHandleEx(file, FileCompressionInfo, &compression, sizeof(compression) - 1));
     CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity) - 1));
     CHECK(CloseHandle(file));
+    CHECK(!GetFileInformationByHandle(file, &combined));
     CHECK(!GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);

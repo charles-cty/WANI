@@ -12,14 +12,14 @@ an unsupported-operation error.
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
-| `NtQueryInformationFile` | `FileBasicInformation`, `FileStandardInformation`, `FilePositionInformation`, `FileAttributeTagInformation`, `FileIdInformation`, `FileAlignmentInformation`, `FileCompressionInformation` |
+| `NtQueryInformationFile` | Basic, standard, position, attribute tag, file name, internal index, all information, file ID, alignment, and compression classes |
 | `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for an existing input file |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for an existing input file |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for ordinary files and available standard streams |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation` for file and directory handles |
 
 Open calls accept `FILE_SHARE_READ`, case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -49,8 +49,10 @@ completion context, and keyed I/O are unsupported.
 Seeking changes the guest position without changing file size. Resizing requires
 write authority. Extension is charged against the remaining cumulative write
 budget and the maximum file extent. Truncation does not refund that budget and
-does not change the current position. Metadata buffers are written only on
-success. The host validates the complete metadata destination before dispatch.
+does not change the current position. Fixed-size metadata queries preserve the
+result on failure. File name, combined information, and volume queries can
+return partial variable-length data with `STATUS_BUFFER_OVERFLOW`. The host
+validates the complete metadata destination before dispatch.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
 host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
 for an already-open file or directory. The pair is suitable for identity
@@ -105,6 +107,7 @@ original implementations through the guest NT layer.
 | Read or change the current directory | `GetCurrentDirectoryW` and `SetCurrentDirectoryW` | Guest RTL directory functions and `NtOpenFile` for validation | `open` in directory mode for validation |
 | Expand a guest path and open a file | `GetFullPathNameW` and `CreateFile2` | Guest `RtlGetFullPathName_U` and existing `NtCreateFile` modes | `open` for file access |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_identity` |
+| Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | `FileAllInformation`, `FileNameInformation`, and `FileFsVolumeInformation` | `file_info`, `file_index`, `file_storage`, and `volume_info` |
 | Open an input file for metadata | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
@@ -144,7 +147,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive file and directory creation, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, alignment, compression, and output timestamp updates | Combined handle information, guest-visible names, volume metadata, and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, and output timestamp updates | Volume capacity, filesystem capabilities, and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, exit status, and file access relative to the current directory | Console input and environment |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, and monotonic counters | Named time zones and historical rules |
 | Memory and runtime support | Native and WASM tests cover process-heap allocation, resizing, size queries, and release. Worker tests cover linear-memory limits | Private heaps, virtual memory, C runtime coverage, mappings, and loader behavior |

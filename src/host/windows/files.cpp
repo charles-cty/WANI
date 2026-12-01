@@ -13,6 +13,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE, PIO_STATUS_BLOCK,
+    PVOID, ULONG, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
@@ -199,6 +201,40 @@ FileResult File::storage(std::uint32_t kind, wani_file_storage& result) const
     if (status == 0) result = {0, info.CompressedFileSize.QuadPart, info.CompressionFormat,
         info.CompressionUnitShift, info.ChunkShift, info.ClusterShift, {}};
     return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::index(std::uint64_t& result) const
+{
+    LARGE_INTEGER index{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &index, sizeof(index),
+        static_cast<FILE_INFORMATION_CLASS>(6)); // FileInternalInformation
+    if (!status) result = static_cast<std::uint64_t>(index.QuadPart);
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::volume(wani_volume_info& result) const
+{
+    struct Volume {
+        LARGE_INTEGER creation;
+        ULONG serial, label_bytes;
+        BOOLEAN supports_objects;
+        WCHAR label[WANI_MAX_VOLUME_LABEL];
+    } volume{};
+    static_assert(offsetof(Volume, label) == 18);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &volume, sizeof(volume), 1 /* FileFsVolumeInformation */);
+    if (status) return {static_cast<std::uint32_t>(status)};
+    if (volume.label_bytes > sizeof(volume.label) || volume.label_bytes % sizeof(WCHAR))
+        return {WANI_STATUS_INVALID_PARAMETER};
+    result = {};
+    result.creation_time = volume.creation.QuadPart;
+    result.serial = volume.serial;
+    result.label_units = static_cast<std::uint16_t>(volume.label_bytes / sizeof(WCHAR));
+    result.supports_objects = volume.supports_objects != 0;
+    memcpy(result.label, volume.label, volume.label_bytes);
+    return {};
 }
 
 FileResult File::resize(std::uint64_t size) const

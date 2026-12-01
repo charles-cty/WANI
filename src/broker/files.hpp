@@ -18,6 +18,8 @@ public:
     FileResult close(std::uint32_t id);
     FileResult information(std::uint32_t id, wani_file_info& info);
     FileResult identity(std::uint32_t id, wani_file_identity& result);
+    FileResult index(std::uint32_t id, std::uint64_t& result);
+    FileResult volume(std::uint32_t id, wani_volume_info& result);
     FileResult storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);

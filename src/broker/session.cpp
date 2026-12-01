@@ -87,6 +87,24 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
+        case wani::Operation::file_index: {
+            std::uint64_t index{};
+            result = files.index(request.handle, index);
+            if (!result.status) {
+                payload_size = sizeof(index);
+                memcpy(payload.data(), &index, payload_size);
+            }
+            break;
+        }
+        case wani::Operation::volume_info: {
+            wani_volume_info info{};
+            result = files.volume(request.handle, info);
+            if (!result.status) {
+                payload_size = sizeof(info);
+                memcpy(payload.data(), &info, payload_size);
+            }
+            break;
+        }
         case wani::Operation::file_storage: {
             wani_file_storage storage{};
             result = files.storage(request.handle, request.flags, storage);

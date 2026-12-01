@@ -61,7 +61,7 @@ The build copies WINE headers into its output tree before applying the patch. Or
 ## File metadata and positioning
 
 The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
-`GetFileInformationByHandleEx` for basic, standard, attribute-tag, file ID,
+`GetFileInformationByHandle` and `GetFileInformationByHandleEx` for basic, standard, file name, attribute-tag, file ID,
 alignment, and compression information,
 `GetFileAttributesExW` for input files, `SetFilePointerEx`, `SetEndOfFile`, and
 `FlushFileBuffers`. `SetFileTime` sets creation, access, and write times on a
@@ -70,6 +70,9 @@ original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.
 See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.
+
+`FileNameInfo` reports the spelling used to open the file, relative to the
+guest drive root. It starts with a backslash and omits the drive letter.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
 It compiles the complete `kernelbase/file.c` translation unit and lets the

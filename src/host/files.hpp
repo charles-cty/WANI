@@ -25,6 +25,8 @@ public:
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
     FileResult identity(wani_file_identity& result) const;
+    FileResult index(std::uint64_t& result) const;
+    FileResult volume(wani_volume_info& result) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;
     FileResult flush() const;

@@ -41,6 +41,10 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
     } else if (request.operation == wani::Operation::file_identity) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_identity))) return false;
+    } else if (request.operation == wani::Operation::file_index) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(std::uint64_t))) return false;
+    } else if (request.operation == wani::Operation::volume_info) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_info))) return false;
     } else if (request.operation == wani::Operation::file_storage) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_storage))) return false;
     } else if (response.payload_bytes != 0) return false;
@@ -287,6 +291,16 @@ m3ApiRawFunction(file_identity)
     (void)runtime; (void)_ctx;
     return file_metadata(_sp, _mem, wani::Operation::file_identity, sizeof(wani_file_identity));
 }
+m3ApiRawFunction(file_index)
+{
+    (void)runtime; (void)_ctx;
+    return file_metadata(_sp, _mem, wani::Operation::file_index, sizeof(std::uint64_t));
+}
+m3ApiRawFunction(volume_info)
+{
+    (void)runtime; (void)_ctx;
+    return file_metadata(_sp, _mem, wani::Operation::volume_info, sizeof(wani_volume_info));
+}
 m3ApiRawFunction(file_storage)
 {
     (void)runtime; (void)_ctx;
@@ -397,6 +411,7 @@ std::uint32_t execute()
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
+        {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
         {"clock_read", "i(ii)", clock_read}, {"clock_convert", "i(iIi)", clock_convert},
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},

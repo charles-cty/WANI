@@ -69,6 +69,16 @@ typedef struct wani_file_identity {
     uint8_t file[16];
 } wani_file_identity;
 WANI_IMPORT("file_identity") uint32_t wani_get_file_identity(uint32_t handle, wani_file_identity* identity);
+WANI_IMPORT("file_index") uint32_t wani_get_file_index(uint32_t handle, uint64_t* index);
+#define WANI_MAX_VOLUME_LABEL 256u
+typedef struct wani_volume_info {
+    int64_t creation_time;
+    uint32_t serial;
+    uint16_t label_units;
+    uint8_t supports_objects, reserved;
+    uint16_t label[WANI_MAX_VOLUME_LABEL];
+} wani_volume_info;
+WANI_IMPORT("volume_info") uint32_t wani_get_volume_info(uint32_t handle, wani_volume_info* info);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
     uint64_t alignment_bytes;

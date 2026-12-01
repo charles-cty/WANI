@@ -6,7 +6,14 @@
 
 /* Single-threaded guest state. Broker IDs remain monotonic across slot reuse. */
 static TEB thread_environment;
-static struct { uint32_t id; uint64_t position; BOOL directory; } handles[4096];
+static struct {
+    uint32_t id;
+    uint64_t position;
+    BOOL directory;
+    ACCESS_MASK access;
+    WCHAR* name;
+    ULONG name_bytes;
+} handles[4096];
 static PEB process_environment;
 static BOOL stdin_closed, stdout_closed, stderr_closed;
 #define DOS_PATH_CAPACITY 4096u
@@ -442,9 +449,17 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
     NTSTATUS status = utf8(name, path, &length);
+    if (status) return io->Status = status;
     const BOOL trailing_separator = length && (path[length - 1] == '/' || path[length - 1] == '\\');
     if (directory && trailing_separator) --length;
-    if (!status) status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
+    ULONG name_bytes = name->Length - 2 * sizeof(WCHAR);
+    if (directory && trailing_separator && name_bytes > sizeof(WCHAR)) name_bytes -= sizeof(WCHAR);
+    WCHAR* opened_name = RtlAllocateHeap(GetProcessHeap(), 0, name_bytes);
+    if (!opened_name) return io->Status = STATUS_NO_MEMORY;
+    for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index)
+        opened_name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
+
+    status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && sharing == FILE_SHARE_READ &&
         !trailing_separator) {
         status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ, &id);
@@ -454,9 +469,14 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         handles[slot].id = id;
         handles[slot].position = 0;
         handles[slot].directory = directory;
+        handles[slot].access = access & ~(GENERIC_READ | GENERIC_WRITE);
+        if (access & GENERIC_READ) handles[slot].access |= FILE_GENERIC_READ;
+        if (access & GENERIC_WRITE) handles[slot].access |= FILE_GENERIC_WRITE;
+        handles[slot].name = opened_name;
+        handles[slot].name_bytes = name_bytes;
         *result = (HANDLE)(uintptr_t)id;
         io->Information = disposition == FILE_CREATE ? FILE_CREATED : FILE_OPENED;
-    }
+    } else RtlFreeHeap(GetProcessHeap(), 0, opened_name);
     return io->Status = status;
 }
 static unsigned find_handle(HANDLE handle)
@@ -482,7 +502,10 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     unsigned slot = find_handle(handle);
     if (slot == 4096) return STATUS_INVALID_HANDLE;
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
-    if (!status) handles[slot].id = 0;
+    if (!status) {
+        RtlFreeHeap(GetProcessHeap(), 0, handles[slot].name);
+        handles[slot].id = 0;
+    }
     return status;
 }
 BOOL WINAPI CloseHandle(HANDLE handle) { return set_ntstatus(NtClose(handle)); }
@@ -537,6 +560,37 @@ NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, F
     return STATUS_SUCCESS;
 }
 
+static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
+{
+    FILE_BASIC_INFORMATION basic = {0};
+    basic.CreationTime.QuadPart = info->creation_time;
+    basic.LastAccessTime.QuadPart = info->access_time;
+    basic.LastWriteTime.QuadPart = info->write_time;
+    basic.ChangeTime.QuadPart = info->change_time;
+    basic.FileAttributes = info->attributes;
+    return basic;
+}
+
+static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, BOOL directory)
+{
+    FILE_STANDARD_INFORMATION standard = {0};
+    standard.AllocationSize.QuadPart = info->allocation_size;
+    standard.EndOfFile.QuadPart = info->size;
+    standard.NumberOfLinks = info->links;
+    standard.Directory = directory;
+    return standard;
+}
+
+static NTSTATUS append_file_name(unsigned slot, IO_STATUS_BLOCK* io, unsigned char* output,
+    ULONG remaining, ULONG header_bytes)
+{
+    const ULONG size = handles[slot].name_bytes;
+    const ULONG copied = size < remaining ? size : remaining & ~1u;
+    memcpy(output, handles[slot].name, copied);
+    io->Information = header_bytes + copied;
+    return io->Status = copied == size ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
+}
+
 NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
@@ -550,11 +604,51 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileStandardInformation: required = sizeof(FILE_STANDARD_INFORMATION); break;
     case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
     case FileIdInformation: required = sizeof(FILE_ID_INFORMATION); break;
+    case FileInternalInformation: required = sizeof(FILE_INTERNAL_INFORMATION); break;
+    case FileNameInformation: required = sizeof(FILE_NAME_INFORMATION); break;
+    case FileAllInformation: required = sizeof(FILE_ALL_INFORMATION); break;
     case FileAlignmentInformation: required = sizeof(FILE_ALIGNMENT_INFORMATION); break;
     case FileCompressionInformation: required = sizeof(FILE_COMPRESSION_INFO); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileNameInformation) {
+        const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
+        memcpy(buffer, &handles[slot].name_bytes, header_bytes);
+        return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
+            length - header_bytes, header_bytes);
+    }
+    if (kind == FileInternalInformation || kind == FileAllInformation) {
+        uint64_t index;
+        NTSTATUS status = (NTSTATUS)wani_get_file_index(handles[slot].id, &index);
+        if (status) return io->Status = status;
+        FILE_INTERNAL_INFORMATION internal;
+        memcpy(&internal.IndexNumber.QuadPart, &index, sizeof(index));
+        if (kind == FileInternalInformation) {
+            memcpy(buffer, &internal, sizeof(internal));
+            io->Information = required;
+            return io->Status = STATUS_SUCCESS;
+        }
+        wani_file_info info;
+        status = (NTSTATUS)wani_get_file_info(handles[slot].id, &info);
+        if (status) return io->Status = status;
+        wani_file_storage storage;
+        status = (NTSTATUS)wani_get_file_storage(handles[slot].id, WANI_STORAGE_ALIGNMENT, &storage);
+        if (status) return io->Status = status;
+        FILE_ALL_INFORMATION all = {0};
+        all.BasicInformation = basic_information(&info);
+        all.StandardInformation = standard_information(&info, handles[slot].directory);
+        all.InternalInformation = internal;
+        all.AccessInformation.AccessFlags = handles[slot].access;
+        all.PositionInformation.CurrentByteOffset.QuadPart = handles[slot].position;
+        all.ModeInformation.Mode = FILE_SYNCHRONOUS_IO_NONALERT;
+        all.AlignmentInformation.AlignmentRequirement = (ULONG)(storage.alignment_bytes - 1);
+        all.NameInformation.FileNameLength = handles[slot].name_bytes;
+        const ULONG header_bytes = offsetof(FILE_ALL_INFORMATION, NameInformation.FileName);
+        memcpy(buffer, &all, header_bytes);
+        return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
+            length - header_bytes, header_bytes);
+    }
     if (kind == FileAlignmentInformation || kind == FileCompressionInformation) {
         wani_file_storage storage;
         const uint32_t query = kind == FileAlignmentInformation ? WANI_STORAGE_ALIGNMENT : WANI_STORAGE_COMPRESSION;
@@ -596,20 +690,13 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         ((FILE_POSITION_INFORMATION*)buffer)->CurrentByteOffset.QuadPart = handles[slot].position;
         break;
     case FileBasicInformation: {
-        FILE_BASIC_INFORMATION* basic = buffer;
-        basic->CreationTime.QuadPart = info.creation_time;
-        basic->LastAccessTime.QuadPart = info.access_time;
-        basic->LastWriteTime.QuadPart = info.write_time;
-        basic->ChangeTime.QuadPart = info.change_time;
-        basic->FileAttributes = info.attributes;
+        const FILE_BASIC_INFORMATION basic = basic_information(&info);
+        memcpy(buffer, &basic, sizeof(basic));
         break;
     }
     case FileStandardInformation: {
-        FILE_STANDARD_INFORMATION* standard = buffer;
-        standard->AllocationSize.QuadPart = info.allocation_size;
-        standard->EndOfFile.QuadPart = info.size;
-        standard->NumberOfLinks = info.links;
-        standard->Directory = handles[slot].directory;
+        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].directory);
+        memcpy(buffer, &standard, sizeof(standard));
         break;
     }
     case FileAttributeTagInformation:
@@ -677,6 +764,24 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (handle == WANI_STDOUT_HANDLE && !stdout_closed) stream = 1;
     if (handle == WANI_STDERR_HANDLE && !stderr_closed) stream = 2;
     if (stream < 0 && find_handle(handle) == 4096) return io->Status = STATUS_INVALID_HANDLE;
+    if (kind == FileFsVolumeInformation && stream < 0) {
+        const ULONG header_bytes = offsetof(FILE_FS_VOLUME_INFORMATION, VolumeLabel);
+        if (length < sizeof(FILE_FS_VOLUME_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        wani_volume_info volume;
+        NTSTATUS status = (NTSTATUS)wani_get_volume_info((uint32_t)(uintptr_t)handle, &volume);
+        if (status) return io->Status = status;
+        FILE_FS_VOLUME_INFORMATION header = {0};
+        header.VolumeCreationTime.QuadPart = volume.creation_time;
+        header.VolumeSerialNumber = volume.serial;
+        header.VolumeLabelLength = volume.label_units * sizeof(WCHAR);
+        header.SupportsObjects = volume.supports_objects;
+        const ULONG available = length - header_bytes;
+        const ULONG copied = header.VolumeLabelLength < available ? header.VolumeLabelLength : available;
+        memcpy(buffer, &header, header_bytes);
+        memcpy((unsigned char*)buffer + header_bytes, volume.label, copied);
+        io->Information = header_bytes + copied;
+        return io->Status = copied == header.VolumeLabelLength ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
+    }
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     FILE_FS_DEVICE_INFORMATION device = {FILE_DEVICE_DISK, 0};

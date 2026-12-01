@@ -83,6 +83,20 @@ FileResult Files::storage(std::uint32_t id, std::uint32_t kind, wani_file_storag
     return found->second.object.storage(kind, result);
 }
 
+FileResult Files::index(std::uint32_t id, std::uint64_t& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object.index(result);
+}
+
+FileResult Files::volume(std::uint32_t id, wani_volume_info& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object.volume(result);
+}
+
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);
