@@ -97,10 +97,19 @@ uint32_t wani_main(void)
     if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
         wani_write(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
         wani_resize(metadata, 0) != WANI_STATUS_ACCESS_DENIED) return 65;
+    wani_file_basic_update update = {{0, 0, 0}, 0, WANI_FILE_ATTR_HIDDEN, 0};
+    if (wani_set_file_basic(metadata, &update) != WANI_STATUS_ACCESS_DENIED) return 68;
     if (wani_close(metadata)) return 66;
     metadata = 99;
     if (wani_open(WANI_OUTPUT_DIRECTORY, "share.bin", 9, WANI_CREATE_NEW | WANI_OPEN_SHARING |
         WANI_OPEN_SHARE_WRITE, &metadata) != WANI_STATUS_INVALID_PARAMETER || metadata != 99) return 67;
+    uint32_t disposable;
+    if (wani_open(WANI_OUTPUT_DIRECTORY, "basic.tmp", 9,
+        WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE, &disposable)) return 69;
+    update.attributes |= WANI_FILE_ATTR_NORMAL;
+    if (wani_set_file_basic(disposable, &update) != WANI_STATUS_INVALID_PARAMETER) return 70;
+    if (wani_get_file_info(disposable, &info) || (info.attributes & WANI_FILE_ATTR_HIDDEN) ||
+        wani_close(disposable)) return 71;
     count = 77;
     if (wani_stream_read(data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     int64_t converted = 42;

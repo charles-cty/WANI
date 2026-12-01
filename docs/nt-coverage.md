@@ -14,7 +14,7 @@ an unsupported-operation error.
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
 | `NtQueryInformationFile` | Basic, standard, position, attribute tag, file name, internal index, all information, file ID, alignment, and compression classes |
-| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and timestamp updates through `FileBasicInformation` |
+| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and basic attribute and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
@@ -85,10 +85,12 @@ host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
 for an already-open file or directory. The pair is suitable for identity
 comparison within the host filesystem's guarantees.
 
-Timestamp updates require a live writable output file. The supported
-`FileBasicInformation` fields are creation, access, and write time with
-positive NT timestamps. Zero leaves a field unchanged. Change time, file
-attributes, and the negative timestamp sentinels are unsupported.
+Basic metadata updates require a live writable output file.
+`FileBasicInformation` accepts positive creation, access, write, and change
+timestamps. A zero timestamp leaves that time unchanged. The accepted
+attribute bits are read-only, hidden, system, archive, normal, and temporary.
+A zero mask leaves the attributes unchanged. Use `FILE_ATTRIBUTE_NORMAL`
+alone to clear the settable attributes.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -189,7 +191,7 @@ original implementations through the guest NT layer.
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
-| Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or the timestamp subset of `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_times` |
+| Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize`, `file_set_times`, and `file_set_basic` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
@@ -235,7 +237,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, delete-on-close for new files, seek, resize, and directory enumeration under grants, with selected narrow and wide entry points | Clearing and replacing outputs, rename, and removal by path |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output timestamp updates | Other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Active time excluding sleep, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |

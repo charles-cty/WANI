@@ -33,8 +33,8 @@ try {
         }
         $nativeOutput = "$root\$case-native\output"
         $guestOutput = "$root\$case-wani\output"
-        $nativeFiles = @(Get-ChildItem $nativeOutput -Recurse -File)
-        $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File)
+        $nativeFiles = @(Get-ChildItem $nativeOutput -Recurse -File -Force)
+        $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File -Force)
         if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }
         $nativePath = [IO.Path]::GetRelativePath($nativeOutput, $nativeFiles[0].FullName)
         $guestPath = [IO.Path]::GetRelativePath($guestOutput, $guestFiles[0].FullName)

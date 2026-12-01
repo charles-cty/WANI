@@ -326,12 +326,14 @@ FileResult File::flush() const
     return {static_cast<std::uint32_t>(NtFlushBuffersFile(NativeAccess::get(object_), &io))};
 }
 
-FileResult File::set_times(const wani_file_times& times) const
+FileResult File::set_basic(const wani_file_basic_update& update) const
 {
     FILE_BASIC_INFO info{};
-    info.CreationTime.QuadPart = times.creation;
-    info.LastAccessTime.QuadPart = times.access;
-    info.LastWriteTime.QuadPart = times.write;
+    info.CreationTime.QuadPart = update.times.creation;
+    info.LastAccessTime.QuadPart = update.times.access;
+    info.LastWriteTime.QuadPart = update.times.write;
+    info.ChangeTime.QuadPart = update.change;
+    info.FileAttributes = update.attributes;
     IO_STATUS_BLOCK io{};
     const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
         static_cast<FILE_INFORMATION_CLASS>(4)); // FileBasicInformation

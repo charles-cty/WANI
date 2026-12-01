@@ -12,7 +12,7 @@ constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
     file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info, filesystem_info,
-    volume_space, file_duplicate
+    volume_space, file_duplicate, file_set_basic
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -21,6 +21,8 @@ static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_in
 static_assert(sizeof(wani_volume_space) == 24 && offsetof(wani_volume_space, sectors_per_unit) == 16);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_times) == 24 && offsetof(wani_file_times, write) == 16);
+static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
+    offsetof(wani_file_basic_update, attributes) == 32);
 
 // Fixed-width, little-endian records. No pointers or native handles cross IPC.
 struct Request {
@@ -55,7 +57,7 @@ inline bool request_has_payload(Operation operation)
 {
     return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
-        operation == Operation::file_set_times || operation == Operation::finish;
+        operation == Operation::file_set_times || operation == Operation::file_set_basic || operation == Operation::finish;
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
 static_assert(sizeof(Response) == 24 && sizeof(Startup) == 32);
@@ -122,6 +124,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             request.offset == 0 && request.length == 0;
     case Operation::file_set_times:
         return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_times);
+    case Operation::file_set_basic:
+        return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_basic_update);
     case Operation::stream_write:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
             (request.handle == 1 || request.handle == 2);

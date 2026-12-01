@@ -486,22 +486,30 @@ m3ApiRawFunction(resize_file)
     if (!exchange(request, response)) return failed_channel;
     m3ApiReturn(response.status);
 }
-m3ApiRawFunction(file_set_times)
+const void* update_file_metadata(std::uint64_t* stack, void* memory, wani::Operation operation, std::uint32_t length)
 {
-    (void)runtime; (void)_ctx;
-    m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, handle);
-    m3ApiGetArg(std::uint32_t, times);
-    constexpr auto length = sizeof(wani_file_times);
-    if (!range(_mem, times, length)) return invalid_memory;
-    memcpy(channel.payload, static_cast<const unsigned char*>(_mem) + times, length);
+    const auto handle = static_cast<std::uint32_t>(stack[1]);
+    const auto update = static_cast<std::uint32_t>(stack[2]);
+    if (!range(memory, update, length)) return invalid_memory;
+    memcpy(channel.payload, static_cast<const unsigned char*>(memory) + update, length);
     wani::Request request{};
-    request.operation = wani::Operation::file_set_times;
+    request.operation = operation;
     request.handle = handle;
     request.length = length;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    m3ApiReturn(response.status);
+    stack[0] = response.status;
+    return nullptr;
+}
+m3ApiRawFunction(file_set_times)
+{
+    (void)runtime; (void)_ctx;
+    return update_file_metadata(_sp, _mem, wani::Operation::file_set_times, sizeof(wani_file_times));
+}
+m3ApiRawFunction(file_set_basic)
+{
+    (void)runtime; (void)_ctx;
+    return update_file_metadata(_sp, _mem, wani::Operation::file_set_basic, sizeof(wani_file_basic_update));
 }
 m3ApiRawFunction(flush_file)
 {
@@ -572,7 +580,8 @@ std::uint32_t execute()
         {"clock_convert", "i(iIi)", clock_convert},
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_storage", "i(iii)", file_storage},
-        {"file_set_times", "i(ii)", file_set_times}, {"stream_read", "i(iii)", stream_read},
+        {"file_set_times", "i(ii)", file_set_times}, {"file_set_basic", "i(ii)", file_set_basic},
+        {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};
     for (const auto& import : imports) {
         if (error) break;

@@ -132,6 +132,21 @@ typedef struct wani_file_times {
     int64_t creation, access, write;
 } wani_file_times;
 WANI_IMPORT("file_set_times") uint32_t wani_set_file_times(uint32_t handle, const wani_file_times* times);
+/* Zero leaves a field unchanged. This attribute subset uses NT bit values. */
+#define WANI_FILE_ATTR_READONLY 0x0001u
+#define WANI_FILE_ATTR_HIDDEN 0x0002u
+#define WANI_FILE_ATTR_SYSTEM 0x0004u
+#define WANI_FILE_ATTR_ARCHIVE 0x0020u
+#define WANI_FILE_ATTR_NORMAL 0x0080u
+#define WANI_FILE_ATTR_TEMPORARY 0x0100u
+#define WANI_FILE_ATTRIBUTES (WANI_FILE_ATTR_READONLY | WANI_FILE_ATTR_HIDDEN | WANI_FILE_ATTR_SYSTEM | \
+    WANI_FILE_ATTR_ARCHIVE | WANI_FILE_ATTR_NORMAL | WANI_FILE_ATTR_TEMPORARY)
+typedef struct wani_file_basic_update {
+    wani_file_times times;
+    int64_t change;
+    uint32_t attributes, reserved;
+} wani_file_basic_update;
+WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.

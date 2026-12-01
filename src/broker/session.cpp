@@ -140,10 +140,11 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::flush: result = files.flush(request.handle); break;
-        case wani::Operation::file_set_times: {
-            wani_file_times times{};
-            memcpy(&times, payload.data(), sizeof(times));
-            result = files.set_times(request.handle, times);
+        case wani::Operation::file_set_times:
+        case wani::Operation::file_set_basic: {
+            wani_file_basic_update update{};
+            memcpy(&update, payload.data(), request.length);
+            result = files.set_basic(request.handle, update);
             break;
         }
         case wani::Operation::stream_write: {

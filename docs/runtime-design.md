@@ -40,6 +40,7 @@ an NTSTATUS encoded as an unsigned 32-bit value.
 | `volume_space` | Query capacity and allocation-unit geometry for the volume containing an open object |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
+| `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -76,6 +77,7 @@ filesystem_info(handle:i32, filesystem_out:i32) -> i32
 volume_space(handle:i32, space_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
+file_set_basic(handle:i32, update:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -165,6 +167,14 @@ output. A host that cannot provide a query's metadata can reject that kind.
 creation, access, and write timestamps in NT time units. A positive value sets
 the corresponding time and zero leaves it unchanged. The broker only accepts
 live writable output file handles and rejects negative timestamps.
+
+`file_set_basic` reads a 40-byte record. It starts with the same three
+timestamps, followed by a signed 64-bit change timestamp and two 32-bit
+fields for the attribute mask and a reserved zero. The allowed NT attribute
+bits are read-only, hidden, system, archive, normal, and temporary.
+`NORMAL` is valid on its own. A zero attribute mask leaves the attributes
+unchanged. The broker checks the entire request before applying the update
+to the writable output handle.
 
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries use NT record

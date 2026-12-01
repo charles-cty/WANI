@@ -228,7 +228,13 @@ int main(void)
     CHECK(GetFileTime(output, &initial_creation, NULL, NULL));
     basic = (FILE_BASIC_INFO){0};
     basic.LastWriteTime.QuadPart = (LONGLONG)write_ticks.QuadPart;
+    basic.ChangeTime.QuadPart = (LONGLONG)write_ticks.QuadPart + 10000000;
+    basic.FileAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE;
     CHECK(SetFileInformationByHandle(output, FileBasicInfo, &basic, sizeof(basic)));
+    CHECK(GetFileInformationByHandleEx(output, FileBasicInfo, &basic, sizeof(basic)));
+    CHECK(basic.ChangeTime.QuadPart == (LONGLONG)write_ticks.QuadPart + 10000000);
+    CHECK((basic.FileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE)) ==
+        (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_ARCHIVE));
     CHECK(GetFileTime(output, &updated_creation, NULL, &updated_write));
     CHECK(updated_creation.dwLowDateTime == initial_creation.dwLowDateTime &&
         updated_creation.dwHighDateTime == initial_creation.dwHighDateTime);
@@ -240,6 +246,7 @@ int main(void)
     CHECK(occupied == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS);
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
+    CHECK(attributes.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN);
     CHECK(!FlushFileBuffers(output) && GetLastError() == ERROR_INVALID_HANDLE);
     metadata = CreateFileW(leaf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);

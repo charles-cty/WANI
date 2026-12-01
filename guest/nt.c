@@ -1011,11 +1011,14 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
         FILE_BASIC_INFORMATION basic;
         if (length < sizeof(basic)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         memcpy(&basic, buffer, sizeof(basic));
-        if (basic.ChangeTime.QuadPart || basic.FileAttributes)
+        if (basic.FileAttributes & ~WANI_FILE_ATTRIBUTES)
             return io->Status = STATUS_NOT_SUPPORTED;
-        const wani_file_times times = {basic.CreationTime.QuadPart, basic.LastAccessTime.QuadPart,
-            basic.LastWriteTime.QuadPart};
-        return io->Status = (NTSTATUS)wani_set_file_times(handles[slot].id, &times);
+        const wani_file_basic_update update = {
+            {basic.CreationTime.QuadPart, basic.LastAccessTime.QuadPart, basic.LastWriteTime.QuadPart},
+            basic.ChangeTime.QuadPart, basic.FileAttributes, 0};
+        return io->Status = (NTSTATUS)(update.change || update.attributes
+            ? wani_set_file_basic(handles[slot].id, &update)
+            : wani_set_file_times(handles[slot].id, &update.times));
     }
     if (kind != FilePositionInformation && kind != FileEndOfFileInformation)
         return io->Status = STATUS_NOT_SUPPORTED;

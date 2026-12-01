@@ -28,7 +28,7 @@ public:
     FileResult storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);
-    FileResult set_times(std::uint32_t id, const wani_file_times& times);
+    FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);
     FileResult query_directory(std::uint32_t id, std::uint32_t options,
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size(); }
