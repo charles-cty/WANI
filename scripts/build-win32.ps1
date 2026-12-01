@@ -11,7 +11,7 @@ $source = Split-Path $PSScriptRoot -Parent
 $flags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot",
     '-O2', '-ffreestanding', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
-    "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\include")
+    "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
 $units = @("$OutputDirectory\generated\wine-file.c", "$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c")
 $objects = @()

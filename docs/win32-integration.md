@@ -36,7 +36,7 @@ The integrated build registers thirteen CTest suites, including `win32_applicati
 
 Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
 
-The `tests/sdk.ps1` test compiles and runs a separate two-file Win32 application directly against build outputs. Unsupported APIs and missing main functions are rejected while preserving an existing output module. The Win32 example and command-line checks also run from the build directory. `unprivileged_win32` runs the example under a medium-integrity restricted token.
+The `tests/sdk.ps1` test compiles and runs a separate two-file Win32 application directly against build outputs. Unsupported APIs and missing main functions are rejected while preserving an existing output module. The Win32 example and command-line checks also run from the build directory. `unprivileged_runtime` runs the example under a medium-integrity restricted token.
 
 The build now compiles the complete `kernelbase/file.c` translation
 unit, with WIDL-generated headers and a wasm32 platform preinclude. Function

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cstdint>
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 
 namespace wani {
 // NTSTATUS and an operation-specific count or guest handle, as in the guest ABI.

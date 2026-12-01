@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <type_traits>
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;

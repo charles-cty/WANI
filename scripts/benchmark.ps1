@@ -36,7 +36,7 @@ try {
             $order = if ($iteration % 2) { @('wani', 'native') } else { @('native', 'wani') }
             foreach ($kind in $order) {
                 $arguments = if ($kind -eq 'wani') {
-                    @("$BuildDirectory\wani.exe", 'run', "$BuildDirectory\uppercase.wasm", "$root\input", "$root\output")
+                    @("$BuildDirectory\wani.exe", 'run', "$BuildDirectory\abi-benchmark.wasm", "$root\input", "$root\output")
                 } else { @("$BuildDirectory\wani-native-benchmark.exe", "$root\input", "$root\output") }
                 $measurement = & "$BuildDirectory\wani-measure.exe" @arguments
                 $fields = $measurement.Split(',')

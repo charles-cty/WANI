@@ -1,6 +1,10 @@
 # Runtime measurements
 
-The benchmark compares `uppercase.wasm` with a native build of the same `examples/uppercase.c` source. The native executable calls the same file-authority implementation directly. WANI adds the interpreter, worker startup, and broker channel. Both use 16 KiB transfers and the same path policy and NT file operations.
+The benchmark compares `abi-benchmark.wasm` with a native build of the same
+`benchmarks/abi-uppercase.c` source. The native executable calls the
+file-authority implementation directly. The WASM benchmark calls the internal
+WANI ABI to measure the cost of the interpreter, worker startup, and broker
+channel. Both use 16 KiB transfers and the same path policy and NT file operations.
 
 Run from a source checkout after the normal Windows build, from an initialized Visual Studio PowerShell:
 

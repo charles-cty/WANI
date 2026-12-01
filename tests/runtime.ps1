@@ -47,11 +47,12 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
 }
 
 try {
+    $uppercase = 'win32\uppercase.wasm'
     [IO.File]::WriteAllBytes("$root\input\input.bin", [byte[]](97,66,0,122,255))
-    Invoke-Wani uppercase.wasm $true
+    Invoke-Wani $uppercase $true
     $actual = [Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\output.bin"))
     if ($actual -ne '4142005AFF') { throw "Incorrect binary transformation: $actual" }
-    Invoke-Wani uppercase.wasm $false
+    Invoke-Wani $uppercase $false
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\output.bin")) -ne $actual) {
         throw 'Existing output changed after failed create'
     }
@@ -82,7 +83,7 @@ try {
     $bytes = [byte[]]::new(200003)
     [Random]::new(7321).NextBytes($bytes)
     [IO.File]::WriteAllBytes("$root\input\input.bin", $bytes)
-    Invoke-Wani uppercase.wasm $true
+    Invoke-Wani $uppercase $true
     $actual = [IO.File]::ReadAllBytes("$root\output\output.bin")
     if ($actual.Length -ne $bytes.Length) { throw 'Output length changed' }
     for ($index = 0; $index -lt $bytes.Length; ++$index) {

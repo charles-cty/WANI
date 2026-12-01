@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 static char data[WANI_MAX_ARGUMENT_BYTES];
 static int equal(const char* actual, const char* expected)
 {

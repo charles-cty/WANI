@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <stdint.h>
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 /* Clang's wasm C entry symbols distinguish the two standard main forms. */
 extern int __main_argc_argv(int, char**) __attribute__((weak));
 extern int __main_void(void) __attribute__((weak));

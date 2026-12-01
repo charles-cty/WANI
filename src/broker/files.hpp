@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string_view>
 #include <unordered_map>
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 
 namespace wani {
 

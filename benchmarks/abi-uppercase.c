@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 
 static unsigned char buffer[16384];
 

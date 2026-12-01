@@ -37,7 +37,7 @@ add_executable(wani-worker src/worker/main.cpp src/host/windows/bootstrap.cpp
     src/host/windows/security.asm src/host/windows/nt_support.cpp src/host/windows/unavailable.c
     src/host/windows/worker.cpp src/host/windows/channel.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
-target_include_directories(wani-worker PRIVATE include src)
+target_include_directories(wani-worker PRIVATE src)
 set_property(TARGET wani-worker PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
 target_compile_definitions(wani-worker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX "WANI_NOINLINE=__declspec(noinline)")
 target_compile_options(wani-worker PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
@@ -46,7 +46,7 @@ target_link_libraries(wani-worker PRIVATE m3 ntdll "${CMAKE_CURRENT_BINARY_DIR}/
 target_link_options(wani-worker PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
     /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
-target_include_directories(wani_files PUBLIC include src)
+target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
@@ -59,7 +59,7 @@ add_dependencies(wani wani-worker)
 include(CTest)
 option(WANI_BUILD_BENCHMARKS "Build native comparison and process-tree measurement tools" OFF)
 if(WANI_BUILD_BENCHMARKS)
-    add_executable(wani-native-benchmark benchmarks/native.cpp examples/uppercase.c)
+    add_executable(wani-native-benchmark benchmarks/native.cpp benchmarks/abi-uppercase.c)
     target_link_libraries(wani-native-benchmark PRIVATE wani_files)
     target_compile_options(wani-native-benchmark PRIVATE /W4 /WX /utf-8 /EHsc)
     add_executable(wani-measure benchmarks/measure.cpp)
@@ -112,7 +112,7 @@ if(WASI_SDK_DIR)
             -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
             -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32"
         DEPENDS ${WANI_GUEST_SOURCES} scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-            include/wani/abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
+            src/common/guest_abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
             tests/file-operations.c tests/nt-files.c
             tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
             patches/wine/0002-wasm-directory-search.patch
@@ -156,38 +156,38 @@ if(WASI_SDK_DIR)
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
         set_tests_properties(guest_sdk PROPERTIES TIMEOUT 60)
     endif()
-    function(wani_guest name source)
+    function(wani_abi_guest name source)
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
             COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm32 -O2 -ffreestanding -nostdlib
-                "-I${CMAKE_CURRENT_SOURCE_DIR}/include" ${ARGN} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+                "-I${CMAKE_CURRENT_SOURCE_DIR}/src" ${ARGN} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
             COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" --no-entry --export=wani_main --allow-undefined
                 --initial-memory=196608 "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
-            DEPENDS "${source}" include/wani/abi.h VERBATIM)
+            DEPENDS "${source}" src/common/guest_abi.h VERBATIM)
         add_custom_target(${name}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm")
     endfunction()
-    wani_guest(uppercase examples/uppercase.c)
+    if(WANI_BUILD_BENCHMARKS)
+        wani_abi_guest(abi-benchmark benchmarks/abi-uppercase.c)
+    endif()
     if(BUILD_TESTING)
-        wani_guest(abi_tests tests/guest.c)
-        wani_guest(arguments tests/arguments.c)
-        wani_guest(argument_limits tests/argument-limits.c)
+        wani_abi_guest(abi_tests tests/guest.c)
+        wani_abi_guest(arguments tests/arguments.c)
+        wani_abi_guest(argument_limits tests/argument-limits.c)
         add_test(NAME arguments COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/arguments.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(arguments PROPERTIES TIMEOUT 25)
-        wani_guest(bad_pointer tests/guest.c -DWANI_TEST_BAD_POINTER)
-        wani_guest(bad_info_pointer tests/guest.c -DWANI_TEST_BAD_INFO_POINTER)
-        wani_guest(bad_directory_pointer tests/guest.c -DWANI_TEST_BAD_DIRECTORY_POINTER)
-        wani_guest(spin tests/guest.c -DWANI_TEST_SPIN)
-        wani_guest(memory_limit tests/guest.c -DWANI_TEST_MEMORY)
-        wani_guest(unknown_import tests/guest.c -DWANI_TEST_UNKNOWN_IMPORT)
+        wani_abi_guest(bad_pointer tests/guest.c -DWANI_TEST_BAD_POINTER)
+        wani_abi_guest(bad_info_pointer tests/guest.c -DWANI_TEST_BAD_INFO_POINTER)
+        wani_abi_guest(bad_directory_pointer tests/guest.c -DWANI_TEST_BAD_DIRECTORY_POINTER)
+        wani_abi_guest(spin tests/guest.c -DWANI_TEST_SPIN)
+        wani_abi_guest(memory_limit tests/guest.c -DWANI_TEST_MEMORY)
+        wani_abi_guest(unknown_import tests/guest.c -DWANI_TEST_UNKNOWN_IMPORT)
         add_executable(wani_unprivileged_tests tests/unprivileged.cpp)
         target_link_libraries(wani_unprivileged_tests PRIVATE wani_files advapi32)
         target_compile_options(wani_unprivileged_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
         add_test(NAME unprivileged_runtime COMMAND wani_unprivileged_tests "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(unprivileged_runtime PROPERTIES TIMEOUT 25)
-        add_test(NAME unprivileged_win32 COMMAND wani_unprivileged_tests "${CMAKE_CURRENT_BINARY_DIR}" "win32/uppercase.wasm")
-        set_tests_properties(unprivileged_win32 PROPERTIES TIMEOUT 25)
         add_test(NAME runtime COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(runtime PROPERTIES TIMEOUT 60)

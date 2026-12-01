@@ -6,8 +6,7 @@ WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, C
 
 The [host boundary](docs/host-boundary.md) sits half a level above NTAPI. It reuses
 NT semantics, status values, and records while separating session policy from
-Windows execution mechanisms. It preserves the existing guest ABI and direct
-Windows I/O path. Windows x64 is the current host implementation.
+Windows execution mechanisms. Windows x64 is the current host implementation.
 
 ## Run a program
 
@@ -16,7 +15,7 @@ The current runtime targets Windows x64. Validation is performed on Windows Serv
 ```powershell
 New-Item -ItemType Directory input, output
 [IO.File]::WriteAllText("$PWD\input\input.bin", 'Hello, Windows!')
-.\build\wani.exe run .\build\uppercase.wasm .\input .\output
+.\build\wani.exe run .\build\win32\uppercase.wasm .\input .\output
 Get-Content .\output\output.bin
 ```
 
@@ -39,11 +38,16 @@ The command preserves the application's 32-bit exit value. Runtime failures retu
 
 ## Guest interface
 
-Guests use [wani/abi.h](include/wani/abi.h), import functions from `wani_v1`, and export `wani_main() -> i32`. The interface supports opening, reading, writing, and closing ordinary files with explicit offsets. Operation errors use NTSTATUS values. Invalid guest-memory arguments trap execution.
+Applications use a standard C `main` and the [Win32 SDK](docs/win32-sdk.md).
+Win32 file, directory, and stream operations go through WINE and the guest NT
+adapter to the broker. Application paths use the `input/` and `output/` grant
+prefixes. The input grant permits reads, the output grant permits creation of
+new files, and both grants permit directory enumeration.
 
-Input directory grant 1 permits reads. Output directory grant 2 permits creation of new files. Both grants permit directory enumeration. Paths are relative UTF-8 paths. The broker rejects parent traversal, alternate data streams, and reparse-point traversal. Handles belong to one session and cannot be reused after closing.
-
-The supported guest configuration is single-threaded wasm32 integer code. It has no WASI imports or native DLL loading. The source build also runs a simple Win32 file program through WINE file functions compiled from the complete translation unit to WASM; see [Win32 integration](docs/win32-integration.md) for its tested behavior. See the [runtime contract](docs/runtime-design.md) for layouts and limits.
+The SDK targets single-threaded wasm32 integer code and links WINE file
+functions compiled from the complete translation unit. The [runtime contract](docs/runtime-design.md)
+describes the internal `wani_v1` imports used by startup, the guest NT
+adapter, and direct-ABI tests and benchmarks.
 
 ## Build on Windows
 

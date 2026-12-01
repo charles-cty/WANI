@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "broker/session.hpp"
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 #include <windows.h>
 #include <iostream>
 #include <stdexcept>

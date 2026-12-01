@@ -11,25 +11,24 @@ use Windows-local paths.
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
-| Versioned typed interface | `wani_v1`, explicit wasm32 pointers, unsigned offsets, owned copied request data, bounded sequenced records |
+| Internal guest ABI | `wani_v1`, explicit wasm32 pointers, unsigned offsets, owned copied request data, bounded sequenced records |
 | File capabilities | `file_authority`: rights, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, and rejected-query cursor preservation |
 | Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, independent wall-clock timeout |
 | Resource accounting | Handle count, cumulative writes and file extent checked in `file_authority`; worker has one-process and 512 MiB job limits |
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
-| Execution without administrator authority | `unprivileged_runtime`: medium-integrity restricted token with administrator membership disabled |
+| Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
 | Win32 application | `win32_application`: native and WASM builds of identical sources; EOF, positions, errors, Unicode, large I/O, policy denial, exact path boundaries |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | Guest SDK delivery | `guest_sdk`: build-output SDK compiles and runs a two-source application; unresolved APIs fail without replacing output |
-| Restricted Win32 execution | `unprivileged_win32`: Win32 guest runs under the restricted medium-integrity token |
-| Functional workload | `runtime`: binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
+| Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
 | Complete WINE file translation unit | `prepare-wine.ps1` copies the full pinned source and applies reviewed header/source patches; no function extraction |
 | Expanded NT file operations | `win32_application` compares file metadata, seek, resize, flush, direct NT offsets and append with native Windows; `file_authority` checks resize rights and quota boundaries |
 | Directory enumeration | `directory`: native/WASM Win32 and direct NT comparisons, scanner oracle, Unicode, wildcard and buffer boundaries, restart, independent cursors, heap exhaustion/recovery, and reparse denial |
 
-The build registers thirteen CTest suites. Timing-based startup interruption supplements the atomic creation contract; it cannot force every kernel scheduling interleaving. The tests do not establish containment after a native engine escape. The engine, host adapters, and operator-selected grant roots are trusted. A read grant also permits an existing hard link in that directory; object identity outside the granted namespace is not tracked.
+The build registers twelve CTest suites. Timing-based startup interruption supplements the atomic creation contract; it cannot force every kernel scheduling interleaving. The tests do not establish containment after a native engine escape. The engine, host adapters, and operator-selected grant roots are trusted. A read grant also permits an existing hard link in that directory; object identity outside the granted namespace is not tracked.
 
 Supported execution remains single-threaded integer wasm32 on the validated Windows build. Full WINE integration, existing PE applications, floating point, threads, GUI, dynamic translation, replay, and process cloning require separate work. Restricted-token execution has been tested; installation under a separately provisioned account has not. There has been no independent security audit or broad Windows-version validation.
 

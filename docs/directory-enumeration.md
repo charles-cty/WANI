@@ -54,7 +54,7 @@ Other record classes and event/APC completion are rejected. The direct native
 comparison covers all four classes and buffer sizes around their fixed headers,
 then retries, continues, and restarts each search.
 
-## WANI ABI
+## Internal WANI ABI
 
 `wani_open` mode `WANI_OPEN_DIRECTORY` (3) opens a directory. An empty relative
 path selects the grant root; other paths use the normal component policy.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 uint32_t wani_main(void)
 {
     uint32_t count = 0, bytes = 0;

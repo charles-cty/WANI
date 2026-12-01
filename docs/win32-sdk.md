@@ -2,6 +2,9 @@
 
 The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file translation unit. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for UTF-8 arguments, stdout/stderr, exit codes, and limits.
 
+Win32 file operations call WINE and then the guest NT adapter. SDK startup and
+the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
+
 Use Windows WASI SDK 34, PowerShell 7.4 or later, and widl.exe on PATH. After building WANI, run from the source checkout:
 
 ```powershell

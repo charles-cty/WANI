@@ -16,7 +16,7 @@ static void check(bool condition, const char* message)
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 2 && argc != 3) return 2;
+    if (argc != 2) return 2;
     const auto root = fs::temp_directory_path() / (L"wani-token-" + std::to_wstring(GetCurrentProcessId()));
     try {
         check(fs::create_directory(root), "Test directory already exists");
@@ -79,7 +79,7 @@ int wmain(int argc, wchar_t** argv)
         const auto build = fs::absolute(argv[1]);
         const auto executable = build / "wani.exe";
         const auto quote = [](const fs::path& path) { return L"\"" + path.wstring() + L"\""; };
-        const auto module = build / (argc == 3 ? fs::path(argv[2]) : fs::path(L"uppercase.wasm"));
+        const auto module = build / "win32" / "uppercase.wasm";
         std::wstring command = quote(executable) + L" run " + quote(module) + L" " +
             quote(root / "input") + L" " + quote(root / "output");
         STARTUPINFOW startup{sizeof(startup)};

@@ -3,13 +3,19 @@
 WANI runs a wasm32 module in an NT-only worker. A per-session broker owns directory grants and file handles. The broker is the `wani` command; workers have no filesystem imports other than the versioned WANI functions.
 
 The [host boundary](host-boundary.md) sits half a level above NTAPI. It keeps NT
-semantics and the existing guest interface, separates common session policy
+semantics, separates common session policy
 from native execution, and confines Windows mechanisms to the host implementation.
 Boundary changes must preserve the Windows I/O path's calls, copies, and batching.
 
-## Guest ABI
+## Internal guest ABI
 
-[`wani/abi.h`](../include/wani/abi.h) defines the C interface. The import module is `wani_v1`. A guest exports `wani_main() -> i32`, returning zero on success. Every import returns an NTSTATUS encoded as an unsigned 32-bit value.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the imports shared by the worker and guest runtime.
+Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
+uses the remaining imports for file, directory, and stream operations.
+Direct-ABI tests and benchmarks also use these imports. Applications use
+the [Win32 SDK](win32-sdk.md), whose startup exports `wani_main() -> i32` and
+returns the result of the application's `main`. Every `wani_v1` import returns
+an NTSTATUS encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
@@ -47,7 +53,7 @@ The argument and standard-stream limits and semantics are defined in the
 [command-line contract](commandline.md). Stream identifiers 1 and 2 select
 stdout and stderr; they are separate from file handles and directory grants.
 
-`file_info` writes the 56-byte `wani_file_info` record from the public header,
+`file_info` writes the 56-byte `wani_file_info` record,
 with little-endian 64-bit size/allocation fields, four signed 64-bit NT
 timestamps, and 32-bit attributes/link-count fields. The output can be
 unaligned. Errors preserve the record. Resize extension consumes the cumulative
@@ -102,7 +108,7 @@ wani run module.wasm input-directory output-directory [options]
 wani --version
 ```
 
-The bundled `uppercase.wasm` example reads `input.bin` and creates `output.bin`, converting ASCII lowercase bytes and preserving all other bytes.
+The bundled `build/win32/uppercase.wasm` example reads `input.bin` and creates `output.bin`, converting ASCII lowercase bytes and preserving all other bytes.
 
 | Option | Default | Maximum |
 | --- | --- | --- |

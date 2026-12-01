@@ -2,7 +2,7 @@
 #include "wine-host.h"
 #include "winioctl.h"
 #include <stdint.h>
-#include <wani/abi.h>
+#include "common/guest_abi.h"
 
 /* Single-threaded guest state. Broker IDs remain monotonic across slot reuse. */
 static TEB thread_environment;

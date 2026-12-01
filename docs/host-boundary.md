@@ -8,7 +8,8 @@ contract. New services extend the supported NT subset when a caller needs them.
 
 ## Responsibilities
 
-The guest NT adapter accepts WINE calls and implements guest file positions,
+Win32 applications call the WINE functions linked by the guest SDK. The guest
+NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
 It reduces those calls to the existing `wani_v1` imports. Guest pointers and
 callback addresses remain in guest memory.
@@ -26,8 +27,8 @@ The Windows command-line entry point converts host paths and arguments before
 entering the common session code.
 
 Host services are linked at build time. Direct calls use owned opaque objects
-and caller-supplied buffers. There is no runtime backend registry or additional
-IPC hop. The public guest ABI and transport records remain unchanged.
+and caller-supplied buffers. The worker links the internal guest ABI and uses
+the transport records to send requests to the broker.
 
 ## Source boundary
 

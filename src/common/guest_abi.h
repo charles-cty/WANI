@@ -3,6 +3,7 @@
 #define WANI_ABI_H
 #include <stdint.h>
 
+/* Internal interface shared by the guest runtime and worker. */
 #define WANI_ABI_VERSION 1u
 #define WANI_MAX_PATH_BYTES 4096u
 #define WANI_MAX_TRANSFER_BYTES 65536u
