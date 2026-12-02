@@ -312,6 +312,17 @@ FileResult File::volume_space(wani_volume_space& result) const
     return {};
 }
 
+FileResult File::volume_usage(wani_volume_usage& result) const
+{
+    wani_volume_usage usage{};
+    IO_STATUS_BLOCK io{};
+    // The wire record has the fixed-width layout of FileFsFullSizeInformationEx.
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &usage, sizeof(usage), 14 /* FileFsFullSizeInformationEx */);
+    if (!status) result = usage;
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

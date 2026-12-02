@@ -133,6 +133,15 @@ typedef struct wani_volume_space {
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_space;
 WANI_IMPORT("volume_space") uint32_t wani_get_volume_space(uint32_t handle, wani_volume_space* space);
+/* Counts are in allocation units. Pool and reservation counts may be zero. */
+typedef struct wani_volume_usage {
+    uint64_t total_units, available_units, pool_unavailable_units;
+    uint64_t caller_total_units, caller_available_units, caller_pool_unavailable_units;
+    uint64_t used_units, reserved_units, storage_reserve_units;
+    uint64_t available_committed_units, pool_available_units;
+    uint32_t sectors_per_unit, bytes_per_sector;
+} wani_volume_usage;
+WANI_IMPORT("volume_usage") uint32_t wani_get_volume_usage(uint32_t handle, wani_volume_usage* usage);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
     uint64_t alignment_bytes;

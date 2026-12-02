@@ -40,6 +40,7 @@ execution without returning.
 | `volume_info` | Query the volume containing an open object |
 | `filesystem_info` | Query the name and attributes of the filesystem containing an open object |
 | `volume_space` | Query capacity and allocation-unit geometry for the volume containing an open object |
+| `volume_usage` | Query detailed space accounting for the volume containing an open object |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
@@ -78,6 +79,7 @@ file_index(handle:i32, index_out:i32) -> i32
 volume_info(handle:i32, volume_out:i32) -> i32
 filesystem_info(handle:i32, filesystem_out:i32) -> i32
 volume_space(handle:i32, space_out:i32) -> i32
+volume_usage(handle:i32, usage_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
@@ -163,6 +165,13 @@ allocation unit and bytes per sector. It requires an open session handle and
 preserves the result on failure. The reported space describes the backing
 volume and can change between calls. WANI enforces the session write budget
 separately.
+
+`volume_usage` writes a 96-byte record. Its 64-bit fields contain allocation
+unit counts for the backing volume, the host caller's quota view, used and
+reserved space, and storage pools. Two 32-bit fields give sectors per allocation
+unit and bytes per sector. The query requires an open session handle and
+preserves the result on failure. The host caller's view reflects the account
+running the broker. WANI enforces its session write budget separately.
 
 `file_storage` writes a 24-byte record for an existing session handle.
 Kind 1 returns the alignment requirement in bytes. Kind 2 returns the

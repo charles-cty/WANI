@@ -30,6 +30,7 @@ public:
     FileResult volume(wani_volume_info& result) const;
     FileResult filesystem(wani_filesystem_info& result) const;
     FileResult volume_space(wani_volume_space& result) const;
+    FileResult volume_usage(wani_volume_usage& result) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;
     FileResult flush() const;

@@ -21,7 +21,7 @@ an unsupported-operation error.
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, and `FileFsSizeInformation` for file and directory handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, and `FileFsFullSizeInformationEx` for file and directory handles |
 
 Open calls accept case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -194,6 +194,7 @@ original implementations through the guest NT layer.
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | `NtQueryVolumeInformationFile` with `FileFsVolumeInformation` and `FileFsAttributeInformation` | `volume_info` and `filesystem_info` |
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode, `volume_info`, and `filesystem_info` |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
+| Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_usage` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |

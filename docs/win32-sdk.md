@@ -144,6 +144,8 @@ A null root selects the current guest drive.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 either grant. They report available space and capacity on the backing volume.
+`GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage
+pool counts where the backing filesystem provides them.
 Use the session's write budget to determine how much the guest may write.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.

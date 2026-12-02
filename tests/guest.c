@@ -141,10 +141,16 @@ uint32_t wani_main(void)
         return 47;
     wani_volume_space space;
     if (wani_get_volume_space(directory, &space) || !space.total_units || !space.bytes_per_sector) return 48;
+    wani_volume_usage usage;
+    if (wani_get_volume_usage(directory, &usage) || !usage.total_units ||
+        usage.bytes_per_sector != space.bytes_per_sector) return 74;
     if (wani_close(directory)) return 49;
     space.total_units = 99;
     if (wani_get_volume_space(directory, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
         return 50;
+    usage.total_units = 99;
+    if (wani_get_volume_usage(directory, &usage) != WANI_STATUS_INVALID_HANDLE || usage.total_units != 99)
+        return 75;
     wani_clock_adjustment adjustment = {99, 0, 0, 0};
     if (wani_get_clock_adjustment(0, &adjustment) != WANI_STATUS_INVALID_PARAMETER ||
         adjustment.adjustment_100ns != 99) return 51;

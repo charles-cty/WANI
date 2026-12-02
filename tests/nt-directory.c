@@ -193,6 +193,25 @@ static int check_volume_space(HANDLE file, const WCHAR* root, const char* narrow
     CHECK(sectors == space.sectors_per_unit && bytes == space.bytes_per_sector);
     CHECK(GetDiskFreeSpaceA(narrow_root, &sectors, &bytes, NULL, NULL));
     CHECK(sectors == space.sectors_per_unit && bytes == space.bytes_per_sector);
+
+    DISK_SPACE_INFORMATION usage = {0}, wide = {0}, narrow = {0};
+    usage.ActualTotalAllocationUnits = 99;
+    CHECK(QueryVolume(file, &io, &usage, sizeof(usage) - 1, 14 /* FileFsFullSizeInformationEx */) ==
+        TEST_LENGTH_MISMATCH);
+    CHECK(usage.ActualTotalAllocationUnits == 99);
+    CHECK(QueryVolume(file, &io, &usage, sizeof(usage), 14) == 0 && io.Information == sizeof(usage));
+    CHECK(usage.ActualTotalAllocationUnits >= usage.CallerTotalAllocationUnits);
+    CHECK(usage.CallerTotalAllocationUnits > 0);
+    CHECK(usage.ActualAvailableAllocationUnits <= usage.ActualTotalAllocationUnits);
+    CHECK(usage.CallerAvailableAllocationUnits <= usage.CallerTotalAllocationUnits);
+    CHECK(usage.SectorsPerAllocationUnit == sectors && usage.BytesPerSector == bytes);
+    emit(&usage.ActualTotalAllocationUnits, sizeof(usage.ActualTotalAllocationUnits));
+    emit(&usage.CallerTotalAllocationUnits, sizeof(usage.CallerTotalAllocationUnits));
+    CHECK(GetDiskSpaceInformationW(root, &wide) == S_OK);
+    CHECK(GetDiskSpaceInformationA(narrow_root, &narrow) == S_OK);
+    CHECK(wide.ActualTotalAllocationUnits == usage.ActualTotalAllocationUnits &&
+        narrow.ActualTotalAllocationUnits == usage.ActualTotalAllocationUnits);
+    CHECK(wide.SectorsPerAllocationUnit == sectors && narrow.BytesPerSector == bytes);
     return 0;
 }
 
