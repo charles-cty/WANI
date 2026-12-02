@@ -864,20 +864,28 @@ NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_
     return STATUS_SUCCESS;
 }
 
+static FILE_NETWORK_OPEN_INFORMATION network_open_information(const wani_file_info* info)
+{
+    FILE_NETWORK_OPEN_INFORMATION full = {0};
+    full.CreationTime.QuadPart = info->creation_time;
+    full.LastAccessTime.QuadPart = info->access_time;
+    full.LastWriteTime.QuadPart = info->write_time;
+    full.ChangeTime.QuadPart = info->change_time;
+    full.AllocationSize.QuadPart = info->allocation_size;
+    full.EndOfFile.QuadPart = info->size;
+    full.FileAttributes = info->attributes;
+    return full;
+}
+
 NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_NETWORK_OPEN_INFORMATION* full)
 {
     wani_file_info info;
-    NTSTATUS status = query_path(attributes, &info);
-    if (status) return status;
-    memset(full, 0, sizeof(*full));
-    full->CreationTime.QuadPart = info.creation_time;
-    full->LastAccessTime.QuadPart = info.access_time;
-    full->LastWriteTime.QuadPart = info.write_time;
-    full->ChangeTime.QuadPart = info.change_time;
-    full->AllocationSize.QuadPart = info.allocation_size;
-    full->EndOfFile.QuadPart = info.size;
-    full->FileAttributes = info.attributes;
-    return STATUS_SUCCESS;
+    const NTSTATUS status = query_path(attributes, &info);
+    if (!status) {
+        const FILE_NETWORK_OPEN_INFORMATION result = network_open_information(&info);
+        memcpy(full, &result, sizeof(result));
+    }
+    return status;
 }
 
 static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, BOOL directory)
@@ -909,6 +917,9 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     ULONG required;
     switch (kind) {
     case FilePositionInformation: required = sizeof(FILE_POSITION_INFORMATION); break;
+    case FileAccessInformation: required = sizeof(FILE_ACCESS_INFORMATION); break;
+    case FileModeInformation: required = sizeof(FILE_MODE_INFORMATION); break;
+    case FileNetworkOpenInformation: required = sizeof(FILE_NETWORK_OPEN_INFORMATION); break;
     case FileBasicInformation: required = sizeof(FILE_BASIC_INFORMATION); break;
     case FileStandardInformation: required = sizeof(FILE_STANDARD_INFORMATION); break;
     case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
@@ -921,6 +932,12 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileAccessInformation || kind == FileModeInformation) {
+        const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : FILE_SYNCHRONOUS_IO_NONALERT;
+        memcpy(buffer, &value, required);
+        io->Information = required;
+        return io->Status = STATUS_SUCCESS;
+    }
     if (kind == FileNameInformation) {
         const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
         memcpy(buffer, &handles[slot].file->name_bytes, header_bytes);
@@ -1006,6 +1023,11 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileStandardInformation: {
         const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].file->directory);
         memcpy(buffer, &standard, sizeof(standard));
+        break;
+    }
+    case FileNetworkOpenInformation: {
+        const FILE_NETWORK_OPEN_INFORMATION output = network_open_information(&info);
+        memcpy(buffer, &output, sizeof(output));
         break;
     }
     case FileAttributeTagInformation:

@@ -141,6 +141,31 @@ static uint64_t file_ticks(FILETIME time)
     return ((uint64_t)time.dwHighDateTime << 32) | time.dwLowDateTime;
 }
 
+static int check_open_metadata(HANDLE handle, ACCESS_MASK expected_access, LONGLONG expected_size)
+{
+    IO_STATUS_BLOCK io;
+    ULONG value = 123;
+    CHECK(Query(handle, &io, &value, sizeof(value) - 1, 8 /* FileAccessInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(value == 123);
+    CHECK(Query(handle, &io, &value, sizeof(value), 8) == 0 && io.Information == sizeof(value));
+    CHECK(value == expected_access);
+    CHECK(Query(handle, &io, &value, sizeof(value), 16 /* FileModeInformation */) == 0);
+    CHECK(io.Information == sizeof(value) && value == 0x20 /* synchronous nonalert */);
+
+    struct {
+        LARGE_INTEGER creation, access, write, change, allocation, size;
+        ULONG attributes;
+    } network = {0};
+    CHECK(Query(handle, &io, &network, sizeof(network), 34 /* FileNetworkOpenInformation */) == 0);
+    CHECK(io.Information == sizeof(network) && network.size.QuadPart == expected_size);
+    BY_HANDLE_FILE_INFORMATION basic;
+    CHECK(GetFileInformationByHandle(handle, &basic));
+    CHECK(network.attributes == basic.dwFileAttributes);
+    CHECK((uint64_t)network.creation.QuadPart == file_ticks(basic.ftCreationTime));
+    CHECK((uint64_t)network.write.QuadPart == file_ticks(basic.ftLastWriteTime));
+    return 0;
+}
+
 static int check_process_times(void)
 {
     const HANDLE process = GetCurrentProcess();
@@ -383,6 +408,8 @@ int main(int argc, char** argv)
     CHECK(Open(&input, FILE_GENERIC_READ, &attributes, &io,
         FILE_SHARE_READ, 0x60 /* synchronous nonalert, non-directory */) == 0);
     FreePath(&path);
+    int metadata_error = check_open_metadata(input, FILE_GENERIC_READ, 131077);
+    if (metadata_error) return metadata_error;
     const int process_information_error = check_process_information(input);
     if (process_information_error) return process_information_error;
     const int handle_flags_error = check_handle_flags(input);
@@ -419,6 +446,8 @@ int main(int argc, char** argv)
     CHECK(Write(output, NULL, NULL, NULL, &io, "abc", 3, &position, NULL) == 0);
     position.QuadPart = -1; /* FILE_WRITE_TO_END_OF_FILE */
     CHECK(Write(output, NULL, NULL, NULL, &io, "!", 1, &position, NULL) == 0);
+    metadata_error = check_open_metadata(output, FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES, 4);
+    if (metadata_error) return metadata_error;
     CHECK(Query(output, &io, &position, sizeof(position), 14) == 0 && position.QuadPart == 4);
     position.QuadPart = 1;
     CHECK(Write(output, NULL, NULL, NULL, &io, data, 0, &position, NULL) == 0 && io.Information == 0);
