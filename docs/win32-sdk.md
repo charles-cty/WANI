@@ -220,3 +220,10 @@ the total count and fills as many entries as fit in the array. `HeapValidate` ch
 the guest allocator's block records and can check ownership of one allocation.
 `HeapQueryInformation` accepts `HeapCompatibilityInformation` and reports
 the standard heap mode.
+
+`GetSystemInfo` reports one logical processor and 64 KiB pages and allocation
+granularity. The processor architecture is `PROCESSOR_ARCHITECTURE_UNKNOWN`
+for WASM. `GlobalMemoryStatusEx` reports the session's linear-memory quota
+and how much remains. Backed pages continue to count toward the quota when
+the heap releases a block. Wine can cache a memory status reading for up to
+one second.

@@ -30,6 +30,7 @@ execution without returning.
 | `process_id` | Read the identifier of the current guest process |
 | `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
+| `memory_usage` | Read the session's linear-memory quota and backed bytes |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
@@ -71,6 +72,7 @@ arguments_get(buffer:i32, capacity:i32) -> i32
 process_id(id_out:i32) -> i32
 process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
+memory_usage(usage_out:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
@@ -115,6 +117,11 @@ worker's process ID. It grants no process access.
 `process_exit` ends execution and reports the supplied 32-bit application
 code through normal session completion. The broker releases open file handles
 as it does after `wani_main` returns.
+
+`memory_usage` writes two little-endian 32-bit byte counts. The first is the
+session's linear-memory quota. The second is the number of bytes backed across
+the guest's linear memories. The worker reads both from the WASM runtime.
+Freeing a heap block makes it available for reuse within those backed bytes.
 
 `process_times` writes three signed 64-bit fields in 100 ns units. The
 first is the creation time since 1601-01-01 UTC. The other two are cumulative

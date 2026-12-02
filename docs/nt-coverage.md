@@ -121,11 +121,23 @@ the current process ID, and zero for the parent ID.
 `ProcessHandleCount` counts open file and directory handles and available
 standard streams. Each duplicate counts separately. `ProcessTimes` returns
 the worker's creation time and cumulative kernel and user CPU time, with
-zero for the exit time. These classes require their exact structure length.
+zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
+`VM_COUNTERS_EX`. Its size and working-set fields report backed guest linear
+memory. The extended layout also reports that size as private usage.
+These classes require their exact structure length.
 
 `NtTerminateProcess` ends the current guest when given its process
 pseudohandle. The full 32-bit status becomes the application exit code.
 The broker releases open file handles as part of session completion.
+
+## Guest system and memory
+
+`NtQuerySystemInformation` accepts `SystemBasicInformation`,
+`SystemCpuInformation`, and `SystemPerformanceInformation` with exact structure
+lengths. The guest reports one logical processor, an unknown native processor
+architecture, and 64 KiB linear-memory pages. The address range describes the
+session's linear-memory quota. The memory fields describe the quota, backed
+pages, and the remaining quota. Other performance and VM counters are zero.
 
 ## Clocks
 
@@ -204,6 +216,7 @@ original implementations through the guest NT layer.
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
+| Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle(FileDispositionInfo)` | `NtSetInformationFile(FileDispositionInformation)` | `open` with delete access and `file_delete_pending` |
@@ -263,5 +276,5 @@ workflows that combine the families, using independent programs as test cases.
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, and release. Worker tests cover linear-memory limits | Virtual memory, C runtime coverage, mappings, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, release, and system and memory queries. Worker tests check memory usage at the linear-memory limit | Virtual memory allocation, C runtime coverage, mappings, and loader behavior |
 | Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

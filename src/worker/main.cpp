@@ -126,6 +126,20 @@ m3ApiRawFunction(process_times)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(memory_usage)
+{
+    (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, result);
+    static_assert(sizeof(wani_memory_usage) == 8);
+    if (!range(_mem, result, sizeof(wani_memory_usage))) return invalid_memory;
+    const wani_memory_usage usage{
+        static_cast<std::uint32_t>(m3_GetResourceLimit(runtime, c_m3Limit_MemoryBytes)),
+        static_cast<std::uint32_t>(m3_GetResourceUsage(runtime, c_m3Limit_MemoryBytes))};
+    memcpy(static_cast<unsigned char*>(_mem) + result, &usage, sizeof(usage));
+    m3ApiReturn(WANI_STATUS_SUCCESS);
+}
+
 m3ApiRawFunction(clock_read)
 {
     (void)runtime; (void)_ctx;
@@ -620,7 +634,7 @@ std::uint32_t execute()
         {"file_duplicate", "i(ii)", file_duplicate},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
-        {"process_times", "i(i)", process_times},
+        {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
         {"path_info", "i(iiii)", path_info},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},

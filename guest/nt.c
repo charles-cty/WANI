@@ -38,6 +38,7 @@ static size_t current_directory_length = 3;
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)0xfffffff1u)
 #define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)0xfffffff2u)
+#define LINEAR_PAGE_BYTES 65536u
 
 HANDLE WINAPI GetStdHandle(DWORD kind)
 {
@@ -133,9 +134,8 @@ typedef struct PreciseTimeAdjustment {
     BOOLEAN disabled;
 } PreciseTimeAdjustment;
 
-NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* buffer, ULONG length, ULONG* required)
+static NTSTATUS query_time_adjustment(void* buffer, ULONG length, ULONG* required)
 {
-    if (kind != SystemTimeAdjustmentInformation) return STATUS_INVALID_INFO_CLASS;
     const BOOL precise = length == sizeof(PreciseTimeAdjustment);
     const ULONG size = precise ? sizeof(PreciseTimeAdjustment) : sizeof(SYSTEM_TIME_ADJUSTMENT_QUERY);
     if (length != size) {
@@ -158,6 +158,57 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
             sizeof(result.TimeAdjustmentDisabled));
     }
     if (required) *required = size;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* buffer, ULONG length, ULONG* required)
+{
+    ULONG size;
+    switch (kind) {
+    case SystemBasicInformation: size = sizeof(SYSTEM_BASIC_INFORMATION); break;
+    case SystemCpuInformation: size = sizeof(SYSTEM_CPU_INFORMATION); break;
+    case SystemPerformanceInformation: size = sizeof(SYSTEM_PERFORMANCE_INFORMATION); break;
+    case SystemTimeAdjustmentInformation: return query_time_adjustment(buffer, length, required);
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    if (required) *required = size;
+    if (length != size) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+
+    if (kind == SystemCpuInformation) {
+        const SYSTEM_CPU_INFORMATION info = {
+            .ProcessorArchitecture = PROCESSOR_ARCHITECTURE_UNKNOWN,
+            .MaximumProcessors = 1
+        };
+        memcpy(buffer, &info, sizeof(info));
+        return STATUS_SUCCESS;
+    }
+
+    wani_memory_usage usage;
+    const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
+    if (status) return status;
+    const ULONG limit_pages = usage.limit_bytes / LINEAR_PAGE_BYTES;
+    if (kind == SystemBasicInformation) {
+        const SYSTEM_BASIC_INFORMATION info = {
+            .PageSize = LINEAR_PAGE_BYTES,
+            .MmNumberOfPhysicalPages = limit_pages,
+            .MmHighestPhysicalPage = limit_pages - 1,
+            .AllocationGranularity = LINEAR_PAGE_BYTES,
+            .HighestUserAddress = (void*)(uintptr_t)(usage.limit_bytes - 1),
+            .ActiveProcessorsAffinityMask = 1,
+            .NumberOfProcessors = 1
+        };
+        memcpy(buffer, &info, sizeof(info));
+    } else {
+        const ULONG committed_pages = usage.committed_bytes / LINEAR_PAGE_BYTES;
+        const SYSTEM_PERFORMANCE_INFORMATION info = {
+            .AvailablePages = limit_pages - committed_pages,
+            .TotalCommittedPages = committed_pages,
+            .TotalCommitLimit = limit_pages,
+            .PeakCommitment = committed_pages
+        };
+        memcpy(buffer, &info, sizeof(info));
+    }
     return STATUS_SUCCESS;
 }
 
@@ -716,6 +767,9 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
+    case ProcessVmCounters:
+        required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
+        break;
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
@@ -742,6 +796,18 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         info.KernelTime.QuadPart = times.kernel;
         info.UserTime.QuadPart = times.user;
         memcpy(result, &info, sizeof(info));
+    } else if (kind == ProcessVmCounters) {
+        wani_memory_usage usage;
+        const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
+        if (status) return status;
+        const VM_COUNTERS_EX info = {
+            .PeakVirtualSize = usage.committed_bytes,
+            .VirtualSize = usage.committed_bytes,
+            .PeakWorkingSetSize = usage.committed_bytes,
+            .WorkingSetSize = usage.committed_bytes,
+            .PrivateUsage = usage.committed_bytes
+        };
+        memcpy(result, &info, required);
     } else {
         ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
             (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);

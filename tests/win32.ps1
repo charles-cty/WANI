@@ -33,7 +33,9 @@ try {
             if ($kind -eq 'native') {
                 Invoke-Application "$BuildDirectory\$case-native.exe" @() $directory
             } else {
-                Invoke-Application $Runtime @('run', "$BuildDirectory\$case.wasm", "$directory\input", "$directory\output") $directory
+                $arguments = @('run', "$BuildDirectory\$case.wasm", "$directory\input", "$directory\output")
+                if ($case -eq 'win32-tests') { $arguments += '--memory-mib', '3' }
+                Invoke-Application $Runtime $arguments $directory
             }
         }
         $nativeOutput = "$root\$case-native\output"

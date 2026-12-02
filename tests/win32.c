@@ -1,11 +1,55 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <stdint.h>
+#ifdef __wasm__
+#include <winternl.h>
+#endif
 
 #define CHECK(condition, code) do { if (!(condition)) return (code); } while (0)
 static unsigned char buffer[131077];
+
+static int check_system_memory(void)
+{
+    SYSTEM_INFO system = {0};
+    GetSystemInfo(&system);
+    CHECK(system.dwPageSize && system.dwAllocationGranularity >= system.dwPageSize, 29);
+    CHECK(system.dwNumberOfProcessors && system.dwActiveProcessorMask, 30);
+    CHECK((uintptr_t)system.lpMaximumApplicationAddress > (uintptr_t)system.lpMinimumApplicationAddress, 31);
+    MEMORYSTATUSEX memory = {0};
+    CHECK(!GlobalMemoryStatusEx(&memory) && GetLastError() == ERROR_INVALID_PARAMETER, 32);
+    memory.dwLength = sizeof(memory);
+    CHECK(GlobalMemoryStatusEx(&memory), 33);
+    CHECK(memory.ullTotalPhys && memory.ullAvailPhys <= memory.ullTotalPhys && memory.dwMemoryLoad <= 100, 34);
+    CHECK(memory.ullAvailVirtual && memory.ullAvailVirtual <= memory.ullTotalVirtual, 35);
+#ifdef __wasm__
+    const SIZE_T limit = 3 * 1024 * 1024;
+    const SIZE_T committed = __builtin_wasm_memory_size(0) * 65536u;
+    CHECK(system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors == 1 &&
+        system.dwActiveProcessorMask == 1 && system.dwPageSize == 65536 && system.dwAllocationGranularity == 65536, 36);
+    CHECK(memory.ullTotalPhys == limit && memory.ullTotalPageFile == limit && memory.ullTotalVirtual == limit, 37);
+    CHECK(memory.ullAvailPhys == limit - committed && memory.ullAvailPageFile == limit - committed &&
+        memory.ullAvailVirtual == limit - committed, 38);
+
+    VM_COUNTERS_EX counters = {.WorkingSetSize = 123};
+    ULONG returned = 0;
+    CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters) - 1,
+        &returned) == (NTSTATUS)0xc0000004 && counters.WorkingSetSize == 123, 39);
+    CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters),
+        &returned) == 0 && returned == sizeof(counters) && counters.WorkingSetSize == committed, 40);
+    void* allocation = HeapAlloc(GetProcessHeap(), 0, committed);
+    CHECK(allocation, 41);
+    VM_COUNTERS basic = {0};
+    CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &basic, sizeof(basic), NULL) == 0 &&
+        basic.WorkingSetSize > committed && basic.WorkingSetSize == __builtin_wasm_memory_size(0) * 65536u, 42);
+    CHECK(HeapFree(GetProcessHeap(), 0, allocation), 43);
+#endif
+    return 0;
+}
+
 int main(void)
 {
+    const int system = check_system_memory();
+    if (system) return system;
     HANDLE missing = CreateFileW(L"input\\missing.bin", GENERIC_READ, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(missing == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, 1);
