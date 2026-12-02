@@ -130,6 +130,9 @@ information-class, path, and quota limits.
 
 `FileNameInfo` reports the spelling used to open the file, relative to the
 guest drive root. It starts with a backslash and omits the drive letter.
+`FileStreamInfo` reports the size and allocation size of the default
+`::$DATA` stream on an open file. Direct NT queries on a directory return an
+empty list. The guest namespace excludes named streams.
 
 `GetVolumeInformationByHandleW` returns the host volume label and serial
 number, filesystem name and flags, and maximum component length for an open

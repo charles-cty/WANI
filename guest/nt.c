@@ -922,6 +922,26 @@ static NTSTATUS append_file_name(unsigned slot, IO_STATUS_BLOCK* io, unsigned ch
     return io->Status = copied == size ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }
 
+static NTSTATUS query_file_stream(unsigned slot, IO_STATUS_BLOCK* io, void* buffer, ULONG length)
+{
+    static const WCHAR name[] = L"::$DATA";
+    const ULONG header_bytes = offsetof(FILE_STREAM_INFORMATION, StreamName);
+    const ULONG name_bytes = sizeof(name) - sizeof(WCHAR);
+    if (handles[slot].file->directory) return io->Status = STATUS_SUCCESS;
+    if (length < header_bytes + name_bytes) return io->Status = STATUS_BUFFER_OVERFLOW;
+    wani_file_info info;
+    const NTSTATUS status = (NTSTATUS)wani_get_file_info(handles[slot].id, &info);
+    if (status) return io->Status = status;
+    FILE_STREAM_INFORMATION stream = {0};
+    stream.StreamNameLength = name_bytes;
+    stream.StreamSize.QuadPart = info.size;
+    stream.StreamAllocationSize.QuadPart = info.allocation_size;
+    memcpy(buffer, &stream, header_bytes);
+    memcpy((unsigned char*)buffer + header_bytes, name, name_bytes);
+    io->Information = header_bytes + name_bytes;
+    return io->Status = STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
@@ -943,9 +963,11 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileAllInformation: required = sizeof(FILE_ALL_INFORMATION); break;
     case FileAlignmentInformation: required = sizeof(FILE_ALIGNMENT_INFORMATION); break;
     case FileCompressionInformation: required = sizeof(FILE_COMPRESSION_INFO); break;
+    case FileStreamInformation: required = sizeof(FILE_STREAM_INFORMATION); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileStreamInformation) return query_file_stream(slot, io, buffer, length);
     if (kind == FileAccessInformation || kind == FileModeInformation) {
         const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : FILE_SYNCHRONOUS_IO_NONALERT;
         memcpy(buffer, &value, required);

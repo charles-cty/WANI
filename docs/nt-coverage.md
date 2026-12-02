@@ -13,7 +13,7 @@ an unsupported-operation error.
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, internal index, all information, file ID, alignment, and compression classes |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
 | `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and basic attribute and timestamp updates through `FileBasicInformation` |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
@@ -207,6 +207,7 @@ original implementations through the guest NT layer.
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
+| Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_info` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize`, `file_set_times`, and `file_set_basic` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |

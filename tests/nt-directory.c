@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <winternl.h>
+#include <stddef.h>
 #include <stdint.h>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
@@ -91,6 +92,39 @@ static int check_metadata_buffers(HANDLE file)
     const NTSTATUS status = QueryVolume(file, &io, result, 25, 1);
     CHECK(status == (full_size > 25 ? TEST_BUFFER_OVERFLOW : 0));
     CHECK(io.Information == (full_size > 25 ? 25 : full_size));
+    return 0;
+}
+
+static int check_stream_metadata(HANDLE file, BOOL directory)
+{
+    struct StreamRecord {
+        DWORD next, name_bytes;
+        LARGE_INTEGER size, allocation;
+        WCHAR name[16];
+    } stream = {0};
+    const ULONG header_bytes = offsetof(struct StreamRecord, name);
+    const WCHAR name[] = L"::$DATA";
+    const ULONG name_bytes = sizeof(name) - sizeof(WCHAR);
+    const ULONG record_bytes = header_bytes + name_bytes;
+    IO_STATUS_BLOCK io;
+    stream.next = 99;
+    CHECK(QueryFile(file, &io, &stream, 31, 22 /* FileStreamInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(stream.next == 99);
+    if (directory) {
+        CHECK(QueryFile(file, &io, &stream, sizeof(stream), 22) == 0);
+        CHECK(!io.Information && stream.next == 99);
+        return 0;
+    }
+    io.Information = 0;
+    CHECK(QueryFile(file, &io, &stream, record_bytes - 1, 22) == TEST_BUFFER_OVERFLOW);
+    CHECK(!io.Information && stream.next == 99);
+    CHECK(QueryFile(file, &io, &stream, record_bytes, 22) == 0 && io.Information == record_bytes);
+    const LONGLONG allocation = stream.allocation.QuadPart;
+    CHECK(GetFileInformationByHandleEx(file, FileStreamInfo, &stream, record_bytes));
+    CHECK(!stream.next && stream.name_bytes == name_bytes);
+    CHECK(stream.size.QuadPart == 1 && stream.allocation.QuadPart == allocation);
+    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) CHECK(stream.name[i] == name[i]);
+    emit(&allocation, sizeof(allocation));
     return 0;
 }
 
@@ -314,6 +348,8 @@ int main(void)
     CHECK(file != INVALID_HANDLE_VALUE);
     const int metadata_error = check_metadata_buffers(file);
     if (metadata_error) return metadata_error;
+    int stream_error = check_stream_metadata(file, FALSE);
+    if (stream_error) return stream_error;
     int filesystem_error = check_filesystem(file);
     if (filesystem_error) return filesystem_error;
     const int volume_path_error = check_volume_paths(file);
@@ -384,6 +420,8 @@ int main(void)
     HANDLE handle = CreateFileW(L"input", FILE_LIST_DIRECTORY, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     CHECK(handle != INVALID_HANDLE_VALUE);
+    stream_error = check_stream_metadata(handle, TRUE);
+    if (stream_error) return stream_error;
     filesystem_error = check_filesystem(handle);
     if (filesystem_error) return filesystem_error;
     CHECK(GetFileInformationByHandleEx(handle, FileIdBothDirectoryRestartInfo, buffer, sizeof(buffer)));
