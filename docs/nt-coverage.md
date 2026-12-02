@@ -187,6 +187,7 @@ the temporary file suffix without the Windows CRT.
 The rename patch validates the caller's counted name before path conversion.
 The drive-type patch accepts bare drive letters and uses the device information
 from an opened volume for WASM drive classification.
+The volume-path patch resolves WASM paths to the roots of the two directory grants.
 WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
@@ -222,6 +223,7 @@ original implementations through the guest NT layer.
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_usage` |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_device` |
+| Find the guest drive for a path | `GetVolumePathNameW/A` | Guest DOS path conversion and `NtQueryAttributesFile` on the grant root | `path_info` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |

@@ -1068,6 +1068,80 @@ NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_
     return STATUS_SUCCESS;
 }
 
+BOOL wani_get_volume_path(const WCHAR* source, WCHAR* result, DWORD capacity)
+{
+    if (!source || !*source || !result || !capacity) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (source[0] == '\\' && source[1] == '?' && source[2] == '?' && source[3] == '\\')
+        return set_ntstatus(STATUS_OBJECT_NAME_INVALID);
+
+    WCHAR qualifier = 0;
+    if (source[0] == '\\' && source[1] == '\\' && (source[2] == '?' || source[2] == '.') && source[3] == '\\') {
+        qualifier = source[2];
+        source += 4;
+        if (!source[0] || source[1] != ':' || !path_separator(source[2]))
+            return set_ntstatus(STATUS_OBJECT_NAME_INVALID);
+    }
+
+    const WCHAR bare_root[] = {source[0], ':', '\\', 0};
+    if (source[1] == ':' && !source[2]) source = bare_root;
+    size_t source_length = 0;
+    while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
+    WCHAR resolved[DOS_PATH_CAPACITY];
+    if (!resolve_dos_path(source, source_length, resolved)) return set_ntstatus(STATUS_OBJECT_NAME_INVALID);
+    const WCHAR drive = resolved[0];
+    if (!drive_grant(drive)) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+
+    /* Only grant roots are mount points in the guest namespace. */
+    WCHAR nt_root[] = {'\\', '?', '?', '\\', drive, ':', '\\', 0};
+    UNICODE_STRING path;
+    RtlInitUnicodeString(&path, nt_root);
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    FILE_BASIC_INFORMATION basic;
+    if (!set_ntstatus(NtQueryAttributesFile(&attributes, &basic))) return FALSE;
+
+    const DWORD prefix_units = qualifier ? 4 : 0;
+    if (capacity < prefix_units + 3) {
+        result[0] = 0;
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return FALSE;
+    }
+
+    if (qualifier) {
+        const WCHAR prefix[] = {'\\', '\\', qualifier, '\\'};
+        memcpy(result, prefix, sizeof(prefix));
+    }
+    result[prefix_units] = drive;
+    result[prefix_units + 1] = ':';
+    if (capacity == prefix_units + 3) result[prefix_units + 2] = 0;
+    else {
+        result[prefix_units + 2] = '\\';
+        result[prefix_units + 3] = 0;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI GetVolumePathNameA(const char* source, char* result, DWORD capacity)
+{
+    WCHAR* file_name_AtoW(const char*, BOOL);
+    if (!source || !*source || !result || !capacity) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    const WCHAR* wide_path = file_name_AtoW(source, FALSE);
+    WCHAR root[8] = {0};
+    if (!wide_path) return FALSE;
+    if (!GetVolumePathNameW(wide_path, root, min(capacity, ARRAYSIZE(root)))) {
+        if (GetLastError() == ERROR_FILENAME_EXCED_RANGE) result[0] = 0;
+        return FALSE;
+    }
+    for (DWORD index = 0; index < ARRAYSIZE(root); ++index) {
+        result[index] = (char)root[index];
+        if (!root[index]) break;
+    }
+    return TRUE;
+}
+
 static FILE_NETWORK_OPEN_INFORMATION network_open_information(const wani_file_info* info)
 {
     FILE_NETWORK_OPEN_INFORMATION full = {0};

@@ -6,6 +6,7 @@
 #include "windef.h"
 #include "winbase.h"
 BOOL wani_heap_contains(const void*, size_t);
+BOOL wani_get_volume_path(const WCHAR*, WCHAR*, DWORD);
 /* WINE normally gets these UTF-16 CRT declarations from its native toolchain.
  * WASI's wide-character library has a different ABI and is not linked here. */
 size_t wcslen(const WCHAR*);

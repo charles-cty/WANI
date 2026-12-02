@@ -1,0 +1,19 @@
+diff --git a/wine-volume.c b/wine-volume.c
+--- a/wine-volume.c
++++ b/wine-volume.c
+@@ -802,6 +802,9 @@ static BOOL resolve_symlink( UNICODE_STRING *path )
+ BOOL WINAPI DECLSPEC_HOTPATCH GetVolumePathNameW( const WCHAR *path, WCHAR *volume_path, DWORD length )
+ {
++#ifdef __wasm__
++    return wani_get_volume_path( path, volume_path, length );
++#else
+     FILE_ATTRIBUTE_TAG_INFORMATION attr_info;
+     FILE_BASIC_INFORMATION basic_info;
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING nt_name;
+@@ -914,4 +917,5 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetVolumePathNameW( const WCHAR *path, WCHAR *volume_
+     RtlFreeUnicodeString( &nt_name );
+     SetLastError( ERROR_FILENAME_EXCED_RANGE );
+     return FALSE;
++#endif
+ }

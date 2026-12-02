@@ -224,23 +224,32 @@ static int check_volume_space(HANDLE file, const WCHAR* root, const char* narrow
 
 static int check_volume_paths(HANDLE file)
 {
-    WCHAR root[MAX_PATH];
-    char narrow[MAX_PATH];
-#ifdef __wasm__
-    root[0] = 'I';
-    root[1] = ':';
-    root[2] = '\\';
-    root[3] = 0;
-    narrow[0] = 'I';
-    narrow[1] = ':';
-    narrow[2] = '\\';
-    narrow[3] = 0;
-#else
-    WCHAR full[MAX_PATH];
-    const DWORD length = GetFullPathNameW(L"input\\file001.txt", ARRAYSIZE(full), full, NULL);
+    WCHAR root[MAX_PATH], full[MAX_PATH];
+    char narrow[MAX_PATH], narrow_full[MAX_PATH];
+    const DWORD length = GetFullPathNameW(L"input\\missing\\child", ARRAYSIZE(full), full, NULL);
     CHECK(length && length < ARRAYSIZE(full));
     CHECK(GetVolumePathNameW(full, root, ARRAYSIZE(root)));
+    CHECK(WideCharToMultiByte(CP_ACP, 0, full, -1, narrow_full, ARRAYSIZE(narrow_full), NULL, NULL));
     CHECK(WideCharToMultiByte(CP_ACP, 0, root, -1, narrow, ARRAYSIZE(narrow), NULL, NULL));
+    WCHAR short_root[] = {L'?', L'?', L'?', L'!'};
+    CHECK(!GetVolumePathNameW(full, short_root, 2) && GetLastError() == ERROR_FILENAME_EXCED_RANGE);
+    CHECK(GetVolumePathNameW(full, short_root, 3));
+    CHECK(short_root[0] == root[0] && short_root[1] == L':' && !short_root[2] && short_root[3] == L'!');
+    char narrow_result[] = {'?', '?', '?', '?', '!'};
+    CHECK(GetVolumePathNameA(narrow_full, narrow_result, 4));
+    CHECK(narrow_result[0] == narrow[0] && narrow_result[1] == ':' && narrow_result[2] == '\\' &&
+        !narrow_result[3] && narrow_result[4] == '!');
+#ifdef __wasm__
+    CHECK(root[0] == L'I' && root[1] == L':' && root[2] == L'\\' && !root[3]);
+    WCHAR extended[8];
+    const WCHAR expected_qualified[] = L"\\\\?\\o:\\";
+    CHECK(GetVolumePathNameW(L"\\\\?\\o:\\missing", extended, ARRAYSIZE(extended)));
+    for (unsigned i = 0; i < ARRAYSIZE(expected_qualified); ++i) CHECK(extended[i] == expected_qualified[i]);
+    CHECK(!GetVolumePathNameW(L"C:\\Windows", extended, ARRAYSIZE(extended)) && GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(!GetVolumePathNameW(L"\\??\\C:\\Windows", extended, ARRAYSIZE(extended)));
+    CHECK(SetCurrentDirectoryW(L"output/"));
+    CHECK(GetVolumePathNameW(L"relative\\missing", extended, ARRAYSIZE(extended)) && extended[0] == L'O');
+    CHECK(SetCurrentDirectoryW(L"input/"));
 #endif
     const UINT drive_type = GetDriveTypeW(root);
     CHECK(drive_type >= DRIVE_REMOVABLE && drive_type <= DRIVE_RAMDISK);

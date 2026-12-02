@@ -155,6 +155,13 @@ A null root selects the current guest drive.
 accepts bare drive letters such as `I:`. A null root selects the current guest
 drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
 
+`GetVolumePathNameW/A` returns the corresponding guest drive root. Relative
+paths use the current directory or an explicit `input/` or `output/` alias.
+The call can resolve a missing child because it checks the grant root. A DOS
+prefix `\\?\` or `\\.\` on an absolute drive path is preserved. A buffer
+with room for all characters except the trailing backslash returns the root
+without that backslash. Host mount points are outside the guest namespace.
+
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 either grant. They report available space and capacity on the backing volume.
 `GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage
