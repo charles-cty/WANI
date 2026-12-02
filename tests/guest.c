@@ -152,6 +152,8 @@ uint32_t wani_main(void)
     wani_volume_usage usage;
     if (wani_get_volume_usage(directory, &usage) || !usage.total_units ||
         usage.bytes_per_sector != space.bytes_per_sector) return 74;
+    wani_volume_device device;
+    if (wani_get_volume_device(directory, &device) || !device.type) return 76;
     if (wani_close(directory)) return 49;
     space.total_units = 99;
     if (wani_get_volume_space(directory, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
@@ -159,6 +161,9 @@ uint32_t wani_main(void)
     usage.total_units = 99;
     if (wani_get_volume_usage(directory, &usage) != WANI_STATUS_INVALID_HANDLE || usage.total_units != 99)
         return 75;
+    device = (wani_volume_device){99, 101};
+    if (wani_get_volume_device(directory, &device) != WANI_STATUS_INVALID_HANDLE ||
+        device.type != 99 || device.characteristics != 101) return 77;
     wani_clock_adjustment adjustment = {99, 0, 0, 0};
     if (wani_get_clock_adjustment(0, &adjustment) != WANI_STATUS_INVALID_PARAMETER ||
         adjustment.adjustment_100ns != 99) return 51;

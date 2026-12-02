@@ -145,6 +145,12 @@ typedef struct wani_volume_usage {
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_usage;
 WANI_IMPORT("volume_usage") uint32_t wani_get_volume_usage(uint32_t handle, wani_volume_usage* usage);
+/* Device class and characteristic bits for the volume containing an open file.
+ * Both fields use NT values. */
+typedef struct wani_volume_device {
+    uint32_t type, characteristics;
+} wani_volume_device;
+WANI_IMPORT("volume_device") uint32_t wani_get_volume_device(uint32_t handle, wani_volume_device* device);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
     uint64_t alignment_bytes;

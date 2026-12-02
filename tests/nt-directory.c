@@ -130,6 +130,14 @@ static int check_stream_metadata(HANDLE file, BOOL directory)
 
 static int check_filesystem(HANDLE handle)
 {
+    struct { ULONG type, characteristics; } device = {UINT32_MAX, UINT32_MAX};
+    IO_STATUS_BLOCK io;
+    CHECK(QueryVolume(handle, &io, &device, sizeof(device) - 1, 4 /* FileFsDeviceInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(device.type == UINT32_MAX && device.characteristics == UINT32_MAX);
+    CHECK(QueryVolume(handle, &io, &device, sizeof(device), 4) == 0 && io.Information == sizeof(device));
+    word(device.type);
+    word(device.characteristics);
+
     DWORD serial = 0, max_component = 0, flags = 0;
     WCHAR label[257] = {0}, name[257] = {0};
     CHECK(GetVolumeInformationByHandleW(handle, label, ARRAYSIZE(label), &serial,
@@ -143,7 +151,6 @@ static int check_filesystem(HANDLE handle)
         ULONG flags, max_component, name_bytes;
         WCHAR name[257];
     } info = {0};
-    IO_STATUS_BLOCK io;
     CHECK(QueryVolume(handle, &io, &info, sizeof(info), 5 /* FileFsAttributeInformation */) == 0);
     CHECK(info.flags == flags && info.max_component == max_component);
     const ULONG name_bytes = info.name_bytes;
@@ -234,6 +241,15 @@ static int check_volume_paths(HANDLE file)
     CHECK(length && length < ARRAYSIZE(full));
     CHECK(GetVolumePathNameW(full, root, ARRAYSIZE(root)));
     CHECK(WideCharToMultiByte(CP_ACP, 0, root, -1, narrow, ARRAYSIZE(narrow), NULL, NULL));
+#endif
+    const UINT drive_type = GetDriveTypeW(root);
+    CHECK(drive_type >= DRIVE_REMOVABLE && drive_type <= DRIVE_RAMDISK);
+    CHECK(GetDriveTypeA(narrow) == drive_type && GetDriveTypeW(NULL) == drive_type);
+    word(drive_type);
+#ifdef __wasm__
+    CHECK(GetDriveTypeW(L"I:") == drive_type && GetDriveTypeA("o:\\") == drive_type);
+    CHECK(GetDriveTypeW(L"C:\\") == DRIVE_NO_ROOT_DIR);
+    CHECK(GetDriveTypeW(L"I:\\missing\\") == DRIVE_NO_ROOT_DIR);
 #endif
     DWORD expected, maximum, flags;
     CHECK(GetVolumeInformationByHandleW(file, NULL, 0, &expected, &maximum, &flags, NULL, 0));

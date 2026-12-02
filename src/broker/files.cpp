@@ -146,6 +146,13 @@ FileResult Files::volume_usage(std::uint32_t id, wani_volume_usage& result)
     return found->second.object->volume_usage(result);
 }
 
+FileResult Files::volume_device(std::uint32_t id, wani_volume_device& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object->volume_device(result);
+}
+
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
     const auto found = files_.find(id);

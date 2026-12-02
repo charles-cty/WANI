@@ -139,6 +139,15 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             }
             break;
         }
+        case wani::Operation::volume_device: {
+            wani_volume_device device{};
+            result = files.volume_device(request.handle, device);
+            if (!result.status) {
+                payload_size = sizeof(device);
+                memcpy(payload.data(), &device, payload_size);
+            }
+            break;
+        }
         case wani::Operation::file_storage: {
             wani_file_storage storage{};
             result = files.storage(request.handle, request.flags, storage);

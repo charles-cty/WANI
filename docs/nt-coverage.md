@@ -185,6 +185,8 @@ copy options, and propagates transfer and metadata errors.
 The temporary-path patch uses the output grant as the fallback and formats
 the temporary file suffix without the Windows CRT.
 The rename patch validates the caller's counted name before path conversion.
+The drive-type patch accepts bare drive letters and uses the device information
+from an opened volume for WASM drive classification.
 WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
@@ -219,6 +221,7 @@ original implementations through the guest NT layer.
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_usage` |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
+| Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_device` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
@@ -284,7 +287,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close, revocable deletion and sibling rename for new files, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, cross-directory rename, directory rename, and removal by path |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Drive types, volume GUID paths, and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, release, and system and memory queries. Worker tests check memory usage at the linear-memory limit | Virtual memory allocation, C runtime coverage, mappings, and loader behavior |

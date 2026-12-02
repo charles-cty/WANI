@@ -1444,6 +1444,12 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
         if (status) return io->Status = status;
         if (stream_kind == WANI_STREAM_CHARACTER) device.DeviceType = FILE_DEVICE_UNKNOWN;
         if (stream_kind == WANI_STREAM_PIPE) device.DeviceType = FILE_DEVICE_NAMED_PIPE;
+    } else {
+        wani_volume_device volume_device;
+        const NTSTATUS status = (NTSTATUS)wani_get_volume_device(HandleToULong(handle), &volume_device);
+        if (status) return io->Status = status;
+        device.DeviceType = volume_device.type;
+        device.Characteristics = volume_device.characteristics;
     }
     memcpy(buffer, &device, sizeof(device));
     io->Information = sizeof(device);

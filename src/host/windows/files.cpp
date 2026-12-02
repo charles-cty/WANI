@@ -362,6 +362,16 @@ FileResult File::volume_usage(wani_volume_usage& result) const
     return {static_cast<std::uint32_t>(status)};
 }
 
+FileResult File::volume_device(wani_volume_device& result) const
+{
+    wani_volume_device device{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &device, sizeof(device), 4 /* FileFsDeviceInformation */);
+    if (!status) result = device;
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::resize(std::uint64_t size) const
 {
     LARGE_INTEGER end{};

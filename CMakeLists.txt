@@ -120,6 +120,7 @@ if(WASI_SDK_DIR)
             patches/wine/0002-wasm-directory-search.patch patches/wine/0003-wasm-process-exports.patch
             patches/wine/0004-wasm-shared-user-data.patch patches/wine/0005-wasm-file-copy.patch
             patches/wine/0006-wasm-temp-paths.patch patches/wine/0007-wasm-counted-rename.patch
+            patches/wine/0008-wasm-drive-type.patch
             "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"

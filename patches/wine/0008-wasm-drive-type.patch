@@ -1,0 +1,57 @@
+diff --git a/wine-volume.c b/wine-volume.c
+--- a/wine-volume.c
++++ b/wine-volume.c
+@@ -110,6 +110,11 @@ static BOOL open_device_root( LPCWSTR root, HANDLE *handle )
+ /* query the type of a drive from the mount manager */
+ static DWORD get_mountmgr_drive_type( LPCWSTR root )
+ {
++#ifdef __wasm__
++    /* The guest has no mount manager. Drive type comes from the opened volume. */
++    (void)root;
++    return DRIVE_UNKNOWN;
++#else
+     HANDLE mgr;
+     struct mountmgr_unix_drive data;
+     DWORD br;
+@@ -134,6 +139,7 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
+
+     CloseHandle( mgr );
+     return data.type;
++#endif
+ }
+
+
+@@ -556,6 +562,17 @@ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+     NTSTATUS status;
+     HANDLE handle;
+     UINT ret;
++#ifdef __wasm__
++    WCHAR drive_root[4];
++    if (root && root[0] && root[1] == ':' && !root[2])
++    {
++        drive_root[0] = root[0];
++        drive_root[1] = ':';
++        drive_root[2] = '\\';
++        drive_root[3] = 0;
++        root = drive_root;
++    }
++#endif
+
+     if (!open_device_root( root, &handle ))
+     {
+@@ -578,9 +595,15 @@ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+     {
+         switch (info.DeviceType)
+         {
++#ifdef __wasm__
++        case FILE_DEVICE_CD_ROM:
++#endif
+         case FILE_DEVICE_CD_ROM_FILE_SYSTEM:  ret = DRIVE_CDROM; break;
+         case FILE_DEVICE_VIRTUAL_DISK:        ret = DRIVE_RAMDISK; break;
+         case FILE_DEVICE_NETWORK_FILE_SYSTEM: ret = DRIVE_REMOTE; break;
++#ifdef __wasm__
++        case FILE_DEVICE_DISK:
++#endif
+         case FILE_DEVICE_DISK_FILE_SYSTEM:
+             if (info.Characteristics & FILE_REMOTE_DEVICE) ret = DRIVE_REMOTE;
+             else if (info.Characteristics & FILE_REMOVABLE_MEDIA) ret = DRIVE_REMOVABLE;

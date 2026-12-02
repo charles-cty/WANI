@@ -53,6 +53,8 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_space))) return false;
     } else if (request.operation == wani::Operation::volume_usage) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_usage))) return false;
+    } else if (request.operation == wani::Operation::volume_device) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_device))) return false;
     } else if (request.operation == wani::Operation::file_storage) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_storage))) return false;
     } else if (response.payload_bytes != 0) return false;
@@ -484,6 +486,11 @@ m3ApiRawFunction(volume_usage)
     (void)runtime; (void)_ctx;
     return file_metadata(_sp, _mem, wani::Operation::volume_usage, sizeof(wani_volume_usage));
 }
+m3ApiRawFunction(volume_device)
+{
+    (void)runtime; (void)_ctx;
+    return file_metadata(_sp, _mem, wani::Operation::volume_device, sizeof(wani_volume_device));
+}
 m3ApiRawFunction(file_storage)
 {
     (void)runtime; (void)_ctx;
@@ -641,7 +648,7 @@ std::uint32_t execute()
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
         {"filesystem_info", "i(ii)", filesystem_info}, {"volume_space", "i(ii)", volume_space},
-        {"volume_usage", "i(ii)", volume_usage},
+        {"volume_usage", "i(ii)", volume_usage}, {"volume_device", "i(ii)", volume_device},
         {"clock_read", "i(ii)", clock_read}, {"clock_wait", "i(iI)", clock_wait},
         {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},

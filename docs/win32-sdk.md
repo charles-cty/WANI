@@ -151,6 +151,9 @@ govern file access and writes.
 `GetVolumeInformationW` and `GetVolumeInformationA` accept the guest drive
 roots `I:\` and `O:\` or the corresponding `input/` and `output/` aliases.
 A null root selects the current guest drive.
+`GetDriveTypeW/A` classifies granted drives by their backing volume and also
+accepts bare drive letters such as `I:`. A null root selects the current guest
+drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 either grant. They report available space and capacity on the backing volume.
