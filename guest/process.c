@@ -512,16 +512,20 @@ BOOLEAN WINAPI RtlCreateUnicodeStringFromAsciiz(UNICODE_STRING* result, const ch
 INT WINAPI WideCharToMultiByte(UINT page, DWORD flags, const WCHAR* source, INT units,
     char* output, INT capacity, const char* default_character, BOOL* used_default)
 {
-    if (flags) {
+    const DWORD supported_flags = page == CP_UTF8 ? WC_ERR_INVALID_CHARS : 0;
+    if (flags & ~supported_flags) {
         SetLastError(ERROR_INVALID_FLAGS);
         return 0;
     }
-    if ((page != CP_ACP && page != CP_OEMCP) || !source || units < -1 || units == 0 || capacity < 0 ||
+    if ((page != CP_ACP && page != CP_OEMCP && page != CP_UTF8) ||
+        !source || units < -1 || units == 0 || capacity < 0 ||
         (capacity && (!output || (const void*)source == (void*)output)) || default_character || used_default) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    const uint32_t direction = page == CP_ACP ? WANI_UTF16_TO_ANSI : WANI_UTF16_TO_OEM;
+    uint32_t direction = page == CP_UTF8 ? WANI_UTF16_TO_UTF8 :
+        page == CP_ACP ? WANI_UTF16_TO_ANSI : WANI_UTF16_TO_OEM;
+    if (flags) direction |= WANI_TEXT_STRICT;
     const size_t length = units == -1 ? wcslen(source) + 1 : (size_t)units;
     if (length > UINT16_MAX / sizeof(WCHAR)) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -539,6 +543,46 @@ INT WINAPI WideCharToMultiByte(UINT page, DWORD flags, const WCHAR* source, INT 
     ULONG written;
     status = convert_text(direction, source, source_bytes, output, required, &written);
     return set_ntstatus(status) ? (INT)written : 0;
+}
+
+INT WINAPI MultiByteToWideChar(UINT page, DWORD flags, const char* source, INT bytes,
+    WCHAR* output, INT capacity)
+{
+    const DWORD supported_flags = page == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+    if (flags & ~supported_flags) {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
+    if ((page != CP_ACP && page != CP_OEMCP && page != CP_UTF8) ||
+        !source || bytes < -1 || !bytes || capacity < 0 ||
+        (capacity && (!output || (const void*)source == (void*)output))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t direction = page == CP_UTF8 ? WANI_UTF8_TO_UTF16 :
+        page == CP_ACP ? WANI_ANSI_TO_UTF16 : WANI_OEM_TO_UTF16;
+    if (flags) direction |= WANI_TEXT_STRICT;
+    size_t length = bytes;
+    if (bytes == -1) {
+        length = 0;
+        while (length < UINT16_MAX && source[length]) ++length;
+        ++length;
+    }
+    if (length > UINT16_MAX) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    ULONG required;
+    NTSTATUS status = convert_text(direction, source, (ULONG)length, NULL, 0, &required);
+    if (!set_ntstatus(status)) return 0;
+    if (!capacity) return required / sizeof(WCHAR);
+    if ((ULONG)capacity < required / sizeof(WCHAR) || required > UINT16_MAX) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    ULONG written;
+    status = convert_text(direction, source, (ULONG)length, output, required, &written);
+    return set_ntstatus(status) ? (INT)(written / sizeof(WCHAR)) : 0;
 }
 
 DWORD WINAPI GetEnvironmentVariableA(const char* name, char* output, DWORD capacity)

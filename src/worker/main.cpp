@@ -187,7 +187,9 @@ m3ApiRawFunction(text_convert)
     m3ApiGetArg(std::uint32_t, result);
     if (!range(_mem, source, length) || !range(_mem, destination, capacity) ||
         !range(_mem, result, sizeof(std::uint32_t))) return invalid_memory;
-    const bool to_wide = direction == WANI_ANSI_TO_UTF16 || direction == WANI_OEM_TO_UTF16;
+    const auto encoding = direction & ~WANI_TEXT_STRICT;
+    const bool to_wide = encoding == WANI_ANSI_TO_UTF16 || encoding == WANI_OEM_TO_UTF16 ||
+        encoding == WANI_UTF8_TO_UTF16;
     if (length > UINT16_MAX || capacity > UINT16_MAX || (to_wide ? capacity & 1 : length & 1))
         m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     auto* memory = static_cast<unsigned char*>(_mem);
@@ -195,6 +197,7 @@ m3ApiRawFunction(text_convert)
     std::uint32_t count = 0;
     const auto status = wani::host::convert_text(direction, text_source, length, text_destination, capacity, count);
     if (!status) {
+        if (capacity && count > capacity) m3ApiReturn(0xc0000023u); // STATUS_BUFFER_TOO_SMALL
         if (capacity) memcpy(memory + destination, text_destination, count);
         result_word(_mem, result, count);
     }

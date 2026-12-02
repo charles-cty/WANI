@@ -50,7 +50,7 @@ execution without returning.
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
-| `text_convert` | Convert counted text between UTF-16 and the host's ANSI or OEM code page |
+| `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
 Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
@@ -219,14 +219,16 @@ host's current UTC offset. Historical time zone rules are outside this
 operation. The result is one little-endian signed 64-bit value, preserved on
 failure.
 
-`text_convert` uses the host ANSI or OEM code page. Directions 1 and 2 convert
-ANSI and OEM respectively to UTF-16LE. Directions 3 and 4 convert UTF-16LE to
-ANSI and OEM respectively. Input lengths and output capacities count bytes and
-are limited to 65,535. UTF-16 lengths and capacities must be even. A zero
-capacity returns the full size. Other calls report the bytes converted within
-capacity. The caller includes any required terminator in the input. The worker
-copies the input before conversion and writes the result count last. Errors
-preserve both outputs. Conversion runs locally in the worker.
+Directions 1 and 2 of `text_convert` convert the host ANSI and OEM code
+pages to UTF-16LE. Directions 3 and 4 reverse those conversions. Directions
+5 and 6 convert UTF-8 to UTF-16LE and UTF-16LE to UTF-8, respectively.
+The UTF-8 modes use the replacement character for malformed input. Set
+bit 8 to reject malformed input with `STATUS_NO_UNICODE_TRANSLATION`.
+Input lengths and output capacities count bytes and are limited to 65,535.
+UTF-16 lengths and capacities must be even. A zero capacity returns the full
+size. Other calls report the bytes converted within capacity. Include any
+required terminator in the input. The worker copies the input before conversion
+and writes the result count last. Errors preserve both outputs.
 
 `text_compare` accepts two UTF-16LE buffers, each at most 32,768 code units.
 Embedded NULs count as ordinary units. Set `ignore_case` to 0 or 1. On success,

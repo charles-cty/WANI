@@ -19,6 +19,8 @@ extern "C" __declspec(dllimport) ULONG NTAPI RtlxOemStringToUnicodeSize(const ST
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToMultiByteN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToOemN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
 extern "C" __declspec(dllimport) ULONG NTAPI RtlxUnicodeStringToOemSize(const UNICODE_STRING*);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUTF8ToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToUTF8N(PCHAR, ULONG, PULONG, PCWCH, ULONG);
 bool initialize_heap();
 void destroy_heap();
 
@@ -188,6 +190,19 @@ std::uint32_t convert_text(std::uint32_t direction, const void* source, std::uin
     const auto bytes = static_cast<USHORT>(source_bytes);
     ULONG count = 0;
     NTSTATUS status = 0;
+    const auto encoding = direction & ~WANI_TEXT_STRICT;
+    if (encoding == WANI_UTF8_TO_UTF16 || encoding == WANI_UTF16_TO_UTF8) {
+        void* output = capacity ? destination : nullptr;
+        status = encoding == WANI_UTF8_TO_UTF16
+            ? RtlUTF8ToUnicodeN(static_cast<PWSTR>(output), capacity, &count, narrow, bytes)
+            : RtlUnicodeToUTF8N(static_cast<PCHAR>(output), capacity, &count, wide, bytes);
+        if (status == 0x00000107) { // STATUS_SOME_NOT_MAPPED
+            if (direction & WANI_TEXT_STRICT) return WANI_STATUS_NO_UNICODE_TRANSLATION;
+            status = 0;
+        }
+        if (!status) result_bytes = count;
+        return static_cast<std::uint32_t>(status);
+    }
     switch (direction) {
     case WANI_ANSI_TO_UTF16:
         status = capacity ? RtlMultiByteToUnicodeN(static_cast<PWSTR>(destination), capacity, &count, narrow, bytes) :

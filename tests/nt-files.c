@@ -211,6 +211,36 @@ static int check_ordinal_comparison(void)
     return 0;
 }
 
+static int check_text_conversion(void)
+{
+    const char utf8[] = "A\0\xf0\x9f\x98\x80";
+    const INT utf8_bytes = sizeof(utf8) - 1;
+    WCHAR wide[4];
+    char bytes[sizeof(utf8) - 1];
+    CHECK(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, utf8_bytes, NULL, 0) == 4);
+    CHECK(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, utf8_bytes, wide, 4) == 4);
+    CHECK(wide[0] == 'A' && !wide[1] && wide[2] == 0xd83d && wide[3] == 0xde00);
+    CHECK(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, 4,
+        bytes, sizeof(bytes), NULL, NULL) == utf8_bytes);
+    for (INT index = 0; index < utf8_bytes; ++index) CHECK(bytes[index] == utf8[index]);
+    CHECK(!MultiByteToWideChar(CP_UTF8, 0, utf8, utf8_bytes, wide, 3) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER);
+
+    const char invalid[] = "\xff";
+    CHECK(!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, invalid, -1, wide, 4) &&
+        GetLastError() == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(MultiByteToWideChar(CP_UTF8, 0, invalid, -1, wide, 4) == 2 && wide[0] == 0xfffd && !wide[1]);
+    const WCHAR unpaired[] = {0xd800, 0};
+    CHECK(!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, unpaired, -1, bytes, sizeof(bytes), NULL, NULL) &&
+        GetLastError() == ERROR_NO_UNICODE_TRANSLATION);
+    CHECK(WideCharToMultiByte(CP_UTF8, 0, unpaired, -1, bytes, sizeof(bytes), NULL, NULL) == 4);
+    CHECK((unsigned char)bytes[0] == 0xef && (unsigned char)bytes[1] == 0xbf &&
+        (unsigned char)bytes[2] == 0xbd && !bytes[3]);
+    CHECK(MultiByteToWideChar(CP_ACP, 0, "ok", -1, wide, 4) == 3 && wide[0] == 'o' && wide[1] == 'k' && !wide[2]);
+    CHECK(MultiByteToWideChar(CP_OEMCP, 0, "ok", -1, wide, 4) == 3 && wide[0] == 'o' && wide[1] == 'k' && !wide[2]);
+    return 0;
+}
+
 static int check_clock_adjustment(void)
 {
     const SYSTEM_INFORMATION_CLASS kind = (SYSTEM_INFORMATION_CLASS)28;
@@ -315,6 +345,8 @@ int main(int argc, char** argv)
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
+    const int conversion_error = check_text_conversion();
+    if (conversion_error) return conversion_error;
     const int adjustment_error = check_clock_adjustment();
     if (adjustment_error) return adjustment_error;
     const int delay_error = check_delay();

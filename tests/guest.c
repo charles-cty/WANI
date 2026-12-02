@@ -126,6 +126,10 @@ uint32_t wani_main(void)
         text_bytes != 1 || data[1] != 'A' || data[2]) return 41;
     if (wani_text_convert(WANI_UTF16_TO_ANSI, data + 1, 3, data + 1, 4, &text_bytes) !=
         WANI_STATUS_INVALID_PARAMETER || text_bytes != 1 || data[1] != 'A') return 42;
+    data[0] = 0xcc;
+    data[1] = 0xdd;
+    if (wani_text_convert(WANI_UTF8_TO_UTF16 | WANI_TEXT_STRICT, "\xff", 1, data, 2, &text_bytes) !=
+        WANI_STATUS_NO_UNICODE_TRANSLATION || text_bytes != 1 || data[0] != 0xcc || data[1] != 0xdd) return 72;
     wani_filesystem_info filesystem;
     if (wani_get_filesystem_info(second, &filesystem) || !filesystem.name_units) return 43;
     filesystem.name_units = 99;
