@@ -152,6 +152,10 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         case wani::Operation::file_delete_pending:
             result = files.set_delete_pending(request.handle, request.flags != 0);
             break;
+        case wani::Operation::file_rename:
+            result = files.rename(request.handle,
+                std::string_view(reinterpret_cast<const char*>(payload.data()), request.length));
+            break;
         case wani::Operation::file_set_times:
         case wani::Operation::file_set_basic: {
             wani_file_basic_update update{};

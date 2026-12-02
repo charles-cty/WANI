@@ -544,6 +544,24 @@ m3ApiRawFunction(file_delete_pending)
     if (!exchange(request, response)) return failed_channel;
     m3ApiReturn(response.status);
 }
+m3ApiRawFunction(file_rename)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, path);
+    m3ApiGetArg(std::uint32_t, length);
+    if (!range(_mem, path, length)) return invalid_memory;
+    if (!length || length > WANI_MAX_PATH_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    memcpy(channel.payload, static_cast<const unsigned char*>(_mem) + path, length);
+    wani::Request request{};
+    request.operation = wani::Operation::file_rename;
+    request.handle = handle;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    m3ApiReturn(response.status);
+}
 m3ApiRawFunction(flush_file)
 {
     (void)runtime; (void)_ctx; (void)_mem;
@@ -617,6 +635,7 @@ std::uint32_t execute()
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"file_set_basic", "i(ii)", file_set_basic},
         {"file_delete_pending", "i(ii)", file_delete_pending},
+        {"file_rename", "i(iii)", file_rename},
         {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};
     for (const auto& import : imports) {

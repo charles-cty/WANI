@@ -28,6 +28,7 @@ git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Pa
 git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0004-wasm-shared-user-data.patch')
 git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0005-wasm-file-copy.patch')
 git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0006-wasm-temp-paths.patch')
+git.exe -C $OutputDirectory apply --no-index --unsafe-paths (Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0007-wasm-counted-rename.patch')
 # Generate the COM type headers included by the complete WINE translation unit.
 foreach ($name in @('wtypesbase', 'wtypes', 'unknwn', 'objidlbase', 'objidl', 'shtypes', 'propidl', 'oaidl')) {
     widl.exe --win32 --nostdinc -I "$OutputDirectory\include" -h -o "$OutputDirectory\include\$name.h" "$OutputDirectory\include\$name.idl"

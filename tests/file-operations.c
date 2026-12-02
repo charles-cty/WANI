@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <fileapi.h>
+#include <stddef.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
 static int check_process_heap(void)
@@ -30,6 +31,25 @@ static int check_process_heap(void)
     CHECK(empty && HeapSize(heap, 0, empty) == 0);
     CHECK(HeapFree(heap, 0, empty));
     return 0;
+}
+
+static BOOL rename_output(HANDLE file, FILE_INFO_BY_HANDLE_CLASS kind, const WCHAR* target)
+{
+    union {
+        FILE_RENAME_INFO info;
+        unsigned char bytes[offsetof(FILE_RENAME_INFO, FileName) + MAX_PATH * sizeof(WCHAR)];
+    } request = {0};
+    DWORD count = 0;
+    while (count < MAX_PATH && target[count]) ++count;
+    if (count >= MAX_PATH) return FALSE;
+    WCHAR* name = (WCHAR*)(request.bytes + offsetof(FILE_RENAME_INFO, FileName));
+    for (DWORD i = 0; i < count; ++i) name[i] = target[i];
+#ifdef __wasm__
+    name[count] = L'X'; /* A counted guest name must ignore the following code unit. */
+#endif
+    request.info.FileNameLength = count * sizeof(WCHAR);
+    return SetFileInformationByHandle(file, kind, &request,
+        (DWORD)offsetof(FILE_RENAME_INFO, FileName) + request.info.FileNameLength);
 }
 
 static int check_private_heaps(void)
@@ -329,6 +349,28 @@ int main(int argc, char** argv)
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(removable != INVALID_HANDLE_VALUE);
     CHECK(DuplicateHandle(process, removable, process, &file_copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(!rename_output(removable, FileRenameInfo, full) && GetLastError() == ERROR_ALREADY_EXISTS);
+    WCHAR renamed[MAX_PATH];
+    const DWORD intermediate = GetFullPathNameW(L"intermediate.tmp", MAX_PATH, renamed, NULL);
+    CHECK(intermediate && intermediate < MAX_PATH);
+    CHECK(rename_output(removable, FileRenameInfo, renamed));
+    CHECK(GetFileAttributesW(L"remove.tmp") == INVALID_FILE_ATTRIBUTES);
+#ifdef __wasm__
+    const DWORD outside_parent = GetFullPathNameW(L"..\\renamed.tmp", MAX_PATH, renamed, NULL);
+    CHECK(outside_parent && outside_parent < MAX_PATH);
+    CHECK(!rename_output(removable, FileRenameInfoEx, renamed) && GetLastError() == ERROR_NOT_SUPPORTED);
+#endif
+    const DWORD renamed_length = GetFullPathNameW(L"renamed.tmp", MAX_PATH, renamed, NULL);
+    CHECK(renamed_length && renamed_length < MAX_PATH);
+    CHECK(rename_output(removable, FileRenameInfoEx, renamed));
+    CHECK(GetFileAttributesW(L"intermediate.tmp") == INVALID_FILE_ATTRIBUTES);
+    struct { DWORD bytes; WCHAR name[MAX_PATH]; } renamed_file;
+    CHECK(GetFileInformationByHandleEx(file_copy, FileNameInfo, &renamed_file, sizeof(renamed_file)));
+    const WCHAR renamed_suffix[] = L"\\tree\\child\\renamed.tmp";
+    const DWORD suffix_bytes = sizeof(renamed_suffix) - sizeof(WCHAR);
+    CHECK(renamed_file.bytes >= suffix_bytes && renamed_file.bytes <= sizeof(renamed_file.name));
+    for (DWORD i = 0; i < suffix_bytes / sizeof(WCHAR); ++i)
+        CHECK(renamed_file.name[(renamed_file.bytes - suffix_bytes) / sizeof(WCHAR) + i] == renamed_suffix[i]);
     FILE_DISPOSITION_INFO disposition = {TRUE};
     CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
     CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);
@@ -340,7 +382,7 @@ int main(int argc, char** argv)
     CHECK(CloseHandle(removable));
     CHECK(GetFileSizeEx(file_copy, &size) && !size.QuadPart);
     CHECK(CloseHandle(file_copy));
-    CHECK(GetFileAttributesW(L"remove.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(GetFileAttributesW(renamed) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
 
     CHECK(SetCurrentDirectoryW(original));
     const WCHAR copied_path[] = L"output/tree/child/copy.bin";

@@ -36,6 +36,7 @@ public:
     FileResult flush() const;
     FileResult set_basic(const wani_file_basic_update& update) const;
     FileResult set_delete_pending(bool pending) const;
+    FileResult rename(const File& grant, std::string_view path) const;
     // Produces the selected NT records directly in the caller's buffer.
     FileResult query_directory(std::uint32_t options, const void* mask,
         std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;

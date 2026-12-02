@@ -3,6 +3,7 @@
 #include "handle.hpp"
 #include "native.hpp"
 #include <winternl.h>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -113,6 +114,21 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     }
     return 0;
 }
+
+std::uint32_t open_parent(HANDLE& parent, const std::vector<std::wstring>& parts, std::vector<Object>& ancestors)
+{
+    // Keep each directory in the grant while resolving and using its children.
+    for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
+        UniqueHandle child;
+        const auto status = static_cast<std::uint32_t>(
+            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, directory_file, child));
+        if (status == 0xc0000034u) return 0xc000003au; // Missing ancestor is a path error.
+        if (status) return status;
+        parent = child.get();
+        ancestors.push_back(NativeAccess::adopt(child.release()));
+    }
+    return 0;
+}
 }
 
 File File::grant(const std::filesystem::path& path)
@@ -140,16 +156,7 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     if (!root && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
     HANDLE parent = NativeAccess::get(object_);
     std::vector<Object> ancestors;
-    // Retain every ancestor without delete sharing for the opened object's life.
-    for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
-        UniqueHandle child;
-        const auto status = static_cast<std::uint32_t>(
-            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, directory_file, child));
-        if (status == 0xc0000034u) return 0xc000003au; // Missing ancestor is a path error.
-        if (status) return status;
-        parent = child.get();
-        ancestors.push_back(NativeAccess::adopt(child.release()));
-    }
+    if (const auto status = open_parent(parent, parts, ancestors)) return status;
     UniqueHandle file;
     const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, type_options, file,
         open_mode & WANI_OPEN_FLAGS);
@@ -157,6 +164,40 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = std::move(ancestors);
     return WANI_STATUS_SUCCESS;
+}
+
+FileResult File::rename(const File& grant, std::string_view path) const
+{
+    std::vector<std::wstring> parts;
+    if (!components(path, parts)) return {WANI_STATUS_INVALID_PARAMETER};
+    HANDLE parent = NativeAccess::get(grant.object_);
+    std::vector<Object> ancestors;
+    if (const auto status = open_parent(parent, parts, ancestors)) return {status};
+    const HANDLE source_parent = ancestors_.empty() ? NativeAccess::get(grant.object_) : NativeAccess::get(ancestors_.back());
+    if (parent != source_parent) {
+        FILE_ID_INFO source{}, destination{};
+        if (!GetFileInformationByHandleEx(source_parent, FileIdInfo, &source, sizeof(source)) ||
+            !GetFileInformationByHandleEx(parent, FileIdInfo, &destination, sizeof(destination)) ||
+            source.VolumeSerialNumber != destination.VolumeSerialNumber ||
+            memcmp(&source.FileId, &destination.FileId, sizeof(source.FileId)))
+            return {0xc00000bbu}; // STATUS_NOT_SUPPORTED
+    }
+    // A relative leaf and a null root rename within the source's own parent.
+    struct Rename {
+        BOOLEAN replace;
+        HANDLE root;
+        ULONG name_bytes;
+        WCHAR name[255];
+    } info{};
+    static_assert(offsetof(Rename, name) == offsetof(FILE_RENAME_INFO, FileName));
+    info.name_bytes = static_cast<ULONG>(parts.back().size() * sizeof(WCHAR));
+    memcpy(info.name, parts.back().data(), info.name_bytes);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &info,
+        (std::max)(static_cast<ULONG>(sizeof(FILE_RENAME_INFO)),
+            static_cast<ULONG>(offsetof(Rename, name)) + info.name_bytes),
+        static_cast<FILE_INFORMATION_CLASS>(10)); // FileRenameInformation
+    return {static_cast<std::uint32_t>(status)};
 }
 
 FileResult File::read(std::uint64_t offset, void* buffer, std::uint32_t length) const

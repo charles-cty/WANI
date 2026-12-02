@@ -12,7 +12,7 @@ constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
     file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info, filesystem_info,
-    volume_space, file_duplicate, file_set_basic, volume_usage, file_delete_pending
+    volume_space, file_duplicate, file_set_basic, volume_usage, file_delete_pending, file_rename
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -58,7 +58,8 @@ inline bool request_has_payload(Operation operation)
 {
     return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
-        operation == Operation::file_set_times || operation == Operation::file_set_basic || operation == Operation::finish;
+        operation == Operation::file_set_times || operation == Operation::file_set_basic ||
+        operation == Operation::file_rename || operation == Operation::finish;
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
 static_assert(sizeof(Response) == 24 && sizeof(Startup) == 32);
@@ -130,6 +131,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_basic_update);
     case Operation::file_delete_pending:
         return request.flags <= 1 && request.offset == 0 && request.length == 0;
+    case Operation::file_rename:
+        return request.flags == 0 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::stream_write:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
             (request.handle == 1 || request.handle == 2);

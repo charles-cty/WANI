@@ -45,6 +45,7 @@ execution without returning.
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
 | `file_delete_pending` | Set or clear a deletion mark on a newly created output file with delete access |
+| `file_rename` | Rename a newly created output file with delete access to an unused name in its parent directory |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -85,6 +86,7 @@ file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
 file_delete_pending(handle:i32, pending:i32) -> i32
+file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -283,6 +285,12 @@ budget.
 final handle closes, or 0 to clear that mark. The broker checks delete access
 on the supplied handle. Clearing the mark leaves the creation-time
 delete-on-close option in effect.
+
+`file_rename` takes a nonempty relative UTF-8 path in the output grant. The
+broker checks delete access. The host verifies that the destination has the
+source's parent and renames the file through the open handle. The operation is
+atomic and fails if another object occupies the destination. The source handle,
+its duplicates, and its original directory anchors remain valid.
 
 Results are written only on `STATUS_SUCCESS` (zero), except `read` also writes a zero count for `STATUS_END_OF_FILE` (`0xc0000011`). Other errors preserve result words and read buffers. Short reads and writes are permitted. Zero-length I/O checks the handle, rights, offset, and quota, then succeeds with a zero count. There is no implicit shared file position. Callers must check returned counts. When a read buffer overlaps its count word, the count is written last. Write data and open paths are copied before the result word is changed.
 

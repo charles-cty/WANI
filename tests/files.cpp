@@ -55,6 +55,13 @@ static void reparse_tests(const fs::path& root)
             "Output junction followed on a metadata open");
         require(files.open(1, "junction", WANI_OPEN_DIRECTORY).status != 0, "Input junction directory opened");
         require(files.open(2, "junction", WANI_OPEN_DIRECTORY).status != 0, "Output junction directory opened");
+        const auto source = files.open(2, "rename-source", WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS);
+        require(source.status == 0, "Could not create rename source");
+        require(files.rename(source.value, "junction/new").status != 0, "Rename traversed output junction");
+        require(files.rename(source.value, "../outside").status == WANI_STATUS_INVALID_PARAMETER,
+            "Rename traversed output parent");
+        require(files.set_delete_pending(source.value, true).status == 0 && files.close(source.value).status == 0,
+            "Failed rename lost the source handle");
         require(!fs::exists(root / "external" / "new"), "External file created");
         bool denied_root = false;
         try { wani::Files invalid((root / "input" / "junction").wstring(), (root / "output").wstring(), 2, 128); }

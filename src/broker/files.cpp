@@ -180,6 +180,14 @@ FileResult Files::set_delete_pending(std::uint32_t id, bool pending)
     return found->second.object->set_delete_pending(pending);
 }
 
+FileResult Files::rename(std::uint32_t id, std::string_view path)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
+    return found->second.object->rename(output_, path);
+}
+
 FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& update)
 {
     const auto found = files_.find(id);

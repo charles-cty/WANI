@@ -55,6 +55,12 @@ For revocable deletion, add `DELETE` to the desired access when creating a
 new output file. Use `SetFileInformationByHandle(FileDispositionInfo)` to
 mark it for removal at final close or to clear the mark.
 
+A new output file created with `DELETE` access can also be renamed through
+`SetFileInformationByHandle(FileRenameInfo)`, with `ReplaceIfExists` set to
+false. `FileRenameInfoEx` accepts zero flags. Supply a counted DOS path to an
+unused name in the file's current directory and a null root-directory handle. Open handles to the file
+remain usable and report the new guest name.
+
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and
 `FILE_ATTRIBUTE_TEMPORARY` to set the temporary attribute. The host removes

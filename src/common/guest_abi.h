@@ -166,6 +166,7 @@ typedef struct wani_file_basic_update {
 } wani_file_basic_update;
 WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);
 WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t pending);
+WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t path_bytes);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.

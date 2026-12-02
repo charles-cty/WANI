@@ -14,7 +14,8 @@ typedef struct GuestOpenFile {
     ACCESS_MASK access;
     ULONG name_bytes;
     unsigned references;
-    WCHAR name[];
+    WCHAR* name;
+    WCHAR initial_name[];
 } GuestOpenFile;
 typedef struct GuestFileHandle {
     uint32_t id;
@@ -659,6 +660,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (directory && trailing_separator && name_bytes > sizeof(WCHAR)) name_bytes -= sizeof(WCHAR);
     GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + name_bytes);
     if (!opened) return io->Status = STATUS_NO_MEMORY;
+    opened->name = opened->initial_name;
     for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index)
         opened->name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
 
@@ -833,7 +835,10 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
     if (!status) {
         GuestOpenFile* file = handles[slot].file;
-        if (!--file->references) RtlFreeHeap(GetProcessHeap(), 0, file);
+        if (!--file->references) {
+            if (file->name != file->initial_name) RtlFreeHeap(GetProcessHeap(), 0, file->name);
+            RtlFreeHeap(GetProcessHeap(), 0, file);
+        }
         handles[slot] = (GuestFileHandle){0};
     }
     return status;
@@ -1081,6 +1086,45 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     return io->Status = STATUS_SUCCESS;
 }
 
+static NTSTATUS rename_file(GuestFileHandle* handle, const void* buffer, ULONG length, BOOL extended)
+{
+    const ULONG header_bytes = offsetof(FILE_RENAME_INFORMATION, FileName);
+    FILE_RENAME_INFORMATION rename = {0};
+    if (length < header_bytes) return STATUS_INFO_LENGTH_MISMATCH;
+    memcpy(&rename, buffer, header_bytes);
+    if (rename.RootDirectory || (extended ? rename.Flags != 0 : rename.ReplaceIfExists))
+        return STATUS_NOT_SUPPORTED;
+    if (!(handle->file->access & DELETE)) return STATUS_ACCESS_DENIED;
+    if (!rename.FileNameLength || (rename.FileNameLength & 1) || rename.FileNameLength > UINT16_MAX ||
+        rename.FileNameLength > length - header_bytes) return STATUS_INVALID_PARAMETER;
+    const USHORT bytes = (USHORT)rename.FileNameLength;
+    UNICODE_STRING target = {bytes, bytes, (WCHAR*)((const unsigned char*)buffer + header_bytes)};
+    target = dos_object_path(&target);
+    uint32_t grant;
+    NTSTATUS status = path_grant(&target, &grant);
+    if (status) return status;
+    if (grant != WANI_OUTPUT_DIRECTORY) return STATUS_ACCESS_DENIED;
+    char path[WANI_MAX_PATH_BYTES];
+    uint32_t size;
+    status = utf8(&target, path, &size);
+    if (status) return status;
+    const ULONG name_bytes = target.Length - 2 * sizeof(WCHAR);
+    WCHAR* name = RtlAllocateHeap(GetProcessHeap(), 0, name_bytes);
+    if (!name) return STATUS_NO_MEMORY;
+    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i)
+        name[i] = path_separator(target.Buffer[i + 2]) ? '\\' : target.Buffer[i + 2];
+    status = (NTSTATUS)wani_rename_file(handle->id, path, size);
+    if (status) {
+        RtlFreeHeap(GetProcessHeap(), 0, name);
+        return status;
+    }
+    GuestOpenFile* file = handle->file;
+    if (file->name != file->initial_name) RtlFreeHeap(GetProcessHeap(), 0, file->name);
+    file->name = name;
+    file->name_bytes = name_bytes;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
@@ -1088,6 +1132,8 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (kind == FileRenameInformation || kind == FileRenameInformationEx)
+        return io->Status = rename_file(&handles[slot], buffer, length, kind == FileRenameInformationEx);
     if (kind == FileDispositionInformation) {
         FILE_DISPOSITION_INFORMATION disposition;
         if (length < sizeof(disposition)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
