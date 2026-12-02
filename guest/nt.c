@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "common/guest_abi.h"
 
-/* Single-threaded guest state. Broker IDs remain monotonic across slot reuse. */
+/* Single-threaded guest state. IDs remain monotonic across slot reuse. */
 static TEB thread_environment;
 typedef struct GuestOpenFile {
     uint64_t position;
@@ -17,27 +17,38 @@ typedef struct GuestOpenFile {
     WCHAR* name;
     WCHAR initial_name[];
 } GuestOpenFile;
-typedef struct GuestFileHandle {
+typedef struct GuestHandle {
     uint32_t id;
+    /* An active slot without a file is a handle to the DOS device directory. */
     GuestOpenFile* file;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
-} GuestFileHandle;
+} GuestHandle;
 typedef struct GuestStream {
     BOOL closed;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
 } GuestStream;
-static GuestFileHandle handles[4096];
+static GuestHandle handles[4096];
+static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE;
 static GuestStream standard_input, standard_output, standard_error;
 static PEB process_environment;
 static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
+static const struct {
+    const WCHAR* prefix;
+    WCHAR name[3];
+    uint32_t grant;
+} guest_drives[] = {
+    {L"input", L"I:", WANI_INPUT_DIRECTORY},
+    {L"output", L"O:", WANI_OUTPUT_DIRECTORY}
+};
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
 static size_t current_directory_length = 3;
-#define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)0xfffffff0u)
-#define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)0xfffffff1u)
-#define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)0xfffffff2u)
+#define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
+#define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
+#define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
+#define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
 #define LINEAR_PAGE_BYTES 65536u
 
 HANDLE WINAPI GetStdHandle(DWORD kind)
@@ -401,6 +412,14 @@ static BOOL path_separator(WCHAR value)
     return value == '/' || value == '\\';
 }
 
+static uint32_t drive_grant(WCHAR letter)
+{
+    if (letter >= 'a' && letter <= 'z') letter -= 'a' - 'A';
+    for (size_t index = 0; index < ARRAYSIZE(guest_drives); ++index)
+        if (letter == guest_drives[index].name[0]) return guest_drives[index].grant;
+    return 0;
+}
+
 static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
 {
     if (!length || length >= DOS_PATH_CAPACITY) return 0;
@@ -408,18 +427,18 @@ static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
         if (!source[index]) return 0;
 
     size_t consumed = 0, written = 0;
-    const WCHAR* roots[] = {L"input", L"output"};
-    for (unsigned root = 0; root < 2; ++root) {
+    for (size_t root = 0; root < ARRAYSIZE(guest_drives); ++root) {
+        const WCHAR* prefix = guest_drives[root].prefix;
         size_t index = 0;
-        while (index < length && roots[root][index]) {
+        while (index < length && prefix[index]) {
             WCHAR character = source[index];
             if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
-            if (character != roots[root][index]) break;
+            if (character != prefix[index]) break;
             ++index;
         }
-        if (!roots[root][index] && (index == length || path_separator(source[index]))) {
+        if (!prefix[index] && (index == length || path_separator(source[index]))) {
             consumed = index + (index < length);
-            path[0] = root ? 'O' : 'I';
+            path[0] = guest_drives[root].name[0];
             path[1] = ':';
             path[2] = '\\';
             written = 3;
@@ -457,7 +476,7 @@ ULONG WINAPI RtlGetFullPathName_U(const WCHAR* source, ULONG capacity, WCHAR* bu
     while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
     WCHAR path[DOS_PATH_CAPACITY];
     const size_t length = resolve_dos_path(source, source_length, path);
-    if (!length || (path[0] != 'I' && path[0] != 'i' && path[0] != 'O' && path[0] != 'o')) return 0;
+    if (!length || !drive_grant(path[0])) return 0;
 
     /* Normalize the displayed DOS path without performing any filesystem operation. */
     size_t write = 3;
@@ -595,11 +614,8 @@ static NTSTATUS path_grant(const UNICODE_STRING* name, uint32_t* grant)
 {
     if (name->Length < 3 * sizeof(WCHAR) || (name->Length & 1) || name->Buffer[1] != ':' ||
         !path_separator(name->Buffer[2])) return STATUS_OBJECT_PATH_NOT_FOUND;
-    const WCHAR drive = name->Buffer[0];
-    if (drive == 'I' || drive == 'i') *grant = WANI_INPUT_DIRECTORY;
-    else if (drive == 'O' || drive == 'o') *grant = WANI_OUTPUT_DIRECTORY;
-    else return STATUS_ACCESS_DENIED;
-    return STATUS_SUCCESS;
+    *grant = drive_grant(name->Buffer[0]);
+    return *grant ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
 
 static UNICODE_STRING dos_object_path(const UNICODE_STRING* name)
@@ -723,7 +739,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         directory = FALSE;
     }
     if (!status) {
-        handles[slot] = (GuestFileHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
+        handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
         opened->position = 0;
         opened->directory = directory;
         opened->delete_pending = FALSE;
@@ -743,6 +759,98 @@ static unsigned find_handle(HANDLE handle)
     for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
         if (id && handles[slot].id == id) return slot;
     return ARRAYSIZE(handles);
+}
+
+static unsigned find_file_handle(HANDLE handle)
+{
+    return HandleToULong(handle) < WANI_LOCAL_HANDLE_BASE ? find_handle(handle) : ARRAYSIZE(handles);
+}
+
+static NTSTATUS open_local_handle(unsigned slot, OBJECT_HANDLE_FLAG_INFORMATION flags, HANDLE* result)
+{
+    if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_PSEUDOHANDLE_BASE)
+        return STATUS_TOO_MANY_OPENED_FILES;
+    const uint32_t id = next_local_handle++;
+    handles[slot] = (GuestHandle){id, NULL, flags};
+    *result = (HANDLE)(uintptr_t)id;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
+{
+    const ACCESS_MASK directory_query = 0x0001;
+    if (!result || !attributes || !attributes->ObjectName) return STATUS_ACCESS_VIOLATION;
+    if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
+    if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+        (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT))) return STATUS_NOT_SUPPORTED;
+    if (access != directory_query) return STATUS_ACCESS_DENIED;
+
+    const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
+    const UNICODE_STRING dos_alias = RTL_CONSTANT_STRING(L"\\??");
+    const UNICODE_STRING* name = attributes->ObjectName;
+    if (!name->Buffer) return STATUS_ACCESS_VIOLATION;
+    const BOOLEAN insensitive = (attributes->Attributes & OBJ_CASE_INSENSITIVE) != 0;
+    if (!(name->Length == dos_devices.Length && !RtlCompareUnicodeString(name, &dos_devices, insensitive)) &&
+        !(name->Length == dos_alias.Length && !RtlCompareUnicodeString(name, &dos_alias, insensitive)))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
+    return open_local_handle(free_handle_slot(), flags, result);
+}
+
+NTSTATUS WINAPI NtQueryDirectoryObject(HANDLE handle, DIRECTORY_BASIC_INFORMATION* buffer, ULONG length,
+    BOOLEAN single, BOOLEAN restart, ULONG* context, ULONG* returned)
+{
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) {
+        if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
+        return STATUS_INVALID_HANDLE;
+    }
+    if (handles[slot].file) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (!context || (!buffer && length)) return STATUS_ACCESS_VIOLATION;
+
+    static const WCHAR type[] = L"SymbolicLink";
+    const ULONG record_bytes = sizeof(*buffer) + sizeof(guest_drives[0].name) + sizeof(type);
+    const ULONG start = restart ? 0 : *context;
+    const ULONG available = start < ARRAYSIZE(guest_drives) ? ARRAYSIZE(guest_drives) - start : 0;
+    ULONG count = length >= sizeof(*buffer) ? (length - sizeof(*buffer)) / record_bytes : 0;
+    if (count > available) count = available;
+    if (single && count > 1) count = 1;
+
+    if (single && available && !count) {
+        if (returned) *returned = sizeof(*buffer) + record_bytes;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    if (length >= sizeof(*buffer)) {
+        unsigned char* strings = (unsigned char*)buffer + (count + 1) * sizeof(*buffer);
+        for (ULONG index = 0; index < count; ++index) {
+            const WCHAR* name = guest_drives[start + index].name;
+            const USHORT name_bytes = sizeof(guest_drives[0].name);
+            const USHORT type_bytes = sizeof(type);
+            const DIRECTORY_BASIC_INFORMATION entry = {
+                {name_bytes - sizeof(WCHAR), name_bytes, (WCHAR*)strings},
+                {type_bytes - sizeof(WCHAR), type_bytes, (WCHAR*)(strings + name_bytes)}
+            };
+            memcpy((unsigned char*)buffer + index * sizeof(*buffer), &entry, sizeof(entry));
+            memcpy(strings, name, name_bytes);
+            memcpy(strings + name_bytes, type, type_bytes);
+            strings += name_bytes + type_bytes;
+        }
+        memset((unsigned char*)buffer + count * sizeof(*buffer), 0, sizeof(*buffer));
+    }
+    if (returned) *returned = sizeof(*buffer) + count * record_bytes;
+    if (!available) return STATUS_NO_MORE_ENTRIES;
+    *context = start + count;
+    return single || count == available ? STATUS_SUCCESS : STATUS_MORE_ENTRIES;
+}
+
+UINT WINAPI GetLogicalDriveStringsA(UINT capacity, char* buffer)
+{
+    WCHAR drives[26 * 4 + 1];
+    const UINT length = GetLogicalDriveStringsW(ARRAYSIZE(drives), drives);
+    if (length >= capacity) return length + 1;
+    for (UINT index = 0; index <= length; ++index) buffer[index] = (char)drives[index];
+    return length;
 }
 
 static NTSTATUS check_current_process(HANDLE process)
@@ -874,15 +982,17 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
     const unsigned target_slot = free_handle_slot();
     if (target_slot == ARRAYSIZE(handles)) return STATUS_TOO_MANY_OPENED_FILES;
 
+    OBJECT_HANDLE_FLAG_INFORMATION flags = {
+        (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
+    if (options & DUPLICATE_SAME_ATTRIBUTES) flags = handles[source_slot].flags;
+    GuestOpenFile* file = handles[source_slot].file;
+    if (!file) return open_local_handle(target_slot, flags, result);
+
     uint32_t id;
     const NTSTATUS status = (NTSTATUS)wani_file_duplicate(handles[source_slot].id, &id);
     if (status) return status;
-    GuestOpenFile* file = handles[source_slot].file;
     ++file->references;
-    const OBJECT_HANDLE_FLAG_INFORMATION flags = {
-        (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
-    handles[target_slot] = (GuestFileHandle){id, file,
-        options & DUPLICATE_SAME_ATTRIBUTES ? handles[source_slot].flags : flags};
+    handles[target_slot] = (GuestHandle){id, file, flags};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
 }
@@ -898,14 +1008,18 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
     if (handles[slot].flags.ProtectFromClose) return STATUS_HANDLE_NOT_CLOSABLE;
+    GuestOpenFile* file = handles[slot].file;
+    if (!file) {
+        handles[slot] = (GuestHandle){0};
+        return STATUS_SUCCESS;
+    }
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
     if (!status) {
-        GuestOpenFile* file = handles[slot].file;
         if (!--file->references) {
             if (file->name != file->initial_name) RtlFreeHeap(GetProcessHeap(), 0, file->name);
             RtlFreeHeap(GetProcessHeap(), 0, file);
         }
-        handles[slot] = (GuestFileHandle){0};
+        handles[slot] = (GuestHandle){0};
     }
     return status;
 }
@@ -1023,7 +1137,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
     io->Information = 0;
-    unsigned slot = find_handle(handle);
+    unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     ULONG required;
     switch (kind) {
@@ -1152,7 +1266,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     return io->Status = STATUS_SUCCESS;
 }
 
-static NTSTATUS rename_file(GuestFileHandle* handle, const void* buffer, ULONG length, BOOL extended)
+static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG length, BOOL extended)
 {
     const ULONG header_bytes = offsetof(FILE_RENAME_INFORMATION, FileName);
     FILE_RENAME_INFORMATION rename = {0};
@@ -1195,7 +1309,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
     io->Information = 0;
-    unsigned slot = find_handle(handle);
+    unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind == FileRenameInformation || kind == FileRenameInformationEx)
@@ -1238,7 +1352,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
 NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 {
     io->Information = 0;
-    unsigned slot = find_handle(handle);
+    unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     return io->Status = (NTSTATUS)wani_flush(handles[slot].id);
 }
@@ -1261,7 +1375,7 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (handle == WANI_STDIN_HANDLE && !standard_input.closed) stream = 0;
     if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) stream = 1;
     if (handle == WANI_STDERR_HANDLE && !standard_error.closed) stream = 2;
-    if (stream < 0 && find_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (stream < 0 && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (kind == FileFsFullSizeInformationEx && stream < 0) {
         wani_volume_usage usage;
         _Static_assert(sizeof(usage) == sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) &&
@@ -1367,7 +1481,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         } while (io->Information < length);
         return io->Status = status;
     }
-    unsigned slot = find_handle(handle);
+    unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (event || apc || context || key) return io->Status = STATUS_NOT_SUPPORTED;
     uint64_t position = handles[slot].file->position;
@@ -1422,7 +1536,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     FILE_INFORMATION_CLASS kind, BOOLEAN single, UNICODE_STRING* mask, BOOLEAN restart)
 {
     io->Information = 0;
-    unsigned slot = find_handle(handle);
+    unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (!handles[slot].file->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;

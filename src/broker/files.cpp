@@ -29,8 +29,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     if ((directory == WANI_INPUT_DIRECTORY && create) ||
         (directory == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
         return {WANI_STATUS_ACCESS_DENIED};
-    // Keep the high pseudo-handle range available to guest process services.
-    if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
+    if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
@@ -78,7 +77,7 @@ FileResult Files::duplicate(std::uint32_t id)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (files_.size() >= max_handles_ || next_id_ >= 0xfffffff0u) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
+    if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     const auto duplicate = next_id_++;
     files_.emplace(duplicate, found->second);
     return {WANI_STATUS_SUCCESS, duplicate};

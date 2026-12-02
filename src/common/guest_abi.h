@@ -9,6 +9,8 @@
 #define WANI_MAX_TRANSFER_BYTES 65536u
 #define WANI_MAX_ARGUMENT_BYTES 65536u
 #define WANI_MAX_ARGUMENTS 1024u
+/* Broker-issued handles stay below the guest-local handle range. */
+#define WANI_LOCAL_HANDLE_BASE UINT32_C(0x80000000)
 #define WANI_INPUT_DIRECTORY 1u
 #define WANI_OUTPUT_DIRECTORY 2u
 #define WANI_OPEN_READ 1u

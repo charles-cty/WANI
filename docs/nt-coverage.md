@@ -105,12 +105,22 @@ synchronization objects are outside this implementation.
 ## Handle attributes
 
 `NtQueryObject` and `NtSetInformationObject` support
-`ObjectHandleFlagInformation` for files, directories, and available standard
-streams. Both flags are local to the guest handle. Protecting a handle from
+`ObjectHandleFlagInformation` for files, filesystem directories, the guest DOS
+device directory, and available standard streams. Both flags are local to the
+guest handle. Protecting a handle from
 close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
 cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. The guest has no child process creation.
+
+## DOS device directory
+
+`NtOpenDirectoryObject` opens the guest directory at `\DosDevices` or `\??`
+with query access. `NtQueryDirectoryObject` lists `I:` and `O:`. It supports
+single-entry and batched queries, a caller-owned enumeration context, and
+restart. The aliases have type `SymbolicLink` and match the file access grants.
+Object-directory handles support close, same-access duplication, and handle
+flags. Their names and handle state are local to the guest.
 
 ## Current process
 
@@ -118,7 +128,7 @@ for inspection and copying. The guest has no child process creation.
 `ProcessBasicInformation` returns the guest PEB, a pending exit status,
 one logical processor in the guest affinity mask, normal base priority 8,
 the current process ID, and zero for the parent ID.
-`ProcessHandleCount` counts open file and directory handles and available
+`ProcessHandleCount` counts open file, directory, and DOS device directory handles and available
 standard streams. Each duplicate counts separately. `ProcessTimes` returns
 the worker's creation time and cumulative kernel and user CPU time, with
 zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
@@ -144,7 +154,7 @@ pages, and the remaining quota. Other performance and VM counters are zero.
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
 `SystemTimeAdjustmentInformation`. Across these families the guest
-implements twenty-four NT APIs. The worker gets UTC time, uptime,
+implements twenty-six NT APIs. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -208,6 +218,7 @@ original implementations through the guest NT layer.
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode, `volume_info`, and `filesystem_info` |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_space` |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_usage` |
+| Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
@@ -273,7 +284,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close, revocable deletion and sibling rename for new files, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, cross-directory rename, directory rename, and removal by path |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates | Other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Drive types, volume GUID paths, and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, release, and system and memory queries. Worker tests check memory usage at the linear-memory limit | Virtual memory allocation, C runtime coverage, mappings, and loader behavior |

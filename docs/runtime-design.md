@@ -57,7 +57,7 @@ execution without returning.
 | `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
-Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Handle values increase monotonically within a session and are never reused. Exhaustion is an operation error.
+Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Broker-issued handles and guest-local object handles use disjoint numeric ranges. Each range advances monotonically within a session. Exhaustion is an operation error.
 
 The WASM signatures and argument order are:
 
