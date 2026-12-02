@@ -31,8 +31,9 @@
 #define WANI_CREATE_DELETE_ON_CLOSE 0x0100u
 #define WANI_CREATE_NO_SHARING 0x0200u
 #define WANI_CREATE_TEMPORARY 0x0400u
+#define WANI_CREATE_DELETE_ACCESS 0x8000u
 #define WANI_CREATE_ATTR_SHIFT 16u
-#define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY | \
+#define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY | WANI_CREATE_DELETE_ACCESS | \
     (WANI_CREATE_ATTRIBUTES << WANI_CREATE_ATTR_SHIFT))
 /* Optional explicit sharing mask for existing ordinary files. */
 #define WANI_OPEN_SHARING 0x0800u
@@ -164,6 +165,7 @@ typedef struct wani_file_basic_update {
     uint32_t attributes, reserved;
 } wani_file_basic_update;
 WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);
+WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t pending);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.

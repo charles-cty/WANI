@@ -149,6 +149,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::flush: result = files.flush(request.handle); break;
+        case wani::Operation::file_delete_pending:
+            result = files.set_delete_pending(request.handle, request.flags != 0);
+            break;
         case wani::Operation::file_set_times:
         case wani::Operation::file_set_basic: {
             wani_file_basic_update update{};

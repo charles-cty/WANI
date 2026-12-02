@@ -10,6 +10,7 @@ static TEB thread_environment;
 typedef struct GuestOpenFile {
     uint64_t position;
     BOOL directory;
+    BOOL delete_pending;
     ACCESS_MASK access;
     ULONG name_bytes;
     unsigned references;
@@ -329,6 +330,8 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000023: return ERROR_INSUFFICIENT_BUFFER;
     case 0xc0000011: return ERROR_HANDLE_EOF;
     case 0xc0000022: return ERROR_ACCESS_DENIED;
+    case 0xc0000056: return ERROR_DELETE_PENDING;
+    case 0xc0000121: return ERROR_ACCESS_DENIED;
     case 0xc0000033: return ERROR_INVALID_NAME;
     case 0xc0000034: return ERROR_FILE_NOT_FOUND;
     case 0xc0000035: return ERROR_ALREADY_EXISTS;
@@ -633,7 +636,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     else if (open_file && access == base)
         mode = WANI_OPEN_METADATA | read_sharing(sharing);
     else if (create_file) {
-        const ACCESS_MASK data_access = delete_on_close ? access & ~DELETE : access;
+        const ACCESS_MASK data_access = access & ~DELETE;
         if (data_access == (GENERIC_WRITE | base) || data_access == FILE_GENERIC_WRITE)
             mode = WANI_CREATE_NEW;
         else if (data_access == (GENERIC_READ | GENERIC_WRITE | base) ||
@@ -641,6 +644,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
             mode = WANI_CREATE_READ_WRITE;
         else return io->Status = STATUS_ACCESS_DENIED;
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
+        if (access & DELETE) mode |= WANI_CREATE_DELETE_ACCESS;
         if (!sharing) mode |= WANI_CREATE_NO_SHARING;
         if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
         mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
@@ -669,6 +673,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         handles[slot] = (GuestFileHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
         opened->position = 0;
         opened->directory = directory;
+        opened->delete_pending = FALSE;
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
         if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
@@ -902,13 +907,14 @@ NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, F
     return status;
 }
 
-static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, BOOL directory)
+static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, const GuestOpenFile* file)
 {
     FILE_STANDARD_INFORMATION standard = {0};
     standard.AllocationSize.QuadPart = info->allocation_size;
     standard.EndOfFile.QuadPart = info->size;
     standard.NumberOfLinks = info->links;
-    standard.Directory = directory;
+    standard.DeletePending = file->delete_pending;
+    standard.Directory = file->directory;
     return standard;
 }
 
@@ -999,7 +1005,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         if (status) return io->Status = status;
         FILE_ALL_INFORMATION all = {0};
         all.BasicInformation = basic_information(&info);
-        all.StandardInformation = standard_information(&info, handles[slot].file->directory);
+        all.StandardInformation = standard_information(&info, handles[slot].file);
         all.InternalInformation = internal;
         all.AccessInformation.AccessFlags = handles[slot].file->access;
         all.PositionInformation.CurrentByteOffset.QuadPart = handles[slot].file->position;
@@ -1057,7 +1063,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         break;
     }
     case FileStandardInformation: {
-        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].file->directory);
+        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].file);
         memcpy(buffer, &standard, sizeof(standard));
         break;
     }
@@ -1082,6 +1088,16 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (kind == FileDispositionInformation) {
+        FILE_DISPOSITION_INFORMATION disposition;
+        if (length < sizeof(disposition)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        if (!(handles[slot].file->access & DELETE)) return io->Status = STATUS_ACCESS_DENIED;
+        memcpy(&disposition, buffer, sizeof(disposition));
+        const BOOL pending = disposition.DoDeleteFile != 0;
+        const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(handles[slot].id, pending);
+        if (!status) handles[slot].file->delete_pending = pending;
+        return io->Status = status;
+    }
     if (kind == FileBasicInformation) {
         FILE_BASIC_INFORMATION basic;
         if (length < sizeof(basic)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;

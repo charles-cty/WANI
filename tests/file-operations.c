@@ -325,6 +325,23 @@ int main(int argc, char** argv)
     CHECK(CloseHandle(file_copy));
     CHECK(GetFileAttributesW(L"scratch.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
 
+    HANDLE removable = CreateFileW(L"remove.tmp", GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(removable != INVALID_HANDLE_VALUE);
+    CHECK(DuplicateHandle(process, removable, process, &file_copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    FILE_DISPOSITION_INFO disposition = {TRUE};
+    CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
+    CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);
+    disposition.DeleteFile = FALSE;
+    CHECK(SetFileInformationByHandle(file_copy, FileDispositionInfo, &disposition, sizeof(disposition)));
+    CHECK(GetFileInformationByHandleEx(removable, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
+    disposition.DeleteFile = TRUE;
+    CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
+    CHECK(CloseHandle(removable));
+    CHECK(GetFileSizeEx(file_copy, &size) && !size.QuadPart);
+    CHECK(CloseHandle(file_copy));
+    CHECK(GetFileAttributesW(L"remove.tmp") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+
     CHECK(SetCurrentDirectoryW(original));
     const WCHAR copied_path[] = L"output/tree/child/copy.bin";
     CHECK(CopyFileW(L"input/large.bin", copied_path, FALSE));

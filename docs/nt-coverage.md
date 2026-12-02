@@ -14,7 +14,7 @@ an unsupported-operation error.
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
-| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, and basic attribute and timestamp updates through `FileBasicInformation` |
+| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, `FileBasicInformation`, and `FileDispositionInformation` for output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
@@ -98,7 +98,7 @@ alone to clear the settable attributes.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
-are rejected. Delete/rename, overwrite of existing output
+are rejected. Deletion by path, rename, overwrite of existing output
 files, file mapping, asynchronous I/O, process creation, threads, registry access, and
 synchronization objects are outside this implementation.
 
@@ -205,6 +205,7 @@ original implementations through the guest NT layer.
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
+| Mark or unmark a new output for deletion | `SetFileInformationByHandle(FileDispositionInfo)` | `NtSetInformationFile(FileDispositionInformation)` | `open` with delete access and `file_delete_pending` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
@@ -256,7 +257,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close for new files, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal by path |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close and revocable deletion for new files, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume capacity, and output attribute and timestamp updates | Other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |

@@ -529,6 +529,21 @@ m3ApiRawFunction(file_set_basic)
     (void)runtime; (void)_ctx;
     return update_file_metadata(_sp, _mem, wani::Operation::file_set_basic, sizeof(wani_file_basic_update));
 }
+m3ApiRawFunction(file_delete_pending)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, pending);
+    if (pending > 1) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    wani::Request request{};
+    request.operation = wani::Operation::file_delete_pending;
+    request.handle = handle;
+    request.flags = pending;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    m3ApiReturn(response.status);
+}
 m3ApiRawFunction(flush_file)
 {
     (void)runtime; (void)_ctx; (void)_mem;
@@ -601,6 +616,7 @@ std::uint32_t execute()
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_storage", "i(iii)", file_storage},
         {"file_set_times", "i(ii)", file_set_times}, {"file_set_basic", "i(ii)", file_set_basic},
+        {"file_delete_pending", "i(ii)", file_delete_pending},
         {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};
     for (const auto& import : imports) {

@@ -36,7 +36,8 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     if (status) return {status};
     const auto id = next_id_++;
     files_.emplace(id, File{std::make_shared<host::File>(std::move(file)),
-        mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode});
+        mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
+        (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0});
     return {WANI_STATUS_SUCCESS, id};
 }
 
@@ -169,6 +170,14 @@ FileResult Files::flush(std::uint32_t id)
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.object->flush();
+}
+
+FileResult Files::set_delete_pending(std::uint32_t id, bool pending)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
+    return found->second.object->set_delete_pending(pending);
 }
 
 FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& update)

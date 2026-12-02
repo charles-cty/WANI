@@ -51,6 +51,10 @@ supported attributes. `CopyFileExW` and `CopyFile2` accept zero flags or
 arguments. An existing output is rejected. A failed copy can leave partial
 output from earlier successful transfers.
 
+For revocable deletion, add `DELETE` to the desired access when creating a
+new output file. Use `SetFileInformationByHandle(FileDispositionInfo)` to
+mark it for removal at final close or to clear the mark.
+
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and
 `FILE_ATTRIBUTE_TEMPORARY` to set the temporary attribute. The host removes

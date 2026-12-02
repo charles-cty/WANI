@@ -189,6 +189,13 @@ int main()
             require(fs::exists(root / "output" / "alias"), "Existing hard link removed");
             require(files.open(1, "nested/data", WANI_OPEN_READ | WANI_CREATE_DELETE_ON_CLOSE).status ==
                 WANI_STATUS_INVALID_PARAMETER, "Delete-on-close accepted for an existing input");
+            require(files.open(2, "alias", WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS).status != 0,
+                "Existing output hard link opened with delete access");
+            const auto retained = files.open(2, "retained.tmp", WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS);
+            require(retained.status == 0 && files.set_delete_pending(retained.value, true).status == 0 &&
+                files.set_delete_pending(retained.value, false).status == 0 && files.close(retained.value).status == 0,
+                "Could not cancel removal");
+            require(fs::exists(root / "output" / "retained.tmp"), "File was removed after cancellation");
             const auto temporary = files.open(2, "session.tmp", WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE);
             require(temporary.status == 0 && files.write(temporary.value, 0, "abc", 3).value == 3,
                 "Could not create temporary output");
