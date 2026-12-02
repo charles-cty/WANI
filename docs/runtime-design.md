@@ -195,9 +195,9 @@ dispatched errors preserve the buffer and write a zero count. See
 `clock_read` writes two little-endian signed 64-bit fields, ticks and ticks
 per second. Modes 1 and 2 read standard and precise UTC respectively, at
 10,000,000 ticks per second since 1601-01-01 UTC. Mode 3 reads a monotonic
-counter with an unspecified origin and a fixed host tick rate. Mode 4 reads
-elapsed time since host boot, including system sleep, at 10,000,000 ticks per
-second. The worker reads these clocks locally. An invalid mode returns
+counter with an unspecified origin and a fixed host tick rate. Modes 4 and 5
+read elapsed time since host boot, including and excluding system sleep
+respectively, at 10,000,000 ticks per second. The worker reads these clocks locally. An invalid mode returns
 `STATUS_INVALID_PARAMETER` and preserves the output.
 
 `clock_wait` accepts unsigned 100 ns ticks up to `INT64_MAX`. Mode 1 waits

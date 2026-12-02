@@ -151,10 +151,12 @@ uint32_t wani_main(void)
     if (wani_clock_wait(0, 0) != WANI_STATUS_INVALID_PARAMETER ||
         wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, UINT64_MAX) != WANI_STATUS_INVALID_PARAMETER) return 59;
     wani_clock_reading uptime = {99, 0};
-    if (wani_clock_read(WANI_CLOCK_UPTIME + 1, &uptime) != WANI_STATUS_INVALID_PARAMETER ||
+    if (wani_clock_read(UINT32_MAX, &uptime) != WANI_STATUS_INVALID_PARAMETER ||
         uptime.ticks != 99 || uptime.ticks_per_second != 0) return 60;
     if (wani_clock_read(WANI_CLOCK_UPTIME, &uptime) || uptime.ticks < 0 ||
         uptime.ticks_per_second != 10000000) return 61;
+    if (wani_clock_read(WANI_CLOCK_ACTIVE_UPTIME, &uptime) || uptime.ticks < 0 ||
+        uptime.ticks_per_second != 10000000) return 73;
     uint32_t process_id = 0;
     if (wani_process_id(&process_id) || !process_id) return 62;
     wani_process_times process_times;

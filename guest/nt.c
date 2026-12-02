@@ -90,6 +90,20 @@ void WINAPI QueryInterruptTime(ULONGLONG* time)
     if (!wani_clock_read(WANI_CLOCK_UPTIME, &reading)) *time = reading.ticks;
 }
 
+BOOL WINAPI RtlQueryUnbiasedInterruptTime(ULONGLONG* time)
+{
+    if (!time) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    wani_clock_reading reading;
+    if (!set_ntstatus((NTSTATUS)wani_clock_read(WANI_CLOCK_ACTIVE_UPTIME, &reading))) return FALSE;
+    *time = (ULONGLONG)reading.ticks;
+    return TRUE;
+}
+
+BOOL WINAPI QueryUnbiasedInterruptTime(ULONGLONG* time) { return RtlQueryUnbiasedInterruptTime(time); }
+
 ULONGLONG WINAPI GetTickCount64(void)
 {
     ULONGLONG time = 0;

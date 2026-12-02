@@ -192,13 +192,16 @@ static int check_delay(void)
 {
     LARGE_INTEGER before, after, rate, deadline;
     ULONGLONG uptime_before, uptime_after, precise_before, precise_after;
+    ULONGLONG active_before, active_after;
     const ULONGLONG ticks_before = GetTickCount64();
     InterruptTime(&uptime_before);
+    CHECK(QueryUnbiasedInterruptTime(&active_before));
     CHECK(QueryCounter(&before, &rate) == 0 && rate.QuadPart > 0);
     Sleep(50);
     CHECK(QueryCounter(&after, NULL) == 0);
     CHECK(after.QuadPart - before.QuadPart >= rate.QuadPart / 50);
     InterruptTime(&uptime_after);
+    CHECK(QueryUnbiasedInterruptTime(&active_after) && active_after > active_before);
     PreciseInterruptTime(&precise_before);
     const ULONGLONG ticks_after = GetTickCount64();
     const DWORD ticks32 = GetTickCount();
@@ -206,6 +209,7 @@ static int check_delay(void)
     const ULONGLONG ticks_end = GetTickCount64();
     PreciseInterruptTime(&precise_after);
     CHECK(uptime_after > uptime_before && precise_after >= precise_before);
+    CHECK(active_before <= uptime_before + 1000000 && active_after <= precise_after + 1000000);
     CHECK(ticks_after > ticks_before && ticks_end >= ticks_after);
     CHECK((DWORD)(ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);
     CHECK((DWORD)(nt_ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);

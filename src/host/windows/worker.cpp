@@ -11,6 +11,7 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDelayExecution(BOOLEAN, const LARGE_INTEGER*);
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
 extern "C" __declspec(dllimport) ULONGLONG NTAPI RtlGetInterruptTimePrecise(PULONGLONG);
+extern "C" __declspec(dllimport) BOOLEAN NTAPI RtlQueryUnbiasedInterruptTime(PULONGLONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER*, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeSize(PULONG, PCCH, ULONG);
@@ -123,6 +124,13 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
     case WANI_CLOCK_UPTIME: {
         ULONGLONG counter;
         ticks.QuadPart = static_cast<LONGLONG>(RtlGetInterruptTimePrecise(&counter));
+        rate.QuadPart = 10000000;
+        break;
+    }
+    case WANI_CLOCK_ACTIVE_UPTIME: {
+        ULONGLONG active;
+        if (!RtlQueryUnbiasedInterruptTime(&active)) return WANI_STATUS_INVALID_PARAMETER;
+        ticks.QuadPart = static_cast<LONGLONG>(active);
         rate.QuadPart = 10000000;
         break;
     }

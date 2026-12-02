@@ -170,6 +170,8 @@ monotonic counter and its tick rate for measuring elapsed time.
 returns the low 32 bits. `QueryInterruptTime` and
 `QueryInterruptTimePrecise` both report the host's precise interrupt time in
 100 ns units, including time spent in system sleep.
+`QueryUnbiasedInterruptTime` reports active uptime in 100 ns units,
+excluding time spent in system sleep.
 `GetSystemTime` returns UTC calendar fields. `FileTimeToSystemTime` and
 `SystemTimeToFileTime` convert between UTC calendar fields and file timestamps
 with millisecond precision.
