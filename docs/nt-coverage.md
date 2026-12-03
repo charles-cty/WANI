@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 41 NT APIs, including 21 file and directory APIs. File and
+The guest implements 42 NT APIs, including 21 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 41 of those names (8.3%). This count covers
+`Nt*` names. The guest implements 42 of those names (8.5%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -266,7 +266,8 @@ a null process handle.
 
 These APIs operate on anonymous memory in the current guest. Pass the current
 process pseudohandle or a guest process handle with `PROCESS_VM_OPERATION`
-for allocation and release, or `PROCESS_QUERY_LIMITED_INFORMATION` for queries.
+for allocation, release, and prefetch, or `PROCESS_QUERY_LIMITED_INFORMATION`
+for queries.
 Addresses and sizes use 64 KiB guest pages.
 
 | API | Supported mode |
@@ -275,6 +276,13 @@ Addresses and sizes use 64 KiB guest pages.
 | `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
 | `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. The call returns the affected size. |
 | `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
+| `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. Guest linear memory already has backing. |
+
+`NtAllocateVirtualMemory` also accepts `MEM_RESET` with `PAGE_READWRITE` or
+`PAGE_NOACCESS` for a nonempty, page-aligned subrange of a live allocation.
+The guest zeroes the range and preserves its reservation and commit state.
+The Win32 `DiscardVirtualMemory` contract additionally requires all pages in
+the range to be committed.
 
 `MemoryRegionInformation` accepts a buffer through the end of `RegionSize`.
 It writes any remaining fields that fit in full and returns the bytes written.
@@ -401,6 +409,7 @@ original implementations through the guest NT layer.
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
+| Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |

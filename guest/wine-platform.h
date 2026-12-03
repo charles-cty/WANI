@@ -7,6 +7,7 @@
 #include "winbase.h"
 #include "winternl.h"
 BOOL wani_heap_contains(const void*, size_t);
+DWORD wani_discard_virtual_memory(void*, SIZE_T);
 BOOL wani_get_volume_path(const WCHAR*, WCHAR*, DWORD);
 NTSTATUS wani_query_file_all(HANDLE, IO_STATUS_BLOCK*, FILE_ALL_INFORMATION*, ULONG*);
 NTSTATUS wani_query_path_stored_size(const WCHAR*, LARGE_INTEGER*);

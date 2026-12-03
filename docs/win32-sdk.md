@@ -391,6 +391,14 @@ size of the entire reservation, its original protection, and total committed
 bytes across all its pages. Pass a buffer at least as large as
 `WIN32_MEMORY_REGION_INFORMATION`. The Win32 result sets the `Private` flag.
 
+`PrefetchVirtualMemory` accepts a nonempty range list and flags 0 or 1.
+Use a current-process handle with `PROCESS_VM_OPERATION` or its pseudohandle.
+The operation is advisory. Guest linear memory already has backing.
+`DiscardVirtualMemory` accepts a nonempty, page-aligned subrange of one
+committed allocation. It zeroes the contents and retains the commit state
+and protection. `VirtualAlloc` with `MEM_RESET` also accepts reserved pages
+within the allocation and preserves their state.
+
 Reservations use backed memory within the session quota. Decommit and
 release keep the backing. The virtual memory API tracks page state, and
 applications must only use pointers to committed pages. The engine does

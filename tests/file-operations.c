@@ -294,6 +294,42 @@ static int check_virtual_memory_handles(void)
     return 0;
 }
 
+static int check_virtual_memory_advice(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const SIZE_T page = system.dwPageSize;
+    unsigned char* memory = VirtualAlloc(NULL, 3 * page, MEM_RESERVE, PAGE_READWRITE);
+    CHECK(memory && VirtualAlloc(memory + page, 2 * page, MEM_COMMIT, PAGE_READWRITE) == memory + page);
+    memory[page] = 43;
+    memory[2 * page] = 91;
+    WIN32_MEMORY_RANGE_ENTRY ranges[] = {{memory + page + 1, 1}, {memory, page}};
+    HANDLE operation = OpenProcess(PROCESS_VM_OPERATION, FALSE, GetCurrentProcessId());
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(operation && query);
+    CHECK(PrefetchVirtualMemory(operation, ARRAYSIZE(ranges), ranges, 0));
+    CHECK(PrefetchVirtualMemory(operation, ARRAYSIZE(ranges), ranges, 1));
+    CHECK(!PrefetchVirtualMemory(query, ARRAYSIZE(ranges), ranges, 0) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!PrefetchVirtualMemory(operation, ARRAYSIZE(ranges), ranges, 2) && GetLastError() == ERROR_INVALID_PARAMETER);
+    ranges[1].NumberOfBytes = 0;
+    CHECK(!PrefetchVirtualMemory(operation, ARRAYSIZE(ranges), ranges, 0) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(CloseHandle(query) && CloseHandle(operation));
+    CHECK(memory[page] == 43 && memory[2 * page] == 91);
+
+    CHECK(DiscardVirtualMemory(memory + page + 1, page - 1) == ERROR_INVALID_PARAMETER);
+    CHECK(DiscardVirtualMemory(memory, 2 * page) == ERROR_INVALID_PARAMETER);
+    CHECK(DiscardVirtualMemory(memory + page, page) == ERROR_SUCCESS);
+    MEMORY_BASIC_INFORMATION basic;
+    CHECK(VirtualQuery(memory + page, &basic, sizeof(basic)) == sizeof(basic) &&
+        basic.State == MEM_COMMIT && basic.Protect == PAGE_READWRITE && basic.RegionSize == 2 * page);
+    CHECK(memory[2 * page] == 91);
+    CHECK(VirtualAlloc(memory, 2 * page, MEM_RESET, PAGE_READWRITE) == memory);
+    CHECK(VirtualQuery(memory, &basic, sizeof(basic)) == sizeof(basic) && basic.State == MEM_RESERVE);
+    CHECK(VirtualQuery(memory + page, &basic, sizeof(basic)) == sizeof(basic) && basic.State == MEM_COMMIT);
+    CHECK(VirtualFree(memory, 0, MEM_RELEASE));
+    return 0;
+}
+
 static int check_sparse_ranges(HANDLE source)
 {
     const LONGLONG second = 1024 * 1024, eof = 2 * second;
@@ -433,6 +469,8 @@ int main(int argc, char** argv)
     if (virtual_error) return virtual_error;
     const int virtual_handles_error = check_virtual_memory_handles();
     if (virtual_handles_error) return virtual_handles_error;
+    const int virtual_advice_error = check_virtual_memory_advice();
+    if (virtual_advice_error) return virtual_advice_error;
     const int sparse_error = check_sparse_file();
     if (sparse_error) return sparse_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

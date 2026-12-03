@@ -72,13 +72,41 @@ static NTSTATUS commit_pages(SIZE_T first, SIZE_T count)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS reset_pages(void* base, SIZE_T size, BOOL require_committed)
+{
+    const uintptr_t address = (uintptr_t)base;
+    if (!size) return STATUS_INVALID_PARAMETER;
+    if (address % WANI_PAGE_BYTES || size % WANI_PAGE_BYTES) return STATUS_CONFLICTING_ADDRESSES;
+    const SIZE_T first = address / WANI_PAGE_BYTES, count = size / WANI_PAGE_BYTES;
+    if (first >= ARRAYSIZE(page_table) || count > ARRAYSIZE(page_table) - first)
+        return STATUS_CONFLICTING_ADDRESSES;
+    const uint16_t owner = page_table[first].owner;
+    if (!owner || owner == VM_PAGE_FREE || first + count > region_end(first, owner))
+        return STATUS_CONFLICTING_ADDRESSES;
+    if (require_committed)
+        for (SIZE_T page = first; page < first + count; ++page)
+            if (!page_table[page].committed) return STATUS_INVALID_PARAMETER;
+    memset(base, 0, size);
+    return STATUS_SUCCESS;
+}
+
+DWORD wani_discard_virtual_memory(void* base, SIZE_T size)
+{
+    return reset_pages(base, size, TRUE) ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
+}
+
 NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE process, void** base, ULONG_PTR zero_bits,
     SIZE_T* size, ULONG type, ULONG protect)
 {
     const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
     if (access) return access;
     if (!base || !size || !*size) return STATUS_INVALID_PARAMETER;
-    if (zero_bits || (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT)))
+    if (zero_bits) return STATUS_NOT_SUPPORTED;
+    if (type == MEM_RESET) {
+        if (protect != PAGE_READWRITE && protect != PAGE_NOACCESS) return STATUS_INVALID_PAGE_PROTECTION;
+        return reset_pages(*base, *size, FALSE);
+    }
+    if (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT))
         return STATUS_NOT_SUPPORTED;
     if (protect != PAGE_READWRITE && !(type == MEM_RESERVE && protect == PAGE_NOACCESS))
         return STATUS_INVALID_PAGE_PROTECTION;
@@ -104,6 +132,32 @@ NTSTATUS WINAPI NtAllocateVirtualMemoryEx(HANDLE process, void** base, SIZE_T* s
 {
     if (parameters || count) return STATUS_NOT_SUPPORTED;
     return NtAllocateVirtualMemory(process, base, 0, size, type, protect);
+}
+
+NTSTATUS WINAPI NtSetInformationVirtualMemory(HANDLE process, VIRTUAL_MEMORY_INFORMATION_CLASS kind,
+    ULONG_PTR count, MEMORY_RANGE_ENTRY* ranges, void* data, ULONG data_length)
+{
+    if (kind != VmPrefetchInformation) return STATUS_INVALID_PARAMETER_2;
+    if (!data) return STATUS_INVALID_PARAMETER_5;
+    if (data_length != sizeof(ULONG)) return STATUS_INVALID_PARAMETER_6;
+    if (!count) return STATUS_INVALID_PARAMETER_3;
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
+    const uint64_t backed = (uint64_t)__builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
+    const uintptr_t start = (uintptr_t)ranges, flags_at = (uintptr_t)data;
+    if (!ranges || start + (uint64_t)count * sizeof(*ranges) > backed || flags_at + (uint64_t)sizeof(ULONG) > backed)
+        return STATUS_ACCESS_VIOLATION;
+    ULONG flags;
+    memcpy(&flags, data, sizeof(flags));
+    if (flags > 1) return STATUS_INVALID_PARAMETER_5;
+    for (ULONG_PTR index = 0; index < count; ++index) {
+        MEMORY_RANGE_ENTRY range;
+        memcpy(&range, (const unsigned char*)ranges + index * sizeof(range), sizeof(range));
+        if (!range.NumberOfBytes || (uintptr_t)range.VirtualAddress + (uint64_t)range.NumberOfBytes > UINT64_C(0x100000000))
+            return STATUS_INVALID_PARAMETER_4;
+    }
+    // Linear memory already has backing. A prefetch hint does not change page state.
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE process, void** base, SIZE_T* size, ULONG type)
