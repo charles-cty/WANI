@@ -178,6 +178,45 @@ static int check_process_information(HANDLE file)
     return 0;
 }
 
+static int check_process_io_accounting(void)
+{
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(process);
+    DWORD_PTR affinity, system_affinity;
+    CHECK(GetProcessAffinityMask(process, &affinity, &system_affinity));
+    CHECK(affinity && (affinity & system_affinity) == affinity);
+    DWORD_PTR direct_affinity;
+    ULONG used = 99;
+    CHECK(QueryProcess(process, (PROCESSINFOCLASS)21, &direct_affinity, sizeof(direct_affinity), &used) == 0);
+    CHECK(used == sizeof(direct_affinity) && direct_affinity == affinity);
+#ifdef __wasm__
+    CHECK(affinity == 1 && system_affinity == 1);
+#endif
+    const HANDLE file = CreateFileW(L"output/io-accounting.tmp", GENERIC_READ | GENERIC_WRITE | DELETE,
+        0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    IO_COUNTERS before = {.ReadOperationCount = 123}, after;
+    used = 99;
+    const PROCESSINFOCLASS kind = (PROCESSINFOCLASS)2;
+    CHECK(QueryProcess(process, kind, &before, sizeof(before) - 1, &used) == TEST_LENGTH_MISMATCH);
+    CHECK(used == 99 && before.ReadOperationCount == 123);
+    CHECK(GetProcessIoCounters(process, &before));
+    static unsigned char data[65537];
+    DWORD count;
+    CHECK(WriteFile(file, data, sizeof(data), &count, NULL) && count == sizeof(data));
+    LARGE_INTEGER start = {0};
+    CHECK(SetFilePointerEx(file, start, NULL, FILE_BEGIN));
+    CHECK(ReadFile(file, data, sizeof(data), &count, NULL) && count == sizeof(data));
+    CHECK(ReadFile(file, data, 1, &count, NULL) && !count);
+    CHECK(QueryProcess(process, kind, &after, sizeof(after), &used) == 0 && used == sizeof(after));
+    CHECK(after.ReadOperationCount - before.ReadOperationCount == 2);
+    CHECK(after.WriteOperationCount - before.WriteOperationCount == 1);
+    CHECK(after.ReadTransferCount - before.ReadTransferCount == sizeof(data));
+    CHECK(after.WriteTransferCount - before.WriteTransferCount == sizeof(data));
+    CHECK(CloseHandle(file) && CloseHandle(process));
+    return 0;
+}
+
 static int check_process_error_mode(HANDLE file)
 {
     const HANDLE process = GetCurrentProcess();
@@ -799,6 +838,8 @@ int main(int argc, char** argv)
 #endif
     const int random_error = check_random_bytes();
     if (random_error) return random_error;
+    const int io_accounting_error = check_process_io_accounting();
+    if (io_accounting_error) return io_accounting_error;
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
     const int file_options_error = check_file_open_options();

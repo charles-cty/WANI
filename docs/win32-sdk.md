@@ -332,9 +332,15 @@ buffers on failure.
 
 `GetCurrentProcessId` returns the guest's process identifier.
 `GetProcessId`, `GetExitCodeProcess`, `GetProcessHandleCount`, and `GetProcessTimes`
-accept the pseudohandle from `GetCurrentProcess()`. The handle count
-includes file and directory handles and available standard streams.
+accept the pseudohandle from `GetCurrentProcess()` or a guest process handle
+with query access. The handle count includes open files, directories, DOS
+device objects, process handles, and available standard streams.
 Process CPU time includes the worker's startup and interpreter work.
+
+`GetProcessIoCounters` reports the guest's file and standard-stream read and
+write counts and transferred bytes. One read or write counts once even when
+it spans multiple broker transfers. `GetProcessAffinityMask` returns process
+and system masks of 1, which identify the single guest processor.
 
 `GetProcessHeap` provides the default heap. `HeapCreate` creates a private
 heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed

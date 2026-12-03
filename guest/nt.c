@@ -40,6 +40,8 @@ static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
 /* An NT value of one is a Win32 error mode of zero. */
 static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
+static IO_COUNTERS process_io;
+static const ULONG_PTR guest_affinity = 1;
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
@@ -441,7 +443,7 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
             .MmHighestPhysicalPage = limit_pages - 1,
             .AllocationGranularity = WANI_PAGE_BYTES,
             .HighestUserAddress = (void*)(uintptr_t)(usage.limit_bytes - 1),
-            .ActiveProcessorsAffinityMask = 1,
+            .ActiveProcessorsAffinityMask = guest_affinity,
             .NumberOfProcessors = 1
         };
         memcpy(buffer, &info, sizeof(info));
@@ -1321,6 +1323,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     ULONG required;
     switch (kind) {
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
+    case ProcessIoCounters: required = sizeof(process_io); break;
+    case ProcessAffinityMask: required = sizeof(guest_affinity); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
     case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
@@ -1343,11 +1347,15 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         const PROCESS_BASIC_INFORMATION info = {
             .ExitStatus = STATUS_PENDING,
             .PebBaseAddress = teb->Peb,
-            .AffinityMask = 1,
+            .AffinityMask = guest_affinity,
             .BasePriority = 8,
             .UniqueProcessId = HandleToULong(teb->ClientId.UniqueProcess)
         };
         memcpy(result, &info, sizeof(info));
+    } else if (kind == ProcessIoCounters) {
+        memcpy(result, &process_io, sizeof(process_io));
+    } else if (kind == ProcessAffinityMask) {
+        memcpy(result, &guest_affinity, sizeof(guest_affinity));
     } else if (kind == ProcessTimes) {
         wani_process_times times;
         const NTSTATUS status = (NTSTATUS)wani_get_process_times(&times);
@@ -1389,6 +1397,21 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     }
     if (returned_length) *returned_length = required;
     return STATUS_SUCCESS;
+}
+
+BOOL WINAPI GetProcessIoCounters(HANDLE process, IO_COUNTERS* counters)
+{
+    return set_ntstatus(NtQueryInformationProcess(process, ProcessIoCounters, counters, sizeof(*counters), NULL));
+}
+
+BOOL WINAPI GetProcessAffinityMask(HANDLE process, DWORD_PTR* process_mask, DWORD_PTR* system_mask)
+{
+    if (!process_mask || !system_mask) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    const NTSTATUS status = NtQueryInformationProcess(process, ProcessAffinityMask, process_mask,
+        sizeof(*process_mask), NULL);
+    if (status) return set_ntstatus(status);
+    *system_mask = guest_affinity;
+    return TRUE;
 }
 
 NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* value, ULONG length)
@@ -2387,12 +2410,22 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
 NTSTATUS WINAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
 {
-    return transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
+    const NTSTATUS status = transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
+    if (length && (!status || status == STATUS_END_OF_FILE || io->Information)) {
+        ++process_io.ReadOperationCount;
+        process_io.ReadTransferCount += io->Information;
+    }
+    return status;
 }
 NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, const void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
 {
-    return transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
+    const NTSTATUS status = transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
+    if (length && (!status || io->Information)) {
+        ++process_io.WriteOperationCount;
+        process_io.WriteTransferCount += io->Information;
+    }
+    return status;
 }
 
 static NTSTATUS file_lock(HANDLE handle, IO_STATUS_BLOCK* io, const LARGE_INTEGER* offset,

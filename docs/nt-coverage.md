@@ -218,6 +218,13 @@ zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
 memory. The extended layout also reports that size as private usage.
 These classes require their exact structure length.
 
+`ProcessIoCounters` reports the guest's cumulative read and write operations
+and actual transferred bytes. Each nonempty `NtReadFile` or `NtWriteFile`
+request with a successful transfer counts once, including requests split into
+multiple PAL transfers. Reads at EOF count as operations with zero bytes.
+The guest reports zero other-operation counters and excludes internal broker
+traffic. `ProcessAffinityMask` reports the mask of the one guest processor (1).
+
 `ProcessPriorityClass` reports normal priority and a clear foreground flag.
 `ProcessWow64Information` returns a zero guest pointer. The guest executes
 as WebAssembly and has no WOW64 process environment block.
@@ -406,6 +413,7 @@ original implementations through the guest NT layer.
 | Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
+| Query process I/O counters and affinity | `GetProcessIoCounters` and `GetProcessAffinityMask` | `NtQueryInformationProcess` with `ProcessIoCounters` and `ProcessAffinityMask` | Guest I/O accounting and processor topology |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
