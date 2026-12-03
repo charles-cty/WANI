@@ -10,6 +10,7 @@
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
 #define TEST_END_OF_FILE ((NTSTATUS)0xc0000011)
 #define TEST_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024)
+#define TEST_NOT_FOUND ((NTSTATUS)0xc0000225)
 
 typedef struct TestHandleFlags { BOOLEAN inherit, protect; } TestHandleFlags;
 static const OBJECT_INFORMATION_CLASS handle_flag_information = (OBJECT_INFORMATION_CLASS)4;
@@ -23,6 +24,8 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Set NtSetInformationFile
 #define QueryAttributes NtQueryAttributesFile
 #define FlushEx NtFlushBuffersFileEx
+#define CancelFile NtCancelIoFile
+#define CancelFileEx NtCancelIoFileEx
 #define QueryClock NtQuerySystemTime
 #define QueryCounter NtQueryPerformanceCounter
 #define Delay NtDelayExecution
@@ -48,6 +51,8 @@ typedef NTSTATUS (NTAPI *ReadFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
+typedef NTSTATUS (NTAPI *CancelFileFn)(HANDLE,PIO_STATUS_BLOCK);
+typedef NTSTATUS (NTAPI *CancelFileExFn)(HANDLE,PIO_STATUS_BLOCK,PIO_STATUS_BLOCK);
 typedef NTSTATUS (NTAPI *QueryClockFn)(PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *QueryCounterFn)(PLARGE_INTEGER,PLARGE_INTEGER);
 typedef NTSTATUS (NTAPI *DelayFn)(BOOLEAN,const LARGE_INTEGER*);
@@ -68,6 +73,8 @@ static ReadFn Read, Write;
 static QueryFn Query, Set;
 static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
+static CancelFileFn CancelFile;
+static CancelFileExFn CancelFileEx;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
 static DelayFn Delay;
@@ -319,6 +326,66 @@ static int check_open_metadata(HANDLE handle, ACCESS_MASK expected_access, LONGL
     CHECK(network.attributes == basic.dwFileAttributes);
     CHECK((uint64_t)network.creation.QuadPart == file_ticks(basic.ftCreationTime));
     CHECK((uint64_t)network.write.QuadPart == file_ticks(basic.ftLastWriteTime));
+    return 0;
+}
+
+static int check_file_open_options(void)
+{
+    HANDLE input = CreateFileW(L"input/input.bin", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_RANDOM_ACCESS, NULL);
+    CHECK(input != INVALID_HANDLE_VALUE);
+    IO_STATUS_BLOCK io;
+    ULONG mode;
+    CHECK(Query(input, &io, &mode, sizeof(mode), 16 /* FileModeInformation */) == 0 && mode == 0x24);
+    HANDLE random = ReOpenFile(input, GENERIC_READ, FILE_SHARE_READ, FILE_FLAG_RANDOM_ACCESS);
+    CHECK(random != INVALID_HANDLE_VALUE);
+    CHECK(Query(random, &io, &mode, sizeof(mode), 16) == 0 && mode == 0x20);
+    CHECK(CloseHandle(random) && CloseHandle(input));
+
+    const WCHAR path[] = L"output/open-options.tmp";
+    HANDLE output = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL, CREATE_NEW,
+        FILE_FLAG_WRITE_THROUGH | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE);
+    CHECK(Query(output, &io, &mode, sizeof(mode), 16) == 0 && mode == 0x22);
+    ULONG64 all[128];
+    CHECK(Query(output, &io, all, sizeof(all), 18 /* FileAllInformation */) == 0);
+    ULONG all_mode;
+    memcpy(&all_mode, (const unsigned char*)all + 88, sizeof(all_mode));
+    CHECK(all_mode == mode);
+
+    DWORD count;
+    CHECK(WriteFile(output, "ABC", 3, &count, NULL) && count == 3);
+    CHECK(ReOpenFile(output, GENERIC_READ, FILE_SHARE_READ, 0) == INVALID_HANDLE_VALUE &&
+        GetLastError() == ERROR_SHARING_VIOLATION);
+    const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE reader = ReOpenFile(output, GENERIC_READ, sharing, FILE_FLAG_SEQUENTIAL_SCAN);
+    CHECK(reader != INVALID_HANDLE_VALUE);
+    CHECK(Query(reader, &io, &mode, sizeof(mode), 16) == 0 && mode == 0x24);
+    char byte;
+    CHECK(ReadFile(reader, &byte, 1, &count, NULL) && count == 1 && byte == 'A');
+    LARGE_INTEGER offset = {0};
+    CHECK(SetFilePointerEx(output, offset, &offset, FILE_CURRENT) && offset.QuadPart == 3);
+    CHECK(!WriteFile(reader, "X", 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+#ifdef __wasm__
+    CHECK(CreateFileW(path, GENERIC_READ, sharing, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE &&
+        GetLastError() == ERROR_ACCESS_DENIED);
+#endif
+    CHECK(CloseHandle(reader) && CloseHandle(output));
+    CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
+    return 0;
+}
+
+static int check_cancel_io(HANDLE file)
+{
+    IO_STATUS_BLOCK io = {.Status = 99, .Information = 7};
+    CHECK(CancelFile(NULL, &io) == TEST_INVALID_HANDLE && io.Status == 99 && io.Information == 7);
+    CHECK(CancelFileEx(GetCurrentProcess(), NULL, &io) == TEST_OBJECT_TYPE_MISMATCH &&
+        io.Status == 99 && io.Information == 7);
+    CHECK(CancelFile(file, &io) == 0 && io.Status == 0 && io.Information == 0);
+    CHECK(CancelFileEx(file, NULL, &io) == TEST_NOT_FOUND && io.Status == TEST_NOT_FOUND && io.Information == 0);
+    CHECK(CancelIo(file));
+    OVERLAPPED request = {.InternalHigh = 19};
+    CHECK(!CancelIoEx(file, &request) && GetLastError() == ERROR_NOT_FOUND && request.InternalHigh == 19);
     return 0;
 }
 
@@ -579,6 +646,8 @@ int main(int argc, char** argv)
     Set = (QueryFn)GetProcAddress(module, "NtSetInformationFile");
     QueryAttributes = (AttributesFn)GetProcAddress(module, "NtQueryAttributesFile");
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
+    CancelFile = (CancelFileFn)GetProcAddress(module, "NtCancelIoFile");
+    CancelFileEx = (CancelFileExFn)GetProcAddress(module, "NtCancelIoFileEx");
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
     Delay = (DelayFn)GetProcAddress(module, "NtDelayExecution");
@@ -595,13 +664,16 @@ int main(int argc, char** argv)
     GetPreciseAdjustment = (PreciseAdjustmentFn)GetProcAddress(kernelbase, "GetSystemTimeAdjustmentPrecise");
     Path = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreePathFn)GetProcAddress(module, "RtlFreeUnicodeString");
-    CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
+    CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && CancelFile && CancelFileEx &&
+        Path && FreePath);
     CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
     CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
     CHECK(QueryProcess && SetProcess && QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
+    const int file_options_error = check_file_open_options();
+    if (file_options_error) return file_options_error;
     const int conversion_error = check_text_conversion();
     if (conversion_error) return conversion_error;
     const int adjustment_error = check_clock_adjustment();
@@ -648,6 +720,8 @@ int main(int argc, char** argv)
     FreePath(&path);
     int metadata_error = check_open_metadata(input, FILE_GENERIC_READ, 131077);
     if (metadata_error) return metadata_error;
+    const int cancel_error = check_cancel_io(input);
+    if (cancel_error) return cancel_error;
     const int locks_error = check_file_locks(input);
     if (locks_error) return locks_error;
     const int process_information_error = check_process_information(input);

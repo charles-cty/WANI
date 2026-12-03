@@ -74,6 +74,8 @@ int main(void)
     CHECK(FindFirstFileW(L"output/junction/*", &data) == INVALID_HANDLE_VALUE);
     CHECK(GetFileAttributesW(L"input/junction") == INVALID_FILE_ATTRIBUTES);
     CHECK(GetFileAttributesW(L"output/junction/secret") == INVALID_FILE_ATTRIBUTES);
+    CHECK(CreateFileW(L"input/junction", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL) == INVALID_HANDLE_VALUE);
     FILE_STAT_BASIC_INFORMATION stat;
     stat.FileId.QuadPart = -1;
     CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatBasicByNameInfo, &stat, sizeof(stat)));

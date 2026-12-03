@@ -99,6 +99,9 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     ULONG options = synchronous_nonalert | open_reparse_point | type_options;
     if (open_flags & WANI_CREATE_DELETE_ON_CLOSE) options |= delete_on_close;
+    if (open_flags & WANI_OPEN_WRITE_THROUGH) options |= FILE_WRITE_THROUGH;
+    if (open_flags & WANI_OPEN_SEQUENTIAL) options |= FILE_SEQUENTIAL_ONLY;
+    if (open_flags & WANI_OPEN_RANDOM) options |= FILE_RANDOM_ACCESS;
     if (open_flags & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) access |= DELETE;
     ULONG file_attributes = (open_flags >> WANI_CREATE_ATTR_SHIFT) & WANI_CREATE_ATTRIBUTES;
     if (open_flags & WANI_CREATE_TEMPORARY) file_attributes |= FILE_ATTRIBUTE_TEMPORARY;

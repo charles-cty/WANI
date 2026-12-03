@@ -12,6 +12,7 @@ typedef struct GuestOpenFile {
     BOOL directory;
     BOOL delete_pending;
     ACCESS_MASK access;
+    ULONG mode;
     WCHAR drive;
     ULONG name_bytes;
     unsigned references;
@@ -642,6 +643,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc000003a: return ERROR_PATH_NOT_FOUND;
     case 0xc0000043: return ERROR_SHARING_VIOLATION;
     case 0xc0000044: return ERROR_NOT_ENOUGH_QUOTA;
+    case (uint32_t)STATUS_NOT_FOUND: return ERROR_NOT_FOUND;
     case (uint32_t)STATUS_FILE_LOCK_CONFLICT:
     case (uint32_t)STATUS_LOCK_NOT_GRANTED: return ERROR_LOCK_VIOLATION;
     case (uint32_t)STATUS_RANGE_NOT_LOCKED: return ERROR_NOT_LOCKED;
@@ -923,7 +925,17 @@ static uint32_t read_sharing(ULONG sharing)
 
 static unsigned find_file_handle(HANDLE handle);
 
-static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes, ULONG sharing)
+static uint32_t open_io_flags(ULONG options)
+{
+    uint32_t flags = 0;
+    if (options & FILE_WRITE_THROUGH) flags |= WANI_OPEN_WRITE_THROUGH;
+    if (options & FILE_SEQUENTIAL_ONLY) flags |= WANI_OPEN_SEQUENTIAL;
+    if (options & FILE_RANDOM_ACCESS) flags |= WANI_OPEN_RANDOM;
+    return flags;
+}
+
+static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes, ULONG sharing,
+    ULONG file_mode, uint32_t io_flags)
 {
     const unsigned source = find_file_handle(attributes->RootDirectory);
     if (source == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
@@ -939,13 +951,13 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     if (!opened) return STATUS_NO_MEMORY;
 
     uint32_t id;
-    const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing);
+    const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing) | io_flags;
     const NTSTATUS status = (NTSTATUS)wani_file_reopen(handles[source].id, mode, &id);
     if (status) {
         RtlFreeHeap(GetProcessHeap(), 0, opened);
         return status;
     }
-    *opened = (GuestOpenFile){.access = read ? FILE_GENERIC_READ : metadata, .drive = existing->drive,
+    *opened = (GuestOpenFile){.access = read ? FILE_GENERIC_READ : metadata, .mode = file_mode, .drive = existing->drive,
         .name_bytes = existing->name_bytes, .references = 1, .name = opened->initial_name};
     memcpy(opened->name, existing->name, existing->name_bytes);
     handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
@@ -960,6 +972,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    const uint32_t io_flags = open_io_flags(options);
+    const ULONG file_mode = FILE_SYNCHRONOUS_IO_NONALERT | (options & (FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY));
+    options &= ~(FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY | FILE_RANDOM_ACCESS | FILE_OPEN_REPARSE_POINT);
     if (attributes->RootDirectory && (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == allowed_options)
         options = allowed_options;
     const BOOL delete_on_close = (options & FILE_DELETE_ON_CLOSE) != 0;
@@ -976,14 +991,14 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
         access == SYNCHRONIZE && sharing == 0;
     const BOOL supported_options = backup_open || (create_directory ?
-        (options == directory_options || options == (directory_options | FILE_OPEN_REPARSE_POINT)) :
+        options == directory_options :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
     const BOOL supported_sharing = open_file ? !(sharing & ~all_sharing) :
         sharing == FILE_SHARE_READ || (directory && sharing == all_sharing) ||
         ((directory_metadata || create_file) && !sharing);
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
-        !supported_sharing || !supported_options ||
+        !supported_sharing || !supported_options || (directory && io_flags) ||
         attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_INHERIT) != OBJ_CASE_INSENSITIVE)
@@ -992,7 +1007,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (attributes->RootDirectory) {
         if (!open_file || options != allowed_options || !attributes->ObjectName || attributes->ObjectName->Length)
             return io->Status = STATUS_NOT_SUPPORTED;
-        const NTSTATUS status = reopen_file(result, access, attributes, sharing);
+        const NTSTATUS status = reopen_file(result, access, attributes, sharing, file_mode, io_flags);
         if (!status) io->Information = FILE_OPENED;
         return io->Status = status;
     }
@@ -1047,7 +1062,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->name[index] = path_separator(unit) ? '\\' : unit;
     }
 
-    status = (NTSTATUS)wani_open(resolved.grant, path, length, mode, &id);
+    status = (NTSTATUS)wani_open(resolved.grant, path, length, mode | io_flags, &id);
     if (status == STATUS_OBJECT_NAME_COLLISION && create_file && disposition != FILE_CREATE)
         status = STATUS_ACCESS_DENIED;
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && !trailing_separator) {
@@ -1060,6 +1075,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->directory = directory;
         opened->delete_pending = FALSE;
         opened->drive = resolved.drive;
+        opened->mode = file_mode;
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
         if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
@@ -1756,7 +1772,7 @@ static NTSTATUS query_file_all(unsigned slot, IO_STATUS_BLOCK* io, void* buffer,
     memcpy(&all.InternalInformation.IndexNumber.QuadPart, &summary.index, sizeof(summary.index));
     all.AccessInformation.AccessFlags = file->access;
     all.PositionInformation.CurrentByteOffset.QuadPart = file->position;
-    all.ModeInformation.Mode = FILE_SYNCHRONOUS_IO_NONALERT;
+    all.ModeInformation.Mode = file->mode;
     all.AlignmentInformation.AlignmentRequirement = (ULONG)(summary.alignment_bytes - 1);
     all.NameInformation.FileNameLength = file->name_bytes;
     if (serial) *serial = summary.serial;
@@ -1815,7 +1831,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     if (kind == FileStreamInformation) return query_file_stream(slot, io, buffer, length);
     if (kind == FileAccessInformation || kind == FileModeInformation) {
-        const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : FILE_SYNCHRONOUS_IO_NONALERT;
+        const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : handles[slot].file->mode;
         memcpy(buffer, &value, required);
         io->Information = required;
         return io->Status = STATUS_SUCCESS;
@@ -2004,6 +2020,30 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
         return io->Status = (NTSTATUS)wani_file_allocate(handles[slot].id, value.QuadPart);
     handles[slot].file->position = value.QuadPart;
     return io->Status = STATUS_SUCCESS;
+}
+
+static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, NTSTATUS completion)
+{
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    if (find_file_handle(handle) == ARRAYSIZE(handles) && !find_stream(handle)) {
+        if (handle == NtCurrentProcess() || find_handle(handle) < ARRAYSIZE(handles))
+            return STATUS_OBJECT_TYPE_MISMATCH;
+        return STATUS_INVALID_HANDLE;
+    }
+    // Each guest I/O operation completes before execution returns to the caller.
+    result->Information = 0;
+    return result->Status = completion;
+}
+
+NTSTATUS WINAPI NtCancelIoFile(HANDLE handle, IO_STATUS_BLOCK* result)
+{
+    return cancel_file_io(handle, result, STATUS_SUCCESS);
+}
+
+NTSTATUS WINAPI NtCancelIoFileEx(HANDLE handle, IO_STATUS_BLOCK* request, IO_STATUS_BLOCK* result)
+{
+    (void)request;
+    return cancel_file_io(handle, result, STATUS_NOT_FOUND);
 }
 
 NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)

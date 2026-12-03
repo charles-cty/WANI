@@ -28,7 +28,7 @@ execution without returning.
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
 | `file_duplicate` | Issue another handle with the same authority to an open file or directory |
-| `file_reopen` | Reopen the same ordinary file for input reads or metadata with independent state |
+| `file_reopen` | Reopen the same ordinary file for authorized reads or metadata with independent state |
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `environment_get` | Query or copy the UTF-8 environment block supplied by the launcher |
@@ -117,11 +117,12 @@ Each ID can be closed separately. The last close releases the underlying
 object and its authority anchors. A failed duplicate preserves the result
 word. File I/O still uses explicit offsets at the PAL boundary.
 
-`file_reopen` accepts `WANI_OPEN_READ` for an input file and
-`WANI_OPEN_METADATA` for a file under either grant. It accepts the existing
-sharing flags for ordinary files. The broker opens the same file through its
-existing native handle and retains the original directory anchors. The call
-consumes one handle slot and leaves the result word unchanged on error.
+`file_reopen` accepts `WANI_OPEN_READ` for an input file or for an output file
+when the supplied handle has data-read access. `WANI_OPEN_METADATA` works under
+either grant. The call accepts the sharing and I/O flags for ordinary files.
+The broker opens the same file through its existing native handle and retains
+the original directory anchors. The call consumes one handle slot and leaves
+the result word unchanged on error.
 
 The argument, environment, and standard-stream limits and semantics are defined
 in the [command-line contract](commandline.md). `environment_get` returns a
@@ -389,6 +390,12 @@ Enumeration requires mode 3 or a newly created directory handle.
 
 Mode 7 exclusively creates a new output file with read and write access on
 the returned handle. The same write budget and extent limit as mode 2 apply.
+
+Ordinary file modes 1, 2, 4, and 7 accept `WANI_OPEN_WRITE_THROUGH` (bit 24),
+`WANI_OPEN_SEQUENTIAL` (bit 25), and `WANI_OPEN_RANDOM` (bit 26). The first
+flag requests write-through I/O. The other flags give the filesystem cache
+hints. These flags apply to one open and convey no access rights. A duplicate
+shares the flags. A reopen selects its own flags.
 
 Modes 2 and 7 accept independent creation flags. Bit 8 requests
 delete-on-close, bit 9 requests no sharing, bit 10 sets the temporary

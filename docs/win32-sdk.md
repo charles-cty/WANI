@@ -44,6 +44,11 @@ and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
+Ordinary files support `FILE_FLAG_WRITE_THROUGH`, `FILE_FLAG_SEQUENTIAL_SCAN`,
+and `FILE_FLAG_RANDOM_ACCESS` on creation, open, and reopen. The broker passes
+these flags to the host open. A request with `FILE_FLAG_OPEN_REPARSE_POINT`
+still rejects reparse points under the directory grants.
+
 `CopyFileW`, `CopyFileExW`, and `CopyFile2` copy an ordinary input file to
 an absent output path. They copy the file data, basic timestamps, and the
 supported attributes. `CopyFileExW` and `CopyFile2` accept zero flags or
@@ -82,8 +87,9 @@ and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
 directory handle. Both handles share the file position or directory cursor.
 Each counts toward the handle limit and can be closed independently.
 `ReOpenFile` opens the same ordinary file with its own position, initially
-zero. Use `GENERIC_READ` for input files or zero desired access for metadata
-under either grant. The caller supplies the new handle's sharing flags.
+zero. Use `GENERIC_READ` on input files or on output files when the supplied
+handle already has data-read access. For metadata, use zero desired access
+under either grant. Supply sharing flags compatible with the other opens.
 `GetHandleInformation` and `SetHandleInformation` support inheritance and
 close protection on file, directory, and available standard stream handles.
 The inheritance flag is stored in the guest. The guest has no child processes.
@@ -92,6 +98,10 @@ Use zero desired access and `OPEN_EXISTING` to open an existing file under
 either grant for metadata queries. The handle permits metadata queries only.
 For existing ordinary files, read and metadata opens accept any combination
 of `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`.
+
+`CancelIo` succeeds on a valid file or stream handle. `CancelIoEx` returns
+`ERROR_NOT_FOUND` because guest I/O completes synchronously. Both calls
+validate the handle and leave the file position unchanged.
 
 `GetCurrentDirectoryW` returns the current guest directory. It starts at
 `I:\`. Use `SetCurrentDirectoryW` to select an existing directory under either

@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 38 NT APIs, including 19 file and directory APIs. File and
+The guest implements 40 NT APIs, including 21 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 38 of those names (7.7%). This count covers
+`Nt*` names. The guest implements 40 of those names (8.1%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -16,6 +16,8 @@ entry points. The tables describe the supported modes and workflows.
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
+| `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
+| `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
@@ -38,13 +40,18 @@ FILE_NON_DIRECTORY_FILE`. WINE's path adapter also maps the relative `input/`
 and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
 or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
 FILE_READ_ATTRIBUTES`. Open calls accept zero or `FILE_ATTRIBUTE_NORMAL`
-when opening an existing file.
+when opening an existing file. Ordinary opens accept `FILE_WRITE_THROUGH`,
+`FILE_SEQUENTIAL_ONLY`, and `FILE_RANDOM_ACCESS`. `FileModeInformation` and the
+mode field of `FileAllInformation` report the synchronous mode, write-through,
+and the sequential hint for that open. Opens that request
+`FILE_OPEN_REPARSE_POINT` still reject reparse points at the grant boundary.
+
 The `RootDirectory` field of `OBJECT_ATTRIBUTES` accepts an ordinary file
 handle with an empty object name for `FILE_OPEN`. This reopens the same
-file with an independent position. Read access is available for input files,
-and metadata access is available for files under either grant. Extended
-attributes, nonzero initial allocation sizes, and security descriptors are
-rejected.
+file with an independent position. The new handle can read an input file or
+an output file when the supplied handle already has data-read access.
+Metadata access is available under either grant. Extended attributes,
+nonzero initial allocation sizes, and security descriptors are rejected.
 
 Open an existing file under either grant with
 `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for metadata access. Win32 callers
@@ -350,7 +357,8 @@ original implementations through the guest NT layer.
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Copy an ordinary input file to an absent output path | `CopyFileW`, `CopyFileExW`, or `CopyFile2` | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update | Existing file and metadata services |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
-| Reopen the same ordinary file | `ReOpenFile` for input reads or metadata | `NtCreateFile` with an empty name relative to a file handle | `file_reopen` |
+| Reopen the same ordinary file | `ReOpenFile` for data-read or metadata access | `NtCreateFile` with an empty name relative to a file handle | `file_reopen` with the original handle as authority for reading outputs |
+| Select ordinary file I/O flags | `CreateFileW/A`, `CreateFile2`, and `ReOpenFile` with write-through, sequential-scan, or random-access flags | `NtCreateFile` with the corresponding I/O options | Existing `open` and `file_reopen` with I/O flags |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
@@ -379,6 +387,7 @@ original implementations through the guest NT layer.
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
+| Cancel I/O on an idle handle | `CancelIo` and `CancelIoEx` | `NtCancelIoFile` and `NtCancelIoFileEx` validate the handle and report that there is no pending I/O to cancel | Guest handle state |
 | Lock and unlock a file range | `LockFile`, `UnlockFile`, and the `Ex` variants with immediate locking and no event | `NtLockFile` and `NtUnlockFile` | `file_lock` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
 | Convert UTC calendar fields | `GetSystemTime`, `FileTimeToSystemTime`, and `SystemTimeToFileTime` | `NtQuerySystemTime` for the current time, plus guest `RtlTimeToTimeFields` and `RtlTimeFieldsToTime` | `clock_read` for the current time |

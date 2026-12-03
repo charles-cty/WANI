@@ -123,8 +123,10 @@ inline bool valid_open_mode(std::uint32_t open_mode)
     const auto flags = open_mode & WANI_OPEN_FLAGS;
     switch (mode) {
     case WANI_OPEN_READ:
-    case WANI_OPEN_METADATA:
-        return !(flags & WANI_CREATE_FLAGS) && (!flags || (flags & WANI_OPEN_SHARING));
+    case WANI_OPEN_METADATA: {
+        const auto sharing = flags & WANI_OPEN_SHARE_FLAGS;
+        return !(flags & WANI_CREATE_FLAGS) && (!sharing || (sharing & WANI_OPEN_SHARING));
+    }
     case WANI_CREATE_NEW:
     case WANI_CREATE_READ_WRITE:
         return !(flags & WANI_OPEN_SHARE_FLAGS);
@@ -142,7 +144,7 @@ inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
 }
 inline bool valid_reopen_mode(std::uint32_t open_mode)
 {
-    const auto mode = open_mode & ~WANI_OPEN_SHARE_FLAGS;
+    const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) && valid_open_mode(open_mode);
 }
 inline bool valid_lock_mode(std::uint32_t mode)

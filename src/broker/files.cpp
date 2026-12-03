@@ -143,8 +143,11 @@ FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
     if (!valid_reopen_mode(open_mode)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto grant = found->second.grant;
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
-    if (found->second.mode == WANI_OPEN_DIRECTORY || found->second.mode == WANI_OPEN_DIRECTORY_METADATA ||
-        (mode == WANI_OPEN_READ && grant != WANI_INPUT_DIRECTORY)) return {WANI_STATUS_ACCESS_DENIED};
+    const auto source_mode = found->second.mode;
+    const bool source_readable = source_mode == WANI_OPEN_READ || source_mode == WANI_CREATE_READ_WRITE;
+    if (source_mode == WANI_OPEN_DIRECTORY || source_mode == WANI_OPEN_DIRECTORY_METADATA ||
+        (mode == WANI_OPEN_READ && grant == WANI_OUTPUT_DIRECTORY && !source_readable))
+        return {WANI_STATUS_ACCESS_DENIED};
     if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
 
     host::File file;
