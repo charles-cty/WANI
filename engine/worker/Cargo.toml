@@ -1,0 +1,21 @@
+[package]
+name = "wani-aot-worker"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+libm = { version = "0.2.16", default-features = false }
+wasmtime = { path = "../../third_party/wasmtime/crates/wasmtime", default-features = false, features = ["runtime", "custom-virtual-memory", "custom-native-signals", "custom-sync-primitives"] }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

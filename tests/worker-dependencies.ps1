@@ -17,6 +17,7 @@ $image = [IO.File]::ReadAllBytes($Worker)
 $pe = [BitConverter]::ToInt32($image, 0x3c)
 if ([BitConverter]::ToUInt32($image, $pe) -ne 0x4550 -or
     [BitConverter]::ToUInt16($image, $pe + 24) -ne 0x20b) { throw 'Worker must be a PE32+ image' }
+if ([BitConverter]::ToUInt16($image, $pe + 24 + 68) -ne 1) { throw 'Worker must use the native subsystem' }
 $flags = [BitConverter]::ToUInt16($image, $pe + 24 + 70)
 if (($flags -band 0x160) -ne 0x160) { throw 'Worker requires ASLR, high-entropy ASLR, and DEP' }
 $sections = [BitConverter]::ToUInt16($image, $pe + 6)

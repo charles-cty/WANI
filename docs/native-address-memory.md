@@ -1,5 +1,10 @@
 # WANI native address memory
 
+The `aot_worker` integration test exercises direct accesses through the
+Wasmtime fork in an NT-only LPAC worker. The test maps fixtures at fixed guest
+addresses before execution. Normal SDK data, stack, and heap placement still
+use the wasm3 execution path through `wani run`.
+
 The Windows x64 worker runs one guest address space. A guest pointer is the
 Windows virtual address used by the instruction. The Wasmtime engine uses a
 separate compilation mode for this address model. Its mode and guest address

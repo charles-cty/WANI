@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <cstdint>
+#include <windows.h>
+#include "common/protocol.hpp"
+
+namespace {
+struct Run {
+    std::uint32_t artifact_bytes;
+    std::uint32_t memory_bytes;
+    std::uint64_t fuel;
+    std::uint32_t address_bits;
+    std::uint32_t protection;
+};
+struct Result {
+    std::uint32_t exit_code;
+    std::uint32_t success;
+    unsigned char diagnostic[512];
+};
+}
+
+#ifdef WANI_AOT_TEST_WORKER
+#include "host/worker.hpp"
+#include "host/windows/aot_platform.hpp"
+#include "host/windows/vm.hpp"
+#include <cstdlib>
+
+namespace {
+void run_guest(const Run& run, const unsigned char* artifact, Result& result)
+{
+    using wani::host::GuestAddressWidth;
+    const bool wasm32 = run.address_bits == 32;
+    wani::host::GuestVm vm(wasm32 ? GuestAddressWidth::wasm32 : GuestAddressWidth::wasm64, run.memory_bytes);
+    if (vm.initialize() < 0) wani::host::exit_worker(4);
+    std::uintptr_t address = wasm32 ? 0x40000000ull : 0x300000000ull;
+    const auto bytes = wani::host::host_page_bytes;
+    if (vm.reserve(address, bytes, PAGE_READWRITE, true) < 0) wani::host::exit_worker(5);
+    *reinterpret_cast<volatile unsigned char*>(address) = 37;
+    ULONG old = 0;
+    if (vm.protect(address, bytes, run.protection, old) < 0) wani::host::exit_worker(6);
+    result.success = wani_aot_run(artifact, run.artifact_bytes, run.fuel, run.memory_bytes,
+        run.address_bits, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
+}
+}
+
+extern "C" WANI_NOINLINE void worker_main()
+{
+    wani::host::Channel channel;
+    Run run{};
+    if (!wani::host::initialize_worker(channel) || !wani::host::initialize_aot_platform() ||
+        !channel.receive(&run, sizeof(run)) || !run.artifact_bytes || run.artifact_bytes > wani::max_artifact_bytes ||
+        (run.address_bits != 32 && run.address_bits != 64))
+        wani::host::exit_worker(1);
+    auto* artifact = static_cast<unsigned char*>(calloc(run.artifact_bytes, 1));
+    if (!artifact || !channel.receive(artifact, run.artifact_bytes)) wani::host::exit_worker(2);
+    Result result{};
+    run_guest(run, artifact, result);
+    free(artifact);
+    const bool sent = channel.send(&result, sizeof(result));
+    wani::host::destroy_worker();
+    wani::host::exit_worker(sent ? 0 : 3);
+}
+#else
+#include "host/process.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+
+int wmain(int argc, wchar_t** argv)
+{
+    if (argc != 4) return 1;
+    const std::wstring_view expected(argv[2]);
+    const std::wstring_view target(argv[3]);
+    try {
+        std::ifstream wasm(std::filesystem::path(argv[1]), std::ios::binary | std::ios::ate);
+        const auto length = wasm.tellg();
+        if (length <= 0 || length > wani::max_module_bytes) throw std::runtime_error("Invalid module length");
+        std::vector<unsigned char> module(static_cast<std::size_t>(length));
+        wasm.seekg(0);
+        if (!wasm.read(reinterpret_cast<char*>(module.data()), length)) throw std::runtime_error("Cannot read module");
+        std::vector<unsigned char> bytes;
+        try {
+            bytes = wani::host::compile_aot(module, 10000);
+        } catch (const std::runtime_error& error) {
+            if (expected == L"invalid-module" && std::string_view(error.what()) == "AOT compilation failed") return 0;
+            throw;
+        }
+        const DWORD protection = expected == L"access-violation" ? PAGE_NOACCESS :
+            expected == L"guard-page" ? PAGE_READWRITE | PAGE_GUARD : PAGE_READWRITE;
+        const Run run{static_cast<std::uint32_t>(bytes.size()), 4 * 1024 * 1024, 100000,
+            target == L"wasm32" ? 32u : 64u, protection};
+        Result result{};
+        wani::host::Worker worker(5000);
+        const bool received = worker.send(&run, sizeof(run)) && worker.send(bytes.data(), run.artifact_bytes) &&
+            worker.receive(&result, sizeof(result));
+        const auto exit_code = worker.wait();
+        if (!received || exit_code) {
+            std::cerr << "AOT worker exit status 0x" << std::hex << exit_code << '\n';
+            return 1;
+        }
+        const std::string_view diagnostic_bytes(reinterpret_cast<const char*>(result.diagnostic), sizeof(result.diagnostic));
+        const auto diagnostic = diagnostic_bytes.substr(0, diagnostic_bytes.find('\0'));
+        const auto address = run.address_bits == 32 ? "0x0000000040000000" : "0x0000000300000000";
+        if (!result.success && diagnostic.find("out of bounds memory access") != std::string_view::npos) {
+            if ((expected == L"access-violation" || expected == L"guard-page") &&
+                diagnostic.find(address) != std::string_view::npos) return 0;
+            if (expected == L"wasm32-unwrapped-offset" && diagnostic.find("0x0000000140000000") != std::string_view::npos)
+                return 0;
+            if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
+                return 0;
+        }
+        if (expected == L"out-of-fuel" && !result.success &&
+            diagnostic.find("all fuel consumed") != std::string_view::npos) return 0;
+        if (expected == L"wrong-width" && !result.success &&
+            diagnostic.find("unexpected guest address width") != std::string_view::npos) return 0;
+        if (expected == L"37" && result.success && result.exit_code == 37) return 0;
+        std::cerr << "Unexpected AOT result " << result.exit_code << ' ' << diagnostic << '\n';
+        return 1;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
+#endif

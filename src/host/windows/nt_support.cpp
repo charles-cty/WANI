@@ -14,6 +14,10 @@ __declspec(dllimport) long __stdcall NtTerminateProcess(void*, long);
 
 static void* heap;
 
+extern "C" void* wani_engine_alloc(size_t bytes) { return RtlAllocateHeap(heap, 0, bytes); }
+extern "C" void wani_engine_free(void* pointer) { RtlFreeHeap(heap, 0, pointer); }
+extern "C" __declspec(noreturn) void wani_engine_abort() { __fastfail(7); }
+
 extern "C" __declspec(noreturn) void __cdecl __report_rangecheckfailure()
 {
     __fastfail(8);

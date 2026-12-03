@@ -8,7 +8,11 @@ use Windows-local paths.
 | Requirement | Implementation and tests |
 | --- | --- |
 | Embedded wasm32 execution | `runtime`: real compiled integer guests, checked entry signature, malformed headers/sections, unknown imports |
+| AOT native address execution | `aot_worker`: separate compiler, fixed low and high addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
+| NT-only AOT worker | `aot_worker_dependencies`: only NTDLL imports, link-map checks, and PE protection flags |
+| Native address management | `native_virtual_memory`: reservation conflicts, placeholder reuse, decommit and recommit, protection, section aliases, and concurrent commitment quota |
+| Process sandbox | `worker_sandbox`: LPAC file, process, and handle access checks, plus low and high mappings under the LPAC token |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
 | Internal guest ABI | `wani_v2`, explicit wasm32 pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
@@ -28,9 +32,16 @@ use Windows-local paths.
 | Expanded NT file operations | `win32_application` compares file metadata, seek, resize, flush, direct NT offsets and append with native Windows; `file_authority` checks resize rights and quota boundaries |
 | Directory enumeration | `directory`: native/WASM Win32 and direct NT comparisons, scanner oracle, Unicode, wildcard and buffer boundaries, restart, independent cursors, heap exhaustion/recovery, and reparse denial |
 
-The build registers twelve CTest suites. Timing-based startup interruption supplements the atomic creation contract; it cannot force every kernel scheduling interleaving. The tests do not establish containment after a native engine escape. The engine, host adapters, and operator-selected grant roots are trusted. A read grant also permits an existing hard link in that directory; object identity outside the granted namespace is not tracked.
+Timing-based startup interruption supplements the atomic creation contract.
+The LPAC tests exercise specific Windows object access checks. A read grant
+also permits an existing hard link in that directory. The broker treats the
+granted names as the authority boundary.
 
-Supported execution remains single-threaded integer wasm32 on the validated Windows build. Full WINE integration, existing PE applications, floating point, threads, GUI, dynamic translation, replay, and process cloning require separate work. Restricted-token execution has been tested; installation under a separately provisioned account has not. There has been no independent security audit or broad Windows-version validation.
+The `wani run` SDK path supports single-threaded integer wasm32 on the
+validated Windows build. The AOT tests use freestanding guests and explicitly
+mapped addresses. Full WINE integration, existing PE applications, floating
+point, threads, GUI, dynamic translation, replay, and process cloning require
+separate work.
 
 ## Run the checks
 

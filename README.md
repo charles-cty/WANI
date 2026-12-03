@@ -63,13 +63,17 @@ Keep the source and build directories on a Windows filesystem. From the source c
 .\scripts\build.ps1 -WasiSdkDirectory 'C:\Tools\wasi-sdk-34.0-x86_64-windows'
 ```
 
-Initialize the WINE submodule with `git submodule update --init` before building. The build script discovers Visual Studio, fetches the pinned wasm3 revision if absent, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. `-EngineDirectory` and `-WineDirectory` can select existing unmodified checkouts at the pinned revisions. WSL is not required for building or running WANI.
+Initialize the WINE and Wasmtime submodules with `git submodule update --init` before building. The AOT tests use Rust 1.95 or later for `x86_64-pc-windows-msvc`. The build script discovers Visual Studio, fetches the pinned wasm3 revision if absent, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. `-EngineDirectory` and `-WineDirectory` can select existing unmodified checkouts at the pinned revisions. Build and run WANI from a Windows-local directory.
 
 For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
 
 ## Isolation model
 
-The engine and native adapters are trusted. Guest WASM can access external resources only through linked imports. Workers run under the current user's account; an engine escape can expose that account's authority. This release does not claim containment after an engine escape.
+The broker owns all application resource grants. The worker runs under a fresh
+less-privileged AppContainer identity with zero capabilities. The sandbox
+assumes the worker can be compromised. The broker validates requests before
+using its resource grants. Windows objects granted to all restricted application
+packages are part of the LPAC environment.
 
 The worker loads only its image and `ntdll.dll`. The broker duplicates only the two channel handles into the worker, applies process memory and lifetime limits, and cleans up owned file handles when a session ends. Each session has its own broker and worker.
 

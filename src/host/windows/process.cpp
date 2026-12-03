@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/process.hpp"
+#include "common/protocol.hpp"
 #include "handle.hpp"
 #include "native_process.hpp"
 #include "nt_io.hpp"
@@ -89,10 +90,10 @@ UniqueHandle lowbox_token(PSID sid)
     return UniqueHandle(raw);
 }
 
-void verify_worker_token(HANDLE process, PSID sid)
+void verify_lpac_token(HANDLE process, PSID sid)
 {
     HANDLE raw = nullptr;
-    check(OpenProcessToken(process, TOKEN_QUERY, &raw) != 0, "Cannot open native worker token");
+    check(OpenProcessToken(process, TOKEN_QUERY, &raw) != 0, "Cannot open sandboxed process token");
     UniqueHandle token(raw);
     // The token carries the opt-out as a UINT64 security attribute.
     struct SecurityAttribute {
@@ -114,22 +115,22 @@ void verify_worker_token(HANDLE process, PSID sid)
     const auto attribute = reinterpret_cast<const SecurityAttributes*>(claims);
     check(status >= 0 && attribute->version == 1 && attribute->count == 1 &&
         attribute->entries->type == 2 /* TOKEN_SECURITY_ATTRIBUTE_TYPE_UINT64 */ &&
-        attribute->entries->count == 1 && attribute->entries->values[0] == 1, "Worker token requires LPAC");
+        attribute->entries->count == 1 && attribute->entries->values[0] == 1, "Sandbox token requires LPAC");
     DWORD bytes = 0;
     alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char identity[
         sizeof(TOKEN_APPCONTAINER_INFORMATION) + SECURITY_MAX_SID_SIZE];
     check(GetTokenInformation(token.get(), TokenAppContainerSid, identity, sizeof(identity), &bytes) != 0 &&
         EqualSid(reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(identity)->TokenAppContainer, sid),
-        "Unexpected worker AppContainer identity");
+        "Unexpected AppContainer identity");
     TOKEN_GROUPS capabilities{};
     check(GetTokenInformation(token.get(), TokenCapabilities, &capabilities, sizeof(capabilities), &bytes) != 0 &&
-        !capabilities.GroupCount, "Unexpected worker capabilities");
+        !capabilities.GroupCount, "Unexpected AppContainer capabilities");
     alignas(TOKEN_MANDATORY_LABEL) unsigned char integrity[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
     check(GetTokenInformation(token.get(), TokenIntegrityLevel, integrity, sizeof(integrity), &bytes) != 0,
-        "Cannot query worker integrity level");
+        "Cannot query AppContainer integrity level");
     const auto label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity)->Label.Sid;
     check(*GetSidSubAuthority(label, *GetSidSubAuthorityCount(label) - 1) <= SECURITY_MANDATORY_LOW_RID,
-        "Unexpected worker integrity level");
+        "Unexpected AppContainer integrity level");
 }
 
 Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job)
@@ -180,7 +181,7 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
     }
     Child child{UniqueHandle(process_handle), UniqueHandle(thread_handle)};
     check(status >= 0, "Cannot create native worker");
-    verify_worker_token(child.process.get(), package.get());
+    verify_lpac_token(child.process.get(), package.get());
     HANDLE remote_input = nullptr, remote_output = nullptr;
     check(DuplicateHandle(GetCurrentProcess(), input, child.process.get(), &remote_input, FILE_READ_DATA | SYNCHRONIZE, FALSE, 0) != 0,
         "Cannot transfer worker input handle");
@@ -246,9 +247,128 @@ private:
     std::thread watcher_;
 };
 
+std::filesystem::path sibling(const wchar_t* name)
+{
+    wchar_t executable[32768];
+    const auto size = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
+    check(size && size < std::size(executable), "Cannot locate WANI executable");
+    return std::filesystem::path(executable).parent_path() / name;
+}
+
+UniqueHandle limited_job(SIZE_T memory_bytes)
+{
+    UniqueHandle job(CreateJobObjectW(nullptr, nullptr));
+    check(static_cast<bool>(job), "Cannot create process job");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.ProcessMemoryLimit = memory_bytes;
+    check(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != 0,
+        "Cannot configure process job limits");
+    return job;
+}
+
+struct Pipe {
+    UniqueHandle read, write;
+    explicit Pipe(bool child_reads)
+    {
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
+        HANDLE input, output;
+        check(CreatePipe(&input, &output, &attributes, 65536) != 0, "Cannot create compiler pipe");
+        read.reset(input);
+        write.reset(output);
+        check(SetHandleInformation(child_reads ? output : input, HANDLE_FLAG_INHERIT, 0) != 0,
+            "Cannot protect the broker end of the compiler pipe");
+    }
+};
+
+class CompilerAttributes {
+public:
+    CompilerAttributes()
+    {
+        constexpr DWORD count = 2;
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, count, 0, &size);
+        check(size != 0, "Cannot size compiler process attributes");
+        storage_ = std::make_unique<unsigned char[]>(size);
+        check(InitializeProcThreadAttributeList(get(), count, 0, &size) != 0, "Cannot initialize compiler process attributes");
+    }
+    ~CompilerAttributes() { DeleteProcThreadAttributeList(get()); }
+    LPPROC_THREAD_ATTRIBUTE_LIST get() const { return reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.get()); }
+    void set(DWORD_PTR attribute, void* value, std::size_t size)
+    {
+        check(UpdateProcThreadAttribute(get(), 0, attribute, value, size, nullptr, nullptr) != 0,
+            "Cannot set compiler process attribute");
+    }
+private:
+    std::unique_ptr<unsigned char[]> storage_;
+};
+
 }
 
 namespace wani::host {
+std::vector<unsigned char> compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms)
+{
+    check(!module.empty() && module.size() <= max_module_bytes, "Module size is outside the supported range");
+    const auto compiler = sibling(L"wani-aot.exe");
+    const auto directory = compiler.parent_path();
+    Pipe input(true), output(false);
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, TRUE};
+    UniqueHandle diagnostics(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &attributes,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    check(static_cast<bool>(diagnostics), "Cannot open compiler diagnostics sink");
+
+    auto job = limited_job(1024 * 1024 * 1024);
+
+    HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
+    HANDLE job_handle = job.get();
+    CompilerAttributes launch_attributes;
+    launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
+    launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = inherited[0];
+    startup.StartupInfo.hStdOutput = inherited[1];
+    startup.StartupInfo.hStdError = inherited[2];
+    startup.lpAttributeList = launch_attributes.get();
+    PROCESS_INFORMATION process{};
+    wchar_t environment[2]{};
+    if (!CreateProcessW(compiler.c_str(), nullptr, nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment,
+        directory.c_str(), &startup.StartupInfo, &process))
+        throw std::runtime_error("Cannot start the AOT compiler (Windows error " + std::to_string(GetLastError()) + ")");
+    Child child{UniqueHandle(process.hProcess), UniqueHandle(process.hThread)};
+    child.thread.reset();
+    input.read.reset();
+    output.write.reset();
+    diagnostics.reset();
+    Deadline deadline(job.get(), timeout_ms);
+
+    const bool sent = wani::send(input.write.get(), module.data(), static_cast<std::uint32_t>(module.size()));
+    input.write.reset();
+    std::vector<unsigned char> artifact;
+    unsigned char chunk[65536];
+    while (sent) {
+        DWORD bytes = 0;
+        if (!ReadFile(output.read.get(), chunk, sizeof(chunk), &bytes, nullptr)) {
+            check(!deadline.expired(), "AOT compilation deadline exceeded");
+            check(GetLastError() == ERROR_BROKEN_PIPE, "Cannot read the AOT compiler output");
+            break;
+        }
+        if (!bytes) break;
+        check(bytes <= max_artifact_bytes - artifact.size(), "AOT artifact exceeds the size limit");
+        artifact.insert(artifact.end(), chunk, chunk + bytes);
+    }
+    check(!deadline.expired(), "AOT compilation deadline exceeded");
+    check(WaitForSingleObject(child.process.get(), INFINITE) == WAIT_OBJECT_0, "Cannot wait for the AOT compiler");
+    check(!deadline.expired(), "AOT compilation deadline exceeded");
+    DWORD code = 1;
+    check(GetExitCodeProcess(child.process.get(), &code) && !code && sent && !artifact.empty(), "AOT compilation failed");
+    return artifact;
+}
+
 std::uint32_t random_bytes(void* buffer, std::uint32_t length)
 {
     if (!length) return WANI_STATUS_SUCCESS;
@@ -316,19 +436,8 @@ struct Worker::State {
         UniqueHandle response_read(first);
         response_write.reset(second);
         check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
-        job.reset(CreateJobObjectW(nullptr, nullptr));
-        check(static_cast<bool>(job), "Cannot create worker job");
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-            JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-        limits.BasicLimitInformation.ActiveProcessLimit = 1;
-        limits.ProcessMemoryLimit = 512 * 1024 * 1024;
-        check(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != 0,
-            "Cannot configure worker limits");
-        wchar_t executable[32768];
-        const auto path_size = GetModuleFileNameW(nullptr, executable, 32768);
-        check(path_size != 0 && path_size < 32768, "Cannot locate worker executable");
-        child.emplace(launch((std::filesystem::path(executable).parent_path() / L"wani-worker.exe").wstring(),
+        job = limited_job(512 * 1024 * 1024);
+        child.emplace(launch(sibling(L"wani-worker.exe").wstring(),
             response_read.get(), request_write.get(), job.get()));
         request_write.reset();
         response_read.reset();

@@ -2,7 +2,10 @@
 use std::error::Error;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
-use wasmtime::{Config, Engine};
+use wasmtime::Engine;
+
+#[path = "../config.rs"]
+mod config;
 
 const MAX_MODULE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -16,12 +19,7 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
         return Err("module size is outside the supported range".into());
     }
 
-    let mut config = Config::new();
-    config.target("x86_64-pc-windows-msvc")?;
-    config.wasm_memory64(true);
-    config.wasm_multi_memory(false);
-    config.consume_fuel(true);
-    let engine = Engine::new(&config)?;
+    let engine = Engine::new(&config::aot_config()?)?;
     let artifact = engine.precompile_module(&module)?;
 
     let mut output = io::stdout().lock();

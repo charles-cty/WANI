@@ -2,4 +2,5 @@
 /_deps/
 /out/
 /engine/target/
+/engine/worker/target/
 

@@ -112,6 +112,40 @@ if(BUILD_TESTING)
     set_tests_properties(native_virtual_memory PROPERTIES TIMEOUT 25)
 endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
+if(BUILD_TESTING AND WASI_SDK_DIR)
+    find_program(CARGO_EXECUTABLE cargo REQUIRED)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasmtime/crates/wasmtime/Cargo.toml")
+        message(FATAL_ERROR "Initialize the Wasmtime fork with git submodule update --init")
+    endif()
+    set(WANI_AOT_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker/release/wani_aot_worker.lib")
+    add_custom_target(wani_aot_tools
+        COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
+            "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker"
+        COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
+            "${CMAKE_CURRENT_SOURCE_DIR}/engine/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/aot-worker"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot/release/wani-aot.exe"
+            "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-aot.exe"
+        BYPRODUCTS "${WANI_AOT_LIBRARY}" VERBATIM)
+    wani_native_worker(wani_aot_probe tests/aot-worker.cpp)
+    target_sources(wani_aot_probe PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+    target_compile_definitions(wani_aot_probe PRIVATE WANI_AOT_TEST_WORKER)
+    target_link_libraries(wani_aot_probe PRIVATE "${WANI_AOT_LIBRARY}")
+    add_dependencies(wani_aot_probe wani_aot_tools)
+    set_target_properties(wani_aot_probe PROPERTIES OUTPUT_NAME wani-worker
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/aot-worker")
+    add_executable(wani_aot_tests tests/aot-worker.cpp src/host/windows/process.cpp)
+    set_target_properties(wani_aot_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/aot-worker")
+    target_link_libraries(wani_aot_tests PRIVATE wani_files advapi32 bcrypt mincore userenv)
+    target_compile_options(wani_aot_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_dependencies(wani_aot_tests wani_aot_probe)
+    add_test(NAME aot_worker COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot-worker.ps1"
+        -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+    set_tests_properties(aot_worker PROPERTIES TIMEOUT 60)
+    add_test(NAME aot_worker_dependencies COMMAND "${PWSH_EXECUTABLE}" -File
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker-dependencies.ps1" -Worker "$<TARGET_FILE:wani_aot_probe>"
+        -Map "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-worker.map" -Dumpbin "${DUMPBIN_EXECUTABLE}")
+endif()
 if(WASI_SDK_DIR)
     set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
     if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
