@@ -84,7 +84,8 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const auto id = next_id_++;
     files_.emplace(id, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), directory,
         mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
-        (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0});
+        (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0,
+        (open_mode & WANI_CREATE_APPEND_ONLY) != 0});
     return {WANI_STATUS_SUCCESS, id};
 }
 
@@ -111,7 +112,14 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
     if (length > write_budget_ || offset > max_file_bytes_ || length > max_file_bytes_ - offset)
         return {WANI_STATUS_QUOTA_EXCEEDED};
     if (!length) return {};
-    const auto result = found->second.opened->file.write(offset, buffer, length);
+    const auto& file = found->second.opened->file;
+    if (found->second.append_only) {
+        // Charge against the actual append offset. The open excludes other writers.
+        wani_file_info info{};
+        if (const auto queried = file.information(info); queried.status) return queried;
+        if (offset != info.size) return {WANI_STATUS_ACCESS_DENIED};
+    }
+    const auto result = file.write(offset, buffer, length);
     write_budget_ -= result.value;
     return result;
 }
@@ -224,7 +232,7 @@ FileResult Files::set_size(std::uint32_t id, std::uint64_t size, bool allocation
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (size > max_file_bytes_) return {WANI_STATUS_QUOTA_EXCEEDED};
     wani_file_info current{};
@@ -253,7 +261,7 @@ FileResult Files::make_sparse(std::uint32_t id)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.opened->file.make_sparse();
 }
 
@@ -262,7 +270,7 @@ FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_
     if (!valid_zero_range(begin, end)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (begin == end) return {};
 
     const auto& file = found->second.opened->file;
@@ -344,7 +352,7 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (update.creation < 0 || update.access < 0 || update.write < 0 || update.change < 0 ||
         update.reserved || (update.attributes & ~WANI_FILE_ATTRIBUTES) ||
         ((update.attributes & WANI_FILE_ATTR_NORMAL) && update.attributes != WANI_FILE_ATTR_NORMAL))

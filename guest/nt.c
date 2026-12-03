@@ -1038,7 +1038,13 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         mode = WANI_OPEN_METADATA | read_sharing(sharing);
     else if (create_file) {
         const ACCESS_MASK data_access = access & ~DELETE;
-        if (data_access == (GENERIC_WRITE | base) || data_access == FILE_GENERIC_WRITE)
+        const ACCESS_MASK append = FILE_APPEND_DATA | SYNCHRONIZE;
+        if (data_access == append || data_access == (append | FILE_READ_ATTRIBUTES))
+            mode = WANI_CREATE_NEW | WANI_CREATE_APPEND_ONLY;
+        else if (data_access == (GENERIC_READ | FILE_APPEND_DATA | base) ||
+                 data_access == (FILE_GENERIC_READ | FILE_APPEND_DATA))
+            mode = WANI_CREATE_READ_WRITE | WANI_CREATE_APPEND_ONLY;
+        else if (data_access == (GENERIC_WRITE | base) || data_access == FILE_GENERIC_WRITE)
             mode = WANI_CREATE_NEW;
         else if (data_access == (GENERIC_READ | GENERIC_WRITE | base) ||
                  data_access == (FILE_GENERIC_READ | FILE_GENERIC_WRITE))
@@ -2341,15 +2347,17 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (event || apc || context || key) return io->Status = STATUS_NOT_SUPPORTED;
-    uint64_t position = handles[slot].file->position;
-    if (offset && offset->QuadPart != -2) {
-        if (offset->QuadPart == -1 && writing) {
-            wani_file_info info;
-            NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, WANI_FILE_BASIC, &info);
-            if (status) return io->Status = status;
-            position = info.size;
-        } else if (offset->QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
-        else position = offset->QuadPart;
+    GuestOpenFile* file = handles[slot].file;
+    const ACCESS_MASK write_rights = file->access & (FILE_APPEND_DATA | FILE_WRITE_DATA);
+    uint64_t position = file->position;
+    if (writing && (write_rights == FILE_APPEND_DATA || (offset && offset->QuadPart == -1))) {
+        wani_file_info info;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, WANI_FILE_BASIC, &info);
+        if (status) return io->Status = status;
+        position = info.size;
+    } else if (offset && offset->QuadPart != -2) {
+        if (offset->QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
+        position = offset->QuadPart;
     }
     if (position > INT64_MAX || length > INT64_MAX - position)
         return io->Status = STATUS_INVALID_PARAMETER;
@@ -2366,7 +2374,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             break;
         }
         position += count;
-        if (count) handles[slot].file->position = position;
+        if (count) file->position = position;
         io->Information += count;
         if (count < chunk || !chunk) break;
     } while (io->Information < length);

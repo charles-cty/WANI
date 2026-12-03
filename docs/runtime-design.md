@@ -399,6 +399,13 @@ Enumeration requires mode 3 or a newly created directory handle.
 Mode 7 exclusively creates a new output file with read and write access on
 the returned handle. The same write budget and extent limit as mode 2 apply.
 
+Modes 2 and 7 accept `WANI_CREATE_APPEND_ONLY` (bit 27). The Windows handle
+has append access. For a nonempty PAL write, the requested offset must equal
+the current EOF. The broker checks the offset before writing and charges the
+ordinary cumulative write budget. Resize, allocation changes, zeroing, sparse
+marking, and basic metadata updates require a full write handle. Duplicates
+retain the append restriction.
+
 Ordinary file modes 1, 2, 4, and 7 accept `WANI_OPEN_WRITE_THROUGH` (bit 24),
 `WANI_OPEN_SEQUENTIAL` (bit 25), and `WANI_OPEN_RANDOM` (bit 26). The first
 flag requests write-through I/O. The other flags give the filesystem cache

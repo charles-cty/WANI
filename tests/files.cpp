@@ -222,6 +222,30 @@ static void allocated_range_authority_tests(const fs::path& root)
         range.offset + range.length >= 3, "Allocated range query failed on authorized input data");
 }
 
+static void append_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 2, 3);
+    const auto mode = WANI_CREATE_NEW | WANI_CREATE_APPEND_ONLY;
+    require(files.open(WANI_INPUT_DIRECTORY, "append", mode).status == WANI_STATUS_ACCESS_DENIED,
+        "Append creation accepted under the input grant");
+    const auto file = files.open(WANI_OUTPUT_DIRECTORY, "append", mode);
+    require(file.status == 0, "Cannot create append-only fixture");
+    require(files.write(file.value, 0, "AB", 2).value == 2, "Initial append failed");
+    const auto copy = files.duplicate(file.value);
+    require(copy.status == 0, "Cannot duplicate append-only handle");
+    require(files.write(copy.value, 0, "Z", 1).status == WANI_STATUS_ACCESS_DENIED &&
+        files.resize(copy.value, 0).status == WANI_STATUS_ACCESS_DENIED &&
+        files.zero_range(copy.value, 0, 1).status == WANI_STATUS_ACCESS_DENIED,
+        "Append-only handle changed existing bytes");
+    require(files.write(copy.value, 2, "CD", 2).status == WANI_STATUS_QUOTA_EXCEEDED &&
+        files.write(copy.value, 2, "C", 1).value == 1, "Append did not enforce the write and extent budget");
+    require(files.close(file.value).status == 0 && files.close(copy.value).status == 0, "Cannot close append fixture");
+    std::ifstream input(root / "output" / "append", std::ios::binary);
+    char contents[3];
+    require(input.read(contents, sizeof(contents)) && !std::memcmp(contents, "ABC", sizeof(contents)),
+        "Append fixture has the wrong contents");
+}
+
 static void rename_tests(const fs::path& root)
 {
     const auto output = root / "output";
@@ -268,6 +292,7 @@ int main()
         allocation_tests(root);
         zero_range_tests(root);
         allocated_range_authority_tests(root);
+        append_tests(root);
         rename_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);

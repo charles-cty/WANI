@@ -95,7 +95,7 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     HANDLE opened = nullptr;
     ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     if (directory) access |= FILE_LIST_DIRECTORY | FILE_TRAVERSE;
-    if (writable) access |= FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
+    if (writable) access |= (open_flags & WANI_CREATE_APPEND_ONLY) ? FILE_APPEND_DATA : FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     ULONG options = synchronous_nonalert | open_reparse_point | type_options;
     if (open_flags & WANI_CREATE_DELETE_ON_CLOSE) options |= delete_on_close;

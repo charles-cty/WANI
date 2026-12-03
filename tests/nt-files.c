@@ -472,6 +472,32 @@ static int check_file_open_options(void)
     return 0;
 }
 
+static int check_append_only(void)
+{
+    const WCHAR path[] = L"output/append-only.tmp";
+    HANDLE file = CreateFileW(path, GENERIC_READ | FILE_APPEND_DATA, 0, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    DWORD count;
+    CHECK(WriteFile(file, "A", 1, &count, NULL) && count == 1);
+    LARGE_INTEGER offset = {.QuadPart = 0};
+    CHECK(SetFilePointerEx(file, offset, NULL, FILE_BEGIN));
+    CHECK(WriteFile(file, "B", 1, &count, NULL) && count == 1);
+    IO_STATUS_BLOCK io;
+    offset.QuadPart = 500;
+    CHECK(Write(file, NULL, NULL, NULL, &io, (void*)"CD", 2, &offset, NULL) == 0 && io.Information == 2);
+    offset.QuadPart = 0;
+    LARGE_INTEGER actual;
+    CHECK(SetFilePointerEx(file, offset, &actual, FILE_CURRENT) && actual.QuadPart == 4);
+    CHECK(SetFilePointerEx(file, offset, NULL, FILE_BEGIN));
+    CHECK(!SetEndOfFile(file) && GetLastError() == ERROR_ACCESS_DENIED);
+    char result[5] = {0};
+    CHECK(ReadFile(file, result, sizeof(result), &count, NULL) && count == 4);
+    CHECK(result[0] == 'A' && result[1] == 'B' && result[2] == 'C' && result[3] == 'D');
+    CHECK(CloseHandle(file));
+    return 0;
+}
+
 static int check_cancel_io(HANDLE file)
 {
     IO_STATUS_BLOCK io = {.Status = 99, .Information = 7};
@@ -777,6 +803,8 @@ int main(int argc, char** argv)
     if (text_error) return text_error;
     const int file_options_error = check_file_open_options();
     if (file_options_error) return file_options_error;
+    const int append_error = check_append_only();
+    if (append_error) return append_error;
     const int conversion_error = check_text_conversion();
     if (conversion_error) return conversion_error;
     const int adjustment_error = check_clock_adjustment();

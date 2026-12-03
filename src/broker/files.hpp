@@ -48,6 +48,7 @@ private:
         std::uint32_t grant;
         std::uint32_t mode;
         bool delete_access;
+        bool append_only = false;
     };
     host::File input_;
     host::File output_;

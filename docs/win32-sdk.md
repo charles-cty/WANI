@@ -44,6 +44,11 @@ and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
+Use `FILE_APPEND_DATA` with `CREATE_NEW` to create an append-only output.
+Add `GENERIC_READ` to read the same file. Writes append at EOF even after
+seeking, and consume the session write budget. `SetEndOfFile` requires a
+full write handle.
+
 Ordinary files support `FILE_FLAG_WRITE_THROUGH`, `FILE_FLAG_SEQUENTIAL_SCAN`,
 and `FILE_FLAG_RANDOM_ACCESS` on creation, open, and reopen. The broker passes
 these flags to the host open. A request with `FILE_FLAG_OPEN_REPARSE_POINT`

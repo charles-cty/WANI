@@ -74,6 +74,13 @@ New output files support zero sharing, the read-only, hidden, system,
 archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE` with
 `DELETE` access.
 
+Use `FILE_APPEND_DATA | SYNCHRONIZE` when creating a new append-only output.
+The access mask can include `FILE_READ_ATTRIBUTES` or `FILE_GENERIC_READ`.
+`NtWriteFile` selects EOF for this handle even if the caller passes an explicit
+offset or seeks before the write. A nonempty write advances the shared position
+to the end of the written data. Size changes and other content mutations
+require full write access.
+
 Duplicate an open file or directory with the current process pseudohandle
 as both process arguments. The duplicate has the original access and shares
 its file position or directory cursor. Use `DUPLICATE_SAME_ACCESS` and
@@ -379,6 +386,7 @@ original implementations through the guest NT layer.
 | Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
+| Append to a newly created output | `CreateFileW/A` or `CreateFile2` with `FILE_APPEND_DATA` and optional `GENERIC_READ` | `NtCreateFile` with append-only access, then `NtWriteFile` at EOF | `open` with append access and the existing `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Copy an ordinary input file to an absent output path | `CopyFileW`, `CopyFileExW`, or `CopyFile2` | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update | Existing file and metadata services |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
@@ -469,7 +477,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths, LX stat records, and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |
