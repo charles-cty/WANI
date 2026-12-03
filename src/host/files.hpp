@@ -34,6 +34,7 @@ public:
     FileResult volume_space(wani_volume_space& result) const;
     FileResult volume_usage(wani_volume_usage& result) const;
     FileResult volume_device(wani_volume_device& result) const;
+    FileResult volume_sectors(wani_volume_sectors& result) const;
     FileResult normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;

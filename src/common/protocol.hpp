@@ -13,7 +13,7 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
     file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info, filesystem_info,
     volume_space, file_duplicate, file_set_basic, volume_usage, file_delete_pending, file_rename, volume_device,
-    file_name, file_reopen
+    file_name, file_reopen, volume_sectors
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -22,6 +22,7 @@ static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_in
 static_assert(sizeof(wani_volume_space) == 24 && offsetof(wani_volume_space, sectors_per_unit) == 16);
 static_assert(sizeof(wani_volume_usage) == 96 && offsetof(wani_volume_usage, sectors_per_unit) == 88);
 static_assert(sizeof(wani_volume_device) == 8);
+static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_times) == 24 && offsetof(wani_file_times, write) == 16);
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
@@ -131,6 +132,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::volume_space:
     case Operation::volume_usage:
     case Operation::volume_device:
+    case Operation::volume_sectors:
     case Operation::flush:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::resize:

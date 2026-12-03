@@ -45,6 +45,7 @@ execution without returning.
 | `volume_space` | Query capacity and allocation-unit geometry for the volume containing an open object |
 | `volume_usage` | Query detailed space accounting for the volume containing an open object |
 | `volume_device` | Query the device class and characteristics of the volume containing an open object |
+| `volume_sectors` | Query sector sizes and alignment on the volume containing an open object |
 | `file_storage` | Query buffer alignment or compression metadata for an open object |
 | `file_set_times` | Set creation, access, or write time on a live writable output file |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
@@ -90,6 +91,7 @@ filesystem_info(handle:i32, filesystem_out:i32) -> i32
 volume_space(handle:i32, space_out:i32) -> i32
 volume_usage(handle:i32, usage_out:i32) -> i32
 volume_device(handle:i32, device_out:i32) -> i32
+volume_sectors(handle:i32, sectors_out:i32) -> i32
 file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
 file_set_times(handle:i32, times:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
@@ -199,6 +201,13 @@ running the broker. WANI enforces its session write budget separately.
 `volume_device` writes two little-endian 32-bit fields for an open session
 handle. The fields contain the backing volume's NT device type and
 characteristic bits. Errors preserve the output.
+
+`volume_sectors` writes seven little-endian 32-bit fields. The record contains
+the logical sector size, the physical sector sizes for atomicity and
+performance, the filesystem's effective physical sector size for atomicity,
+NT storage flags, and the sector and partition alignment offsets. Sizes and
+offsets are in bytes. An unknown offset is `UINT32_MAX`. Errors preserve the
+output.
 
 `file_name` returns a counted UTF-16 name beginning with a backslash. The root
 name is a single backslash. The broker gets the normalized names of the file

@@ -179,6 +179,8 @@ device name modes require APIs for guest volume identities.
 either grant. They report available space and capacity on the backing volume.
 `GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage
 pool counts where the backing filesystem provides them.
+`GetFileInformationByHandleEx(FileStorageInfo)` returns sector sizes, storage
+flags, and alignment offsets from the backing volume of an open file or directory.
 Use the session's write budget to determine how much the guest may write.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.

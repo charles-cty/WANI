@@ -21,7 +21,7 @@ an unsupported-operation error.
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, and `FileFsFullSizeInformationEx` for file and directory handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
 
 Open calls accept case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -255,6 +255,7 @@ original implementations through the guest NT layer.
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_storage` |
+| Query sector sizes and alignment | `GetFileInformationByHandleEx(FileStorageInfo)` | `NtQueryVolumeInformationFile(FileFsSectorSizeInformation)` | `volume_sectors` |
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_info` |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_times` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize`, `file_set_times`, and `file_set_basic` |

@@ -385,6 +385,17 @@ FileResult File::volume_device(wani_volume_device& result) const
     return {static_cast<std::uint32_t>(status)};
 }
 
+FileResult File::volume_sectors(wani_volume_sectors& result) const
+{
+    wani_volume_sectors sectors{};
+    IO_STATUS_BLOCK io{};
+    // The fixed-width record matches FileFsSectorSizeInformation.
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &sectors, sizeof(sectors), 11 /* FileFsSectorSizeInformation */);
+    if (!status) result = sectors;
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const
 {
     struct Name { ULONG bytes; WCHAR text[32767]; };

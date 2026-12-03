@@ -156,6 +156,13 @@ typedef struct wani_volume_device {
     uint32_t type, characteristics;
 } wani_volume_device;
 WANI_IMPORT("volume_device") uint32_t wani_get_volume_device(uint32_t handle, wani_volume_device* device);
+/* Sector sizes and alignment offsets in bytes. Unknown offsets are UINT32_MAX.
+ * Flags describe sector and partition alignment and storage capabilities. */
+typedef struct wani_volume_sectors {
+    uint32_t logical_bytes, atomic_bytes, performance_bytes, filesystem_atomic_bytes;
+    uint32_t flags, sector_offset, partition_offset;
+} wani_volume_sectors;
+WANI_IMPORT("volume_sectors") uint32_t wani_get_volume_sectors(uint32_t handle, wani_volume_sectors* result);
 /* Counted UTF-16 name within the grant, starting with a separator. */
 WANI_IMPORT("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
     uint32_t capacity, uint32_t* name_bytes);

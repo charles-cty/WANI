@@ -172,6 +172,13 @@ FileResult Files::volume_device(std::uint32_t id, wani_volume_device& result)
     return found->second.object->volume_device(result);
 }
 
+FileResult Files::volume_sectors(std::uint32_t id, wani_volume_sectors& result)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    return found->second.object->volume_sectors(result);
+}
+
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
 {
     const auto found = files_.find(id);

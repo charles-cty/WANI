@@ -1,0 +1,32 @@
+diff --git a/include/winbase.h b/include/winbase.h
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -557,4 +557,14 @@ typedef struct _FILE_COMPRESSION_INFO {
+ } FILE_COMPRESSION_INFO, *PFILE_COMPRESSION_INFO;
+
++typedef struct _FILE_STORAGE_INFO {
++    ULONG LogicalBytesPerSector;
++    ULONG PhysicalBytesPerSectorForAtomicity;
++    ULONG PhysicalBytesPerSectorForPerformance;
++    ULONG FileSystemEffectivePhysicalBytesPerSectorForAtomicity;
++    ULONG Flags;
++    ULONG ByteOffsetForSectorAlignment;
++    ULONG ByteOffsetForPartitionAlignment;
++} FILE_STORAGE_INFO, *PFILE_STORAGE_INFO;
++
+ typedef struct _FILE_REMOTE_PROTOCOL_INFO {
+     USHORT StructureVersion;
+diff --git a/wine-file.c b/wine-file.c
+--- a/wine-file.c
++++ b/wine-file.c
+@@ -3223,6 +3223,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_I
+-    case FileRemoteProtocolInfo:
+     case FileStorageInfo:
++        status = NtQueryVolumeInformationFile( handle, &io, info, size, FileFsSectorSizeInformation );
++        break;
++
++    case FileRemoteProtocolInfo:
+     case FileDispositionInfoEx:
+     case FileRenameInfoEx:
+     case FileCaseSensitiveInfo:
+         FIXME( "%p, %u, %p, %lu\n", handle, class, info, size );

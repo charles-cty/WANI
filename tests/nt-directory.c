@@ -138,6 +138,19 @@ static int check_filesystem(HANDLE handle)
     word(device.type);
     word(device.characteristics);
 
+    FILE_STORAGE_INFO sectors = {0}, storage = {0};
+    sectors.LogicalBytesPerSector = UINT32_MAX;
+    CHECK(QueryVolume(handle, &io, &sectors, sizeof(sectors) - 1, 11 /* FileFsSectorSizeInformation */) ==
+        TEST_LENGTH_MISMATCH);
+    CHECK(sectors.LogicalBytesPerSector == UINT32_MAX);
+    CHECK(QueryVolume(handle, &io, &sectors, sizeof(sectors), 11) == 0 && io.Information == sizeof(sectors));
+    CHECK(sectors.LogicalBytesPerSector && sectors.PhysicalBytesPerSectorForAtomicity >= sectors.LogicalBytesPerSector);
+    CHECK(GetFileInformationByHandleEx(handle, FileStorageInfo, &storage, sizeof(storage)));
+    const unsigned char* direct = (const unsigned char*)&sectors;
+    const unsigned char* win32 = (const unsigned char*)&storage;
+    for (unsigned i = 0; i < sizeof(sectors); ++i) CHECK(direct[i] == win32[i]);
+    emit(&storage, sizeof(storage));
+
     DWORD serial = 0, max_component = 0, flags = 0;
     WCHAR label[257] = {0}, name[257] = {0};
     CHECK(GetVolumeInformationByHandleW(handle, label, ARRAYSIZE(label), &serial,
