@@ -13,6 +13,10 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_A
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtLockFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID,
+    PIO_STATUS_BLOCK, PLARGE_INTEGER, PLARGE_INTEGER, PULONG, BOOLEAN, BOOLEAN);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtUnlockFile(HANDLE, PIO_STATUS_BLOCK,
+    PLARGE_INTEGER, PLARGE_INTEGER, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE, PIO_STATUS_BLOCK,
@@ -443,6 +447,19 @@ FileResult File::flush() const
 {
     IO_STATUS_BLOCK io{};
     return {static_cast<std::uint32_t>(NtFlushBuffersFile(NativeAccess::get(object_), &io))};
+}
+
+FileResult File::lock_range(std::uint64_t offset, std::uint64_t length, std::uint32_t mode) const
+{
+    LARGE_INTEGER start{}, count{};
+    start.QuadPart = static_cast<LONGLONG>(offset);
+    count.QuadPart = static_cast<LONGLONG>(length);
+    IO_STATUS_BLOCK io{};
+    const auto handle = NativeAccess::get(object_);
+    const auto status = mode == WANI_UNLOCK ? NtUnlockFile(handle, &io, &start, &count, nullptr) :
+        NtLockFile(handle, nullptr, nullptr, nullptr, &io, &start, &count, nullptr, TRUE,
+            mode == WANI_LOCK_EXCLUSIVE);
+    return {static_cast<std::uint32_t>(status)};
 }
 
 FileResult File::set_delete_pending(bool pending) const

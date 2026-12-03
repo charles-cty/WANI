@@ -45,6 +45,9 @@
 #define WANI_OPEN_SHARE_DELETE 0x4000u
 #define WANI_OPEN_SHARE_FLAGS (WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE)
 #define WANI_OPEN_FLAGS (WANI_CREATE_FLAGS | WANI_OPEN_SHARE_FLAGS)
+#define WANI_LOCK_SHARED 1u
+#define WANI_LOCK_EXCLUSIVE 2u
+#define WANI_UNLOCK 3u
 #define WANI_DIRECTORY_SINGLE 1u
 #define WANI_DIRECTORY_RESTART 2u
 #define WANI_DIRECTORY_MASK 4u
@@ -201,6 +204,8 @@ WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_
 WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t path_bytes);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
+/* Try to lock a byte range immediately, or release an exact range. */
+WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.
  * Flags occupy bits 0..2, record class bits 8..15. Mask presence is explicit.
  * Success and BUFFER_OVERFLOW copy returned bytes; count is always written.

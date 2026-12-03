@@ -166,6 +166,28 @@ static int check_open_metadata(HANDLE handle, ACCESS_MASK expected_access, LONGL
     return 0;
 }
 
+static int check_file_locks(HANDLE input)
+{
+    HANDLE peer = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(peer != INVALID_HANDLE_VALUE);
+    /* The high words of both the offset and the length affect the conflict. */
+    CHECK(LockFile(input, 3, 1, 5, 1));
+    CHECK(LockFile(peer, 3, 0, 5, 0) && UnlockFile(peer, 3, 0, 5, 0));
+    CHECK(!LockFile(peer, 4, 2, 1, 0) && GetLastError() == ERROR_LOCK_VIOLATION);
+    CHECK(!UnlockFile(input, 3, 1, 4, 1) && GetLastError() == ERROR_NOT_LOCKED);
+    CHECK(UnlockFile(input, 3, 1, 5, 1));
+
+    OVERLAPPED offset = {0};
+    offset.Offset = 7;
+    CHECK(LockFileEx(input, LOCKFILE_FAIL_IMMEDIATELY, 0, 2, 0, &offset));
+    CHECK(LockFileEx(peer, LOCKFILE_FAIL_IMMEDIATELY, 0, 2, 0, &offset));
+    CHECK(!LockFile(input, 7, 0, 2, 0) && GetLastError() == ERROR_LOCK_VIOLATION);
+    CHECK(UnlockFileEx(input, 0, 2, 0, &offset));
+    CHECK(CloseHandle(peer));
+    CHECK(LockFile(input, 7, 0, 2, 0) && UnlockFile(input, 7, 0, 2, 0));
+    return 0;
+}
+
 static int check_process_times(void)
 {
     const HANDLE process = GetCurrentProcess();
@@ -414,6 +436,8 @@ int main(int argc, char** argv)
     FreePath(&path);
     int metadata_error = check_open_metadata(input, FILE_GENERIC_READ, 131077);
     if (metadata_error) return metadata_error;
+    const int locks_error = check_file_locks(input);
+    if (locks_error) return locks_error;
     const int process_information_error = check_process_information(input);
     if (process_information_error) return process_information_error;
     const int handle_flags_error = check_handle_flags(input);

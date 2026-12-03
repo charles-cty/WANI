@@ -73,7 +73,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::make_shared<host::File>(std::move(file)), directory,
+    files_.emplace(id, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), directory,
         mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
         (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0});
     return {WANI_STATUS_SUCCESS, id};
@@ -89,7 +89,7 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!length) return {};
-    return found->second.object->read(offset, buffer, length);
+    return found->second.opened->file.read(offset, buffer, length);
 }
 
 FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length)
@@ -102,14 +102,19 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
     if (length > write_budget_ || offset > max_file_bytes_ || length > max_file_bytes_ - offset)
         return {WANI_STATUS_QUOTA_EXCEEDED};
     if (!length) return {};
-    const auto result = found->second.object->write(offset, buffer, length);
+    const auto result = found->second.opened->file.write(offset, buffer, length);
     write_budget_ -= result.value;
     return result;
 }
 
 FileResult Files::close(std::uint32_t id)
 {
-    return {files_.erase(id) ? WANI_STATUS_SUCCESS : WANI_STATUS_INVALID_HANDLE};
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& opened = found->second.opened;
+    if (opened.use_count() == 1) lock_count_ -= opened->locks;
+    files_.erase(found);
+    return {};
 }
 
 FileResult Files::duplicate(std::uint32_t id)
@@ -134,10 +139,10 @@ FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
     if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
 
     host::File file;
-    const auto status = found->second.object->reopen(open_mode, file);
+    const auto status = found->second.opened->file.reopen(open_mode, file);
     if (status) return {status};
     const auto reopened = next_id_++;
-    files_.emplace(reopened, File{std::make_shared<host::File>(std::move(file)), grant, mode, false});
+    files_.emplace(reopened, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), grant, mode, false});
     return {WANI_STATUS_SUCCESS, reopened};
 }
 
@@ -145,7 +150,7 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    const auto& file = *found->second.object;
+    const auto& file = found->second.opened->file;
     switch (kind) {
     case WANI_FILE_BASIC: return query_record(buffer, file, &host::File::information);
     case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
@@ -168,7 +173,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    const auto& file = *found->second.object;
+    const auto& file = found->second.opened->file;
     switch (kind) {
     case WANI_VOLUME_INFO: return query_record(buffer, file, &host::File::volume);
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
@@ -193,7 +198,7 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     const auto& file = found->second;
-    return file.object->normalized_name(file.grant == WANI_INPUT_DIRECTORY ? input_ : output_, buffer, capacity);
+    return file.opened->file.normalized_name(file.grant == WANI_INPUT_DIRECTORY ? input_ : output_, buffer, capacity);
 }
 
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
@@ -204,11 +209,11 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (size > max_file_bytes_) return {WANI_STATUS_QUOTA_EXCEEDED};
     wani_file_info current{};
-    const auto queried = found->second.object->information(current);
+    const auto queried = found->second.opened->file.information(current);
     if (queried.status) return queried;
     const auto growth = size > current.size ? size - current.size : 0;
     if (growth > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
-    const auto result = found->second.object->resize(size);
+    const auto result = found->second.opened->file.resize(size);
     if (static_cast<std::int32_t>(result.status) >= 0) write_budget_ -= growth;
     return result;
 }
@@ -218,7 +223,34 @@ FileResult Files::flush(std::uint32_t id)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.object->flush();
+    return found->second.opened->file.flush();
+}
+
+FileResult Files::lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode)
+{
+    if (!valid_lock_mode(mode) || !valid_lock_range(offset, length)) return {WANI_STATUS_INVALID_PARAMETER};
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& file = found->second;
+    if (file.mode != WANI_OPEN_READ && !writable_output(file.mode)) return {WANI_STATUS_ACCESS_DENIED};
+
+    auto& opened = *file.opened;
+    if (mode == WANI_UNLOCK) {
+        if (!opened.locks) return {0xc000007eu}; // STATUS_RANGE_NOT_LOCKED
+    } else if (lock_count_ == max_handles_) {
+        return {WANI_STATUS_QUOTA_EXCEEDED};
+    }
+    const auto result = opened.file.lock_range(offset, length, mode);
+    if (!result.status) {
+        if (mode == WANI_UNLOCK) {
+            --opened.locks;
+            --lock_count_;
+        } else {
+            ++opened.locks;
+            ++lock_count_;
+        }
+    }
+    return result;
 }
 
 FileResult Files::set_delete_pending(std::uint32_t id, bool pending)
@@ -226,7 +258,7 @@ FileResult Files::set_delete_pending(std::uint32_t id, bool pending)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.object->set_delete_pending(pending);
+    return found->second.opened->file.set_delete_pending(pending);
 }
 
 FileResult Files::rename(std::uint32_t id, std::string_view path)
@@ -234,7 +266,7 @@ FileResult Files::rename(std::uint32_t id, std::string_view path)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.object->rename(output_, path);
+    return found->second.opened->file.rename(output_, path);
 }
 
 FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& update)
@@ -247,7 +279,7 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
         ((update.attributes & WANI_FILE_ATTR_NORMAL) && update.attributes != WANI_FILE_ATTR_NORMAL))
         return {WANI_STATUS_INVALID_PARAMETER};
     if (!update.creation && !update.access && !update.write && !update.change && !update.attributes) return {};
-    return found->second.object->set_basic(update);
+    return found->second.opened->file.set_basic(update);
 }
 
 FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
@@ -270,6 +302,6 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
         if (character < 32 || character == '/' || character == '\\' || character == ':')
             return {WANI_STATUS_INVALID_PARAMETER};
     }
-    return found->second.object->query_directory(options, mask, mask_bytes, buffer, capacity);
+    return found->second.opened->file.query_directory(options, mask, mask_bytes, buffer, capacity);
 }
 }

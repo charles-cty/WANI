@@ -112,6 +112,13 @@ with null extended parameters supports the same file access modes as
 
 Overlapped I/O, deletion by path, overwriting existing output paths, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
+Use `LockFile` to try an exclusive byte-range lock and `UnlockFile` to release
+its exact offset and length. `LockFileEx` accepts `LOCKFILE_FAIL_IMMEDIATELY`
+and optional `LOCKFILE_EXCLUSIVE_LOCK`. Supply a null event for the `Ex`
+calls. Locks require an ordinary file handle with read or write authority.
+They affect other opens of the same backing file, including host opens.
+Duplicate handles share locks and final close releases them.
+
 ## Rebuild and relink the library
 
 The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build produces headers and the library under `build/win32/sdk`. For another build directory, pass its `win32/sdk` path with `-SdkDirectory`. Git is needed to apply the patch during a rebuild.

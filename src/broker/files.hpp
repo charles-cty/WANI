@@ -25,6 +25,7 @@ public:
     FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);
+    FileResult lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode);
     FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);
     FileResult set_delete_pending(std::uint32_t id, bool pending);
     FileResult rename(std::uint32_t id, std::string_view path);
@@ -32,8 +33,12 @@ public:
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size(); }
 private:
+    struct OpenFile {
+        host::File file;
+        std::uint32_t locks = 0;
+    };
     struct File {
-        std::shared_ptr<host::File> object;
+        std::shared_ptr<OpenFile> opened;
         std::uint32_t grant;
         std::uint32_t mode;
         bool delete_access;
@@ -43,6 +48,7 @@ private:
     std::unordered_map<std::uint32_t, File> files_;
     std::uint32_t max_handles_;
     std::uint32_t next_id_ = 3;
+    std::uint32_t lock_count_ = 0;
     std::uint64_t write_budget_;
     std::uint64_t max_file_bytes_;
 };

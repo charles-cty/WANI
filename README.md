@@ -29,7 +29,7 @@ wani --version
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `--memory-mib` | 16 | Maximum guest linear memory, up to 256 MiB |
-| `--handles` | 64 | Maximum open guest file handles, up to 4,096 |
+| `--handles` | 64 | Separate limits for open guest file handles and outstanding range locks, each up to 4,096 |
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Engine-weighted execution budget |
 | `--timeout-ms` | 30,000 | Session deadline, up to one hour |

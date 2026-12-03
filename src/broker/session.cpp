@@ -95,6 +95,12 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
         case wani::Operation::flush: result = files.flush(request.handle); break;
+        case wani::Operation::file_lock: {
+            std::uint64_t range_length;
+            memcpy(&range_length, payload.data(), sizeof(range_length));
+            result = files.lock_range(request.handle, request.offset, range_length, request.flags);
+            break;
+        }
         case wani::Operation::file_delete_pending:
             result = files.set_delete_pending(request.handle, request.flags != 0);
             break;

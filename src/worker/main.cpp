@@ -518,6 +518,27 @@ m3ApiRawFunction(resize_file)
     if (!exchange(request, response)) return failed_channel;
     m3ApiReturn(response.status);
 }
+m3ApiRawFunction(file_lock)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint64_t, offset);
+    m3ApiGetArg(std::uint64_t, length);
+    m3ApiGetArg(std::uint32_t, mode);
+    if (!wani::valid_lock_mode(mode) || !wani::valid_lock_range(offset, length))
+        m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    memcpy(channel.payload, &length, sizeof(length));
+    wani::Request request{};
+    request.operation = wani::Operation::file_lock;
+    request.handle = handle;
+    request.flags = mode;
+    request.offset = offset;
+    request.length = sizeof(length);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    m3ApiReturn(response.status);
+}
 m3ApiRawFunction(file_set_basic)
 {
     (void)runtime; (void)_ctx;
@@ -630,6 +651,7 @@ std::uint32_t execute()
         {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
+        {"file_lock", "i(iIIi)", file_lock},
         {"directory_query", "i(iiiiiii)", directory_query},
         {"file_query", "i(iii)", file_query}, {"volume_query", "i(iii)", volume_query},
         {"clock_read", "i(ii)", clock_read}, {"clock_wait", "i(iI)", clock_wait},

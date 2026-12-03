@@ -133,6 +133,33 @@ static void share_tests(const fs::path& root)
         "Share flags granted data write access");
 }
 
+static void lock_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 2, 8);
+    const auto file = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    require(file.status == 0, "Cannot open file for range locks");
+    require(files.lock_range(file.value, INT64_MAX - 1, 2, WANI_LOCK_SHARED).status == WANI_STATUS_INVALID_PARAMETER &&
+        files.lock_range(file.value, 1, 0, WANI_LOCK_SHARED).status == WANI_STATUS_INVALID_PARAMETER,
+        "Invalid lock range accepted");
+    const auto duplicate = files.duplicate(file.value);
+    require(duplicate.status == 0, "Cannot duplicate range lock handle");
+    require(files.lock_range(file.value, 0, 1, WANI_LOCK_SHARED).status == 0 &&
+        files.lock_range(duplicate.value, 2, 1, WANI_LOCK_EXCLUSIVE).status == 0, "Cannot lock two ranges");
+    require(files.close(file.value).status == 0, "Cannot close range lock handle");
+    require(files.lock_range(duplicate.value, 4, 1, WANI_LOCK_SHARED).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Closing one duplicate released the lock budget");
+    require(files.lock_range(duplicate.value, 0, 1, WANI_UNLOCK).status == 0 &&
+        files.lock_range(duplicate.value, 4, 1, WANI_LOCK_SHARED).status == 0, "Unlock did not release lock budget");
+    require(files.close(duplicate.value).status == 0, "Cannot close final range lock handle");
+    const auto reopened = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    require(reopened.status == 0 && files.lock_range(reopened.value, 2, 1, WANI_LOCK_EXCLUSIVE).status == 0,
+        "Final close did not release outstanding locks");
+    const auto metadata = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_METADATA);
+    require(metadata.status == 0 &&
+        files.lock_range(metadata.value, 4, 1, WANI_LOCK_SHARED).status == WANI_STATUS_ACCESS_DENIED,
+        "Metadata-only handle locked a range");
+}
+
 int main()
 {
     const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
@@ -144,6 +171,7 @@ int main()
         std::ofstream(root / "outside") << "private";
         reparse_tests(root);
         share_tests(root);
+        lock_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
             for (const char* path : {"../outside", "/outside", "nested/../data", "nested//data", "C:outside",

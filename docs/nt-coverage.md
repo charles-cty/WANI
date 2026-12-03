@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements fifteen file and directory NT APIs. They operate under the
+The guest implements seventeen file and directory NT APIs. They operate under the
 input and output directory grants. NT handles are guest-local IDs. Native file
 handles stay in the broker. The API count excludes functions that only return
 an unsupported-operation error.
@@ -11,6 +11,8 @@ an unsupported-operation error.
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
+| `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
+| `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
@@ -80,6 +82,13 @@ current position. Zero-byte transfers preserve it. Reads can return a short coun
 position and append sentinels. Append is resolved within the single-threaded
 session; output handles exclude external writers. Event/APC completion,
 completion context, and keyed I/O are unsupported.
+
+Byte-range locks use nonnegative offsets and positive lengths. Windows arbitrates
+conflicts against other opens of the same file. Locks can extend beyond EOF
+without changing file size or position. Duplicate handles share locks. An
+independent open has separate ownership. Closing the last duplicate releases
+that open object's locks. Event and APC completion, keyed locks, and waiting
+for a conflicting lock are outside the supported NT modes.
 
 Seeking changes the guest position without changing file size. Resizing requires
 write authority. Extension is charged against the remaining cumulative write
@@ -165,7 +174,7 @@ pages, and the remaining quota. Other performance and VM counters are zero.
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
 `SystemTimeAdjustmentInformation`. Across these families the guest
-implements twenty-six NT APIs. The worker gets UTC time, uptime,
+implements twenty-eight NT APIs. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -265,6 +274,7 @@ original implementations through the guest NT layer.
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
+| Lock and unlock a file range | `LockFile`, `UnlockFile`, and the `Ex` variants with immediate locking and no event | `NtLockFile` and `NtUnlockFile` | `file_lock` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
 | Convert UTC calendar fields | `GetSystemTime`, `FileTimeToSystemTime`, and `SystemTimeToFileTime` | `NtQuerySystemTime` for the current time, plus guest `RtlTimeToTimeFields` and `RtlTimeFieldsToTime` | `clock_read` for the current time |
 | Convert to or from local time | `GetLocalTime`, `FileTimeToLocalFileTime`, and `LocalFileTimeToFileTime` | `RtlSystemTimeToLocalTime` and `RtlLocalTimeToSystemTime` | `clock_convert` |
@@ -306,7 +316,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close, revocable deletion and sibling rename for new files, seek, resize, and directory enumeration under grants | Clearing and replacing outputs, cross-directory rename, directory rename, and removal by path |
+| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close, revocable deletion and sibling rename for new files, seek, resize, directory enumeration, and immediate byte-range locks under grants | Clearing and replacing outputs, cross-directory rename, directory rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |

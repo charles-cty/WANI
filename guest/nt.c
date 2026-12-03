@@ -403,6 +403,9 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc000003a: return ERROR_PATH_NOT_FOUND;
     case 0xc0000043: return ERROR_SHARING_VIOLATION;
     case 0xc0000044: return ERROR_NOT_ENOUGH_QUOTA;
+    case (uint32_t)STATUS_FILE_LOCK_CONFLICT:
+    case (uint32_t)STATUS_LOCK_NOT_GRANTED: return ERROR_LOCK_VIOLATION;
+    case (uint32_t)STATUS_RANGE_NOT_LOCKED: return ERROR_NOT_LOCKED;
     case 0xc000011f: return ERROR_TOO_MANY_OPEN_FILES;
     case 0xc00000bb: return ERROR_NOT_SUPPORTED;
     case 0xc000014b: return ERROR_BROKEN_PIPE;
@@ -1751,6 +1754,39 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
 {
     return transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
 }
+
+static NTSTATUS file_lock(HANDLE handle, IO_STATUS_BLOCK* io, const LARGE_INTEGER* offset,
+    const LARGE_INTEGER* length, const ULONG* key, uint32_t mode)
+{
+    NTSTATUS status = STATUS_NOT_SUPPORTED;
+    if (mode && !key) {
+        const unsigned slot = find_file_handle(handle);
+        if (slot == ARRAYSIZE(handles)) status = STATUS_INVALID_HANDLE;
+        else if (!offset || !length) status = STATUS_INVALID_PARAMETER;
+        else status = (NTSTATUS)wani_file_lock(handles[slot].id, offset->QuadPart, length->QuadPart, mode);
+    }
+    if (io) {
+        io->Information = 0;
+        io->Status = status;
+    }
+    return status;
+}
+
+NTSTATUS WINAPI NtLockFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, LARGE_INTEGER* offset, LARGE_INTEGER* length, ULONG* key,
+    BOOLEAN immediately, BOOLEAN exclusive)
+{
+    /* Wine passes OVERLAPPED as context even without an event or completion port. */
+    (void)context;
+    const uint32_t mode = immediately && !event && !apc ? (exclusive ? WANI_LOCK_EXCLUSIVE : WANI_LOCK_SHARED) : 0;
+    return file_lock(handle, io, offset, length, key, mode);
+}
+
+NTSTATUS WINAPI NtUnlockFile(HANDLE handle, IO_STATUS_BLOCK* io, LARGE_INTEGER* offset, LARGE_INTEGER* length, ULONG* key)
+{
+    return file_lock(handle, io, offset, length, key, WANI_UNLOCK);
+}
+
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
     (void)handle; (void)alertable; (void)timeout;

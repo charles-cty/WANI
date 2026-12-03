@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 31 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 32 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
 uses the remaining imports for file, directory, and stream operations.
@@ -46,6 +46,7 @@ execution without returning.
 | `file_rename` | Rename a newly created output file with delete access to an unused name in its parent directory |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `flush` | Flush a writable file |
+| `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
@@ -83,6 +84,7 @@ file_delete_pending(handle:i32, pending:i32) -> i32
 file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
+file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
 clock_wait(mode:i32, ticks:i64) -> i32
@@ -186,6 +188,16 @@ both buffers and copies the path before writing a successful `wani_file_info`.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
 refund it. Both resize and flush require output-file write authority.
+
+`file_lock` accepts an ordinary session handle with file read or write
+authority. Mode 1 requests a shared lock, mode 2 requests an exclusive lock,
+and mode 3 releases an exact range on the same open object. Length must be
+positive. The offset and
+the sum of offset and length must fit a nonnegative signed 64-bit value.
+Conflicts return immediately. The host resolves conflicts and exact unlocks
+against its file object. Duplicate handles share locks. Closing the last
+handle for that open object releases its locks. The session admits at most
+`--handles` simultaneous locks, with separate quotas for locks and handles.
 
 `file_name` returns a counted UTF-16 name beginning with a backslash. The root
 name is a single backslash. The broker gets the normalized names of the file
