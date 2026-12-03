@@ -80,7 +80,7 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
 }
 
 NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, ULONG type_options,
-    UniqueHandle& result, std::uint32_t open_flags = 0)
+    UniqueHandle& result, std::uint32_t open_flags = 0, ACCESS_MASK metadata_access = 0)
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
     const bool writable = mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
@@ -93,7 +93,7 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     InitializeObjectAttributes(&attributes, &string, OBJ_CASE_INSENSITIVE | dont_reparse, parent, nullptr);
     IO_STATUS_BLOCK io{};
     HANDLE opened = nullptr;
-    ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES | metadata_access;
     if (directory) access |= FILE_LIST_DIRECTORY | FILE_TRAVERSE;
     if (writable) access |= (open_flags & WANI_CREATE_APPEND_ONLY) ? FILE_APPEND_DATA : FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
@@ -289,6 +289,35 @@ FileResult File::stat(wani_file_stat& result) const
         result = info;
     }
     return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::stat_lx(wani_file_stat_lx& result) const
+{
+    constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE;
+    UniqueHandle file;
+    // An empty name opens the same object without resolving its path again.
+    const auto opened = relative_open(NativeAccess::get(object_), L"", WANI_OPEN_METADATA, 0,
+        file, sharing, FILE_READ_EA);
+    if (opened < 0) return {static_cast<std::uint32_t>(opened)};
+    FILE_STAT_LX_INFORMATION info{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(file.get(), &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(70)); // FileStatLxInformation
+    if (status) return {static_cast<std::uint32_t>(status)};
+    const auto flags = info.LxFlags & (LX_FILE_METADATA_HAS_UID | LX_FILE_METADATA_HAS_GID |
+        LX_FILE_METADATA_HAS_MODE | LX_FILE_METADATA_HAS_DEVICE_ID | LX_FILE_CASE_SENSITIVE_DIR);
+    result = {
+        static_cast<std::uint64_t>(info.FileId.QuadPart),
+        info.CreationTime.QuadPart, info.LastAccessTime.QuadPart, info.LastWriteTime.QuadPart, info.ChangeTime.QuadPart,
+        static_cast<std::uint64_t>(info.AllocationSize.QuadPart), static_cast<std::uint64_t>(info.EndOfFile.QuadPart),
+        info.FileAttributes, info.ReparseTag, info.NumberOfLinks, flags,
+        flags & LX_FILE_METADATA_HAS_UID ? info.LxUid : 0,
+        flags & LX_FILE_METADATA_HAS_GID ? info.LxGid : 0,
+        flags & LX_FILE_METADATA_HAS_MODE ? info.LxMode : 0,
+        flags & LX_FILE_METADATA_HAS_DEVICE_ID ? info.LxDeviceIdMajor : 0,
+        flags & LX_FILE_METADATA_HAS_DEVICE_ID ? info.LxDeviceIdMinor : 0, 0
+    };
+    return {};
 }
 
 FileResult File::case_sensitivity(std::uint32_t& result) const

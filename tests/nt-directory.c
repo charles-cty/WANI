@@ -140,6 +140,30 @@ static int check_file_stat(HANDLE file)
     CHECK(stat.EffectiveAccess == FILE_GENERIC_READ);
 #endif
 
+    FILE_STAT_LX_INFORMATION lx_handle, lx_name;
+    CHECK(QueryFile(file, &io, &lx_handle, sizeof(lx_handle), 70 /* FileStatLxInformation */) == 0);
+    CHECK(io.Information == sizeof(lx_handle) && lx_handle.FileId.QuadPart == by_handle.FileId.QuadPart);
+    lx_name.FileId.QuadPart = -1;
+    CHECK(!GetInfoByName(path, FileStatLxByNameInfo, &lx_name, sizeof(lx_name) - 1) &&
+        GetLastError() == ERROR_BAD_LENGTH && lx_name.FileId.QuadPart == -1);
+    CHECK(GetInfoByName(path, FileStatLxByNameInfo, &lx_name, sizeof(lx_name)));
+    CHECK(lx_name.FileId.QuadPart == lx_handle.FileId.QuadPart &&
+        lx_name.EndOfFile.QuadPart == lx_handle.EndOfFile.QuadPart &&
+        lx_name.NumberOfLinks == lx_handle.NumberOfLinks && lx_name.LxFlags == lx_handle.LxFlags &&
+        lx_name.LxUid == lx_handle.LxUid && lx_name.LxGid == lx_handle.LxGid &&
+        lx_name.LxMode == lx_handle.LxMode && lx_name.LxDeviceIdMajor == lx_handle.LxDeviceIdMajor &&
+        lx_name.LxDeviceIdMinor == lx_handle.LxDeviceIdMinor);
+#ifdef __wasm__
+    CHECK(lx_handle.EffectiveAccess == FILE_GENERIC_READ &&
+        lx_name.EffectiveAccess == (FILE_READ_ATTRIBUTES | SYNCHRONIZE));
+#endif
+    word(lx_name.LxFlags);
+    word(lx_name.LxUid);
+    word(lx_name.LxGid);
+    word(lx_name.LxMode);
+    word(lx_name.LxDeviceIdMajor);
+    word(lx_name.LxDeviceIdMinor);
+
     UNICODE_STRING name;
     CHECK(MakePath(path, &name, NULL, NULL));
     OBJECT_ATTRIBUTES attributes;
@@ -162,6 +186,11 @@ static int check_file_stat(HANDLE file)
     CHECK(GetLastError() == ERROR_BAD_LENGTH && named_case.Flags == UINT32_MAX);
     CHECK(GetInfoByName(L"input", FileCaseSensitiveByNameInfo, &named_case, sizeof(named_case)));
     CHECK(GetFileInformationByHandleEx(directory, FileCaseSensitiveInfo, &handle_case, sizeof(handle_case)));
+    CHECK(GetInfoByName(L"input", FileStatLxByNameInfo, &lx_name, sizeof(lx_name)) &&
+        QueryFile(directory, &io, &lx_handle, sizeof(lx_handle), 70) == 0);
+    CHECK((lx_name.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        lx_name.FileId.QuadPart == lx_handle.FileId.QuadPart &&
+        (lx_name.LxFlags & LX_FILE_CASE_SENSITIVE_DIR) == (lx_handle.LxFlags & LX_FILE_CASE_SENSITIVE_DIR));
     CHECK(named_case.Flags == handle_case.Flags && CloseHandle(directory));
     word(named_case.Flags);
     return 0;
@@ -515,6 +544,11 @@ static int check_metadata_opens(void)
             CHECK(info.EndOfFile.QuadPart == 1);
             CHECK(!ReadFile(handle, &byte, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
         }
+        FILE_STAT_LX_INFORMATION lx;
+        lx.FileId.QuadPart = -1;
+        IO_STATUS_BLOCK io;
+        CHECK(QueryFile(handle, &io, &lx, sizeof(lx), 70) == (NTSTATUS)0xc0000022 &&
+            lx.FileId.QuadPart == -1);
         CHECK(CloseHandle(handle));
     }
     CHECK(CreateFileW(L"input/file001.txt/", 0, FILE_SHARE_READ, NULL, OPEN_EXISTING,

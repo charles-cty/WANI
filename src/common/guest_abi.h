@@ -123,6 +123,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_SUMMARY_WITH_VOLUME 7u
 #define WANI_FILE_STAT 8u
 #define WANI_FILE_CASE_SENSITIVITY 9u
+#define WANI_FILE_STAT_LX 10u
 #define WANI_PATH_BASIC 0u
 #define WANI_PATH_QUERY_SHIFT 16u
 #define WANI_PATH_GRANT_MASK UINT32_C(0xffff)
@@ -194,6 +195,13 @@ typedef struct wani_file_stat {
     uint64_t volume_serial;
     uint8_t file_id[16];
 } wani_file_stat;
+typedef struct wani_file_stat_lx {
+    uint64_t index;
+    int64_t creation_time, access_time, write_time, change_time;
+    uint64_t allocation_size, size;
+    uint32_t attributes, reparse_tag, links;
+    uint32_t flags, uid, gid, mode, device_major, device_minor, reserved;
+} wani_file_stat_lx;
 /* Opaque volume and file identities for an open object. Compare for equality. */
 typedef struct wani_file_identity {
     uint64_t volume;

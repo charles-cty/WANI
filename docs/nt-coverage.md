@@ -23,14 +23,14 @@ entry points. The tables describe the supported modes and workflows.
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, and case sensitivity classes |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, and case sensitivity classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, set or clear sparse allocation, or zero a range in a writable output |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
-| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, and `FileCaseSensitiveInformation` for a file or directory under either grant |
+| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
@@ -95,8 +95,9 @@ A trailing separator requires a directory. The broker opens and closes a
 temporary metadata handle within the grant. The query consumes no session handle.
 
 The stat classes report sizes, timestamps, file IDs, and attributes. The basic
-stat class also includes volume identity and device information. In
-`FileStatInformation`, `EffectiveAccess` reports the access of the guest handle
+stat class also includes volume identity and device information. The LX stat
+class reports which Linux metadata fields the backing filesystem provides.
+In `FileStatInformation` and `FileStatLxInformation`, `EffectiveAccess` reports the access of the guest handle
 or `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for a by-name query. Case sensitivity
 reports the backing directory's attribute. All three classes require a buffer
 at least as large as the result record. On success, `IO_STATUS_BLOCK.Information`
@@ -476,7 +477,7 @@ original implementations through the guest NT layer.
 | Move a new output file to an unused path in the output grant | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
-| Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat or case sensitivity selector |
+| Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, `FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat, LX stat, or case sensitivity selector |
 | Query case sensitivity by handle | `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` | `NtQueryInformationFile(FileCaseSensitiveInformation)` | `file_query` with the case sensitivity selector |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_query` with the alignment or compression selector |
 | Query stored size by path | `GetCompressedFileSizeW/A` | Grant-relative path lookup with host `FileCompressionInformation` | `path_info` with the compression selector |
@@ -551,7 +552,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths, LX stat records, and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat, LX stat, and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |

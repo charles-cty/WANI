@@ -28,6 +28,7 @@ public:
     FileResult information(wani_file_info& info) const;
     std::uint32_t open_metadata(std::string_view path, File& result) const;
     FileResult stat(wani_file_stat& result) const;
+    FileResult stat_lx(wani_file_stat_lx& result) const;
     FileResult case_sensitivity(std::uint32_t& result) const;
     FileResult identity(wani_file_identity& result) const;
     FileResult index(std::uint64_t& result) const;

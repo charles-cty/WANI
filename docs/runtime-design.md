@@ -250,15 +250,20 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_SUMMARY_WITH_VOLUME` (7) | Same summary with the 32-bit volume serial number when available | 80 |
 | `WANI_FILE_STAT` (8) | `wani_file_stat` with sizes, timestamps, attributes, link count, file IDs, and volume and device information | 104 |
 | `WANI_FILE_CASE_SENSITIVITY` (9) | A 32-bit flags word with bit 0 set for a case-sensitive directory | 4 |
+| `WANI_FILE_STAT_LX` (10) | `wani_file_stat_lx` with file stat fields and optional Linux metadata | 96 |
 
 Unused storage fields are zero. Summary queries require the index, basic
 metadata, and alignment to succeed. The serial field is zero when omitted or
 when the optional volume query fails. The guest uses the summary for
 `FileAllInformation` and includes the volume serial for
 `GetFileInformationByHandle`, with one broker round trip for each call.
-The stat record has a zero reserved field. It carries metadata from one
-native query and contains no host access mask. The guest supplies its own
-access mask when it constructs `FileStatInformation`.
+The stat records each carry metadata from one native query and have a zero
+reserved field. The guest supplies its access mask when it constructs
+`FileStatInformation` or `FileStatLxInformation`. In the LX record, flag
+bits 0 through 3 indicate the presence of UID, GID, mode, and device IDs,
+respectively. Bit 4 indicates a case-sensitive directory. Absent fields
+are zero. To query LX data, the Windows backend opens the same object with
+EA read access for the duration of the query.
 
 | Volume selector | Result | Bytes |
 | --- | --- | ---: |
@@ -281,7 +286,8 @@ group fails or has a short buffer.
 
 `path_info` uses bits 0 through 15 of `options` for the grant ID. Bits 16
 through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_COMPRESSION` (5),
-`WANI_FILE_STAT` (8), or `WANI_FILE_CASE_SENSITIVITY` (9). Basic returns
+`WANI_FILE_STAT` (8), `WANI_FILE_CASE_SENSITIVITY` (9), or
+`WANI_FILE_STAT_LX` (10). Basic returns
 `wani_file_info`. The other selectors return the same records as `file_query`.
 UTF-8 paths use the same components as `open`. An empty path selects the grant
 root. A trailing slash or backslash requires a directory. The broker opens the object with

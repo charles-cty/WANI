@@ -26,6 +26,7 @@ static_assert(sizeof(wani_terminal_screen) == 24 && sizeof(wani_terminal_screen_
     offsetof(wani_terminal_screen_ex, colors) == 28);
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
+static_assert(sizeof(wani_file_stat_lx) == 96 && offsetof(wani_file_stat_lx, flags) == 68);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
 static_assert(sizeof(wani_volume_info) == 528 && offsetof(wani_volume_info, label) == 16);
 static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_info, name) == 12);
@@ -176,6 +177,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_PATH_BASIC: return sizeof(wani_file_info);
         case WANI_FILE_COMPRESSION: return sizeof(wani_file_storage);
         case WANI_FILE_STAT: return sizeof(wani_file_stat);
+        case WANI_FILE_STAT_LX: return sizeof(wani_file_stat_lx);
         case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
         }
     } else if (operation == Operation::file_query) {
@@ -188,6 +190,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_SUMMARY:
         case WANI_FILE_SUMMARY_WITH_VOLUME: return sizeof(wani_file_summary);
         case WANI_FILE_STAT: return sizeof(wani_file_stat);
+        case WANI_FILE_STAT_LX: return sizeof(wani_file_stat_lx);
         case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
         }
     } else if (operation == Operation::volume_query) {

@@ -80,6 +80,10 @@ int main(void)
     stat.FileId.QuadPart = -1;
     CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatBasicByNameInfo, &stat, sizeof(stat)));
     CHECK(stat.FileId.QuadPart == -1);
+    FILE_STAT_LX_INFORMATION lx;
+    lx.FileId.QuadPart = -1;
+    CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatLxByNameInfo, &lx, sizeof(lx)));
+    CHECK(lx.FileId.QuadPart == -1);
     DWORD high = 1;
     CHECK(GetCompressedFileSizeW(L"output/junction/secret", &high) == INVALID_FILE_SIZE && high == 1);
     CHECK(!CreateDirectoryW(L"input/denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);

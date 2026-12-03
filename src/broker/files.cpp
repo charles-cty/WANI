@@ -176,6 +176,7 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
     case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
     case WANI_FILE_INDEX: return query_record(buffer, file, &host::File::index);
     case WANI_FILE_STAT: return query_record(buffer, file, &host::File::stat);
+    case WANI_FILE_STAT_LX: return query_record(buffer, file, &host::File::stat_lx);
     case WANI_FILE_CASE_SENSITIVITY: return query_record(buffer, file, &host::File::case_sensitivity);
     case WANI_FILE_ALIGNMENT:
     case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, buffer);
@@ -215,6 +216,7 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
     case WANI_PATH_BASIC: return query_record(result, file, &host::File::information);
     case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, result);
     case WANI_FILE_STAT: return query_record(result, file, &host::File::stat);
+    case WANI_FILE_STAT_LX: return query_record(result, file, &host::File::stat_lx);
     case WANI_FILE_CASE_SENSITIVITY: return query_record(result, file, &host::File::case_sensitivity);
     }
     return {WANI_STATUS_INVALID_PARAMETER};

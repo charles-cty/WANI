@@ -240,14 +240,18 @@ guest drive root. It starts with a backslash and omits the drive letter.
 empty list. The guest namespace excludes named streams.
 
 `GetFileInformationByName` queries a file or directory under either grant
-without a guest handle. Use `FileStatByNameInfo`, `FileStatBasicByNameInfo`, or
-`FileCaseSensitiveByNameInfo`. Include `winternl.h` for the two stat record
-types. `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` returns the same
-directory flag from an open handle. These queries require a buffer at least as
-large as the selected record. A short buffer returns `ERROR_BAD_LENGTH` for
-`GetFileInformationByName`. `FileStatLxByNameInfo` returns
-`ERROR_NOT_SUPPORTED`. Availability depends on support for the corresponding
-NT query on the host filesystem.
+without a guest handle. Use `FileStatByNameInfo`, `FileStatBasicByNameInfo`,
+`FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo`. Include
+`winternl.h` for the stat record types. The LX record includes Linux file
+metadata when the filesystem reports it. Use `LxFlags` to identify the
+available fields. Direct NT callers can query the same LX record with
+`NtQueryInformationFile(FileStatLxInformation)` on a handle with
+`FILE_READ_EA`.
+`GetFileInformationByHandleEx(FileCaseSensitiveInfo)` returns the directory
+case-sensitivity flag from an open handle. These queries require a buffer
+at least as large as the selected record. A short buffer returns
+`ERROR_BAD_LENGTH` for `GetFileInformationByName`. Availability depends
+on support for the corresponding NT query on the host filesystem.
 
 `GetCompressedFileSizeW/A` returns the stored size for a path under either
 grant. On NTFS a sparse file can have a smaller stored size than the logical
