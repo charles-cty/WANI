@@ -123,16 +123,28 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
 std::uint32_t open_parent(HANDLE& parent, const std::vector<std::wstring>& parts, std::vector<Object>& ancestors)
 {
     // Keep each directory in the grant while resolving and using its children.
+    // NT opens the destination directory for write access during relative rename.
+    constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE;
     for (std::size_t index = 0; index + 1 < parts.size(); ++index) {
         UniqueHandle child;
         const auto status = static_cast<std::uint32_t>(
-            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, directory_file, child));
+            relative_open(parent, parts[index], WANI_OPEN_DIRECTORY, directory_file, child, sharing));
         if (status == 0xc0000034u) return 0xc000003au; // Missing ancestor is a path error.
         if (status) return status;
         parent = child.get();
         ancestors.push_back(NativeAccess::adopt(child.release()));
     }
     return 0;
+}
+
+bool same_directory(HANDLE first, HANDLE second)
+{
+    if (first == second) return true;
+    FILE_ID_INFO a{}, b{};
+    return GetFileInformationByHandleEx(first, FileIdInfo, &a, sizeof(a)) &&
+        GetFileInformationByHandleEx(second, FileIdInfo, &b, sizeof(b)) &&
+        a.VolumeSerialNumber == b.VolumeSerialNumber &&
+        memcmp(&a.FileId, &b.FileId, sizeof(a.FileId)) == 0;
 }
 }
 
@@ -183,7 +195,7 @@ std::uint32_t File::reopen(std::uint32_t open_mode, File& result) const
     return WANI_STATUS_SUCCESS;
 }
 
-FileResult File::rename(const File& grant, std::string_view path) const
+FileResult File::rename(const File& grant, std::string_view path)
 {
     std::vector<std::wstring> parts;
     if (!components(path, parts)) return {WANI_STATUS_INVALID_PARAMETER};
@@ -191,15 +203,11 @@ FileResult File::rename(const File& grant, std::string_view path) const
     std::vector<Object> ancestors;
     if (const auto status = open_parent(parent, parts, ancestors)) return {status};
     const HANDLE source_parent = ancestors_ ? NativeAccess::get(ancestors_->back()) : NativeAccess::get(grant.object_);
-    if (parent != source_parent) {
-        FILE_ID_INFO source{}, destination{};
-        if (!GetFileInformationByHandleEx(source_parent, FileIdInfo, &source, sizeof(source)) ||
-            !GetFileInformationByHandleEx(parent, FileIdInfo, &destination, sizeof(destination)) ||
-            source.VolumeSerialNumber != destination.VolumeSerialNumber ||
-            memcmp(&source.FileId, &destination.FileId, sizeof(source.FileId)))
-            return {0xc00000bbu}; // STATUS_NOT_SUPPORTED
-    }
-    // A relative leaf and a null root rename within the source's own parent.
+    // A null root keeps a sibling rename independent of the parent's write sharing.
+    const bool moving = !same_directory(source_parent, parent);
+    auto destination = moving && !ancestors.empty() ?
+        std::make_shared<const std::vector<Object>>(std::move(ancestors)) : nullptr;
+
     struct Rename {
         BOOLEAN replace;
         HANDLE root;
@@ -207,6 +215,7 @@ FileResult File::rename(const File& grant, std::string_view path) const
         WCHAR name[255];
     } info{};
     static_assert(offsetof(Rename, name) == offsetof(FILE_RENAME_INFO, FileName));
+    info.root = moving ? parent : nullptr;
     info.name_bytes = static_cast<ULONG>(parts.back().size() * sizeof(WCHAR));
     memcpy(info.name, parts.back().data(), info.name_bytes);
     IO_STATUS_BLOCK io{};
@@ -214,6 +223,7 @@ FileResult File::rename(const File& grant, std::string_view path) const
         (std::max)(static_cast<ULONG>(sizeof(FILE_RENAME_INFO)),
             static_cast<ULONG>(offsetof(Rename, name)) + info.name_bytes),
         static_cast<FILE_INFORMATION_CLASS>(10)); // FileRenameInformation
+    if (!status && moving) ancestors_ = std::move(destination);
     return {static_cast<std::uint32_t>(status)};
 }
 

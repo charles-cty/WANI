@@ -178,6 +178,37 @@ static void allocation_tests(const fs::path& root)
     require(files.allocate(file.value, 1).status == WANI_STATUS_QUOTA_EXCEEDED, "Allocation release refunded quota");
 }
 
+static void rename_tests(const fs::path& root)
+{
+    const auto output = root / "output";
+    const auto origin = output / "origin", nested = output / "nested", destination = nested / "destination";
+    fs::create_directory(origin);
+    fs::create_directories(destination);
+    std::ofstream(destination / "occupied") << "keep";
+    wani::Files files(root / "input", output, 2, 8);
+    const auto source = files.open(WANI_OUTPUT_DIRECTORY, "origin/file", WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS);
+    require(source.status == 0, "Cannot create rename source");
+    const auto duplicate = files.duplicate(source.value);
+    require(duplicate.status == 0, "Cannot duplicate rename source");
+    require(files.rename(source.value, "nested/destination/occupied").status == 0xc0000035u,
+        "Rename did not report an existing destination");
+    require(!MoveFileExW(origin.c_str(), (output / "old-origin").c_str(), 0),
+        "Failed rename lost the source directory anchor");
+    require(files.rename(duplicate.value, "nested/destination/new").status == 0, "Cross-directory rename failed");
+    require(!fs::exists(origin / "file") && fs::exists(destination / "new") &&
+        fs::file_size(destination / "occupied") == 4, "Cross-directory rename changed the wrong file");
+    require(MoveFileExW(origin.c_str(), (output / "old-origin").c_str(), 0) != 0,
+        "Rename retained the old directory anchor");
+    require(files.close(duplicate.value).status == 0, "Cannot close duplicate");
+    require(!MoveFileExW(destination.c_str(), (nested / "escaped").c_str(), 0) &&
+        !MoveFileExW(nested.c_str(), (root / "escaped").c_str(), 0),
+        "Rename lost a destination directory anchor");
+    require(files.write(source.value, 0, "a", 1).value == 1 && files.close(source.value).status == 0,
+        "Rename invalidated the original handle");
+    require(MoveFileExW(nested.c_str(), (output / "finished").c_str(), 0) != 0,
+        "Final close retained the destination directory anchors");
+}
+
 int main()
 {
     const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
@@ -191,6 +222,7 @@ int main()
         share_tests(root);
         lock_tests(root);
         allocation_tests(root);
+        rename_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
             for (const char* path : {"../outside", "/outside", "nested/../data", "nested//data", "C:outside",

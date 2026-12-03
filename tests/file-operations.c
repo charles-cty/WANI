@@ -390,11 +390,11 @@ int main(int argc, char** argv)
     CHECK(intermediate && intermediate < MAX_PATH);
     CHECK(rename_output(removable, FileRenameInfo, renamed));
     CHECK(GetFileAttributesW(L"remove.tmp") == INVALID_FILE_ATTRIBUTES);
-#ifdef __wasm__
-    const DWORD outside_parent = GetFullPathNameW(L"..\\renamed.tmp", MAX_PATH, renamed, NULL);
-    CHECK(outside_parent && outside_parent < MAX_PATH);
-    CHECK(!rename_output(removable, FileRenameInfoEx, renamed) && GetLastError() == ERROR_NOT_SUPPORTED);
-#endif
+    const DWORD parent_name = GetFullPathNameW(L"..\\..\\moved.tmp", MAX_PATH, renamed, NULL);
+    CHECK(parent_name && parent_name < MAX_PATH);
+    CHECK(rename_output(file_copy, FileRenameInfoEx, renamed));
+    CHECK(GetFileAttributesW(L"intermediate.tmp") == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW(renamed) != INVALID_FILE_ATTRIBUTES);
     const DWORD renamed_length = GetFullPathNameW(L"renamed.tmp", MAX_PATH, renamed, NULL);
     CHECK(renamed_length && renamed_length < MAX_PATH);
     CHECK(rename_output(removable, FileRenameInfoEx, renamed));
