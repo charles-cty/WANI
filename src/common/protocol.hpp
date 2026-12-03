@@ -13,9 +13,10 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar
+    clock_zone, clock_calendar, clock_zone_lookup
 };
 static_assert(sizeof(wani_calendar_time) == 16);
+static_assert(sizeof(wani_zone_years) == 8);
 static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
@@ -70,7 +71,33 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
-        operation == Operation::file_rename || operation == Operation::clock_calendar || operation == Operation::finish;
+        operation == Operation::file_rename || operation == Operation::clock_calendar ||
+        operation == Operation::clock_zone_lookup || operation == Operation::finish;
+}
+inline std::uint32_t zone_lookup_input_bytes(std::uint32_t kind)
+{
+    return kind == WANI_ZONE_NAMED_YEAR_RULES || kind == WANI_ZONE_EFFECTIVE_YEARS
+        ? offsetof(wani_time_zone, reserved) : 0;
+}
+inline std::uint32_t zone_lookup_result_bytes(std::uint32_t kind)
+{
+    switch (kind) {
+    case WANI_ZONE_ENUMERATE: return sizeof(wani_time_zone);
+    case WANI_ZONE_CURRENT_YEAR_RULES:
+    case WANI_ZONE_NAMED_YEAR_RULES: return offsetof(wani_time_zone, key_name);
+    case WANI_ZONE_EFFECTIVE_YEARS: return sizeof(wani_zone_years);
+    default: return 0;
+    }
+}
+inline bool valid_zone_lookup(std::uint32_t kind, std::uint32_t index_or_year)
+{
+    switch (kind) {
+    case WANI_ZONE_ENUMERATE: return true;
+    case WANI_ZONE_CURRENT_YEAR_RULES:
+    case WANI_ZONE_NAMED_YEAR_RULES: return index_or_year <= UINT16_MAX;
+    case WANI_ZONE_EFFECTIVE_YEARS: return index_or_year == 0;
+    default: return false;
+    }
 }
 inline std::uint32_t calendar_zone_bytes(std::uint32_t mode)
 {
@@ -220,6 +247,9 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::clock_calendar:
         return request.handle == 0 && request.offset == 0 && valid_calendar_mode(request.flags) &&
             request.length == sizeof(wani_calendar_time) + calendar_zone_bytes(request.flags);
+    case Operation::clock_zone_lookup:
+        return request.offset == 0 && valid_zone_lookup(request.flags, request.handle) &&
+            request.length == zone_lookup_input_bytes(request.flags);
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

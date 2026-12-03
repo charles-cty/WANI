@@ -162,11 +162,29 @@ static int check_calendar_conversion(void)
     CHECK(SystemTimeToTzSpecificLocalTime(&zone, &utc, &local) && local.wHour == 3 && !local.wMinute);
     CHECK(TzSpecificLocalTimeToSystemTime(&zone, &local, &back) && back.wHour == 10 && back.wDay == 10);
 
-    const DYNAMIC_TIME_ZONE_INFORMATION historical = {
-        .Bias = 480, .DaylightBias = -60, .TimeZoneKeyName = L"Pacific Standard Time",
-        .StandardDate = {.wMonth = 11, .wDay = 1, .wHour = 2},
-        .DaylightDate = {.wMonth = 3, .wDay = 2, .wHour = 2}
-    };
+    DYNAMIC_TIME_ZONE_INFORMATION historical = {.Bias = INT32_MAX};
+    CHECK(EnumDynamicTimeZoneInformation(UINT32_MAX, &historical) == ERROR_NO_MORE_ITEMS);
+#ifdef __wasm__
+    CHECK(historical.Bias == INT32_MAX);
+#endif
+    const WCHAR key[] = L"Pacific Standard Time";
+    BOOL found = FALSE;
+    for (DWORD i = 0; i < 1024 && EnumDynamicTimeZoneInformation(i, &historical) == ERROR_SUCCESS; ++i) {
+        SIZE_T unit = 0;
+        while (unit < ARRAYSIZE(key) && historical.TimeZoneKeyName[unit] == key[unit]) ++unit;
+        if (unit == ARRAYSIZE(key)) {
+            found = TRUE;
+            break;
+        }
+    }
+    CHECK(found);
+    DWORD first = 0, last = 0;
+    CHECK(GetDynamicTimeZoneInformationEffectiveYears(&historical, &first, &last) == ERROR_SUCCESS &&
+        first <= 2006 && last >= 2007);
+    TIME_ZONE_INFORMATION rules;
+    CHECK(GetTimeZoneInformationForYear(2006, &historical, &rules) && rules.DaylightDate.wMonth == 4);
+    CHECK(GetTimeZoneInformationForYear(2007, &historical, &rules) && rules.DaylightDate.wMonth == 3);
+
     utc = (SYSTEMTIME){.wYear = 2006, .wMonth = 3, .wDay = 20, .wHour = 12};
     CHECK(SystemTimeToTzSpecificLocalTimeEx(&historical, &utc, &local) && local.wHour == 4);
     ++utc.wYear;
@@ -178,6 +196,11 @@ static int check_calendar_conversion(void)
     CHECK(!SystemTimeToTzSpecificLocalTime(&zone, &utc, &local) && GetLastError() == ERROR_INVALID_PARAMETER);
 #ifdef __wasm__
     CHECK(local.wYear == 2007 && local.wMonth == 3 && local.wHour == 5);
+    historical.TimeZoneKeyName[0] = L'\\';
+    first = 111;
+    last = 222;
+    CHECK(GetDynamicTimeZoneInformationEffectiveYears(&historical, &first, &last) == ERROR_INVALID_PARAMETER &&
+        first == 111 && last == 222);
 #endif
     return 0;
 }
@@ -235,6 +258,11 @@ static int check_time_zone(void)
     CHECK(SystemTimeToTzSpecificLocalTimeEx(NULL, &timestamp, &converted[2]) &&
         TzSpecificLocalTimeToSystemTimeEx(NULL, &converted[2], &converted[3]));
     CHECK(WriteFile(output, converted, sizeof(converted), &count, NULL) && count == sizeof(converted));
+    TIME_ZONE_INFORMATION annual;
+    CHECK(GetTimeZoneInformationForYear(timestamp.wYear, NULL, &annual));
+    clear_name_tail(annual.StandardName, ARRAYSIZE(annual.StandardName));
+    clear_name_tail(annual.DaylightName, ARRAYSIZE(annual.DaylightName));
+    CHECK(WriteFile(output, &annual, sizeof(annual), &count, NULL) && count == sizeof(annual));
     CHECK(CloseHandle(output));
     return check_calendar_conversion();
 }

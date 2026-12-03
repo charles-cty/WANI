@@ -171,6 +171,13 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             }
             break;
         }
+        case wani::Operation::clock_zone_lookup: {
+            wani_time_zone zone{};
+            memcpy(&zone, payload.data(), request.length);
+            result.status = host::lookup_time_zone(request.flags, request.handle, zone, payload.data());
+            if (!result.status) payload_size = zone_lookup_result_bytes(request.flags);
+            break;
+        }
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

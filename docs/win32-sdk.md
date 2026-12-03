@@ -273,8 +273,15 @@ use the current zone when passed null or use the rules in a supplied
 `TIME_ZONE_INFORMATION` record. Their `Ex` variants use the date's applicable
 dynamic rule for the current zone or a supplied Windows time zone key. The
 backing host resolves ambiguous and skipped local times. Output stays
-unchanged on failure. Time zone enumeration and year-specific rule queries
-are outside the current SDK contract.
+unchanged on failure.
+
+`EnumDynamicTimeZoneInformation` uses a zero-based index into the host's
+catalog and returns `ERROR_NO_MORE_ITEMS` at the end. Pass a catalog entry to
+`GetTimeZoneInformationForYear` to read its rules for a particular year.
+Pass null to select the current zone. Use
+`GetDynamicTimeZoneInformationEffectiveYears` to read the entry's first and
+last years with recorded dynamic rules. Catalog queries preserve output
+buffers on failure.
 `Sleep` and `SleepEx` suspend guest execution for the requested time.
 `INFINITE` waits until the session deadline. The guest has no APC queue.
 

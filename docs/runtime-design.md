@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 39 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 40 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -59,6 +59,7 @@ execution without returning.
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 | `clock_zone` | Read the host's current time zone rules and names |
+| `clock_zone_lookup` | Read time zone catalog entries, annual rules, or effective years |
 | `clock_calendar` | Convert calendar fields between UTC and a selected time zone |
 | `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
@@ -104,6 +105,7 @@ clock_wait(mode:i32, ticks:i64) -> i32
 clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 clock_zone(mode:i32, zone_out:i32) -> i32
+clock_zone_lookup(kind:i32, index_or_year:i32, zone:i32, result_out:i32) -> i32
 clock_calendar(mode:i32, time:i32, zone:i32, time_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
@@ -311,6 +313,21 @@ for no active switch rule, one for standard time, and two for daylight time.
 The worker reads system records through NT. The broker reads localized
 records through the host time-zone service. The reserved bytes and unused
 fields are zero. Errors preserve the output.
+
+`clock_zone_lookup` reads the backing host's time zone catalog through the
+broker. It uses the following selectors and fixed-size results.
+
+| Selector | Value | Zone input | Result |
+| --- | --- | --- | --- |
+| `WANI_ZONE_ENUMERATE` | Zero-based 32-bit index | Unused | 436-byte zone record with the active rule field zero |
+| `WANI_ZONE_CURRENT_YEAR_RULES` | 16-bit year | Unused | 172-byte standard zone record |
+| `WANI_ZONE_NAMED_YEAR_RULES` | 16-bit year | Dynamic zone record | 172-byte standard zone record |
+| `WANI_ZONE_EFFECTIVE_YEARS` | Zero | Dynamic zone record | First and last effective year as two little-endian 32-bit values |
+
+The dynamic zone input uses the first 429 bytes of a `wani_time_zone` record
+and the same key restrictions as `clock_calendar`. The worker copies the
+input before dispatch. A failed query preserves the output. The Windows
+backend returns the host catalog's Win32 errors through the NTWIN32 facility.
 
 `clock_calendar` reads and writes 16-byte little-endian calendar records.
 The fields are year, month, weekday, day, hour, minute, second, and

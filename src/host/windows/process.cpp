@@ -208,6 +208,42 @@ std::uint32_t Worker::wait() const
     return status;
 }
 
+namespace {
+std::uint32_t win32_status(DWORD error)
+{
+    return error ? WANI_STATUS_WIN32 | (error & UINT16_MAX) : WANI_STATUS_SUCCESS;
+}
+
+std::uint32_t last_error_status()
+{
+    const auto status = win32_status(GetLastError());
+    return status ? status : 0xc0000001u; // STATUS_UNSUCCESSFUL
+}
+
+bool unpack_dynamic_zone(const wani_time_zone& zone, DYNAMIC_TIME_ZONE_INFORMATION& info)
+{
+    const auto end = std::end(zone.key_name);
+    const auto terminator = std::find(std::begin(zone.key_name), end, 0);
+    if (terminator == end ||
+        std::any_of(std::begin(zone.key_name), terminator, [](std::uint16_t ch) { return ch == '\\' || ch == '/'; }))
+        return false;
+    std::memcpy(&info, &zone, offsetof(wani_time_zone, reserved));
+    return true;
+}
+
+void clear_zone_name_tails(wani_time_zone& zone)
+{
+    // The native display APIs may write only through each name's terminator.
+    const auto clear_tail = [](auto& name) {
+        const auto end = std::end(name);
+        std::fill(std::find(std::begin(name), end, 0), end, std::uint16_t{0});
+    };
+    clear_tail(zone.standard_name);
+    clear_tail(zone.daylight_name);
+    clear_tail(zone.key_name);
+}
+}
+
 std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result)
 {
     static_assert(sizeof(TIME_ZONE_INFORMATION) == offsetof(wani_time_zone, key_name));
@@ -223,15 +259,43 @@ std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result)
         result.active_rule = GetTimeZoneInformation(&info);
         std::memcpy(&result, &info, sizeof(info));
     }
-    // The native display APIs may write only through each name's terminator.
-    const auto clear_tail = [](auto& name) {
-        const auto end = name + sizeof(name) / sizeof(name[0]);
-        std::fill(std::find(name, end, 0), end, std::uint16_t{0});
-    };
-    clear_tail(result.standard_name);
-    clear_tail(result.daylight_name);
-    clear_tail(result.key_name);
+    clear_zone_name_tails(result);
     return result.active_rule == TIME_ZONE_ID_INVALID ? 0xc0000001u /* STATUS_UNSUCCESSFUL */ : WANI_STATUS_SUCCESS;
+}
+
+std::uint32_t lookup_time_zone(std::uint32_t kind, std::uint32_t index_or_year, const wani_time_zone& zone, void* result)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION info{};
+    if (kind == WANI_ZONE_ENUMERATE) {
+        const DWORD error = EnumDynamicTimeZoneInformation(index_or_year, &info);
+        if (error) return win32_status(error);
+        wani_time_zone entry{};
+        std::memcpy(&entry, &info, offsetof(wani_time_zone, reserved));
+        clear_zone_name_tails(entry);
+        std::memcpy(result, &entry, sizeof(entry));
+        return WANI_STATUS_SUCCESS;
+    }
+
+    const bool current = kind == WANI_ZONE_CURRENT_YEAR_RULES;
+    if (!current && !unpack_dynamic_zone(zone, info)) return WANI_STATUS_INVALID_PARAMETER;
+    if (kind == WANI_ZONE_EFFECTIVE_YEARS) {
+        DWORD first, last;
+        const DWORD error = GetDynamicTimeZoneInformationEffectiveYears(&info, &first, &last);
+        if (error) return win32_status(error);
+        const wani_zone_years years{first, last};
+        std::memcpy(result, &years, sizeof(years));
+        return WANI_STATUS_SUCCESS;
+    }
+
+    TIME_ZONE_INFORMATION rules{};
+    SetLastError(ERROR_SUCCESS);
+    if (!GetTimeZoneInformationForYear(static_cast<USHORT>(index_or_year), current ? nullptr : &info, &rules))
+        return last_error_status();
+    wani_time_zone entry{};
+    std::memcpy(&entry, &rules, sizeof(rules));
+    clear_zone_name_tails(entry);
+    std::memcpy(result, &entry, sizeof(rules));
+    return WANI_STATUS_SUCCESS;
 }
 
 std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& input,
@@ -246,14 +310,7 @@ std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& inp
     SetLastError(ERROR_SUCCESS);
     if (mode & WANI_CALENDAR_DYNAMIC) {
         DYNAMIC_TIME_ZONE_INFORMATION info{};
-        if (explicit_zone) {
-            const auto end = std::end(zone.key_name);
-            const auto terminator = std::find(std::begin(zone.key_name), end, 0);
-            if (terminator == end ||
-                std::any_of(std::begin(zone.key_name), terminator, [](std::uint16_t ch) { return ch == '\\' || ch == '/'; }))
-                return WANI_STATUS_INVALID_PARAMETER;
-            std::memcpy(&info, &zone, offsetof(wani_time_zone, reserved));
-        }
+        if (explicit_zone && !unpack_dynamic_zone(zone, info)) return WANI_STATUS_INVALID_PARAMETER;
         success = to_utc ? TzSpecificLocalTimeToSystemTimeEx(explicit_zone ? &info : nullptr, &source, &converted)
                          : SystemTimeToTzSpecificLocalTimeEx(explicit_zone ? &info : nullptr, &source, &converted);
     } else {
@@ -262,10 +319,7 @@ std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& inp
         success = to_utc ? TzSpecificLocalTimeToSystemTime(explicit_zone ? &info : nullptr, &source, &converted)
                          : SystemTimeToTzSpecificLocalTime(explicit_zone ? &info : nullptr, &source, &converted);
     }
-    if (!success) {
-        const DWORD error = GetLastError();
-        return error ? WANI_STATUS_WIN32 | (error & UINT16_MAX) : 0xc0000001u; // STATUS_UNSUCCESSFUL
-    }
+    if (!success) return last_error_status();
     std::memcpy(&result, &converted, sizeof(result));
     return WANI_STATUS_SUCCESS;
 }

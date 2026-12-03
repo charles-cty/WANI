@@ -6,6 +6,7 @@
 
 namespace wani::host {
 std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result);
+std::uint32_t lookup_time_zone(std::uint32_t kind, std::uint32_t index_or_year, const wani_time_zone& zone, void* result);
 std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& input,
     const wani_time_zone& zone, wani_calendar_time& result);
 // Owns the worker, its channels, resource limits, and deadline cancellation.

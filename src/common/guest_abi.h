@@ -63,6 +63,10 @@
 #define WANI_CLOCK_ADJUSTMENT_PRECISE 2u
 #define WANI_CLOCK_ZONE_DYNAMIC 1u
 #define WANI_CLOCK_ZONE_DISPLAY 2u
+#define WANI_ZONE_ENUMERATE 1u
+#define WANI_ZONE_CURRENT_YEAR_RULES 2u
+#define WANI_ZONE_NAMED_YEAR_RULES 3u
+#define WANI_ZONE_EFFECTIVE_YEARS 4u
 #define WANI_CALENDAR_TO_UTC 1u
 #define WANI_CALENDAR_DYNAMIC 2u
 #define WANI_CALENDAR_EXPLICIT_ZONE 4u
@@ -298,6 +302,12 @@ typedef struct wani_time_zone {
 } wani_time_zone;
 /* Mode zero reads current system rules. DISPLAY requests localized names and the active rule. */
 WANI_IMPORT("clock_zone") uint32_t wani_clock_zone(uint32_t mode, wani_time_zone* result);
+typedef struct wani_zone_years {
+    uint32_t first, last;
+} wani_zone_years;
+/* Query time zone catalog entries, annual rules, or effective years. */
+WANI_IMPORT("clock_zone_lookup") uint32_t wani_clock_zone_lookup(uint32_t kind, uint32_t index_or_year,
+    const wani_time_zone* zone, void* result);
 /* Convert 100 ns ticks using the host's current local UTC offset. */
 WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
 /* Convert a calendar date using the selected time zone's rules. */

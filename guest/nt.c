@@ -247,6 +247,35 @@ DWORD WINAPI GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION* info)
         ? rule : TIME_ZONE_ID_INVALID;
 }
 
+DWORD WINAPI EnumDynamicTimeZoneInformation(DWORD index, DYNAMIC_TIME_ZONE_INFORMATION* info)
+{
+    if (!info) return ERROR_INVALID_PARAMETER;
+    wani_time_zone entry;
+    const NTSTATUS status = (NTSTATUS)wani_clock_zone_lookup(WANI_ZONE_ENUMERATE, index, NULL, &entry);
+    if (status) return RtlNtStatusToDosError(status);
+    memcpy(info, &entry, sizeof(*info));
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI GetTimeZoneInformationForYear(USHORT year, DYNAMIC_TIME_ZONE_INFORMATION* zone, TIME_ZONE_INFORMATION* rules)
+{
+    if (!rules) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    const uint32_t kind = zone ? WANI_ZONE_NAMED_YEAR_RULES : WANI_ZONE_CURRENT_YEAR_RULES;
+    return set_ntstatus((NTSTATUS)wani_clock_zone_lookup(kind, year, (const void*)zone, rules));
+}
+
+DWORD WINAPI GetDynamicTimeZoneInformationEffectiveYears(const DYNAMIC_TIME_ZONE_INFORMATION* zone,
+    DWORD* first, DWORD* last)
+{
+    if (!zone || !first || !last) return ERROR_INVALID_PARAMETER;
+    wani_zone_years years;
+    const NTSTATUS status = (NTSTATUS)wani_clock_zone_lookup(WANI_ZONE_EFFECTIVE_YEARS, 0, (const void*)zone, &years);
+    if (status) return RtlNtStatusToDosError(status);
+    *first = years.first;
+    *last = years.last;
+    return ERROR_SUCCESS;
+}
+
 static BOOL convert_calendar(uint32_t mode, const void* zone, const SYSTEMTIME* input, SYSTEMTIME* output)
 {
     _Static_assert(sizeof(SYSTEMTIME) == sizeof(wani_calendar_time) &&
