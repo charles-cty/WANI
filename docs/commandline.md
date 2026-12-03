@@ -56,6 +56,14 @@ existing input mode, which controls line editing and echo. Pass null for
 the `ReadConsole` input control. The per-call limit is 32,768 UTF-16 code
 units or 65,536 bytes. Zero-length reads consume no input.
 
+For event-based input, use `GetNumberOfConsoleInputEvents` to count pending
+records. `PeekConsoleInputW/A` returns available records without consuming
+them and returns zero records for an empty queue. `ReadConsoleInputW/A`
+consumes records and waits for input when the queue is empty. The session
+deadline applies to that wait. Each call accepts up to 3,276 records.
+The W forms return Unicode key characters. The A forms use the console
+input code page.
+
 `GetFileType` distinguishes disk files, pipes, and character devices on
 open standard stream handles. Unavailable or closed stream handles report
 `FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
@@ -109,6 +117,7 @@ WANI, including the command-line query, startup environment, standard-handle
 replacement, binary stdout, separate stderr, and exit code 37. `streams` checks
 binary stdin, EOF, the input grant, unbinding and restoring standard input,
 shared output quotas, closure, broken pipes, and blocked reads and writes.
-The suite also checks console text and a blocked input deadline through a
-Windows pseudoconsole. It verifies that the redirected-input grant alone
+The suite also checks console text, event counts, peek and read behavior,
+and blocked input deadlines through a Windows pseudoconsole. It verifies
+that the redirected-input grant alone
 cannot read a console and that console output calls reject redirected pipes.

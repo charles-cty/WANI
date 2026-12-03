@@ -41,8 +41,8 @@ execution without returning.
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
-| `terminal_query` | Read the mode or code page of a granted standard terminal |
-| `terminal_read` | Read text from the granted standard input terminal |
+| `terminal_query` | Read the mode or code page of a granted terminal or count pending input events |
+| `terminal_read` | Read text or read or peek input events from a granted standard input terminal |
 | `terminal_write` | Write text to a granted standard output terminal under the shared stream budget |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
 | `path_info` | Query a fixed-size metadata record for a relative path under either grant |
@@ -93,7 +93,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 terminal_query(stream:i32, kind:i32, result_out:i32) -> i32
-terminal_read(encoding:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
+terminal_read(mode:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 terminal_write(stream:i32, encoding:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
 path_info(options:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
@@ -198,13 +198,23 @@ stream grants and budgets in effect.
 Terminal operations require an actual terminal. Stream 0 (stdin) requires
 `--console-input`. Queries accept any of the three stream numbers.
 Query selector 1 returns the Windows console mode. Selector 2 returns the
-input or output code page for the selected stream. On failure, the result
-word is preserved. `terminal_read` uses stream 0. Terminal writes accept
+input or output code page for the selected stream. Selector 3 counts pending
+input events and accepts only stream 0. On failure, the result word is
+preserved. `terminal_read` uses stream 0. Terminal writes accept
 stream 1 (stdout) or 2 (stderr) and share the cumulative byte-stream output
 budget. Terminal reads and writes use encoding 1 for bytes in the terminal
 code page and 2 for UTF-16LE. Lengths, capacities, and transfer results count
 bytes. UTF-16 lengths and capacities are even. The transfer limit is 65,536
 bytes. The broker checks the input grant before issuing a native read.
+
+For event input, set bit 2 (4) in the read mode. Set bit 3 (8) to peek
+without blocking or consuming records. The capacity and transfer result must
+be multiples of 20 bytes. Each event has a little-endian 16-bit type, a zero
+16-bit reserved field, and a 16-byte payload. The payload uses the Windows
+`INPUT_RECORD` fields for key, mouse, resize, menu, and focus events. Unused
+bytes are zero. For ANSI key events the character is in the first byte of
+the character field. Without the peek bit, a read with nonzero capacity
+waits for a record under the session deadline.
 
 `file_query` and `volume_query` take an open session handle and a selector
 from `guest_abi.h`. Selectors are specific to each import. An unknown selector

@@ -20,6 +20,7 @@ static_assert(sizeof(wani_zone_years) == 8);
 static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
+static_assert(sizeof(wani_terminal_event) == 20 && offsetof(wani_terminal_event, payload) == 4);
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -204,9 +205,25 @@ inline bool valid_stream_transfer(std::uint32_t encoding, std::uint32_t length)
          (encoding == WANI_TERMINAL_UTF16 && !(length & 1)));
 }
 
+inline std::uint32_t stream_read_unit(std::uint32_t mode)
+{
+    switch (mode) {
+    case 0:
+    case WANI_TERMINAL_ANSI: return 1;
+    case WANI_TERMINAL_UTF16: return sizeof(std::uint16_t);
+    case WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI:
+    case WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16:
+    case WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI | WANI_TERMINAL_PEEK:
+    case WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK:
+        return sizeof(wani_terminal_event);
+    default: return 0;
+    }
+}
+
 inline bool valid_terminal_query(std::uint32_t stream, std::uint32_t kind)
 {
-    return stream <= 2 && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE);
+    return stream <= 2 && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE ||
+        (stream == 0 && kind == WANI_TERMINAL_EVENT_COUNT));
 }
 
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
@@ -260,8 +277,11 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::stream_write:
         return (request.handle == 1 || request.handle == 2) && request.offset == 0 &&
             valid_stream_transfer(request.flags, request.length);
-    case Operation::stream_read:
-        return request.handle == 0 && request.offset == 0 && valid_stream_transfer(request.flags, request.length);
+    case Operation::stream_read: {
+        const auto unit = stream_read_unit(request.flags);
+        return request.handle == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
+            unit && request.length % unit == 0;
+    }
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;

@@ -191,6 +191,43 @@ BOOL WINAPI ReadConsoleW(HANDLE handle, void* buffer, DWORD capacity, DWORD* rea
     return read_console(handle, buffer, capacity, read, control, WANI_TERMINAL_UTF16, sizeof(WCHAR));
 }
 
+_Static_assert(sizeof(INPUT_RECORD) == sizeof(wani_terminal_event) &&
+    offsetof(INPUT_RECORD, Event) == offsetof(wani_terminal_event, payload), "Console input record layout");
+
+BOOL WINAPI GetNumberOfConsoleInputEvents(HANDLE handle, DWORD* count)
+{
+    if (handle != WANI_STDIN_HANDLE || !find_stream(handle)) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (!count) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    uint32_t result;
+    if (!set_ntstatus((NTSTATUS)wani_terminal_query(0, WANI_TERMINAL_EVENT_COUNT, &result))) return FALSE;
+    *count = result;
+    return TRUE;
+}
+
+BOOL WINAPI ReadConsoleInputA(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL,
+        WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI, sizeof(*buffer));
+}
+
+BOOL WINAPI ReadConsoleInputW(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL,
+        WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16, sizeof(*buffer));
+}
+
+BOOL WINAPI PeekConsoleInputA(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL,
+        WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI | WANI_TERMINAL_PEEK, sizeof(*buffer));
+}
+
+BOOL WINAPI PeekConsoleInputW(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL,
+        WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK, sizeof(*buffer));
+}
+
 HANDLE WINAPI GetStdHandle(DWORD kind)
 {
     const HANDLE* slot = standard_handle_slot(kind);

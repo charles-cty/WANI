@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/channel.hpp"
 #include <windows.h>
+#include <cstddef>
+#include <cstring>
 
 namespace wani::host {
 static HANDLE standard_handle(std::uint32_t stream)
@@ -19,6 +21,11 @@ FileResult query_terminal(std::uint32_t stream, std::uint32_t kind)
     DWORD mode;
     if (!GetConsoleMode(standard_handle(stream), &mode)) return {terminal_error()};
     if (kind == WANI_TERMINAL_MODE) return {WANI_STATUS_SUCCESS, mode};
+    if (kind == WANI_TERMINAL_EVENT_COUNT) {
+        DWORD count;
+        if (!GetNumberOfConsoleInputEvents(standard_handle(stream), &count)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, count};
+    }
     const UINT code_page = stream == 0 ? GetConsoleCP() : GetConsoleOutputCP();
     return code_page ? FileResult{WANI_STATUS_SUCCESS, code_page} : FileResult{terminal_error()};
 }
@@ -44,20 +51,55 @@ FileResult stdin_kind(bool redirected, bool console)
     return {WANI_STATUS_INVALID_HANDLE};
 }
 
-FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t encoding, bool redirected, bool console)
+static FileResult read_terminal_events(HANDLE handle, void* buffer, std::uint32_t capacity, std::uint32_t mode)
+{
+    static_assert(sizeof(INPUT_RECORD) == sizeof(wani_terminal_event) &&
+        offsetof(INPUT_RECORD, Event) == offsetof(wani_terminal_event, payload));
+    static_assert(sizeof(KEY_EVENT_RECORD) == 16 && sizeof(MOUSE_EVENT_RECORD) == 16);
+    const bool wide = (mode & WANI_TERMINAL_UTF16) != 0;
+    const auto read = mode & WANI_TERMINAL_PEEK
+        ? (wide ? PeekConsoleInputW : PeekConsoleInputA)
+        : (wide ? ReadConsoleInputW : ReadConsoleInputA);
+    const DWORD slots = capacity / static_cast<DWORD>(sizeof(INPUT_RECORD));
+    DWORD count = 0;
+    if (!read(handle, static_cast<INPUT_RECORD*>(buffer), slots, &count)) return {terminal_error()};
+    auto* bytes = static_cast<unsigned char*>(buffer);
+    for (DWORD index = 0; index < count; ++index, bytes += sizeof(INPUT_RECORD)) {
+        INPUT_RECORD native;
+        std::memcpy(&native, bytes, sizeof(native));
+        wani_terminal_event event{};
+        event.type = native.EventType;
+        std::size_t used = 0;
+        switch (native.EventType) {
+        case KEY_EVENT: used = sizeof(native.Event.KeyEvent); break;
+        case MOUSE_EVENT: used = sizeof(native.Event.MouseEvent); break;
+        case WINDOW_BUFFER_SIZE_EVENT: used = sizeof(native.Event.WindowBufferSizeEvent); break;
+        case MENU_EVENT: used = sizeof(native.Event.MenuEvent); break;
+        case FOCUS_EVENT: used = sizeof(native.Event.FocusEvent); break;
+        }
+        std::memcpy(event.payload, &native.Event, used);
+        if (!wide && native.EventType == KEY_EVENT)
+            reinterpret_cast<unsigned char*>(event.payload)[offsetof(KEY_EVENT_RECORD, uChar) + 1] = 0;
+        std::memcpy(bytes, &event, sizeof(event));
+    }
+    return {WANI_STATUS_SUCCESS, count * static_cast<std::uint32_t>(sizeof(wani_terminal_event))};
+}
+
+FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t mode, bool redirected, bool console)
 {
     const auto kind = stdin_kind(redirected, console);
     if (kind.status) return kind;
-    if (encoding && kind.value != WANI_STREAM_CHARACTER) return {WANI_STATUS_WIN32 | ERROR_INVALID_FUNCTION};
+    if (mode && kind.value != WANI_STREAM_CHARACTER) return {WANI_STATUS_WIN32 | ERROR_INVALID_FUNCTION};
     if (!capacity) return {};
 
     const HANDLE handle = standard_handle(0);
+    if (mode & WANI_TERMINAL_EVENT) return read_terminal_events(handle, buffer, capacity, mode);
     DWORD count = 0;
-    if (encoding == WANI_TERMINAL_UTF16) {
+    if (mode == WANI_TERMINAL_UTF16) {
         if (!ReadConsoleW(handle, buffer, capacity / sizeof(wchar_t), &count, nullptr)) return {terminal_error()};
         return {WANI_STATUS_SUCCESS, count * static_cast<DWORD>(sizeof(wchar_t))};
     }
-    if (encoding == WANI_TERMINAL_ANSI) {
+    if (mode == WANI_TERMINAL_ANSI) {
         if (!ReadConsoleA(handle, buffer, capacity, &count, nullptr)) return {terminal_error()};
         return {WANI_STATUS_SUCCESS, count};
     }

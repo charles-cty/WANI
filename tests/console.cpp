@@ -31,7 +31,8 @@ int launch_with_console_handles(wchar_t** args)
 {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
     const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    wani::UniqueHandle input(CreateFileW(L"CONIN$", GENERIC_READ, sharing, &inheritable, OPEN_EXISTING, 0, nullptr));
+    wani::UniqueHandle input(CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, sharing,
+        &inheritable, OPEN_EXISTING, 0, nullptr));
     wani::UniqueHandle output(CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
         sharing, &inheritable, OPEN_EXISTING, 0, nullptr));
     if (!input || !output) return 59;
@@ -52,7 +53,21 @@ int launch_with_console_handles(wchar_t** args)
     };
     if (const auto code = launch(L" --stdin -- terminal")) return static_cast<int>(code);
     if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
-    return launch(L" --console-input --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
+    if (launch(L" --console-input --timeout-ms 1000 -- console-timeout") != 1) return 58;
+
+    INPUT_RECORD events[3]{};
+    events[0].EventType = KEY_EVENT;
+    events[0].Event.KeyEvent = {TRUE, 3, 'A', 30, {L'\u03a9'}, SHIFT_PRESSED};
+    events[1].EventType = MOUSE_EVENT;
+    events[1].Event.MouseEvent = {{7, 4}, FROM_LEFT_1ST_BUTTON_PRESSED, 0, DOUBLE_CLICK};
+    events[2].EventType = KEY_EVENT;
+    events[2].Event.KeyEvent = {FALSE, 1, 'Q', 16, {L'q'}, 0};
+    DWORD written;
+    check(FlushConsoleInputBuffer(input.get()) &&
+        WriteConsoleInputW(input.get(), events, ARRAYSIZE(events), &written) && written == ARRAYSIZE(events),
+        "Cannot queue console input events");
+    if (const auto code = launch(L" --console-input -- events")) return static_cast<int>(code);
+    return launch(L" --console-input --timeout-ms 1000 -- events-timeout") == 1 ? 0 : 114;
 }
 }
 
@@ -109,9 +124,12 @@ try {
     const DWORD code = child_exit(child, 10000);
     console_owner.reset();
     reader.join();
+    const auto first_deadline = text.find("Session deadline exceeded");
+    const auto event_timeout = text.find("EVENT-TIMEOUT-READY");
     if (code || !sent_input || text.find(u8"WANI-W-\u03a9-\u4e2d") == std::string::npos ||
         text.find("WANI-A") == std::string::npos || text.find("WANI-TIMEOUT-READY") == std::string::npos ||
-        text.find("Session deadline exceeded") == std::string::npos) {
+        first_deadline == std::string::npos || event_timeout == std::string::npos ||
+        text.find("Session deadline exceeded", event_timeout) == std::string::npos) {
         std::cerr << "Console stream check failed, child exit " << code << '\n' << text << '\n';
         return 1;
     }

@@ -10,6 +10,8 @@ int main(int argc, char** argv)
     DWORD count = 0;
     if (argv[1][0] == 't') {
         if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;
+        if (GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &count) ||
+            GetLastError() != ERROR_INVALID_HANDLE) return 115;
         DWORD mode;
         if (!GetConsoleMode(output, &mode)) return 60 + GetLastError();
         if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
@@ -20,6 +22,37 @@ int main(int argc, char** argv)
         const char narrow[] = "WANI-A\r\n";
         if (!WriteConsoleA(error, narrow, sizeof(narrow) - 1, &count, NULL) || count != sizeof(narrow) - 1) return 51;
         if (!CloseHandle(output) || GetConsoleOutputCP() != code_page) return 56;
+        return 0;
+    }
+    if (argv[1][0] == 'e') {
+        const BOOL timeout = argv[1][6] == '-';
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        INPUT_RECORD events[2];
+        DWORD pending;
+        if (timeout) {
+            const char marker[] = "EVENT-TIMEOUT-READY\r\n";
+            if (!WriteConsoleA(output, marker, sizeof(marker) - 1, &count, NULL)) return 116;
+            ReadConsoleInputW(input, events, ARRAYSIZE(events), &count);
+            return 117;
+        }
+        if (!GetNumberOfConsoleInputEvents(input, &pending) || pending != 3) return 118;
+        if (!PeekConsoleInputW(input, events, ARRAYSIZE(events), &count) || count != 2 ||
+            !GetNumberOfConsoleInputEvents(input, &pending) || pending != 3) return 119;
+        if (events[0].EventType != KEY_EVENT || !events[0].Event.KeyEvent.bKeyDown ||
+            events[0].Event.KeyEvent.uChar.UnicodeChar != 0x03a9 ||
+            events[0].Event.KeyEvent.wRepeatCount != 3 || events[0].Event.KeyEvent.dwControlKeyState != SHIFT_PRESSED)
+            return 120;
+        if (!ReadConsoleInputW(input, events, ARRAYSIZE(events), &count) || count != 2 ||
+            events[0].EventType != KEY_EVENT || events[0].Event.KeyEvent.uChar.UnicodeChar != 0x03a9 ||
+            events[1].EventType != MOUSE_EVENT || events[1].Event.MouseEvent.dwMousePosition.X != 7 ||
+            events[1].Event.MouseEvent.dwMousePosition.Y != 4 || events[1].Event.MouseEvent.dwEventFlags != DOUBLE_CLICK)
+            return 121;
+        if (!PeekConsoleInputA(input, events, ARRAYSIZE(events), &count) || count != 1 ||
+            events[0].EventType != KEY_EVENT || events[0].Event.KeyEvent.uChar.AsciiChar != 'q' ||
+            !ReadConsoleInputA(input, events, ARRAYSIZE(events), &count) || count != 1 ||
+            events[0].Event.KeyEvent.uChar.AsciiChar != 'q') return 122;
+        if (!PeekConsoleInputW(input, events, ARRAYSIZE(events), &count) || count ||
+            !GetNumberOfConsoleInputEvents(input, &pending) || pending) return 123;
         return 0;
     }
     if (argv[1][0] == 'r') {

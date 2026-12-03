@@ -142,6 +142,10 @@ uint32_t wani_main(void)
     if (wani_terminal_query(3, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 91;
     if (wani_terminal_query(0, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 93;
     if (wani_terminal_read(WANI_TERMINAL_UTF16, data, 2, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 94;
+    if (wani_terminal_read(WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK,
+        data, sizeof(wani_terminal_event) - 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 95;
+    if (wani_terminal_read(WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK,
+        data, sizeof(wani_terminal_event), &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 96;
     if (wani_terminal_write(1, WANI_TERMINAL_UTF16, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77)
         return 92;
     uint32_t text_bytes = 99;

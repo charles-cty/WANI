@@ -38,7 +38,8 @@ bool exchange(wani::Request request, wani::Response& response)
     if (request.operation == wani::Operation::read || request.operation == wani::Operation::stream_read) {
         if (response.value > request.length || response.payload_bytes != response.value ||
             (response.status != 0 && response.value != 0)) return false;
-        if (request.flags == WANI_TERMINAL_UTF16 && (response.value & 1)) return false;
+        if (request.operation == wani::Operation::stream_read &&
+            response.value % wani::stream_read_unit(request.flags)) return false;
     } else if (request.operation == wani::Operation::directory_query) {
         if (response.value > request.offset || response.payload_bytes != response.value ||
             (response.status != 0 && response.status != 0x80000005 && response.value)) return false;
@@ -444,17 +445,18 @@ m3ApiRawFunction(terminal_query)
     m3ApiReturn(response.status);
 }
 
-M3Result read_stream(void* memory, std::uint32_t encoding, std::uint32_t buffer, std::uint32_t capacity,
+M3Result read_stream(void* memory, std::uint32_t mode, std::uint32_t buffer, std::uint32_t capacity,
     std::uint32_t result, std::uint32_t& status)
 {
     if (!range(memory, buffer, capacity) || !range(memory, result, sizeof(std::uint32_t))) return invalid_memory;
-    if (!wani::valid_stream_transfer(encoding, capacity)) {
+    const auto unit = wani::stream_read_unit(mode);
+    if (!unit || capacity > WANI_MAX_TRANSFER_BYTES || capacity % unit) {
         status = WANI_STATUS_INVALID_PARAMETER;
         return nullptr;
     }
     wani::Request request{};
     request.operation = wani::Operation::stream_read;
-    request.flags = encoding;
+    request.flags = mode;
     request.length = capacity;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
@@ -482,13 +484,13 @@ m3ApiRawFunction(terminal_read)
 {
     (void)runtime; (void)_ctx;
     m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, encoding);
+    m3ApiGetArg(std::uint32_t, mode);
     m3ApiGetArg(std::uint32_t, buffer);
     m3ApiGetArg(std::uint32_t, capacity);
     m3ApiGetArg(std::uint32_t, result);
-    if (!encoding) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    if (!mode) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     std::uint32_t status;
-    if (const auto error = read_stream(_mem, encoding, buffer, capacity, result, status)) return error;
+    if (const auto error = read_stream(_mem, mode, buffer, capacity, result, status)) return error;
     m3ApiReturn(status);
 }
 
