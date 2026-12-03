@@ -20,9 +20,10 @@ typedef struct GuestOpenFile {
 } GuestOpenFile;
 typedef struct GuestHandle {
     uint32_t id;
-    /* An active slot without a file is a handle to the DOS device directory. */
     GuestOpenFile* file;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
+    /* A local handle is the DOS directory (zero) or one of its drive links. */
+    USHORT dos_link;
 } GuestHandle;
 typedef struct GuestStream {
     BOOL closed;
@@ -36,13 +37,16 @@ static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
+static const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
+static const UNICODE_STRING dos_alias = RTL_CONSTANT_STRING(L"\\??");
 static const struct {
     const WCHAR* prefix;
     WCHAR name[3];
     uint32_t grant;
+    UNICODE_STRING device;
 } guest_drives[] = {
-    {L"input", L"I:", WANI_INPUT_DIRECTORY},
-    {L"output", L"O:", WANI_OUTPUT_DIRECTORY}
+    {L"input", L"I:", WANI_INPUT_DIRECTORY, RTL_CONSTANT_STRING(L"\\Device\\WaniInput")},
+    {L"output", L"O:", WANI_OUTPUT_DIRECTORY, RTL_CONSTANT_STRING(L"\\Device\\WaniOutput")}
 };
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
 static size_t current_directory_length = 3;
@@ -690,10 +694,10 @@ void WINAPI RtlFreeUnicodeString(UNICODE_STRING* string)
     string->Length = string->MaximumLength = 0;
 }
 
-static NTSTATUS utf8(const UNICODE_STRING* source, char* output, uint32_t* size)
+static NTSTATUS utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size)
 {
     uint32_t used = 0;
-    for (unsigned index = 3; index < source->Length / 2; ++index) {
+    for (unsigned index = 1; index < source->Length / 2; ++index) {
         uint32_t point = source->Buffer[index];
         if (point >= 0xd800 && point <= 0xdbff) {
             if (++index >= source->Length / 2) return STATUS_INVALID_PARAMETER;
@@ -714,24 +718,52 @@ static NTSTATUS utf8(const UNICODE_STRING* source, char* output, uint32_t* size)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS path_grant(const UNICODE_STRING* name, uint32_t* grant)
+static UNICODE_STRING skip_name(const UNICODE_STRING* name, USHORT bytes)
 {
-    if (name->Length < 3 * sizeof(WCHAR) || (name->Length & 1) || name->Buffer[1] != ':' ||
-        !path_separator(name->Buffer[2])) return STATUS_OBJECT_PATH_NOT_FOUND;
-    *grant = drive_grant(name->Buffer[0]);
-    return *grant ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    const USHORT remaining = name->Length - bytes;
+    return (UNICODE_STRING){remaining, remaining, name->Buffer + bytes / sizeof(WCHAR)};
 }
 
-static UNICODE_STRING dos_object_path(const UNICODE_STRING* name)
+static BOOL name_starts_with(const UNICODE_STRING* name, const UNICODE_STRING* prefix, BOOLEAN insensitive)
 {
-    UNICODE_STRING path = *name;
-    if (path.Length >= sizeof(nt_dos_prefix) && path.Buffer[0] == '\\' &&
-        path.Buffer[1] == '?' && path.Buffer[2] == '?' && path.Buffer[3] == '\\') {
-        path.Buffer += sizeof(nt_dos_prefix) / sizeof(WCHAR);
-        path.Length -= sizeof(nt_dos_prefix);
-        path.MaximumLength = path.Length;
+    if (name->Length < prefix->Length) return FALSE;
+    const UNICODE_STRING head = {prefix->Length, prefix->Length, name->Buffer};
+    return !RtlCompareUnicodeString(&head, prefix, insensitive);
+}
+
+typedef struct GuestPath {
+    uint32_t grant;
+    WCHAR drive;
+    UNICODE_STRING relative;
+} GuestPath;
+
+static NTSTATUS split_guest_path(UNICODE_STRING name, GuestPath* path)
+{
+    if (name.Length & 1) return STATUS_OBJECT_PATH_NOT_FOUND;
+    if (name.Length >= sizeof(nt_dos_prefix) && name.Buffer[0] == '\\' &&
+        name.Buffer[1] == '?' && name.Buffer[2] == '?' && name.Buffer[3] == '\\')
+        name = skip_name(&name, sizeof(nt_dos_prefix));
+    if (name.Length >= 3 * sizeof(WCHAR) && name.Buffer[1] == ':' && path_separator(name.Buffer[2])) {
+        const uint32_t grant = drive_grant(name.Buffer[0]);
+        if (!grant) return STATUS_ACCESS_DENIED;
+        *path = (GuestPath){grant, name.Buffer[0], skip_name(&name, 2 * sizeof(WCHAR))};
+        return STATUS_SUCCESS;
     }
-    return path;
+    if (name.Length && name.Buffer[0] == '\\') {
+        for (unsigned i = 0; i < ARRAYSIZE(guest_drives); ++i) {
+            const UNICODE_STRING* device = &guest_drives[i].device;
+            if (!name_starts_with(&name, device, TRUE)) continue;
+            UNICODE_STRING remainder = skip_name(&name, device->Length);
+            if (!remainder.Length) {
+                static WCHAR root[] = L"\\";
+                remainder = (UNICODE_STRING)RTL_CONSTANT_STRING(root);
+            }
+            if (!path_separator(remainder.Buffer[0])) continue;
+            *path = (GuestPath){guest_drives[i].grant, guest_drives[i].name[0], remainder};
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_OBJECT_PATH_NOT_FOUND;
 }
 
 static unsigned free_handle_slot(void)
@@ -827,10 +859,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     }
     const unsigned slot = free_handle_slot();
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
-    const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);
-    const UNICODE_STRING* name = &path_name;
-    uint32_t grant;
-    NTSTATUS status = path_grant(name, &grant);
+    GuestPath resolved;
+    NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
     if (status) return io->Status = status;
     const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
@@ -864,23 +894,25 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     } else return io->Status = STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
-    status = utf8(name, path, &length);
+    status = utf8_path(&resolved.relative, path, &length);
     if (status) return io->Status = status;
     const BOOL trailing_separator = length && (path[length - 1] == '/' || path[length - 1] == '\\');
     if (directory && trailing_separator) --length;
-    ULONG name_bytes = name->Length - 2 * sizeof(WCHAR);
+    ULONG name_bytes = resolved.relative.Length;
     if (directory && trailing_separator && name_bytes > sizeof(WCHAR)) name_bytes -= sizeof(WCHAR);
     GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + name_bytes);
     if (!opened) return io->Status = STATUS_NO_MEMORY;
     opened->name = opened->initial_name;
-    for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index)
-        opened->name[index] = path_separator(name->Buffer[index + 2]) ? '\\' : name->Buffer[index + 2];
+    for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index) {
+        const WCHAR unit = resolved.relative.Buffer[index];
+        opened->name[index] = path_separator(unit) ? '\\' : unit;
+    }
 
-    status = (NTSTATUS)wani_open(grant, path, length, mode, &id);
+    status = (NTSTATUS)wani_open(resolved.grant, path, length, mode, &id);
     if (status == STATUS_OBJECT_NAME_COLLISION && create_file && disposition != FILE_CREATE)
         status = STATUS_ACCESS_DENIED;
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && !trailing_separator) {
-        status = (NTSTATUS)wani_open(grant, path, length, WANI_OPEN_READ | read_sharing(sharing), &id);
+        status = (NTSTATUS)wani_open(resolved.grant, path, length, WANI_OPEN_READ | read_sharing(sharing), &id);
         directory = FALSE;
     }
     if (!status) {
@@ -888,7 +920,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->position = 0;
         opened->directory = directory;
         opened->delete_pending = FALSE;
-        opened->drive = name->Buffer[0];
+        opened->drive = resolved.drive;
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
         if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
@@ -912,12 +944,12 @@ static unsigned find_file_handle(HANDLE handle)
     return HandleToULong(handle) < WANI_LOCAL_HANDLE_BASE ? find_handle(handle) : ARRAYSIZE(handles);
 }
 
-static NTSTATUS open_local_handle(unsigned slot, OBJECT_HANDLE_FLAG_INFORMATION flags, HANDLE* result)
+static NTSTATUS open_local_handle(unsigned slot, USHORT dos_link, OBJECT_HANDLE_FLAG_INFORMATION flags, HANDLE* result)
 {
     if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_PSEUDOHANDLE_BASE)
         return STATUS_TOO_MANY_OPENED_FILES;
     const uint32_t id = next_local_handle++;
-    handles[slot] = (GuestHandle){id, NULL, flags};
+    handles[slot] = (GuestHandle){id, NULL, flags, dos_link};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
 }
@@ -931,8 +963,6 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
         (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT))) return STATUS_NOT_SUPPORTED;
     if (access != directory_query) return STATUS_ACCESS_DENIED;
 
-    const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
-    const UNICODE_STRING dos_alias = RTL_CONSTANT_STRING(L"\\??");
     const UNICODE_STRING* name = attributes->ObjectName;
     if (!name->Buffer) return STATUS_ACCESS_VIOLATION;
     const BOOLEAN insensitive = (attributes->Attributes & OBJ_CASE_INSENSITIVE) != 0;
@@ -941,7 +971,60 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
-    return open_local_handle(free_handle_slot(), flags, result);
+    return open_local_handle(free_handle_slot(), 0, flags, result);
+}
+
+NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
+{
+    if (!result || !attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer)
+        return STATUS_ACCESS_VIOLATION;
+    if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
+    if (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+        (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT))) return STATUS_NOT_SUPPORTED;
+    if (access != 1 /* SYMBOLIC_LINK_QUERY */) return STATUS_ACCESS_DENIED;
+
+    const BOOLEAN insensitive = (attributes->Attributes & OBJ_CASE_INSENSITIVE) != 0;
+    UNICODE_STRING name = *attributes->ObjectName;
+    if (name.Length & 1) return STATUS_OBJECT_NAME_INVALID;
+    if (attributes->RootDirectory) {
+        const unsigned root = find_handle(attributes->RootDirectory);
+        if (root == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+        if (handles[root].file || handles[root].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
+    } else {
+        const UNICODE_STRING* directory = &dos_alias;
+        if (!name_starts_with(&name, directory, insensitive)) {
+            directory = &dos_devices;
+            if (!name_starts_with(&name, directory, insensitive)) return STATUS_OBJECT_PATH_NOT_FOUND;
+        }
+        if (name.Length <= directory->Length || name.Buffer[directory->Length / sizeof(WCHAR)] != '\\')
+            return STATUS_OBJECT_PATH_NOT_FOUND;
+        name = skip_name(&name, directory->Length + sizeof(WCHAR));
+    }
+    const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
+    for (unsigned i = 0; i < ARRAYSIZE(guest_drives); ++i) {
+        const UNICODE_STRING link = RTL_CONSTANT_STRING(guest_drives[i].name);
+        if (name.Length == link.Length && name_starts_with(&name, &link, insensitive))
+            return open_local_handle(free_handle_slot(), (USHORT)(i + 1), flags, result);
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS WINAPI NtQuerySymbolicLinkObject(HANDLE handle, UNICODE_STRING* target, ULONG* returned)
+{
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) {
+        if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
+        return STATUS_INVALID_HANDLE;
+    }
+    if (!handles[slot].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (!target) return STATUS_ACCESS_VIOLATION;
+    const UNICODE_STRING* device = &guest_drives[handles[slot].dos_link - 1].device;
+    if (returned) *returned = device->MaximumLength;
+    if (target->MaximumLength < device->MaximumLength) return STATUS_BUFFER_TOO_SMALL;
+    if (!target->Buffer) return STATUS_ACCESS_VIOLATION;
+    memcpy(target->Buffer, device->Buffer, device->MaximumLength);
+    target->Length = device->Length;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtQueryDirectoryObject(HANDLE handle, DIRECTORY_BASIC_INFORMATION* buffer, ULONG length,
@@ -952,7 +1035,7 @@ NTSTATUS WINAPI NtQueryDirectoryObject(HANDLE handle, DIRECTORY_BASIC_INFORMATIO
         if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
         return STATUS_INVALID_HANDLE;
     }
-    if (handles[slot].file) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (handles[slot].file || handles[slot].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
     if (!context || (!buffer && length)) return STATUS_ACCESS_VIOLATION;
 
     static const WCHAR type[] = L"SymbolicLink";
@@ -1169,7 +1252,7 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
         (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
     if (options & DUPLICATE_SAME_ATTRIBUTES) flags = handles[source_slot].flags;
     GuestOpenFile* file = handles[source_slot].file;
-    if (!file) return open_local_handle(target_slot, flags, result);
+    if (!file) return open_local_handle(target_slot, handles[source_slot].dos_link, flags, result);
 
     uint32_t id;
     const NTSTATUS status = (NTSTATUS)wani_file_duplicate(handles[source_slot].id, &id);
@@ -1219,16 +1302,14 @@ static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* 
 {
     if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
-    const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);
-    const UNICODE_STRING* name = &path_name;
-    uint32_t grant;
-    NTSTATUS status = path_grant(name, &grant);
+    GuestPath resolved;
+    NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
     if (status) return status;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length;
-    status = utf8(name, path, &length);
+    status = utf8_path(&resolved.relative, path, &length);
     if (status) return status;
-    return (NTSTATUS)wani_get_path_info(grant, path, length, info);
+    return (NTSTATUS)wani_get_path_info(resolved.grant, path, length, info);
 }
 
 static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
@@ -1558,21 +1639,22 @@ static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG lengt
     if (!rename.FileNameLength || (rename.FileNameLength & 1) || rename.FileNameLength > UINT16_MAX ||
         rename.FileNameLength > length - header_bytes) return STATUS_INVALID_PARAMETER;
     const USHORT bytes = (USHORT)rename.FileNameLength;
-    UNICODE_STRING target = {bytes, bytes, (WCHAR*)((const unsigned char*)buffer + header_bytes)};
-    target = dos_object_path(&target);
-    uint32_t grant;
-    NTSTATUS status = path_grant(&target, &grant);
+    const UNICODE_STRING target = {bytes, bytes, (WCHAR*)((const unsigned char*)buffer + header_bytes)};
+    GuestPath resolved;
+    NTSTATUS status = split_guest_path(target, &resolved);
     if (status) return status;
-    if (grant != WANI_OUTPUT_DIRECTORY) return STATUS_ACCESS_DENIED;
+    if (resolved.grant != WANI_OUTPUT_DIRECTORY) return STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t size;
-    status = utf8(&target, path, &size);
+    status = utf8_path(&resolved.relative, path, &size);
     if (status) return status;
-    const ULONG name_bytes = target.Length - 2 * sizeof(WCHAR);
+    const ULONG name_bytes = resolved.relative.Length;
     WCHAR* name = RtlAllocateHeap(GetProcessHeap(), 0, name_bytes);
     if (!name) return STATUS_NO_MEMORY;
-    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i)
-        name[i] = path_separator(target.Buffer[i + 2]) ? '\\' : target.Buffer[i + 2];
+    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) {
+        const WCHAR unit = resolved.relative.Buffer[i];
+        name[i] = path_separator(unit) ? '\\' : unit;
+    }
     status = (NTSTATUS)wani_rename_file(handle->id, path, size);
     if (status) {
         RtlFreeHeap(GetProcessHeap(), 0, name);

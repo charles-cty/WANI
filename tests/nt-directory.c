@@ -15,6 +15,8 @@
 #define OpenDirectory NtOpenFile
 #define MakePath RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
+#define OpenLink NtOpenSymbolicLinkObject
+#define QueryLink NtQuerySymbolicLinkObject
 NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
 #else
@@ -26,12 +28,16 @@ typedef NTSTATUS (NTAPI *MetadataFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreeFn)(PUNICODE_STRING);
+typedef NTSTATUS (NTAPI *OpenLinkFn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES);
+typedef NTSTATUS (NTAPI *QueryLinkFn)(HANDLE,PUNICODE_STRING,PULONG);
 static QueryFn QueryDirectory;
 static QueryExFn QueryDirectoryEx;
 static MetadataFn QueryFile, QueryVolume;
 static OpenFn OpenDirectory;
 static PathFn MakePath;
 static FreeFn FreePath;
+static OpenLinkFn OpenLink;
+static QueryLinkFn QueryLink;
 #endif
 static unsigned char buffer[65536];
 static void emit(const void* bytes, DWORD length)
@@ -304,6 +310,71 @@ typedef struct FileIdentity {
     unsigned char id[16];
 } FileIdentity;
 
+static int check_device_name(HANDLE file, WCHAR drive)
+{
+    const WCHAR alias[] = {drive, L':', 0};
+    WCHAR path[MAX_PATH];
+    const DWORD count = QueryDosDeviceW(alias, path, ARRAYSIZE(path));
+    CHECK(count > 2 && count < ARRAYSIZE(path));
+    DWORD units = 0;
+    while (units < count && path[units]) ++units;
+    CHECK(units && units < count);
+    WCHAR exact[MAX_PATH];
+    CHECK(QueryDosDeviceW(alias, exact, units + 2) == units + 2 && !exact[units] && !exact[units + 1]);
+    CHECK(!QueryDosDeviceW(alias, exact, units + 1) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
+
+    WCHAR link_path[] = {L'\\', L'?', L'?', L'\\', drive, L':', 0};
+    UNICODE_STRING name = {sizeof(link_path) - sizeof(WCHAR), sizeof(link_path), link_path};
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    HANDLE link;
+    CHECK(OpenLink(&link, 1, &attributes) == 0);
+    UNICODE_STRING target = {17, (USHORT)(units * sizeof(WCHAR)), exact};
+    ULONG result = 0;
+    exact[0] = L'?';
+    CHECK(QueryLink(link, &target, &result) == (NTSTATUS)0xc0000023 &&
+        result == (units + 1) * sizeof(WCHAR) && target.Length == 17 && exact[0] == L'?');
+    HANDLE copy;
+    const HANDLE process = GetCurrentProcess();
+    CHECK(DuplicateHandle(process, link, process, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS) && CloseHandle(link));
+    target.MaximumLength = (USHORT)result;
+    CHECK(QueryLink(copy, &target, &result) == 0 && target.Length == units * sizeof(WCHAR));
+    for (DWORD i = 0; i <= units; ++i) CHECK(exact[i] == path[i]);
+    CHECK(CloseHandle(copy));
+
+    const DWORD required = GetFinalPathNameByHandleW(file, NULL, 0, VOLUME_NAME_NT);
+    CHECK(required > units + 1 && required <= ARRAYSIZE(exact));
+    CHECK(GetFinalPathNameByHandleW(file, exact, required, VOLUME_NAME_NT) == required - 1);
+    for (DWORD i = 0; i < units; ++i) CHECK(exact[i] == path[i]);
+    CHECK(exact[units] == L'\\' && !exact[required - 1]);
+    char narrow[MAX_PATH];
+    const DWORD ansi_units = GetFinalPathNameByHandleA(file, narrow, ARRAYSIZE(narrow), VOLUME_NAME_NT);
+    CHECK(ansi_units > units && ansi_units < ARRAYSIZE(narrow) && narrow[units] == '\\' && !narrow[ansi_units]);
+    for (DWORD i = 0; i < units; ++i) CHECK((WCHAR)narrow[i] == path[i]);
+    name = (UNICODE_STRING){(USHORT)((required - 1) * sizeof(WCHAR)), (USHORT)(required * sizeof(WCHAR)), exact};
+    HANDLE reopened;
+    IO_STATUS_BLOCK io;
+    CHECK(OpenDirectory(&reopened, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0x60) == 0);
+    LARGE_INTEGER size;
+    CHECK(GetFileSizeEx(reopened, &size) && size.QuadPart == 1 && CloseHandle(reopened));
+#ifdef __wasm__
+    const WCHAR devices[] = {L'I', L':', 0, L'O', L':', 0, 0};
+    CHECK(QueryDosDeviceW(NULL, exact, ARRAYSIZE(devices)) == ARRAYSIZE(devices));
+    for (DWORD i = 0; i < ARRAYSIZE(devices); ++i) CHECK(exact[i] == devices[i]);
+    CHECK(!QueryDosDeviceW(L"C:", exact, ARRAYSIZE(exact)) && GetLastError() == ERROR_FILE_NOT_FOUND);
+    const WCHAR output[] = L"\\Device\\WaniOutput";
+    CHECK(QueryDosDeviceW(L"o:", exact, ARRAYSIZE(exact)) == ARRAYSIZE(output) + 1);
+    for (DWORD i = 0; i < ARRAYSIZE(output); ++i) CHECK(exact[i] == output[i]);
+    name = (UNICODE_STRING){sizeof(output) - sizeof(WCHAR), sizeof(output), exact};
+    CHECK(OpenDirectory(&reopened, SYNCHRONIZE, &attributes, &io, 0, 0x21) == 0 && CloseHandle(reopened));
+    WCHAR outside[] = L"\\Device\\WaniInputExternal\\file001.txt";
+    name = (UNICODE_STRING){sizeof(outside) - sizeof(WCHAR), sizeof(outside), outside};
+    CHECK(OpenDirectory(&reopened, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0x60) ==
+        (NTSTATUS)0xc000003a);
+#endif
+    return 0;
+}
+
 static int check_final_name(void)
 {
     const HANDLE file = CreateFileW(L"input/FILE001.TXT", 0, FILE_SHARE_READ, NULL,
@@ -321,6 +392,8 @@ static int check_final_name(void)
     const HANDLE reopened = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(reopened != INVALID_HANDLE_VALUE && CloseHandle(reopened));
+    const int device_error = check_device_name(file, path[4]);
+    if (device_error) return device_error;
 
     char narrow[MAX_PATH];
     const DWORD ansi_count = GetFinalPathNameByHandleA(file, NULL, 0, VOLUME_NAME_DOS);
@@ -449,7 +522,10 @@ int main(void)
     OpenDirectory = (OpenFn)GetProcAddress(module, "NtOpenFile");
     MakePath = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
-    CHECK(QueryDirectory && QueryDirectoryEx && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath);
+    OpenLink = (OpenLinkFn)GetProcAddress(module, "NtOpenSymbolicLinkObject");
+    QueryLink = (QueryLinkFn)GetProcAddress(module, "NtQuerySymbolicLinkObject");
+    CHECK(QueryDirectory && QueryDirectoryEx && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath &&
+        OpenLink && QueryLink);
 #endif
     const int extended_error = check_extended_query();
     if (extended_error) return extended_error;

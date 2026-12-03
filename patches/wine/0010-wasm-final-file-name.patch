@@ -5,7 +5,7 @@
      }
 
 +#ifdef __wasm__
-+    if (flags & (VOLUME_NAME_GUID | VOLUME_NAME_NT))
++    if (flags & VOLUME_NAME_GUID)
 +    {
 +        SetLastError( ERROR_NOT_SUPPORTED );
 +        return 0;
@@ -52,14 +52,14 @@
      else if (flags == VOLUME_NAME_GUID)
      {
          WCHAR volume_prefix[51];
-@@ -2015,6 +2033,7 @@
+@@ -2007,6 +2025,7 @@
              result++;
          }
      }
 +#endif
-     else if (flags == VOLUME_NAME_DOS)
+     else if (flags == VOLUME_NAME_NT)
      {
-         result = 4 + lstrlenW(info->Name.Buffer);
+         WCHAR nt_prefix[MAX_PATH];
 @@ -3197,12 +3216,15 @@
 
      switch (class)

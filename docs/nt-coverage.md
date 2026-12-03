@@ -1,9 +1,9 @@
 # Guest NT API coverage
 
-The guest implements seventeen file and directory NT APIs. They operate under the
-input and output directory grants. NT handles are guest-local IDs. Native file
-handles stay in the broker. The API count excludes functions that only return
-an unsupported-operation error.
+The guest implements 35 NT APIs, including 17 file and directory APIs. File and
+directory calls operate under the input and output directory grants. NT handles
+are guest-local IDs. Native file handles stay in the broker. The API count
+excludes functions that only return an unsupported-operation error.
 
 | API | Implemented contract |
 | --- | --- |
@@ -152,8 +152,18 @@ spelling relative to the grant, including the leading separator.
 with query access. `NtQueryDirectoryObject` lists `I:` and `O:`. It supports
 single-entry and batched queries, a caller-owned enumeration context, and
 restart. The aliases have type `SymbolicLink` and match the file access grants.
-Object-directory handles support close, same-access duplication, and handle
-flags. Their names and handle state are local to the guest.
+Open a drive alias with `NtOpenSymbolicLinkObject` and `SYMBOLIC_LINK_QUERY`.
+Use a name such as `\DosDevices\I:` or `\??\I:`, or pass a DOS device
+directory handle and the relative name `I:`. `NtQuerySymbolicLinkObject`
+returns the counted, NUL-terminated guest device path. The optional return
+length includes the terminator and reports the required size on short
+buffers. Object directory and link handles support close, same-access
+duplication, and handle flags.
+
+The `I:` alias targets `\Device\WaniInput` and `O:` targets
+`\Device\WaniOutput`. NT file opens, path attribute queries, and the
+supported rename modes accept those device prefixes. The broker applies the
+same grant, path, and handle checks as for DOS paths.
 
 ## Current process
 
@@ -161,7 +171,7 @@ flags. Their names and handle state are local to the guest.
 `ProcessBasicInformation` returns the guest PEB, a pending exit status,
 one logical processor in the guest affinity mask, normal base priority 8,
 the current process ID, and zero for the parent ID.
-`ProcessHandleCount` counts open file, directory, and DOS device directory handles and available
+`ProcessHandleCount` counts open file, directory, and DOS device handles and available
 standard streams. Each duplicate counts separately. `ProcessTimes` returns
 the worker's creation time and cumulative kernel and user CPU time, with
 zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
@@ -214,8 +224,7 @@ allocations, decommit, page protection, and mappings are unsupported.
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
-`SystemTimeAdjustmentInformation`. Across these families the guest
-implements thirty-three NT APIs. The worker gets UTC time, uptime,
+`SystemTimeAdjustmentInformation`. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -250,7 +259,8 @@ The drive-type patch accepts bare drive letters and uses the device information
 from an opened volume for WASM drive classification.
 The volume-path patch resolves WASM paths to the roots of the two directory grants.
 The file-name patch selects guest opened and normalized names for WASM and
-routes `FileNormalizedNameInfo` to its NT information class.
+routes `FileNormalizedNameInfo` to its NT information class. The Wine NT
+path mode uses guest DOS device links to find the device prefix.
 The metadata patch batches file summaries and paired volume attributes
 through the guest adapter.
 The allocation patch routes `FileAllocationInfo` to the guest NT adapter.
@@ -288,9 +298,10 @@ original implementations through the guest NT layer.
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_query` with the space selector |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_query` with the usage selector |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
+| Query a granted DOS device | `QueryDosDeviceW` with a drive alias or null for the list | `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject`, or the DOS directory query | Guest drive aliases |
 | Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_query` with the device selector |
 | Find the guest drive for a path | `GetVolumePathNameW/A` | Guest DOS path conversion and `NtQueryAttributesFile` on the grant root | `path_info` |
-| Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS` or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling and the normalized name query for filesystem spelling | Guest handle state and `file_name` |
+| Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
@@ -364,7 +375,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy into an absent output path, delete-on-close, revocable deletion and cross-directory rename for new files, seek, resize, directory enumeration, and immediate byte-range locks under grants | Clearing and replacing outputs, directory rename, and removal by path |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Volume GUID paths and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, committed anonymous allocation, memory queries, and release. WASM tests check allocation at the session quota and reuse of released pages | Reserve-only allocation, decommit, page protection, mappings, C runtime coverage, and loader behavior |
