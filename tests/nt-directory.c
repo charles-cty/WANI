@@ -3,6 +3,7 @@
 #include <winternl.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
 #define TEST_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
@@ -500,6 +501,27 @@ static HANDLE directory(void)
     return status ? INVALID_HANDLE_VALUE : handle;
 }
 
+static int check_directory_ids(const FileIdentity* identity, const BY_HANDLE_FILE_INFORMATION* legacy)
+{
+    HANDLE handle = directory();
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    WCHAR name[] = L"file001.txt";
+    UNICODE_STRING mask = {sizeof(name) - sizeof(WCHAR), sizeof(name), name};
+    IO_STATUS_BLOCK io;
+    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, buffer, 512,
+        81 /* FileIdAllExtdBothDirectoryInformation */, 3, &mask) == 0);
+    const uint64_t file_index = ((uint64_t)legacy->nFileIndexHigh << 32) | legacy->nFileIndexLow;
+    CHECK(io.Information >= 122 + mask.Length);
+    uint64_t directory_index;
+    memcpy(&directory_index, buffer + 72, sizeof(directory_index));
+    CHECK(directory_index == file_index);
+    for (size_t i = 0; i < sizeof(identity->id); ++i) CHECK(buffer[80 + i] == identity->id[i]);
+    const unsigned char* name_bytes = (const unsigned char*)name;
+    for (size_t i = 0; i < mask.Length; ++i) CHECK(buffer[122 + i] == name_bytes[i]);
+    CHECK(CloseHandle(handle));
+    return 0;
+}
+
 static int check_extended_query(void)
 {
     HANDLE handle = directory();
@@ -556,7 +578,13 @@ static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single,
         case 3: name_offset = 94; break;
         case 12: name_offset = 12; break;
         case 37: name_offset = 104; break;
+        case 38: name_offset = 80; break;
         case 60: name_offset = 88; break;
+        case 63: name_offset = 114; break;
+        case 78: name_offset = 80; break;
+        case 79: name_offset = 106; break;
+        case 80: name_offset = 96; break;
+        case 81: name_offset = 122; break;
         default: TEST_ABORT();
         }
         ULONG length_offset = kind == 12 ? 8 : 60;
@@ -566,7 +594,9 @@ static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single,
             uint32_t bytes = *(uint32_t*)(buffer + position + length_offset);
             word(bytes);
             if (kind == 37) emit(buffer + position + 96, 8);
-            if (kind == 60) emit(buffer + position + 72, 16);
+            if (kind == 38 || kind == 78 || kind == 79) emit(buffer + position + 72, 8);
+            if (kind == 60 || kind == 63) emit(buffer + position + 72, 16);
+            if (kind == 80 || kind == 81) emit(buffer + position + 72, 24);
             ULONG available = (ULONG)io.Information - position - name_offset;
             emit(buffer + position + name_offset, bytes < available ? bytes : available);
             if (!next) break;
@@ -618,6 +648,8 @@ int main(void)
     emit(&identity, sizeof(identity));
     BY_HANDLE_FILE_INFORMATION combined;
     CHECK(GetFileInformationByHandle(file, &combined));
+    const int ids_error = check_directory_ids(&identity, &combined);
+    if (ids_error) return ids_error;
     word(combined.dwVolumeSerialNumber);
     word(combined.nFileIndexHigh);
     word(combined.nFileIndexLow);
@@ -656,8 +688,9 @@ int main(void)
     CHECK(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
     emit(&identity, sizeof(identity));
     CHECK(CloseHandle(file));
-    const ULONG classes[] = {1, 2, 3, 12, 37, 60};
-    const ULONG capacities[] = {0, 11, 12, 13, 14, 63, 64, 67, 68, 87, 88, 93, 94, 95, 96, 103, 104, 105, 128};
+    const ULONG classes[] = {1, 2, 3, 12, 37, 38, 60, 63, 78, 79, 80, 81};
+    const ULONG capacities[] = {0, 11, 12, 13, 14, 63, 64, 67, 68, 79, 80, 87, 88, 93, 94, 95, 96,
+        103, 104, 105, 106, 113, 114, 121, 122, 128};
     for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); ++c) {
         for (unsigned n = 0; n < sizeof(capacities) / sizeof(capacities[0]); ++n) {
             HANDLE handle = directory();

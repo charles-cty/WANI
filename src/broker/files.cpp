@@ -40,6 +40,14 @@ FileResult query_file_summary(const host::File& file, bool with_volume, void* bu
     return {};
 }
 
+FileResult query_file_storage(const host::File& file, std::uint32_t kind, void* buffer)
+{
+    wani_file_storage storage{};
+    const auto result = file.storage(kind, storage);
+    if (!result.status) std::memcpy(buffer, &storage, sizeof(storage));
+    return result;
+}
+
 FileResult query_volume_attributes(const host::File& file, void* buffer)
 {
     wani_volume_attributes attributes{};
@@ -159,12 +167,7 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
     case WANI_FILE_STAT: return query_record(buffer, file, &host::File::stat);
     case WANI_FILE_CASE_SENSITIVITY: return query_record(buffer, file, &host::File::case_sensitivity);
     case WANI_FILE_ALIGNMENT:
-    case WANI_FILE_COMPRESSION: {
-        wani_file_storage storage{};
-        const auto result = file.storage(kind, storage);
-        if (!result.status) std::memcpy(buffer, &storage, sizeof(storage));
-        return result;
-    }
+    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, buffer);
     case WANI_FILE_SUMMARY:
     case WANI_FILE_SUMMARY_WITH_VOLUME:
         return query_file_summary(file, kind == WANI_FILE_SUMMARY_WITH_VOLUME, buffer);
@@ -199,6 +202,7 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
     if (status) return {status};
     switch (kind) {
     case WANI_PATH_BASIC: return query_record(result, file, &host::File::information);
+    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, result);
     case WANI_FILE_STAT: return query_record(result, file, &host::File::stat);
     case WANI_FILE_CASE_SENSITIVITY: return query_record(result, file, &host::File::case_sensitivity);
     }
@@ -353,8 +357,7 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
     if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
-    const auto kind = options >> 8;
-    if (kind != 1 && kind != 2 && kind != 3 && kind != 12 && kind != 37 && kind != 60)
+    if (!wani_directory_class_supported(options >> 8))
         return {0xc0000003}; // STATUS_INVALID_INFO_CLASS
     if (options & ~0xff07u || mask_bytes > 510 || (mask_bytes & 1) ||
         (!(options & WANI_DIRECTORY_MASK) && mask_bytes) || capacity > WANI_MAX_TRANSFER_BYTES)

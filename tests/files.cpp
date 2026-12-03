@@ -365,7 +365,7 @@ int main()
                 "Directory mask traversed parent");
             require(files.query_directory(a.value, flags, mask, 11, first, sizeof(first)).status == WANI_STATUS_INVALID_PARAMETER,
                 "Odd UTF-16 mask accepted");
-            require(files.query_directory(a.value, 63u << 8, nullptr, 0, first, sizeof(first)).status == 0xc0000003,
+            require(files.query_directory(a.value, 68u << 8, nullptr, 0, first, sizeof(first)).status == 0xc0000003,
                 "Unsupported directory class accepted");
             require(files.read(a.value, 0, first, 0).status == 0xc00000ba, "Directory accepted file read");
             require(files.write(output.value, 0, "x", 1).status == WANI_STATUS_ACCESS_DENIED, "Directory writable");

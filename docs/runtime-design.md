@@ -211,11 +211,11 @@ for both groups, so it can preserve the first group's outputs if the second
 group fails or has a short buffer.
 
 `path_info` uses bits 0 through 15 of `options` for the grant ID. Bits 16
-through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_STAT` (8), or
-`WANI_FILE_CASE_SENSITIVITY` (9). Basic returns `wani_file_info`. The other
-two selectors return the same records as `file_query`. The UTF-8 paths use
-the same components as `open`. An empty path selects the grant root. A trailing
-slash or backslash requires a directory. The broker opens the object with
+through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_COMPRESSION` (5),
+`WANI_FILE_STAT` (8), or `WANI_FILE_CASE_SENSITIVITY` (9). Basic returns
+`wani_file_info`. The other selectors return the same records as `file_query`.
+UTF-8 paths use the same components as `open`. An empty path selects the grant
+root. A trailing slash or backslash requires a directory. The broker opens the object with
 metadata access, queries it, and closes it within the request. The query
 consumes no session handle. The worker validates both buffers and copies
 the path before writing the result. A failed query preserves the destination.

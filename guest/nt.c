@@ -1492,6 +1492,20 @@ static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_
     return (NTSTATUS)wani_get_path_info(resolved.grant | (kind << WANI_PATH_QUERY_SHIFT), path, length, info);
 }
 
+NTSTATUS wani_query_path_stored_size(const WCHAR* path, LARGE_INTEGER* size)
+{
+    UNICODE_STRING name;
+    NTSTATUS status = RtlDosPathNameToNtPathName_U_WithStatus(path, &name, NULL, NULL);
+    if (status) return status;
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    wani_file_storage storage;
+    status = query_path_metadata(&attributes, WANI_FILE_COMPRESSION, &storage);
+    RtlFreeUnicodeString(&name);
+    if (!status) size->QuadPart = storage.stored_size;
+    return status;
+}
+
 static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
 {
     FILE_BASIC_INFORMATION basic = {0};
@@ -2334,10 +2348,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (!handles[slot].file->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
-    if (kind != FileDirectoryInformation && kind != FileFullDirectoryInformation &&
-        kind != FileBothDirectoryInformation && kind != FileNamesInformation &&
-        kind != FileIdBothDirectoryInformation && kind != FileIdExtdDirectoryInformation)
-        return io->Status = STATUS_INVALID_INFO_CLASS;
+    if (!wani_directory_class_supported(kind)) return io->Status = STATUS_INVALID_INFO_CLASS;
     uint32_t options = (uint32_t)kind << 8;
     if (single) options |= WANI_DIRECTORY_SINGLE;
     if (restart) options |= WANI_DIRECTORY_RESTART;
@@ -2368,3 +2379,4 @@ _Static_assert(offsetof(FILE_BOTH_DIR_INFORMATION, FileName) == 94, "NT both dir
 _Static_assert(offsetof(FILE_NAMES_INFORMATION, FileName) == 12, "NT names wire layout");
 _Static_assert(offsetof(FILE_ID_BOTH_DIRECTORY_INFORMATION, FileName) == 104, "NT ID both directory wire layout");
 _Static_assert(offsetof(FILE_ID_EXTD_DIRECTORY_INFORMATION, FileName) == 88, "NT ID extended directory wire layout");
+_Static_assert(offsetof(FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION, FileName) == 114, "NT ID extended both directory wire layout");

@@ -54,6 +54,22 @@
 #define WANI_DIRECTORY_SINGLE 1u
 #define WANI_DIRECTORY_RESTART 2u
 #define WANI_DIRECTORY_MASK 4u
+
+/* Directory record selectors use FILE_INFORMATION_CLASS values. */
+static inline int wani_directory_class_supported(uint32_t kind)
+{
+    switch (kind) {
+    case 1: case 2: case 3: case 12: /* Directory, full, both, and names. */
+    case 37: case 38: /* 64-bit ID with and without the short name. */
+    case 60: case 63: /* Extended 128-bit ID. */
+    case 78: case 79: /* Extended 64-bit ID. */
+    case 80: case 81: /* Extended 64-bit and 128-bit IDs together. */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 #define WANI_CLOCK_REALTIME 1u
 #define WANI_CLOCK_REALTIME_PRECISE 2u
 #define WANI_CLOCK_MONOTONIC 3u

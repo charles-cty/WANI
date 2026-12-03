@@ -66,7 +66,7 @@ attribute and name queries and gives no field layout for `DK_STREAM_ATTRIBUTES`.
 `wani_v1` used 12 imports for read-only file and volume metadata alone, including
 an identity pair, a file index, storage alignment and compression, and six
 volume records. The current ABI uses two typed query imports plus the distinct
-path and name queries for the same metadata. The directory query still returns six NT record
+path and name queries for the same metadata. The directory query returns twelve NT record
 classes with their matching and cursor semantics. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
 [WANI record definitions](../src/common/guest_abi.h#L120) ·
 [Directory enumeration](directory-enumeration.md#nt-records-and-cursor-semantics)
@@ -101,9 +101,9 @@ little information about implementation and review cost.
 
 The consolidation keeps `path_info` for grant-relative lookup without a guest
 handle and `file_name` for variable-length normalized names and partial results.
-The same stat and case sensitivity selectors serve both `path_info` and
-`file_query`. The broker resolves the path under a grant or uses the already
-open session handle, then returns the same bounded record.
+The stat, case sensitivity, and compression selectors serve both `path_info`
+and `file_query`. The broker resolves the path under a grant or uses the
+already open session handle, then returns the same bounded record.
 Duplication shares open state and allocates another ID. Reopen creates
 independent state under read or metadata rules. Deletion and renaming require
 delete access. Resize charges the write budget on extension. Standard streams

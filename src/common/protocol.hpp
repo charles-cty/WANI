@@ -166,6 +166,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
     if (operation == Operation::path_info) {
         switch (kind) {
         case WANI_PATH_BASIC: return sizeof(wani_file_info);
+        case WANI_FILE_COMPRESSION: return sizeof(wani_file_storage);
         case WANI_FILE_STAT: return sizeof(wani_file_stat);
         case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
         }

@@ -67,7 +67,7 @@ lifetime, so NT-only startup needs no global destructor registration.
 ## NT contract
 
 NTSTATUS remains the operation-result vocabulary. File metadata retains NT time
-units and attribute meanings. Directory queries retain six supported NT
+units and attribute meanings. Directory queries retain twelve supported NT
 information classes, UTF-16 masks and names, and fixed-width linked records.
 Windows can fill the transport buffer through `NtQueryDirectoryFile` directly;
 another host must produce the same selected record formats.

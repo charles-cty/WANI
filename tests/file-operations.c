@@ -254,6 +254,11 @@ static int check_sparse_ranges(HANDLE source)
     CHECK(WriteFile(source, "Z", 1, &count, NULL) && count == 1);
     position.QuadPart = eof;
     CHECK(SetFilePointerEx(source, position, NULL, FILE_BEGIN) && SetEndOfFile(source));
+    FILE_COMPRESSION_INFO storage;
+    CHECK(GetFileInformationByHandleEx(source, FileCompressionInfo, &storage, sizeof(storage)));
+    CHECK(storage.CompressedFileSize.QuadPart > 0 && storage.CompressedFileSize.QuadPart < eof);
+    DWORD high = UINT32_MAX;
+    CHECK(GetCompressedFileSizeW(L"output/sparse.tmp", &high) == (DWORD)storage.CompressedFileSize.QuadPart && high == 0);
 
     FILE_ALLOCATED_RANGE_BUFFER query = {0}, records[2];
     query.Length.QuadPart = eof;
@@ -389,6 +394,12 @@ int main(int argc, char** argv)
         control_bytes == sizeof(format) && format == compression.CompressionFormat);
     LARGE_INTEGER size, distance, position;
     CHECK(GetFileSizeEx(input, &size) && size.QuadPart == 131077);
+    DWORD high = UINT32_MAX;
+    CHECK(GetCompressedFileSizeA("input/large.bin", &high) == 131077 && high == 0);
+    CHECK(GetCompressedFileSizeW(L"input", NULL) == 0);
+    high = UINT32_MAX;
+    CHECK(GetCompressedFileSizeA("input/missing.bin", &high) == INVALID_FILE_SIZE &&
+        GetLastError() == ERROR_FILE_NOT_FOUND && high == UINT32_MAX);
     WIN32_FILE_ATTRIBUTE_DATA attributes;
     CHECK(GetFileAttributesExW(L"input/large.bin", GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 131077);

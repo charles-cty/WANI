@@ -33,14 +33,29 @@ follow host NT behavior.
 
 ## NT records and cursor semantics
 
-Supported classes are `FileDirectoryInformation` (1),
-`FileFullDirectoryInformation` (2), `FileBothDirectoryInformation` (3),
-`FileNamesInformation` (12), `FileIdBothDirectoryInformation` (37), and
-`FileIdExtdDirectoryInformation` (60). They contain fixed-width fields and UTF-16 names.
-Name offsets are 64, 68, 94, 12, 104, and 88 bytes respectively. Guest compile-time
-assertions verify these offsets. Records use the NT `NextEntryOffset` chain,
-without native pointers or handles. The broker clears its output buffer before
-calling NT so padding cannot expose prior host contents.
+The records contain fixed-width fields and UTF-16 names. The name offsets
+below are measured from the start of each record. Records use the NT
+`NextEntryOffset` chain and contain no native pointers or handles. The broker
+clears the output buffer before calling NT so padding contains zeros.
+
+| NT class | Value | Name offset in bytes | File ID width in bits |
+| --- | ---: | ---: | --- |
+| `FileDirectoryInformation` | 1 | 64 | |
+| `FileFullDirectoryInformation` | 2 | 68 | |
+| `FileBothDirectoryInformation` | 3 | 94 | |
+| `FileNamesInformation` | 12 | 12 | |
+| `FileIdBothDirectoryInformation` | 37 | 104 | 64 |
+| `FileIdFullDirectoryInformation` | 38 | 80 | 64 |
+| `FileIdExtdDirectoryInformation` | 60 | 88 | 128 |
+| `FileIdExtdBothDirectoryInformation` | 63 | 114 | 128 |
+| `FileId64ExtdDirectoryInformation` | 78 | 80 | 64 |
+| `FileId64ExtdBothDirectoryInformation` | 79 | 106 | 64 |
+| `FileIdAllExtdDirectoryInformation` | 80 | 96 | 64 and 128 |
+| `FileIdAllExtdBothDirectoryInformation` | 81 | 122 | 64 and 128 |
+
+The backing filesystem must support the selected class. The guest SDK
+provides all class values. For layouts beyond the pinned Wine type declarations,
+use the Microsoft structure definitions. [File information classes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ne-wdm-_file_information_class)
 
 The host NT implementation supplies case-insensitive wildcard matching,
 including DOS wildcard characters, single-entry mode, restart, captured masks,
@@ -61,7 +76,7 @@ Wine header does not declare it.
 Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
 single components: separators, colon, NUL, and control characters are rejected.
 Other record classes and event/APC completion are rejected. The direct native
-comparison covers all six classes and buffer sizes around their fixed headers,
+comparison covers all twelve classes and buffer sizes around their fixed headers,
 then retries, continues, and restarts each search.
 
 ## Internal WANI ABI

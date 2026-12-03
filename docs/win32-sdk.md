@@ -199,6 +199,12 @@ large as the selected record. A short buffer returns `ERROR_BAD_LENGTH` for
 `ERROR_NOT_SUPPORTED`. Availability depends on support for the corresponding
 NT query on the host filesystem.
 
+`GetCompressedFileSizeW/A` returns the stored size for a path under either
+grant. On NTFS a sparse file can have a smaller stored size than the logical
+size reported by `GetFileSizeEx`. Use the optional high word for files larger
+than 4 GiB. If the low word is `INVALID_FILE_SIZE`, check `GetLastError()`.
+The call preserves the high word on failure and consumes no session handle.
+
 `GetVolumeInformationByHandleW` returns the host volume label and serial
 number, filesystem name and flags, and maximum component length for an open
 file or directory handle. These values are descriptive. WANI grants and quotas

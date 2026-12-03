@@ -81,7 +81,24 @@ diff --git a/include/winternl.h b/include/winternl.h
 diff --git a/wine-file.c b/wine-file.c
 --- a/wine-file.c
 +++ b/wine-file.c
-@@ -3223,6 +3223,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_I
+@@ -1679,4 +1679,11 @@
+ DWORD WINAPI DECLSPEC_HOTPATCH GetCompressedFileSizeW( LPCWSTR name, LPDWORD size_high )
+ {
++#ifdef __wasm__
++    LARGE_INTEGER size;
++    if (!set_ntstatus( wani_query_path_stored_size( name, &size ))) return INVALID_FILE_SIZE;
++    if (size_high) *size_high = size.u.HighPart;
++    if (size.u.LowPart == INVALID_FILE_SIZE) SetLastError( 0 );
++    return size.u.LowPart;
++#else
+     UNICODE_STRING nt_name;
+     OBJECT_ATTRIBUTES attr;
+@@ -1704,3 +1711,4 @@
+     NtClose( handle );
+     return ret;
++#endif
+ }
+@@ -3223,6 +3231,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_I
 -    case FileRemoteProtocolInfo:
      case FileStorageInfo:
 +        status = NtQueryVolumeInformationFile( handle, &io, info, size, FileFsSectorSizeInformation );
