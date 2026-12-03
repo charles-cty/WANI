@@ -1285,6 +1285,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
     case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
+    case ProcessPriorityClass: required = sizeof(PROCESS_PRIORITY_CLASS); break;
+    case ProcessWow64Information: required = sizeof(ULONG_PTR); break;
     case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
@@ -1329,6 +1331,12 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         memcpy(result, &info, required);
     } else if (kind == ProcessDefaultHardErrorMode) {
         memcpy(result, &process_error_mode, sizeof(process_error_mode));
+    } else if (kind == ProcessPriorityClass) {
+        const PROCESS_PRIORITY_CLASS priority = {.PriorityClass = PROCESS_PRIOCLASS_NORMAL};
+        memcpy(result, &priority, sizeof(priority));
+    } else if (kind == ProcessWow64Information) {
+        const ULONG_PTR wow64 = 0;
+        memcpy(result, &wow64, sizeof(wow64));
     } else {
         ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
             (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);

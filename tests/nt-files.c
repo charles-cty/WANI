@@ -158,6 +158,23 @@ static int check_process_information(HANDLE file)
     CHECK(returned == sizeof(result) && result == count + 1);
     CHECK(CloseHandle(duplicate));
     CHECK(GetProcessHandleCount(process, &result) && result == count);
+
+    const PROCESSINFOCLASS priority_class = (PROCESSINFOCLASS)18;
+    BYTE priority[2] = {99, 99};
+    returned = 99;
+    CHECK(QueryProcess(process, priority_class, priority, 1, &returned) == TEST_LENGTH_MISMATCH);
+    CHECK(returned == 99 && priority[0] == 99 && priority[1] == 99);
+    CHECK(QueryProcess(process, priority_class, priority, sizeof(priority), &returned) == 0);
+    CHECK(returned == sizeof(priority) && priority[1] == 2 && GetPriorityClass(process) == NORMAL_PRIORITY_CLASS);
+    CHECK(GetPriorityClass(file) == 0 && GetLastError() == ERROR_INVALID_HANDLE);
+    const PROCESSINFOCLASS wow64_information = (PROCESSINFOCLASS)26;
+    ULONG_PTR wow64_peb = ~(ULONG_PTR)0;
+    CHECK(QueryProcess(process, wow64_information, &wow64_peb, sizeof(wow64_peb), &returned) == 0);
+    CHECK(returned == sizeof(wow64_peb) && wow64_peb == 0);
+    BOOL wow64 = TRUE;
+    CHECK(IsWow64Process(process, &wow64) && !wow64);
+    wow64 = TRUE;
+    CHECK(!IsWow64Process(file, &wow64) && GetLastError() == ERROR_INVALID_HANDLE && wow64);
     return 0;
 }
 

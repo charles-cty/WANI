@@ -202,6 +202,11 @@ zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
 memory. The extended layout also reports that size as private usage.
 These classes require their exact structure length.
 
+`ProcessPriorityClass` reports normal priority and a clear foreground flag.
+`ProcessWow64Information` returns a zero guest pointer. The guest executes
+as WebAssembly and has no WOW64 process environment block. Each query
+requires its exact output size and accepts the current process pseudohandle.
+
 `ProcessCommandLineInformation` returns a `UNICODE_STRING` followed by the
 original guest command line and its NUL terminator. Use the current process
 pseudohandle. A short buffer returns `STATUS_INFO_LENGTH_MISMATCH` and the
@@ -362,6 +367,7 @@ original implementations through the guest NT layer.
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
+| Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
