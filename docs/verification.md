@@ -66,3 +66,62 @@ contract.
 
 The [benchmark guide](benchmarks.md) describes native comparison measurements.
 Its retained samples measure the low-level WANI file guest.
+
+## Measure NTAPI output dependencies
+
+Run [the standalone probe](../scripts/probe-ntapi.ps1) in elevated x64
+PowerShell with DTrace enabled. It starts the specified native executable
+suspended, enables the output substitution probes for its PID, and resumes
+it. It reads the rules directly from `RulesPath` and records rule hits during
+each experiment.
+
+```powershell
+$probeOptions = @{
+    Executable = 'C:\work\application.exe'
+    Arguments = @('--input', 'C:\work\input data.bin')
+    WorkingDirectory = 'C:\work'
+    RulesPath = 'C:\work\rules.json'
+    OutputDirectory = 'C:\work\ntapi-results'
+}
+.\scripts\probe-ntapi.ps1 @probeOptions
+```
+
+Use a new result directory for each experiment. It contains the binary
+standard output and error streams, substitution events, and `report.json`.
+Standard input comes from `StandardInputPath` when supplied and reaches EOF
+otherwise. Use `TraceBufferMiB` to increase the buffer size if DTrace reports
+dropped records.
+
+The rules file is a JSON array of records with these fields.
+
+| Field | Value |
+| --- | --- |
+| `Name` | Unique name for the result |
+| `Api` | Exact name of a DTrace `syscall` function |
+| `MatchArgument`, `MatchValue` | Optional zero-based syscall argument index and exact unsigned value |
+| `BufferArgument`, `LengthArgument` | Zero-based argument indexes for a writable user-mode output buffer and its capacity in bytes |
+| `Offset`, `Width`, `Value` | Byte offset, field width of 1, 2, 4, or 8, and an unsigned value that fits the field. Use a decimal string for integers outside the JSON parser's signed 64-bit range |
+
+Use rules for fields that the syscall fills synchronously on
+`STATUS_SUCCESS`. The probe checks the supplied capacity before changing
+the field. It records a change when the new value differs from the original.
+
+Each rule runs three times by default. The default test runs the program once
+without tracing or output changes. That run must exit successfully. The test
+compares the exit code and both output streams with that run.
+
+Supply `TestWorkload` to test each effective substitution directly. The
+callback receives `ExitCode`, `TimedOut`, `StandardOutput`, and
+`StandardError`. The stream properties are file paths. Return one Boolean.
+Use `PrepareWorkload` to reset inputs before each run.
+
+A changed output that fails the workload test indicates a dependency. A rule
+that changes the output and passes in every run is recommended for the tested
+workload. A rule with no effective substitution yields `Inconclusive`.
+The probe reruns multiple passing rules together and reports
+conflicting rules that target overlapping fields in the same buffer.
+
+The probe measures the selected process's Windows syscalls. With WANI, this
+means the Windows calls issued by the launched process. DTrace changes
+selected output data after the syscall completes. The original NTSTATUS and
+kernel side effects apply.
