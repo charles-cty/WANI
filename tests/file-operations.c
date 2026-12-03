@@ -442,10 +442,15 @@ static int check_sparse_file(void)
     const int ranges_error = check_sparse_ranges(file);
     if (ranges_error) return ranges_error;
 
-#ifdef __wasm__
+    LARGE_INTEGER before_clear;
+    CHECK(SetFilePointerEx(file, distance, &before_clear, FILE_CURRENT));
     sparse.SetSparse = FALSE;
-    CHECK(!DeviceIoControl(file, FSCTL_SET_SPARSE, &sparse, sizeof(sparse), NULL, 0, &count, NULL) &&
-        GetLastError() == ERROR_NOT_SUPPORTED);
+    CHECK(DeviceIoControl(file, FSCTL_SET_SPARSE, &sparse, sizeof(sparse), NULL, 0, &count, NULL) && count == 0);
+    CHECK(GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)) &&
+        !(basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE));
+    CHECK(SetFilePointerEx(file, distance, &position, FILE_CURRENT) && position.QuadPart == before_clear.QuadPart);
+    CHECK(GetFileSizeEx(file, &position) && position.QuadPart == 2 * 1024 * 1024);
+#ifdef __wasm__
     CHECK(!DeviceIoControl(file, CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS),
         NULL, 0, NULL, 0, &count, NULL) && GetLastError() == ERROR_INVALID_FUNCTION);
 #endif

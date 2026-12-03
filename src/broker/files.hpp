@@ -25,7 +25,7 @@ public:
     FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult allocate(std::uint32_t id, std::uint64_t size);
-    FileResult make_sparse(std::uint32_t id);
+    FileResult set_sparse(std::uint32_t id, bool enabled);
     FileResult zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end);
     FileResult allocated_ranges(std::uint32_t id, std::uint64_t offset, std::uint64_t length,
         void* buffer, std::uint32_t capacity);

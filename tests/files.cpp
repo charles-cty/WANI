@@ -185,7 +185,8 @@ static void zero_range_tests(const fs::path& root)
     const auto input = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
     const auto output = files.open(WANI_OUTPUT_DIRECTORY, "zeroed", WANI_CREATE_READ_WRITE);
     require(input.status == 0 && output.status == 0, "Cannot open zero-range fixtures");
-    require(files.make_sparse(input.value).status == WANI_STATUS_ACCESS_DENIED &&
+    require(files.set_sparse(input.value, true).status == WANI_STATUS_ACCESS_DENIED &&
+        files.set_sparse(input.value, false).status == WANI_STATUS_ACCESS_DENIED &&
         files.zero_range(input.value, 1, 3).status == WANI_STATUS_ACCESS_DENIED,
         "Input file allowed storage controls");
     require(files.write(output.value, 0, "abcdef", 6).value == 6, "Cannot initialize zero-range fixture");
@@ -201,6 +202,36 @@ static void zero_range_tests(const fs::path& root)
         "Zeroing changed EOF or neighboring bytes");
     require(files.zero_range(output.value, 1, 2).status == WANI_STATUS_QUOTA_EXCEEDED &&
         files.zero_range(output.value, 6, 7).status == 0, "Zeroing skipped a quota charge or charged past EOF");
+}
+
+static void sparse_clear_quota_tests(const fs::path& root)
+{
+    constexpr std::uint64_t extent = 131073;
+    const auto check = [&](std::string_view name, std::uint64_t budget, bool allowed) {
+        wani::Files files(root / "input", root / "output", 1, budget);
+        const auto output = files.open(WANI_OUTPUT_DIRECTORY, name, WANI_CREATE_READ_WRITE);
+        require(output.status == 0 && files.set_sparse(output.value, true).status == 0,
+            "Cannot create sparse-clear fixture");
+        require(files.write(output.value, extent - 1, "Z", 1).value == 1, "Cannot create sparse extent");
+        const auto result = files.set_sparse(output.value, false);
+        require(result.status == (allowed ? WANI_STATUS_SUCCESS : WANI_STATUS_QUOTA_EXCEEDED),
+            "Sparse clear ignored the logical extent budget");
+        wani_file_info info{};
+        require(files.query_file(output.value, WANI_FILE_BASIC, &info).status == 0 && info.size == extent &&
+            ((info.attributes & WANI_FILE_ATTR_SPARSE) != 0) == !allowed,
+            "Sparse clear changed unexpected file metadata");
+        char last = 0, hole = 'X';
+        require(files.read(output.value, 0, &hole, 1).value == 1 && !hole &&
+            files.read(output.value, extent - 1, &last, 1).value == 1 && last == 'Z',
+            "Sparse clear changed file data");
+        if (allowed) {
+            require(files.set_sparse(output.value, false).status == 0 &&
+                files.write(output.value, 0, "X", 1).status == WANI_STATUS_QUOTA_EXCEEDED,
+                "Sparse clear charged an already dense file or left writable budget");
+        }
+    };
+    check("sparse-short", extent, false);
+    check("sparse-exact", extent + 1, true);
 }
 
 static void allocated_range_authority_tests(const fs::path& root)
@@ -291,6 +322,7 @@ int main()
         lock_tests(root);
         allocation_tests(root);
         zero_range_tests(root);
+        sparse_clear_quota_tests(root);
         allocated_range_authority_tests(root);
         append_tests(root);
         rename_tests(root);

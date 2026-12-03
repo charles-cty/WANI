@@ -490,11 +490,12 @@ FileResult File::allocate(std::uint64_t size) const
     return {static_cast<std::uint32_t>(status)};
 }
 
-FileResult File::make_sparse() const
+FileResult File::set_sparse(bool enabled) const
 {
+    FILE_SET_SPARSE_BUFFER sparse{static_cast<BOOLEAN>(enabled)};
     IO_STATUS_BLOCK io{};
     const auto status = NtFsControlFile(NativeAccess::get(object_), nullptr, nullptr, nullptr, &io,
-        FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0);
+        FSCTL_SET_SPARSE, &sparse, sizeof(sparse), nullptr, 0);
     return {static_cast<std::uint32_t>(status)};
 }
 

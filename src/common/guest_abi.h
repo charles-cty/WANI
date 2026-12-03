@@ -31,6 +31,7 @@
 #define WANI_FILE_ATTR_ARCHIVE 0x0020u
 #define WANI_FILE_ATTR_NORMAL 0x0080u
 #define WANI_FILE_ATTR_TEMPORARY 0x0100u
+#define WANI_FILE_ATTR_SPARSE 0x0200u
 #define WANI_CREATE_ATTRIBUTES (WANI_FILE_ATTR_READONLY | WANI_FILE_ATTR_HIDDEN | WANI_FILE_ATTR_SYSTEM | WANI_FILE_ATTR_ARCHIVE)
 #define WANI_FILE_ATTRIBUTES (WANI_CREATE_ATTRIBUTES | WANI_FILE_ATTR_NORMAL | WANI_FILE_ATTR_TEMPORARY)
 /* Optional bits for exclusive creation of a new output file. */
@@ -271,6 +272,7 @@ WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_make_sparse") uint32_t wani_file_make_sparse(uint32_t handle);
+WANI_IMPORT("file_clear_sparse") uint32_t wani_file_clear_sparse(uint32_t handle);
 /* Zero the half-open interval [begin, end) without extending the file. */
 WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
 typedef struct wani_file_range {

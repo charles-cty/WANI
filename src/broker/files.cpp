@@ -257,12 +257,22 @@ FileResult Files::allocate(std::uint32_t id, std::uint64_t size)
     return set_size(id, size, true);
 }
 
-FileResult Files::make_sparse(std::uint32_t id)
+FileResult Files::set_sparse(std::uint32_t id, bool enabled)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.opened->file.make_sparse();
+    const auto& file = found->second.opened->file;
+    if (!enabled) {
+        wani_file_info current{};
+        if (const auto queried = file.information(current); queried.status) return queried;
+        if (current.attributes & WANI_FILE_ATTR_SPARSE) {
+            if (current.size > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
+            // Clearing can back any hole in the logical extent, even if the native call fails.
+            write_budget_ -= current.size;
+        }
+    }
+    return file.set_sparse(enabled);
 }
 
 FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end)

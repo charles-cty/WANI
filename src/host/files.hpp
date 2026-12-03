@@ -41,7 +41,7 @@ public:
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;
     FileResult allocate(std::uint64_t size) const;
-    FileResult make_sparse() const;
+    FileResult set_sparse(bool enabled) const;
     FileResult zero_range(std::uint64_t begin, std::uint64_t end) const;
     FileResult allocated_ranges(std::uint64_t offset, std::uint64_t length, void* buffer, std::uint32_t capacity) const;
     FileResult flush(std::uint32_t mode) const;

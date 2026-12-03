@@ -164,8 +164,10 @@ Duplicate handles share locks and final close releases them.
 Use synchronous `DeviceIoControl` on a writable file created under `output/`
 for these filesystem controls:
 
-- `FSCTL_SET_SPARSE` enables sparse allocation if the volume supports it.
-  Pass an empty input or a `FILE_SET_SPARSE_BUFFER` with `SetSparse` set to true.
+- `FSCTL_SET_SPARSE` changes sparse allocation if the volume supports it.
+  Pass an empty input or set `FILE_SET_SPARSE_BUFFER.SetSparse` to true to
+  enable it. Set it to false to clear it. Clearing a sparse file consumes
+  its logical length from the write budget and preserves its size and position.
 - `FSCTL_SET_ZERO_DATA` uses `FILE_ZERO_DATA_INFORMATION` to zero the byte
   interval from `FileOffset` to `BeyondFinalZero`, excluding the end.
   The broker clips the interval at EOF and charges the affected bytes to
@@ -173,7 +175,7 @@ for these filesystem controls:
 
 Pass a null output buffer and zero output size.
 See `FILE_SUPPORTS_SPARSE_FILES` in the volume flags before marking a file
-sparse. Clearing sparse mode is unsupported.
+sparse.
 
 `DeviceIoControl(FSCTL_GET_COMPRESSION)` returns the compression format as a
 `USHORT` on a granted file or directory handle. Pass no input.

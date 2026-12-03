@@ -10,11 +10,11 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **46 imports**. File, directory, and
-volume operations account for 22 of the 46 imports (47.8%). Standard streams
+to 31 at `c17e0b0`. The current ABI has **47 imports**. File, directory, and
+volume operations account for 23 of the 47 imports (48.9%). Standard streams
 account for six more, including terminal queries and text I/O. An environment
 import retrieves the startup values that the launcher grants. The 2011
-Drawbridge ABI had 36 calls, ten fewer than the current WANI ABI. Its 12
+Drawbridge ABI had 36 calls, eleven fewer than the current WANI ABI. Its 12
 stream calls (33%) also cover networking
 and mappings. The WANI broker has 29 guest-requested operations plus session
 completion.

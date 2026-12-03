@@ -752,17 +752,28 @@ m3ApiRawFunction(file_allocate)
     (void)runtime; (void)_ctx; (void)_mem;
     return set_file_size(_sp, wani::Operation::file_allocate);
 }
+M3Result set_file_sparse(std::uint64_t* stack, bool enabled)
+{
+    wani::Request request{};
+    request.operation = wani::Operation::file_make_sparse;
+    request.handle = static_cast<std::uint32_t>(stack[1]);
+    request.flags = enabled ? 0 : 1;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    stack[0] = response.status;
+    return nullptr;
+}
+
 m3ApiRawFunction(file_make_sparse)
 {
     (void)runtime; (void)_ctx; (void)_mem;
-    m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, handle);
-    wani::Request request{};
-    request.operation = wani::Operation::file_make_sparse;
-    request.handle = handle;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    m3ApiReturn(response.status);
+    return set_file_sparse(_sp, true);
+}
+
+m3ApiRawFunction(file_clear_sparse)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    return set_file_sparse(_sp, false);
 }
 m3ApiRawFunction(file_zero_range)
 {
@@ -970,7 +981,8 @@ std::uint32_t execute()
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"file_flush_cache", "i(ii)", file_flush_cache},
         {"file_allocate", "i(iI)", file_allocate},
-        {"file_make_sparse", "i(i)", file_make_sparse}, {"file_zero_range", "i(iII)", file_zero_range},
+        {"file_make_sparse", "i(i)", file_make_sparse}, {"file_clear_sparse", "i(i)", file_clear_sparse},
+        {"file_zero_range", "i(iII)", file_zero_range},
         {"file_allocated_ranges", "i(iIIiii)", file_allocated_ranges},
         {"file_lock", "i(iIIi)", file_lock},
         {"directory_query", "i(iiiiiii)", directory_query},

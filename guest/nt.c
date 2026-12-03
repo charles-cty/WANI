@@ -2491,7 +2491,7 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             if (!input || input_length != sizeof(FILE_SET_SPARSE_BUFFER))
                 return io->Status = STATUS_INVALID_PARAMETER;
             if (!((const FILE_SET_SPARSE_BUFFER*)input)->SetSparse)
-                return io->Status = STATUS_NOT_SUPPORTED;
+                return io->Status = (NTSTATUS)wani_file_clear_sparse(id);
         }
         return io->Status = (NTSTATUS)wani_file_make_sparse(id);
     }

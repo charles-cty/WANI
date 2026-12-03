@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 46 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 47 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -54,6 +54,7 @@ execution without returning.
 | `resize` | Change the EOF of a writable file within the session quota |
 | `file_allocate` | Change a writable file's storage allocation within the session quota |
 | `file_make_sparse` | Enable sparse allocation on a newly created writable output file |
+| `file_clear_sparse` | Clear sparse allocation on a newly created writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
 | `flush` | Flush a writable file |
@@ -106,6 +107,7 @@ file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
 file_make_sparse(handle:i32) -> i32
+file_clear_sparse(handle:i32) -> i32
 file_zero_range(handle:i32, begin:i64, end:i64) -> i32
 file_allocated_ranges(handle:i32, offset:i64, length:i64, buffer:i32, capacity:i32, bytes_out:i32) -> i32
 flush(handle:i32) -> i32
@@ -305,12 +307,20 @@ does not refund the budget. Allocation alone does not extend EOF. Reducing
 allocation can truncate data. Use `resize` to set the exact EOF.
 
 `file_make_sparse` enables sparse allocation where the backing filesystem can
-provide it. `file_zero_range` takes inclusive start and exclusive end byte
+provide it. `file_clear_sparse` clears the attribute through the same native
+control. On a sparse file, the broker charges the logical file length before
+dispatch because the filesystem can allocate storage for its holes. The charge
+is in logical bytes and applies even if the native call fails. An empty or
+already dense file consumes no quota. Clearing preserves EOF and the guest
+file position. Both operations require a newly created output file with full
+write access.
+
+`file_zero_range` takes inclusive start and exclusive end byte
 offsets, each a nonnegative signed 64-bit value. An empty interval or one
 entirely beyond EOF succeeds without consuming quota. The broker clips other
 intervals at EOF and charges their length to the cumulative write budget
 before dispatch. A failed host call retains that charge because it can modify
-the file. Neither call changes EOF or the guest file position. Both require a
+the file. The call preserves EOF and the guest file position. It requires a
 new writable output file.
 
 `file_allocated_ranges` queries an interval given by its offset and length.
