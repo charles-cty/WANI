@@ -87,10 +87,24 @@ file. Use a nonzero unique value to obtain a candidate name, then use
 `CREATE_NEW` with `FILE_FLAG_DELETE_ON_CLOSE` when the application needs to
 write a disposable file.
 
-Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments
-and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
-directory handle. Both handles share the file position or directory cursor.
-Each counts toward the handle limit and can be closed independently.
+Use `DuplicateHandle` with `DUPLICATE_SAME_ACCESS` to duplicate an open file
+or directory. Use `GetCurrentProcess()` or a handle with `PROCESS_DUP_HANDLE`
+for each process argument. Both handles share the file position or directory
+cursor. Each counts toward the handle limit and can close independently.
+`DUPLICATE_CLOSE_SOURCE` also closes the source unless it has close
+protection. Target authorization or allocation failure still closes an
+unprotected source once the call has validated the source process and handle.
+Pass a null target process to close without making a copy.
+
+Use `GetCurrentProcess()` as the source handle to obtain a regular handle to
+the current guest process. Pass `DUPLICATE_SAME_ACCESS` to retain its guest
+rights or specify a subset with an explicit access mask.
+
+`CompareObjectHandles` returns `TRUE` for duplicates of the same open file
+or directory and for handles to the same guest process. Independent opens
+of the same file return `FALSE` with `ERROR_NOT_SAME_OBJECT`. A closed or
+invalid handle returns `FALSE` with `ERROR_INVALID_HANDLE`.
+
 `ReOpenFile` opens the same ordinary file with its own position, initially
 zero. Use `GENERIC_READ` on input files or on output files when the supplied
 handle already has data-read access. For metadata, use zero desired access

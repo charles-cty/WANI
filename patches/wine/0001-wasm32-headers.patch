@@ -64,6 +64,16 @@
  WINBASEAPI DWORD       WINAPI GetProcessId(HANDLE);
  WINBASEAPI DWORD       WINAPI GetProcessIdOfThread(HANDLE);
  WINBASEAPI BOOL        WINAPI GetProcessInformation(HANDLE,PROCESS_INFORMATION_CLASS,void*,DWORD);
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -1645,6 +1645,7 @@
+ WINBASEAPI BOOL        WINAPI CommConfigDialogA(LPCSTR,HWND,LPCOMMCONFIG);
+ WINBASEAPI BOOL        WINAPI CommConfigDialogW(LPCWSTR,HWND,LPCOMMCONFIG);
+ #define                       CommConfigDialog WINELIB_NAME_AW(CommConfigDialog)
++WINBASEAPI BOOL        WINAPI CompareObjectHandles(HANDLE,HANDLE);
+ WINBASEAPI BOOL        WINAPI ConnectNamedPipe(HANDLE,LPOVERLAPPED);
+ WINBASEAPI BOOL        WINAPI ContinueDebugEvent(DWORD,DWORD,DWORD);
+ WINBASEAPI HANDLE      WINAPI ConvertToGlobalHandle(HANDLE hSrc);
 --- a/include/winioctl.h
 +++ b/include/winioctl.h
 @@ -600,4 +600,18 @@

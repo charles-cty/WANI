@@ -628,6 +628,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000008: return ERROR_INVALID_HANDLE;
     case (uint32_t)STATUS_INVALID_CID: return ERROR_INVALID_PARAMETER;
     case (uint32_t)STATUS_OBJECT_TYPE_MISMATCH: return ERROR_INVALID_HANDLE;
+    case (uint32_t)STATUS_NOT_SAME_OBJECT: return ERROR_NOT_SAME_OBJECT;
     case (uint32_t)STATUS_HANDLE_NOT_CLOSABLE: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
     case WANI_STATUS_NO_UNICODE_TRANSLATION: return ERROR_NO_UNICODE_TRANSLATION;
@@ -1255,6 +1256,9 @@ UINT WINAPI GetLogicalDriveStringsA(UINT capacity, char* buffer)
     return length;
 }
 
+static const ACCESS_MASK guest_process_rights = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
+    PROCESS_SET_INFORMATION | PROCESS_TERMINATE | PROCESS_VM_OPERATION | PROCESS_DUP_HANDLE | SYNCHRONIZE;
+
 NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const CLIENT_ID* client)
 {
@@ -1265,9 +1269,7 @@ NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_A
         return STATUS_NOT_SUPPORTED;
     if (client->UniqueThread || client->UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
         return STATUS_INVALID_CID;
-    const ACCESS_MASK allowed = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
-        PROCESS_SET_INFORMATION | PROCESS_TERMINATE | PROCESS_VM_OPERATION | SYNCHRONIZE;
-    if (!access || (access & ~allowed)) return STATUS_ACCESS_DENIED;
+    if (!access || (access & ~guest_process_rights)) return STATUS_ACCESS_DENIED;
     if (access & PROCESS_QUERY_INFORMATION) access |= PROCESS_QUERY_LIMITED_INFORMATION;
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
     return open_local_handle(free_handle_slot(), local_process, flags, access, result);
@@ -1504,33 +1506,84 @@ NTSTATUS WINAPI NtSetInformationObject(HANDLE handle, OBJECT_INFORMATION_CLASS k
     return STATUS_SUCCESS;
 }
 
-NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
-    HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
+static const void* handle_object(HANDLE handle)
 {
-    (void)access;
-    if (source_process != NtCurrentProcess() || target_process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
-    if ((attributes & ~(OBJ_INHERIT | OBJ_PROTECT_CLOSE)) || !(options & DUPLICATE_SAME_ACCESS) ||
-        (options & ~(DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES))) return STATUS_NOT_SUPPORTED;
-    if (!result) return STATUS_ACCESS_VIOLATION;
-    const unsigned source_slot = find_handle(source);
-    if (source_slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    if (handle == NtCurrentProcess()) return &process_environment;
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return find_stream(handle);
+    const GuestHandle* entry = &handles[slot];
+    if (entry->file) return entry->file;
+    if (entry->local_kind == local_process) return &process_environment;
+    if (entry->local_kind == local_dos_directory) return &dos_devices;
+    return &guest_drives[entry->local_kind - 1];
+}
+
+NTSTATUS WINAPI NtCompareObjects(HANDLE first, HANDLE second)
+{
+    const void* first_object = handle_object(first);
+    const void* second_object = handle_object(second);
+    if (!first_object || !second_object) return STATUS_INVALID_HANDLE;
+    return first_object == second_object ? STATUS_SUCCESS : STATUS_NOT_SAME_OBJECT;
+}
+
+static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCESS_MASK access,
+    ULONG attributes, ULONG options)
+{
+    if (options & DUPLICATE_SAME_ACCESS) access = source->process_access;
+    else {
+        if (source->local_kind != local_process) return STATUS_NOT_SUPPORTED;
+        if (access & PROCESS_QUERY_INFORMATION) access |= PROCESS_QUERY_LIMITED_INFORMATION;
+        if (access & ~source->process_access) return STATUS_ACCESS_DENIED;
+    }
     const unsigned target_slot = free_handle_slot();
     if (target_slot == ARRAYSIZE(handles)) return STATUS_TOO_MANY_OPENED_FILES;
 
     OBJECT_HANDLE_FLAG_INFORMATION flags = {
         (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
-    if (options & DUPLICATE_SAME_ATTRIBUTES) flags = handles[source_slot].flags;
-    GuestOpenFile* file = handles[source_slot].file;
-    if (!file) return open_local_handle(target_slot, handles[source_slot].local_kind, flags,
-        handles[source_slot].process_access, result);
+    if (options & DUPLICATE_SAME_ATTRIBUTES) flags = source->flags;
+    GuestOpenFile* file = source->file;
+    if (!file) return open_local_handle(target_slot, source->local_kind, flags, access, result);
 
     uint32_t id;
-    const NTSTATUS status = (NTSTATUS)wani_file_duplicate(handles[source_slot].id, &id);
+    const NTSTATUS status = (NTSTATUS)wani_file_duplicate(source->id, &id);
     if (status) return status;
     ++file->references;
     handles[target_slot] = (GuestHandle){id, file, flags};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
+    HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
+{
+    const BOOL close_source = (options & DUPLICATE_CLOSE_SOURCE) != 0;
+    if ((attributes & ~(OBJ_INHERIT | OBJ_PROTECT_CLOSE)) ||
+        (options & ~(DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_CLOSE_SOURCE)))
+        return STATUS_NOT_SUPPORTED;
+    if (!result && (target_process || !close_source)) return STATUS_ACCESS_VIOLATION;
+    NTSTATUS status = wani_check_process_access(source_process, PROCESS_DUP_HANDLE);
+    if (status) return status;
+
+    const GuestHandle current = {.local_kind = local_process, .process_access = guest_process_rights};
+    const GuestHandle* entry = &current;
+    if (source != NtCurrentProcess()) {
+        const unsigned slot = find_handle(source);
+        if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+        entry = &handles[slot];
+    }
+
+    if (!target_process && close_source) {
+        if (result) *result = NULL;
+    } else {
+        status = wani_check_process_access(target_process, PROCESS_DUP_HANDLE);
+        if (!status) status = duplicate_handle(entry, result, access, attributes, options);
+    }
+    /* Windows leaves a protected source open, even when duplication succeeds. */
+    if (close_source && entry->id && !entry->flags.ProtectFromClose) {
+        const NTSTATUS closed = NtClose(source);
+        if (!target_process) return closed;
+    }
+    return status;
 }
 
 NTSTATUS WINAPI NtClose(HANDLE handle)

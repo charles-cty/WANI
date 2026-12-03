@@ -19,6 +19,7 @@ static int check_reopen_file(void)
     CHECK(ReOpenFile(source, GENERIC_READ, 0, 0) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
     HANDLE reopened = ReOpenFile(source, GENERIC_READ, FILE_SHARE_READ, 0);
     CHECK(reopened != INVALID_HANDLE_VALUE && reopened != source);
+    CHECK(!CompareObjectHandles(source, reopened) && GetLastError() == ERROR_NOT_SAME_OBJECT);
     CHECK(ReadFile(reopened, data, 1, &count, NULL) && count == 1 && data[0] == 'a');
     CHECK(ReadFile(source, data, 1, &count, NULL) && count == 1 && data[0] == 0);
     CHECK(CloseHandle(source));
@@ -531,6 +532,7 @@ int main(int argc, char** argv)
     CHECK(SetHandleInformation(input, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE));
     CHECK(!CloseHandle(input) && GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(DuplicateHandle(process, input, process, &file_copy, 0, TRUE, DUPLICATE_SAME_ACCESS));
+    CHECK(CompareObjectHandles(input, file_copy));
     CHECK(GetHandleInformation(file_copy, &handle_flags) && handle_flags == HANDLE_FLAG_INHERIT);
     CHECK(GetHandleInformation(input, &handle_flags) && handle_flags == HANDLE_FLAG_PROTECT_FROM_CLOSE);
     CHECK(file_copy != input && ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 94);
@@ -544,8 +546,17 @@ int main(int argc, char** argv)
     CHECK(!DuplicateHandle(process, input, process, &input, 0, FALSE, DUPLICATE_SAME_ACCESS) &&
         GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(ReadFile(file_copy, data, 1, &count, NULL) && count == 1 && data[0] == 123);
-    CHECK(CloseHandle(file_copy));
-    CHECK(!GetHandleInformation(file_copy, &handle_flags) && GetLastError() == ERROR_INVALID_HANDLE);
+    HANDLE moved;
+    CHECK(DuplicateHandle(process, file_copy, process, &moved, 0, FALSE,
+        DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE));
+    CHECK(ReadFile(moved, data, 1, &count, NULL) && count == 1 && data[0] == 152);
+#ifdef __wasm__
+    CHECK(moved != file_copy && !GetHandleInformation(file_copy, &handle_flags) &&
+        GetLastError() == ERROR_INVALID_HANDLE);
+#endif
+    CHECK(DuplicateHandle(process, moved, NULL, NULL, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
+    CHECK(!GetHandleInformation(moved, &handle_flags) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(!CompareObjectHandles(moved, moved) && GetLastError() == ERROR_INVALID_HANDLE);
     CHECK(handle_flags == HANDLE_FLAG_PROTECT_FROM_CLOSE);
 
     SECURITY_ATTRIBUTES inheritable = {sizeof(inheritable), NULL, TRUE};

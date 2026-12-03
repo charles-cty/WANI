@@ -258,9 +258,27 @@ static int check_process_handles(void)
     CHECK(QueryProcess(query, (PROCESSINFOCLASS)24, &direct, sizeof(direct), &returned) == 0);
     CHECK(returned == sizeof(direct) && session == direct);
 
+    HANDLE duplicator;
+    CHECK(DuplicateHandle(current, current, current, &duplicator, PROCESS_DUP_HANDLE, FALSE, 0));
+    CHECK(CompareObjectHandles(query, current) && CompareObjectHandles(duplicator, query));
+    CHECK(!GetProcessId(duplicator) && GetLastError() == ERROR_ACCESS_DENIED);
     HANDLE copy;
-    CHECK(DuplicateHandle(current, query, current, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
-    CHECK(CloseHandle(query) && GetProcessId(copy) == id);
+    const DWORD move = DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE;
+    CHECK(!DuplicateHandle(query, query, duplicator, &copy, 0, FALSE, move) &&
+        GetLastError() == ERROR_ACCESS_DENIED && GetProcessId(query) == id);
+    CHECK(DuplicateHandle(duplicator, query, duplicator, &copy, 0, FALSE, move));
+    CHECK(GetProcessId(copy) == id);
+#ifdef __wasm__
+    CHECK(query != copy && !GetProcessId(query) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(!DuplicateHandle(current, copy, current, &query, PROCESS_TERMINATE, FALSE, 0) &&
+        GetLastError() == ERROR_ACCESS_DENIED);
+#endif
+    HANDLE rejected;
+    CHECK(DuplicateHandle(duplicator, copy, current, &rejected, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(!DuplicateHandle(duplicator, rejected, copy, &query, 0, FALSE, move) &&
+        GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!GetProcessId(rejected) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(CloseHandle(duplicator));
     CHECK(!TerminateProcess(copy, 99) && GetLastError() == ERROR_ACCESS_DENIED);
     const PROCESSINFOCLASS error_mode = (PROCESSINFOCLASS)12;
     ULONG mode;
@@ -423,7 +441,8 @@ static int check_handle_flags(HANDLE handle)
     CHECK(SetObject(handle, handle_flag_information, &flags, sizeof(flags) + 1) == TEST_LENGTH_MISMATCH);
     CHECK(SetObject(handle, handle_flag_information, &flags, sizeof(flags)) == 0);
     HANDLE duplicate;
-    CHECK(DuplicateObject(process, handle, process, &duplicate, 0, 0, DUPLICATE_SAME_ACCESS | 4u) == 0);
+    CHECK(DuplicateObject(process, handle, process, &duplicate, 0, 0,
+        DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE | 4u) == 0);
     DWORD duplicate_flags;
     CHECK(GetHandleInformation(duplicate, &duplicate_flags) &&
         duplicate_flags == (HANDLE_FLAG_INHERIT | HANDLE_FLAG_PROTECT_FROM_CLOSE));

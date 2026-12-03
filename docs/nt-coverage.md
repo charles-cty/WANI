@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 43 NT APIs, including 22 file and directory APIs. File and
+The guest implements 44 NT APIs, including 22 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 43 of those names (8.7%). This count covers
+`Nt*` names. The guest implements 44 of those names (8.9%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -22,7 +22,7 @@ entry points. The tables describe the supported modes and workflows.
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
-| `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
+| `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, and case sensitivity classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
@@ -82,12 +82,10 @@ offset or seeks before the write. A nonempty write advances the shared position
 to the end of the written data. Size changes and other content mutations
 require full write access.
 
-Duplicate an open file or directory with the current process pseudohandle
-as both process arguments. The duplicate has the original access and shares
-its file position or directory cursor. Use `DUPLICATE_SAME_ACCESS` and
-select the duplicate's inherit and close-protection flags with
-`OBJ_INHERIT` and `OBJ_PROTECT_CLOSE`. Add `DUPLICATE_SAME_ATTRIBUTES`
-to copy the source flags. Each handle can close independently.
+Use `DUPLICATE_SAME_ACCESS` to duplicate an open file or directory. The
+duplicate shares the file position or directory cursor. Each handle can close
+independently. Use `OBJ_INHERIT` and `OBJ_PROTECT_CLOSE` to set the duplicate's
+handle flags. Add `DUPLICATE_SAME_ATTRIBUTES` to copy the source flags.
 
 Path metadata queries accept both grant roots, ordinary files, and directories.
 A trailing separator requires a directory. The broker opens and closes a
@@ -179,6 +177,22 @@ cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. The guest has no child process creation.
 
+Each process argument to `NtDuplicateObject` can be the current process
+pseudohandle or an open handle with `PROCESS_DUP_HANDLE`. With
+`DUPLICATE_CLOSE_SOURCE`, the call closes the source after it validates the
+source process and handle, even if target authorization or allocation fails.
+A source protected from close stays open. Use a null target process with
+`DUPLICATE_CLOSE_SOURCE` to close the source without creating a duplicate.
+A file duplicate needs a free handle slot before the source is closed.
+Guest handle IDs stay invalid after close.
+
+`NtCompareObjects` compares the guest objects behind two handles. Duplicated
+files and directories compare equal. Independent opens of the same path
+compare different. The current process pseudohandle and its regular handles
+compare equal. DOS device handles and available standard stream handles
+identify their guest objects. An invalid or closed handle returns
+`STATUS_INVALID_HANDLE`. Distinct live objects return `STATUS_NOT_SAME_OBJECT`.
+
 `NtQueryObject(ObjectNameInformation)` reports the guest DOS object path
 of a file or filesystem directory. The counted name uses the `\??\X:\`
 prefix for its grant and includes a terminator after the counted characters.
@@ -211,9 +225,13 @@ same grant, path, and handle checks as for DOS paths.
 Use a null thread ID and unnamed object attributes. Supported access is a
 nonzero combination of `PROCESS_QUERY_LIMITED_INFORMATION`,
 `PROCESS_QUERY_INFORMATION`, `PROCESS_SET_INFORMATION`, `PROCESS_TERMINATE`,
-`PROCESS_VM_OPERATION`, and `SYNCHRONIZE`. The guest rejects other IDs and
-access bits. Query access also grants limited query access. Process handles support close, same-access
-duplication, and handle flags. Each open and duplicate uses a guest handle slot.
+`PROCESS_VM_OPERATION`, `PROCESS_DUP_HANDLE`, and `SYNCHRONIZE`. The guest
+rejects other IDs and access bits. Query access also grants limited query
+access. Process handles support close, duplication, and handle flags. The
+current process pseudohandle can be duplicated into a regular process handle.
+Use `DUPLICATE_SAME_ACCESS` to retain all guest rights of the source, or
+supply an access mask within the source rights. Each open and duplicate uses
+a guest handle slot.
 
 `NtQueryInformationProcess` accepts the current process pseudohandle or a
 guest process handle with query access.
@@ -415,7 +433,9 @@ original implementations through the guest NT layer.
 | Append to a newly created output | `CreateFileW/A` or `CreateFile2` with `FILE_APPEND_DATA` and optional `GENERIC_READ` | `NtCreateFile` with append-only access, then `NtWriteFile` at EOF | `open` with append access and the existing `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Copy an ordinary input file to an absent output path | `CopyFileW`, `CopyFileExW`, or `CopyFile2` | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update | Existing file and metadata services |
-| Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
+| Duplicate or move a file or directory handle | `DuplicateHandle` with `DUPLICATE_SAME_ACCESS` and optional `DUPLICATE_CLOSE_SOURCE` | `NtDuplicateObject` validates process rights and shares the open file state | `file_duplicate` and `close` |
+| Convert the current process pseudohandle to a regular handle | `DuplicateHandle` with `GetCurrentProcess()` as the source handle | `NtDuplicateObject` creates a guest process handle with the selected access | Guest handle state |
+| Compare two handles | `CompareObjectHandles` | `NtCompareObjects` compares the identity of the objects referenced by the handles | Guest handle state |
 | Reopen the same ordinary file | `ReOpenFile` for data-read or metadata access | `NtCreateFile` with an empty name relative to a file handle | `file_reopen` with the original handle as authority for reading outputs |
 | Select ordinary file I/O flags | `CreateFileW/A`, `CreateFile2`, and `ReOpenFile` with write-through, sequential-scan, or random-access flags | `NtCreateFile` with the corresponding I/O options | Existing `open` and `file_reopen` with I/O flags |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
@@ -512,4 +532,4 @@ workflows that combine the families, using independent programs as test cases.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |
-| Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
