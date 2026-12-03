@@ -2373,7 +2373,8 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
     }
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    if (event || apc || context || key) return io->Status = STATUS_NOT_SUPPORTED;
+    /* Wine passes an OVERLAPPED context even for synchronous files without an event. */
+    if (event || apc || key) return io->Status = STATUS_NOT_SUPPORTED;
     GuestOpenFile* file = handles[slot].file;
     const ACCESS_MASK write_rights = file->access & (FILE_APPEND_DATA | FILE_WRITE_DATA);
     uint64_t position = file->position;
@@ -2462,8 +2463,18 @@ NTSTATUS WINAPI NtUnlockFile(HANDLE handle, IO_STATUS_BLOCK* io, LARGE_INTEGER* 
 
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
-    (void)handle; (void)alertable; (void)timeout;
-    return STATUS_NOT_SUPPORTED;
+    (void)alertable; (void)timeout;
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) {
+        if (handle == NtCurrentProcess() || handle == NtCurrentThread() || find_stream(handle))
+            return STATUS_NOT_SUPPORTED;
+        return STATUS_INVALID_HANDLE;
+    }
+    const GuestOpenFile* file = handles[slot].file;
+    if (!file) return STATUS_NOT_SUPPORTED;
+    if (!(file->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
+    /* File and directory operations finish before control returns to the guest. */
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,

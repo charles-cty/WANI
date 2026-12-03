@@ -20,11 +20,11 @@ The first application transforms binary data through `CreateFileW`, `ReadFile`, 
 
 ## Semantic risks and discriminating checks
 
-- Win32 synchronous EOF is a successful zero-byte read; NT EOF is a failure-status value. Check the final short read and the following read separately.
+- Win32 synchronous reads without `OVERLAPPED` succeed with a zero-byte result at EOF. With `OVERLAPPED`, the call reports `ERROR_HANDLE_EOF` and records `STATUS_END_OF_FILE`. Check the final short read and the following read separately.
 - Win32 handles carry a current position; the broker API uses explicit offsets. Check repeated reads, short final reads, zero-length I/O, and independent handles to the same file.
 - Win32 `ReadFile` clears the returned count on failure; the low-level WANI ABI preserves it. Check denied operations with a nonzero sentinel count.
 - UTF-16 paths require surrogate-pair handling. Check BMP and supplementary characters, unpaired surrogates, and both sides of the path-byte limit.
-- Unsupported creation modes and flags must not silently acquire broader authority. Check overwrite, delete-on-close, overlapped requests, and requests outside I:/O:.
+- Check that overwrite, delete-on-close on an existing input, asynchronous opens, event-backed requests, and paths outside I:/O: fail under the grant policy.
 - Guest handle-table reuse must not revive stale Win32 handles. Check close/reopen and subsequent use of the old value.
 - WINE status translation must match Windows for common file errors. Compare missing files, existing output, denied access, invalid handles, and invalid parameters against the native reference.
 
@@ -32,7 +32,7 @@ The delivery gates are verified by the tests and SDK build-output checks describ
 
 ## Verification
 
-The integrated build registers thirteen CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes, and tests synchronous EOF, position advancement, zero-length reads, denied reads/writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes. See the [verification guide](verification.md) for the test commands.
+The integrated build registers twelve CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes and tests synchronous EOF, explicit offsets and completion records, position advancement, zero-length reads, denied reads and writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes. See the [verification guide](verification.md) for the test commands.
 
 Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
 

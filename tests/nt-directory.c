@@ -712,6 +712,7 @@ int main(void)
     HANDLE handle = CreateFileW(L"input", FILE_LIST_DIRECTORY, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     CHECK(handle != INVALID_HANDLE_VALUE);
+    CHECK(WaitForSingleObject(handle, 0) == WAIT_OBJECT_0);
     stream_error = check_stream_metadata(handle, TRUE);
     if (stream_error) return stream_error;
     filesystem_error = check_filesystem(handle);

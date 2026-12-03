@@ -127,7 +127,18 @@ with null extended parameters supports the same file access modes as
 `CreateDirectoryW` with null security attributes creates a directory under
 `output/`. Create parents first. An occupied target name causes the call to fail.
 
-Overlapped I/O, deletion by path, overwriting existing output paths, and device paths are outside the supported contract. The broker enforces grants and resource limits even if guest code bypasses WINE. The guest engine and native adapters remain trusted.
+On a synchronous ordinary file, set `OVERLAPPED.Offset` and `OffsetHigh` for
+an explicit-offset `ReadFile` or `WriteFile`. Leave `hEvent` null. The
+operation completes before returning and fills the status and byte count
+for `GetOverlappedResult` and `GetOverlappedResultEx`. A successful nonempty
+transfer moves the file position to the end of the transferred data. At EOF,
+`ReadFile` with `OVERLAPPED` returns `FALSE` and `ERROR_HANDLE_EOF`.
+Waiting on a live synchronous file or directory handle returns `WAIT_OBJECT_0`.
+
+`FILE_FLAG_OVERLAPPED`, event and APC completion, completion ports, deletion
+by path, overwriting existing output paths, and device paths are outside the
+supported contract. The broker enforces grants and resource limits even if
+guest code bypasses WINE. The guest engine and native adapters remain trusted.
 
 Use `LockFile` to try an exclusive byte-range lock and `UnlockFile` to release
 its exact offset and length. `LockFileEx` accepts `LOCKFILE_FAIL_IMMEDIATELY`

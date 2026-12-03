@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 42 NT APIs, including 21 file and directory APIs. File and
+The guest implements 43 NT APIs, including 22 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 42 of those names (8.5%). This count covers
+`Nt*` names. The guest implements 43 of those names (8.7%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -15,7 +15,8 @@ entry points. The tables describe the supported modes and workflows.
 | `NtCreateFile` | Read an existing input file, open an existing file for metadata under either grant, exclusively create an output file or directory, or open an existing directory |
 | `NtOpenFile` | Existing files and directories with the same path and sharing policy |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
-| `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
+| `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
@@ -107,11 +108,20 @@ bits can also open an existing input file in this mode. The broker applies the
 same grant and path checks to both cases.
 
 A successful nonempty explicit-offset transfer updates the synchronous handle's
-current position. Zero-byte transfers preserve it. Reads can return a short count; a subsequent read at EOF returns
-`STATUS_END_OF_FILE`. Negative offsets are rejected except for the documented
+current position. Zero-byte transfers preserve it. Reads can return a short
+count. A subsequent read at EOF returns `STATUS_END_OF_FILE`.
+Negative offsets are rejected except for the documented
 position and append sentinels. Append is resolved within the single-threaded
-session; output handles exclude external writers. Event/APC completion,
-completion context, and keyed I/O are unsupported.
+session. Output handles exclude external writers. For ordinary file transfers,
+the guest writes the completion status and byte count to `IO_STATUS_BLOCK`
+before returning. It ignores the completion context. Event and APC completion,
+completion ports, and keyed I/O are unsupported.
+
+The guest treats synchronous file and directory handles as signaled because
+their operations complete before control returns to the caller. The wait uses
+guest handle state and completes regardless of the timeout or alertable flag.
+The guest returns `STATUS_INVALID_HANDLE` for closed handles and
+`STATUS_NOT_SUPPORTED` for other live handle types.
 
 Byte-range locks use nonnegative offsets and positive lengths. Windows arbitrates
 conflicts against other opens of the same file. Locks can extend beyond EOF
@@ -401,6 +411,7 @@ original implementations through the guest NT layer.
 | Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
+| Transfer data at an explicit offset on a synchronous file | `ReadFile` and `WriteFile` with `OVERLAPPED` and a null event, `GetOverlappedResult`, and `GetOverlappedResultEx` | `NtReadFile` and `NtWriteFile` complete the status block inline. `NtWaitForSingleObject` reports the idle handle as signaled | `read` and `write` for data and guest handle state for the wait |
 | Append to a newly created output | `CreateFileW/A` or `CreateFile2` with `FILE_APPEND_DATA` and optional `GENERIC_READ` | `NtCreateFile` with append-only access, then `NtWriteFile` at EOF | `open` with append access and the existing `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Copy an ordinary input file to an absent output path | `CopyFileW`, `CopyFileExW`, or `CopyFile2` | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update | Existing file and metadata services |
@@ -463,8 +474,9 @@ original implementations through the guest NT layer.
 
 `tests/file-operations.c` builds unchanged for native Windows and WASM. It checks
 wide and narrow file paths, size and metadata, seeks relative to the beginning/current position/EOF,
-negative seeks, short reads, EOF, overwrites inside newly created files,
-truncation, extension, flush, and stale handles. The host compares resulting
+negative seeks, explicit-offset transfers with completion records, short reads,
+EOF, overwrites inside newly created files, truncation, extension, flush, and
+stale handles. The host compares resulting
 files against both native output and independently specified bytes. The same
 test checks virtual memory alignment, range boundaries, reservation and
 commit states, decommit, and release. The WASM run also checks the quota and
@@ -494,7 +506,7 @@ workflows that combine the families, using independent programs as test cases.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
+| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, removal by path, and asynchronous I/O |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths, LX stat records, and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |

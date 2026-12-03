@@ -40,10 +40,12 @@ int main(void)
     DWORD count = 123;
     unsigned char byte;
     CHECK(!ReadFile(first, &byte, 1, &count, NULL) && GetLastError() == ERROR_INVALID_HANDLE, 15);
-    OVERLAPPED overlapped = {0};
+    OVERLAPPED overlapped = {.Offset = 1, .hEvent = second};
     CHECK(!ReadFile(second, &byte, 1, &count, &overlapped) && GetLastError() == ERROR_NOT_SUPPORTED, 16);
     CHECK(ReadFile(second, &byte, 1, &count, NULL) && count == 1 && byte == 'a', 17);
     CHECK(CloseHandle(second), 18);
+    CHECK(WaitForSingleObject(second, 0) == WAIT_FAILED && GetLastError() == ERROR_INVALID_HANDLE, 26);
+    CHECK(WaitForSingleObject(GetCurrentProcess(), 0) == WAIT_FAILED && GetLastError() == ERROR_NOT_SUPPORTED, 27);
     /* Ten 400-byte components plus separators and an 86-byte leaf = 4096 bytes. */
     unsigned position = 0;
     const WCHAR* input_prefix = L"input\\";

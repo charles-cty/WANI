@@ -117,7 +117,9 @@ text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i
 share the underlying open file or directory, including the directory cursor.
 Each ID can be closed separately. The last close releases the underlying
 object and its authority anchors. A failed duplicate preserves the result
-word. File I/O still uses explicit offsets at the PAL boundary.
+word. File I/O uses explicit offsets at the PAL boundary. The guest completes
+synchronous file status blocks and resolves waits on idle file or directory
+handles within its own handle table.
 
 `file_reopen` accepts `WANI_OPEN_READ` for an input file or for an output file
 when the supplied handle has data-read access. `WANI_OPEN_METADATA` works under
