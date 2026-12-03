@@ -3,9 +3,10 @@
 #include <windows.h>
 
 namespace wani::host {
-static HANDLE output_handle(std::uint32_t stream)
+static HANDLE standard_handle(std::uint32_t stream)
 {
-    return GetStdHandle(stream == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    constexpr DWORD standard_handles[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    return GetStdHandle(standard_handles[stream]);
 }
 
 static std::uint32_t terminal_error()
@@ -16,16 +17,15 @@ static std::uint32_t terminal_error()
 FileResult query_terminal(std::uint32_t stream, std::uint32_t kind)
 {
     DWORD mode;
-    if (!GetConsoleMode(output_handle(stream), &mode)) return {terminal_error()};
+    if (!GetConsoleMode(standard_handle(stream), &mode)) return {terminal_error()};
     if (kind == WANI_TERMINAL_MODE) return {WANI_STATUS_SUCCESS, mode};
-    const UINT code_page = GetConsoleOutputCP();
+    const UINT code_page = stream == 0 ? GetConsoleCP() : GetConsoleOutputCP();
     return code_page ? FileResult{WANI_STATUS_SUCCESS, code_page} : FileResult{terminal_error()};
 }
 
 FileResult stream_kind(std::uint32_t stream)
 {
-    constexpr DWORD standard_handles[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
-    switch (GetFileType(GetStdHandle(standard_handles[stream]))) {
+    switch (GetFileType(standard_handle(stream))) {
     case FILE_TYPE_DISK: return {WANI_STATUS_SUCCESS, WANI_STREAM_DISK};
     case FILE_TYPE_CHAR: return {WANI_STATUS_SUCCESS, WANI_STREAM_CHARACTER};
     case FILE_TYPE_PIPE: return {WANI_STATUS_SUCCESS, WANI_STREAM_PIPE};
@@ -33,14 +33,34 @@ FileResult stream_kind(std::uint32_t stream)
     }
 }
 
-FileResult read_stdin(void* buffer, std::uint32_t capacity)
+FileResult stdin_kind(bool redirected, bool console)
 {
-    const HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
-    const DWORD kind = GetFileType(handle);
-    if (kind != FILE_TYPE_DISK && kind != FILE_TYPE_PIPE) return {WANI_STATUS_INVALID_HANDLE};
+    if (redirected || console) {
+        const auto kind = stream_kind(0);
+        if (redirected && (kind.value == WANI_STREAM_DISK || kind.value == WANI_STREAM_PIPE)) return kind;
+        if (console && kind.value == WANI_STREAM_CHARACTER && !query_terminal(0, WANI_TERMINAL_MODE).status)
+            return kind;
+    }
+    return {WANI_STATUS_INVALID_HANDLE};
+}
+
+FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t encoding, bool redirected, bool console)
+{
+    const auto kind = stdin_kind(redirected, console);
+    if (kind.status) return kind;
+    if (encoding && kind.value != WANI_STREAM_CHARACTER) return {WANI_STATUS_WIN32 | ERROR_INVALID_FUNCTION};
     if (!capacity) return {};
 
+    const HANDLE handle = standard_handle(0);
     DWORD count = 0;
+    if (encoding == WANI_TERMINAL_UTF16) {
+        if (!ReadConsoleW(handle, buffer, capacity / sizeof(wchar_t), &count, nullptr)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, count * static_cast<DWORD>(sizeof(wchar_t))};
+    }
+    if (encoding == WANI_TERMINAL_ANSI) {
+        if (!ReadConsoleA(handle, buffer, capacity, &count, nullptr)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, count};
+    }
     if (ReadFile(handle, buffer, capacity, &count, nullptr))
         return count ? FileResult{WANI_STATUS_SUCCESS, count} : FileResult{WANI_STATUS_END_OF_FILE};
 
@@ -56,7 +76,7 @@ FileResult read_stdin(void* buffer, std::uint32_t capacity)
 
 FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t length, std::uint32_t encoding)
 {
-    const HANDLE handle = output_handle(stream);
+    const HANDLE handle = standard_handle(stream);
     DWORD written = 0;
     if (encoding == WANI_TERMINAL_UTF16) {
         if (!WriteConsoleW(handle, buffer, length / sizeof(wchar_t), &written, nullptr)) return {terminal_error()};

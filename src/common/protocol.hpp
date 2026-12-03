@@ -197,16 +197,16 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
     }
     return 0;
 }
-inline bool valid_stream_write(std::uint32_t stream, std::uint32_t encoding, std::uint32_t length)
+inline bool valid_stream_transfer(std::uint32_t encoding, std::uint32_t length)
 {
-    return (stream == 1 || stream == 2) && length <= WANI_MAX_TRANSFER_BYTES &&
+    return length <= WANI_MAX_TRANSFER_BYTES &&
         (encoding == 0 || encoding == WANI_TERMINAL_ANSI ||
          (encoding == WANI_TERMINAL_UTF16 && !(length & 1)));
 }
 
 inline bool valid_terminal_query(std::uint32_t stream, std::uint32_t kind)
 {
-    return (stream == 1 || stream == 2) && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE);
+    return stream <= 2 && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE);
 }
 
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
@@ -258,8 +258,10 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_rename:
         return request.flags == 0 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::stream_write:
-        return request.offset == 0 && valid_stream_write(request.handle, request.flags, request.length);
+        return (request.handle == 1 || request.handle == 2) && request.offset == 0 &&
+            valid_stream_transfer(request.flags, request.length);
     case Operation::stream_read:
+        return request.handle == 0 && request.offset == 0 && valid_stream_transfer(request.flags, request.length);
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;

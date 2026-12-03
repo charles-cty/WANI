@@ -70,7 +70,7 @@ int wmain(int argc, wchar_t** argv)
     }
     if (argc < 5 || std::wstring_view(argv[1]) != L"run") {
         std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
-            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --env NAME=VALUE\n";
+            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n";
         return 2;
     }
     try {
@@ -86,6 +86,10 @@ int wmain(int argc, wchar_t** argv)
             }
             if (name == L"--stdin") {
                 limits.stdin_enabled = true;
+                continue;
+            }
+            if (name == L"--console-input") {
+                limits.console_input_enabled = true;
                 continue;
             }
             check(index < argc, "Missing option value");

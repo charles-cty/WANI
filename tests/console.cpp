@@ -41,13 +41,18 @@ int launch_with_console_handles(wchar_t** args)
     startup.hStdInput = input.get();
     startup.hStdOutput = output.get();
     startup.hStdError = output.get();
-    std::wstring command = L"\"" + std::wstring(args[0]) + L"\" run";
-    for (int index = 1; index < 4; ++index) command += L" \"" + std::wstring(args[index]) + L"\"";
-    command += L" -- terminal";
-    PROCESS_INFORMATION child{};
-    check(CreateProcessW(args[0], command.data(), nullptr, nullptr, TRUE, 0,
-        nullptr, nullptr, &startup, &child), "Cannot start WANI with console handles");
-    return static_cast<int>(child_exit(child, 8000));
+    std::wstring base = L"\"" + std::wstring(args[0]) + L"\" run";
+    for (int index = 1; index < 4; ++index) base += L" \"" + std::wstring(args[index]) + L"\"";
+    const auto launch = [&](const wchar_t* arguments) {
+        std::wstring command = base + arguments;
+        PROCESS_INFORMATION child{};
+        check(CreateProcessW(args[0], command.data(), nullptr, nullptr, TRUE, 0,
+            nullptr, nullptr, &startup, &child), "Cannot start WANI with console handles");
+        return child_exit(child, 3500);
+    };
+    if (const auto code = launch(L" --stdin -- terminal")) return static_cast<int>(code);
+    if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
+    return launch(L" --console-input --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
 }
 }
 
@@ -87,18 +92,27 @@ try {
         nullptr, nullptr, &startup.StartupInfo, &child), "Cannot start console launcher in pseudoconsole");
 
     std::string text;
+    bool sent_input = false;
     std::thread reader([&] {
         char buffer[4096];
         DWORD count;
-        while (ReadFile(output_reader.get(), buffer, sizeof(buffer), &count, nullptr) && count)
+        while (ReadFile(output_reader.get(), buffer, sizeof(buffer), &count, nullptr) && count) {
             text.append(buffer, count);
+            if (!sent_input && text.find("WANI-INPUT-READY") != std::string::npos) {
+                const char keys[] = u8"\u03a9\u4e2d\ransi\rbyte\r";
+                DWORD written;
+                sent_input = WriteFile(input_writer.get(), keys, sizeof(keys) - 1, &written, nullptr) &&
+                    written == sizeof(keys) - 1;
+            }
+        }
     });
     const DWORD code = child_exit(child, 10000);
     console_owner.reset();
     reader.join();
-    if (code || text.find(u8"WANI-W-\u03a9-\u4e2d") == std::string::npos ||
-        text.find("WANI-A") == std::string::npos) {
-        std::cerr << "Console output check failed, child exit " << code << '\n' << text << '\n';
+    if (code || !sent_input || text.find(u8"WANI-W-\u03a9-\u4e2d") == std::string::npos ||
+        text.find("WANI-A") == std::string::npos || text.find("WANI-TIMEOUT-READY") == std::string::npos ||
+        text.find("Session deadline exceeded") == std::string::npos) {
+        std::cerr << "Console stream check failed, child exit " << code << '\n' << text << '\n';
         return 1;
     }
     return 0;

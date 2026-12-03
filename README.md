@@ -34,6 +34,7 @@ wani --version
 | `--gas` | 10,000,000,000 | Engine-weighted execution budget |
 | `--timeout-ms` | 30,000 | Session deadline, up to one hour |
 | `--stdin` | Off | Grant the guest read access to redirected standard input |
+| `--console-input` | Off | Grant the guest read access to an inherited console input handle |
 
 The command preserves the application's 32-bit exit value. Runtime failures return nonzero and include engine trap details when available. Application arguments follow `--`; stdout and stderr remain separate and support byte-preserving redirection. See the [command-line contract](docs/commandline.md).
 

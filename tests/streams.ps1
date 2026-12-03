@@ -12,6 +12,7 @@ try {
         $start.RedirectStandardInput = $mode -in @('input', 'wait-input', 'ungranted')
         foreach ($argument in @('run', "$BuildDirectory\win32\streams.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($argument) }
         if ($mode -in @('input', 'wait-input')) { $start.ArgumentList.Add('--stdin') }
+        if ($mode -eq 'ungranted') { $start.ArgumentList.Add('--console-input') }
         $timeout = switch ($mode) {
             'blocked' { '100' }
             'wait-input' { '1000' }

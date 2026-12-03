@@ -139,7 +139,9 @@ uint32_t wani_main(void)
     uint32_t stream_kind = 42;
     if (wani_stream_kind(0, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 33;
     if (wani_stream_kind(3, &stream_kind) != WANI_STATUS_INVALID_PARAMETER || stream_kind != 42) return 34;
-    if (wani_terminal_query(0, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 91;
+    if (wani_terminal_query(3, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 91;
+    if (wani_terminal_query(0, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 93;
+    if (wani_terminal_read(WANI_TERMINAL_UTF16, data, 2, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 94;
     if (wani_terminal_write(1, WANI_TERMINAL_UTF16, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77)
         return 92;
     uint32_t text_bytes = 99;

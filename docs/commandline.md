@@ -1,6 +1,6 @@
 # Command-line application interface
 
-WANI supports C command-line applications with arguments, Win32 file access, redirected standard input, and separate standard output and standard error.
+WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
 `wani run module.wasm input output [runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero is the module path supplied to the command. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
 
@@ -46,6 +46,15 @@ input file or pipe. `GetStdHandle(STD_INPUT_HANDLE)` returns a guest-local handl
 when that grant is available and `NULL` otherwise. `ReadFile` reads bytes
 sequentially and reports EOF as a successful zero-byte read. A zero-length read
 consumes no input. Reads and writes remain subject to the session deadline.
+
+Pass `--console-input` before `--` to grant access to the launcher's inherited
+console input handle. This grant is separate from `--stdin`. On this handle,
+`GetConsoleMode` reports the native input mode, and `GetConsoleCP` reports its
+input code page. `ReadConsoleW` reads UTF-16, and `ReadConsoleA` and `ReadFile`
+read bytes in the native console input code page. Console reads use the
+existing input mode, which controls line editing and echo. Pass null for
+the `ReadConsole` input control. The per-call limit is 32,768 UTF-16 code
+units or 65,536 bytes. Zero-length reads consume no input.
 
 `GetFileType` distinguishes disk files, pipes, and character devices on
 open standard stream handles. Unavailable or closed stream handles report
@@ -100,5 +109,6 @@ WANI, including the command-line query, startup environment, standard-handle
 replacement, binary stdout, separate stderr, and exit code 37. `streams` checks
 binary stdin, EOF, the input grant, unbinding and restoring standard input,
 shared output quotas, closure, broken pipes, and blocked reads and writes.
-The suite also checks console text through a Windows pseudoconsole and
-verifies that console calls reject redirected pipes.
+The suite also checks console text and a blocked input deadline through a
+Windows pseudoconsole. It verifies that the redirected-input grant alone
+cannot read a console and that console output calls reject redirected pipes.

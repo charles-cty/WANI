@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 44 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 45 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -41,7 +41,8 @@ execution without returning.
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
-| `terminal_query` | Read the mode or output code page of a granted standard output terminal |
+| `terminal_query` | Read the mode or code page of a granted standard terminal |
+| `terminal_read` | Read text from the granted standard input terminal |
 | `terminal_write` | Write text to a granted standard output terminal under the shared stream budget |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
 | `path_info` | Query a fixed-size metadata record for a relative path under either grant |
@@ -92,6 +93,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 terminal_query(stream:i32, kind:i32, result_out:i32) -> i32
+terminal_read(encoding:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 terminal_write(stream:i32, encoding:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
 path_info(options:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
@@ -177,7 +179,8 @@ counter sampled with that value. The counter's origin and rate are platform
 properties. Use `process_times` for CPU durations. The worker queries only
 its own process and writes the record on success.
 
-`stream_read` requires the `--stdin` grant and a redirected input pipe or file.
+`stream_read` requires `--stdin` for a redirected input pipe or file or
+`--console-input` for a console input handle.
 A capacity of zero checks availability without consuming input. EOF returns
 `STATUS_END_OF_FILE` and writes a zero count. Other errors preserve the buffer
 and count. The worker writes the count after the bytes when they overlap.
@@ -192,14 +195,16 @@ input grant on first use and keeps the result for the session. Changing a
 slot can select a handle the guest already has. It leaves the broker's
 stream grants and budgets in effect.
 
-Terminal operations accept stream 1 (stdout) or 2 (stderr) and require an
-actual terminal. Query selector 1 returns the Windows console mode. Selector
-2 returns the terminal's output code page. On failure, the result word is
-preserved. Terminal writes use encoding 1 for bytes in the terminal's output
-code page and 2 for UTF-16LE. The length and transfer result count bytes. UTF-16
-lengths are even. The transfer limit is 65,536 bytes and text shares the same
-cumulative budget as byte-stream output. The broker selects the endpoint from
-the stream number.
+Terminal operations require an actual terminal. Stream 0 (stdin) requires
+`--console-input`. Queries accept any of the three stream numbers.
+Query selector 1 returns the Windows console mode. Selector 2 returns the
+input or output code page for the selected stream. On failure, the result
+word is preserved. `terminal_read` uses stream 0. Terminal writes accept
+stream 1 (stdout) or 2 (stderr) and share the cumulative byte-stream output
+budget. Terminal reads and writes use encoding 1 for bytes in the terminal
+code page and 2 for UTF-16LE. Lengths, capacities, and transfer results count
+bytes. UTF-16 lengths and capacities are even. The transfer limit is 65,536
+bytes. The broker checks the input grant before issuing a native read.
 
 `file_query` and `volume_query` take an open session handle and a selector
 from `guest_abi.h`. Selectors are specific to each import. An unknown selector
@@ -513,6 +518,7 @@ The bundled `build/win32/uppercase.wasm` example reads `input.bin` and creates `
 | `--write-mib` | 64 | 4,096 |
 | `--timeout-ms` | 30,000 | 3,600,000 |
 | `--stdin` | Off | Allow redirected standard input |
+| `--console-input` | Off | Allow inherited console input |
 | `--env NAME=VALUE` | Empty environment | 32,767 UTF-8 bytes across all entries and terminators |
 
 Numeric options require positive decimal values. Gas is an engine-specific weighted execution budget, not a raw WASM instruction count. Worker process memory also has a 512 MiB job limit. The broker preserves application exit codes without adding diagnostics. Engine failures produce a bounded error string returned by the trusted worker. Arguments, environment grants, and standard streams are described in the [command-line contract](commandline.md).

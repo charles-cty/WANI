@@ -9,6 +9,7 @@ int main(int argc, char** argv)
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
     if (argv[1][0] == 't') {
+        if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;
         DWORD mode;
         if (!GetConsoleMode(output, &mode)) return 60 + GetLastError();
         if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
@@ -28,6 +29,33 @@ int main(int argc, char** argv)
         count = 99;
         if (WriteConsoleW(output, L"X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 54;
         if (WriteConsoleA(error, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 55;
+        return 0;
+    }
+    if (argv[1][0] == 'c' && argv[1][1] == 'o') {
+        const BOOL timeout = argv[1][8] == 't';
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD mode;
+        if (!input || GetFileType(input) != FILE_TYPE_CHAR || !GetConsoleMode(input, &mode) || !GetConsoleCP())
+            return 105;
+        WCHAR wide[16];
+        if (timeout) {
+            const char marker[] = "WANI-TIMEOUT-READY\r\n";
+            if (!WriteConsoleA(output, marker, sizeof(marker) - 1, &count, NULL)) return 106;
+            ReadConsoleW(input, wide, ARRAYSIZE(wide), &count, NULL);
+            return 107;
+        }
+        if (!ReadConsoleW(input, wide, 0, &count, NULL) || count) return 108;
+        const char marker[] = "WANI-INPUT-READY\r\n";
+        if (!WriteConsoleA(output, marker, sizeof(marker) - 1, &count, NULL)) return 109;
+        if (!ReadConsoleW(input, wide, ARRAYSIZE(wide), &count, NULL) || count != 4 ||
+            wide[0] != 0x03a9 || wide[1] != 0x4e2d || wide[2] != '\r' || wide[3] != '\n') return 110;
+        if (!ReadConsoleA(input, block, 16, &count, NULL) || count != 6 ||
+            block[0] != 'a' || block[1] != 'n' || block[2] != 's' || block[3] != 'i' ||
+            block[4] != '\r' || block[5] != '\n') return 111;
+        if (!ReadFile(input, block, 16, &count, NULL) || count != 6 ||
+            block[0] != 'b' || block[1] != 'y' || block[2] != 't' || block[3] != 'e' ||
+            block[4] != '\r' || block[5] != '\n') return 112;
+        if (!CloseHandle(input) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 113;
         return 0;
     }
     if (argv[1][0] == 'u') {

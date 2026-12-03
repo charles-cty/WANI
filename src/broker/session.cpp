@@ -134,20 +134,17 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::stream_read:
-            result = config.stdin_enabled ? host::read_stdin(payload.data(), request.length) :
-                FileResult{WANI_STATUS_INVALID_HANDLE};
+            result = host::read_stdin(payload.data(), request.length, request.flags, config.stdin_enabled,
+                config.console_input_enabled);
             payload_size = result.value;
             break;
         case wani::Operation::stream_kind:
-            if (request.handle || config.stdin_enabled)
-                result = host::stream_kind(request.handle);
-            else
-                result = {WANI_STATUS_INVALID_HANDLE};
-            if (request.handle == 0 && result.value == WANI_STREAM_CHARACTER)
-                result = {WANI_STATUS_INVALID_HANDLE};
+            result = request.handle ? host::stream_kind(request.handle) :
+                host::stdin_kind(config.stdin_enabled, config.console_input_enabled);
             break;
         case wani::Operation::terminal_query:
-            result = host::query_terminal(request.handle, request.flags);
+            result = request.handle || config.console_input_enabled ?
+                host::query_terminal(request.handle, request.flags) : FileResult{WANI_STATUS_INVALID_HANDLE};
             break;
         case wani::Operation::clock_zone: {
             wani_time_zone zone{};
