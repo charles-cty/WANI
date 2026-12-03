@@ -14,7 +14,7 @@ std::uint32_t wait_clock(std::uint32_t mode, std::uint64_t ticks);
 std::uint32_t read_clock_adjustment(std::uint32_t precision, wani_clock_adjustment& result);
 std::uint32_t read_system_time_zone(bool dynamic, wani_time_zone& result);
 std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::int64_t& result);
-std::uint32_t convert_text(std::uint32_t direction, const void* source, std::uint32_t source_bytes,
+std::uint32_t convert_utf8(std::uint32_t direction, const void* source, std::uint32_t source_bytes,
     void* destination, std::uint32_t capacity, std::uint32_t& result_bytes);
 std::int32_t compare_text(bool ignore_case, const void* left, std::uint32_t left_units,
     const void* right, std::uint32_t right_units);

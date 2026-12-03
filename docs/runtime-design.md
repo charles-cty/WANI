@@ -1,6 +1,21 @@
 # Runtime contract
 
-WANI runs a wasm32 module in an NT-only worker. A per-session broker owns directory grants and file handles. The broker is the `wani` command; workers have no filesystem imports other than the versioned WANI functions.
+WANI runs a wasm32 module in an NT-only worker. The `wani` command is the
+per-session broker. It owns directory grants and file handles, and services
+guest filesystem operations through the versioned WANI imports.
+
+The broker launches each worker with a fresh less-privileged AppContainer
+(LPAC) identity and zero capabilities. It verifies the token before it resumes
+the worker. Two directional pipe handles carry all broker requests and
+responses. The broker gives the worker read access to the response pipe and
+write access to the request pipe. It passes an empty native environment. The
+guest environment is a separate broker-supplied block. A Job object enforces
+the process count and memory limits, and a broker deadline terminates the Job.
+
+Objects accessible to all restricted application packages are part of the
+Windows LPAC environment. The `worker_sandbox` test checks access to that
+class, access denials for private files and files granted to all application
+packages, and isolation from the broker process.
 
 The [host boundary](host-boundary.md) sits half a level above NTAPI. It keeps NT
 semantics, separates common session policy
@@ -460,8 +475,9 @@ the input and zone before the broker call, so buffers may overlap. Only a
 successful call writes the output. Windows errors use the NTWIN32 facility.
 
 Directions 1 and 2 of `text_convert` convert the host ANSI and OEM code
-pages to UTF-16LE. Directions 3 and 4 reverse those conversions. Directions
-5 and 6 convert UTF-8 to UTF-16LE and UTF-16LE to UTF-8, respectively.
+pages to UTF-16LE. Directions 3 and 4 reverse those conversions. The broker
+handles these four directions so the guest uses the launcher's code pages.
+Directions 5 and 6 convert UTF-8 to UTF-16LE and UTF-16LE to UTF-8, respectively.
 The UTF-8 modes use the replacement character for malformed input. Set
 bit 8 to reject malformed input with `STATUS_NO_UNICODE_TRANSLATION`.
 Input lengths and output capacities count bytes and are limited to 65,535.

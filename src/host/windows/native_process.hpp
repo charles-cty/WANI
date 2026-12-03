@@ -32,10 +32,10 @@ struct ProcessAttribute {
 };
 struct ProcessAttributes {
     SIZE_T size;
-    ProcessAttribute attributes[2];
+    ProcessAttribute attributes[4];
 };
 static_assert(sizeof(CreateInfo) == 88);
-static_assert(sizeof(ProcessAttribute) == 32 && sizeof(ProcessAttributes) == 72);
+static_assert(sizeof(ProcessAttribute) == 32 && sizeof(ProcessAttributes) == 136);
 }
 
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateUserProcess(PHANDLE, PHANDLE,

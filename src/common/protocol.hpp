@@ -7,13 +7,13 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 4;
+constexpr std::uint32_t transport_version = 5;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -78,7 +78,7 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
         operation == Operation::file_rename || operation == Operation::clock_calendar ||
-        operation == Operation::clock_zone_lookup || operation == Operation::finish;
+        operation == Operation::clock_zone_lookup || operation == Operation::text_code_page || operation == Operation::finish;
 }
 inline std::uint32_t zone_lookup_input_bytes(std::uint32_t kind)
 {
@@ -318,6 +318,10 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::clock_zone_lookup:
         return request.offset == 0 && valid_zone_lookup(request.flags, request.handle) &&
             request.length == zone_lookup_input_bytes(request.flags);
+    case Operation::text_code_page:
+        return request.handle == 0 && request.flags >= WANI_ANSI_TO_UTF16 && request.flags <= WANI_UTF16_TO_OEM &&
+            request.offset <= UINT16_MAX && request.length <= UINT16_MAX &&
+            !((request.flags <= WANI_OEM_TO_UTF16 ? request.offset : request.length) & 1);
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

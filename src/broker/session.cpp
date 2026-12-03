@@ -182,6 +182,17 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             result.status = host::random_bytes(payload.data(), request.length);
             if (!result.status) payload_size = request.length;
             break;
+        case wani::Operation::text_code_page: {
+            alignas(std::uint16_t) unsigned char converted[WANI_MAX_TRANSFER_BYTES];
+            const auto capacity = static_cast<std::uint32_t>(request.offset);
+            result.status = host::convert_code_page(request.flags, payload.data(), request.length,
+                converted, capacity, result.value);
+            if (!result.status && capacity) {
+                payload_size = result.value;
+                memcpy(payload.data(), converted, payload_size);
+            }
+            break;
+        }
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

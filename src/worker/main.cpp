@@ -63,6 +63,10 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : wani::zone_lookup_result_bytes(request.flags))) return false;
     } else if (request.operation == wani::Operation::random_bytes) {
         if (response.value || response.payload_bytes != (response.status ? 0 : request.length)) return false;
+    } else if (request.operation == wani::Operation::text_code_page) {
+        if (response.status && response.value) return false;
+        if (request.offset && response.value > request.offset) return false;
+        if (response.payload_bytes != (request.offset ? response.value : 0)) return false;
     } else if (request.operation == wani::Operation::terminal_query) {
         const auto size = wani::terminal_query_size(request.handle, request.flags);
         if (response.payload_bytes != (response.status || size == sizeof(std::uint32_t) ? 0 : size)) return false;
@@ -346,9 +350,24 @@ m3ApiRawFunction(text_convert)
     if (length > UINT16_MAX || capacity > UINT16_MAX || (to_wide ? capacity & 1 : length & 1))
         m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     auto* memory = static_cast<unsigned char*>(_mem);
+    if (encoding >= WANI_ANSI_TO_UTF16 && encoding <= WANI_UTF16_TO_OEM) {
+        memcpy(channel.payload, memory + source, length);
+        wani::Request request{};
+        request.operation = wani::Operation::text_code_page;
+        request.flags = encoding;
+        request.length = length;
+        request.offset = capacity;
+        wani::Response response{};
+        if (!exchange(request, response)) return failed_channel;
+        if (!response.status) {
+            if (capacity) memcpy(memory + destination, channel.payload, response.payload_bytes);
+            result_word(_mem, result, response.value);
+        }
+        m3ApiReturn(response.status);
+    }
     memcpy(text_source, memory + source, length);
     std::uint32_t count = 0;
-    const auto status = wani::host::convert_text(direction, text_source, length, text_destination, capacity, count);
+    const auto status = wani::host::convert_utf8(direction, text_source, length, text_destination, capacity, count);
     if (!status) {
         if (capacity && count > capacity) m3ApiReturn(0xc0000023u); // STATUS_BUFFER_TOO_SMALL
         if (capacity) memcpy(memory + destination, text_destination, count);

@@ -10,6 +10,8 @@ std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result);
 std::uint32_t lookup_time_zone(std::uint32_t kind, std::uint32_t index_or_year, const wani_time_zone& zone, void* result);
 std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& input,
     const wani_time_zone& zone, wani_calendar_time& result);
+std::uint32_t convert_code_page(std::uint32_t encoding, const void* source, std::uint32_t source_bytes,
+    void* destination, std::uint32_t capacity, std::uint32_t& result_bytes);
 // Owns the worker, its channels, resource limits, and deadline cancellation.
 class Worker {
 public:

@@ -33,18 +33,21 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
     COMMAND lib.exe /nologo /machine:x64 "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/host/windows/ntdll_crt.def"
         "/out:${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
     DEPENDS src/host/windows/ntdll_crt.def VERBATIM)
-add_executable(wani-worker src/worker/main.cpp src/host/windows/bootstrap.cpp
-    src/host/windows/security.asm src/host/windows/nt_support.cpp src/host/windows/unavailable.c
-    src/host/windows/worker.cpp src/host/windows/channel.cpp
-    "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
-target_include_directories(wani-worker PRIVATE src)
-set_property(TARGET wani-worker PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
-target_compile_definitions(wani-worker PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX "WANI_NOINLINE=__declspec(noinline)")
-target_compile_options(wani-worker PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
 set_source_files_properties(src/host/windows/bootstrap.cpp PROPERTIES COMPILE_OPTIONS /GS-)
-target_link_libraries(wani-worker PRIVATE m3 ntdll "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
-target_link_options(wani-worker PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
-    /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+function(wani_native_worker target entry)
+    add_executable(${target} "${entry}" src/host/windows/bootstrap.cpp
+        src/host/windows/security.asm src/host/windows/nt_support.cpp src/host/windows/worker.cpp
+        src/host/windows/channel.cpp "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
+    target_include_directories(${target} PRIVATE src)
+    target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX "WANI_NOINLINE=__declspec(noinline)")
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
+    target_link_libraries(${target} PRIVATE ntdll "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
+    target_link_options(${target} PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
+        /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+endfunction()
+wani_native_worker(wani-worker src/worker/main.cpp)
+target_sources(wani-worker PRIVATE src/host/windows/unavailable.c)
+target_link_libraries(wani-worker PRIVATE m3)
 add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -52,7 +55,7 @@ target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 
 target_link_libraries(wani_files PUBLIC ntdll)
 add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
     src/host/windows/process.cpp src/host/windows/streams.cpp)
-target_link_libraries(wani PRIVATE wani_files bcrypt mincore)
+target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_options(wani PRIVATE /LTCG)
 add_dependencies(wani wani-worker)
@@ -88,6 +91,17 @@ if(BUILD_TESTING)
     target_compile_options(wani_file_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     add_test(NAME file_authority COMMAND wani_file_tests)
     set_tests_properties(file_authority PROPERTIES TIMEOUT 30)
+    wani_native_worker(wani_worker_probe tests/worker-sandbox.cpp)
+    target_compile_definitions(wani_worker_probe PRIVATE WANI_SANDBOX_WORKER)
+    set_target_properties(wani_worker_probe PROPERTIES OUTPUT_NAME wani-worker
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sandbox")
+    add_executable(wani_sandbox_tests tests/worker-sandbox.cpp src/host/windows/process.cpp)
+    set_target_properties(wani_sandbox_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sandbox")
+    target_link_libraries(wani_sandbox_tests PRIVATE wani_files advapi32 bcrypt mincore userenv)
+    target_compile_options(wani_sandbox_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_dependencies(wani_sandbox_tests wani_worker_probe)
+    add_test(NAME worker_sandbox COMMAND wani_sandbox_tests)
+    set_tests_properties(worker_sandbox PROPERTIES TIMEOUT 25)
 endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
 if(WASI_SDK_DIR)

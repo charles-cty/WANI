@@ -13,6 +13,7 @@
 #include <cstring>
 #include <iterator>
 #include <bcrypt.h>
+#include <userenv.h>
 
 extern "C" {
 __declspec(dllimport) BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR, PUNICODE_STRING, PWSTR*, void*);
@@ -21,6 +22,17 @@ __declspec(dllimport) NTSTATUS NTAPI RtlCreateProcessParametersEx(PRTL_USER_PROC
     PUNICODE_STRING, PUNICODE_STRING, PUNICODE_STRING, ULONG);
 __declspec(dllimport) void NTAPI RtlDestroyProcessParameters(PRTL_USER_PROCESS_PARAMETERS);
 __declspec(dllimport) NTSTATUS NTAPI NtResumeThread(HANDLE, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtCreateLowBoxToken(PHANDLE, HANDLE, ACCESS_MASK,
+    POBJECT_ATTRIBUTES, PSID, ULONG, PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
+__declspec(dllimport) NTSTATUS NTAPI NtQuerySecurityAttributesToken(HANDLE, PCUNICODE_STRING,
+    ULONG, void*, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI RtlMultiByteToUnicodeSize(PULONG, PCCH, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI RtlOemToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
+__declspec(dllimport) ULONG NTAPI RtlxOemStringToUnicodeSize(const STRING*);
+__declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToMultiByteN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToOemN(PCHAR, ULONG, PULONG, PCWCH, ULONG);
+__declspec(dllimport) ULONG NTAPI RtlxUnicodeStringToOemSize(const UNICODE_STRING*);
 }
 
 namespace {
@@ -44,8 +56,92 @@ struct Child {
         }
     }
 };
+
+using PackageSid = std::unique_ptr<void, decltype(&FreeSid)>;
+
+PackageSid new_package_sid()
+{
+    unsigned char random[16];
+    check(!wani::host::random_bytes(random, sizeof(random)), "Cannot generate worker package name");
+    constexpr wchar_t hex[] = L"0123456789abcdef";
+    std::wstring name = L"WANI.";
+    for (const auto byte : random) {
+        name += hex[byte >> 4];
+        name += hex[byte & 15];
+    }
+    PSID sid = nullptr;
+    check(SUCCEEDED(DeriveAppContainerSidFromAppContainerName(name.c_str(), &sid)),
+        "Cannot derive worker package SID");
+    return PackageSid(sid, &FreeSid);
+}
+
+UniqueHandle lowbox_token(PSID sid)
+{
+    HANDLE raw = nullptr;
+    check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw) != 0,
+        "Cannot open broker token");
+    UniqueHandle source(raw);
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof(attributes);
+    const auto status = NtCreateLowBoxToken(&raw, source.get(), TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY,
+        &attributes, sid, 0, nullptr, 0, nullptr);
+    check(status >= 0, "Cannot create worker AppContainer token");
+    return UniqueHandle(raw);
+}
+
+void verify_worker_token(HANDLE process, PSID sid)
+{
+    HANDLE raw = nullptr;
+    check(OpenProcessToken(process, TOKEN_QUERY, &raw) != 0, "Cannot open native worker token");
+    UniqueHandle token(raw);
+    // The token carries the opt-out as a UINT64 security attribute.
+    struct SecurityAttribute {
+        UNICODE_STRING name;
+        USHORT type, reserved;
+        ULONG flags, count;
+        const ULONG64* values;
+    };
+    struct SecurityAttributes {
+        USHORT version, reserved;
+        ULONG count;
+        const SecurityAttribute* entries;
+    };
+    UNICODE_STRING name{};
+    RtlInitUnicodeString(&name, L"WIN://NOALLAPPPKG");
+    alignas(SecurityAttributes) unsigned char claims[256];
+    ULONG required = 0;
+    const auto status = NtQuerySecurityAttributesToken(token.get(), &name, 1, claims, sizeof(claims), &required);
+    const auto attribute = reinterpret_cast<const SecurityAttributes*>(claims);
+    check(status >= 0 && attribute->version == 1 && attribute->count == 1 &&
+        attribute->entries->type == 2 /* TOKEN_SECURITY_ATTRIBUTE_TYPE_UINT64 */ &&
+        attribute->entries->count == 1 && attribute->entries->values[0] == 1, "Worker token requires LPAC");
+    DWORD bytes = 0;
+    alignas(TOKEN_APPCONTAINER_INFORMATION) unsigned char identity[
+        sizeof(TOKEN_APPCONTAINER_INFORMATION) + SECURITY_MAX_SID_SIZE];
+    check(GetTokenInformation(token.get(), TokenAppContainerSid, identity, sizeof(identity), &bytes) != 0 &&
+        EqualSid(reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(identity)->TokenAppContainer, sid),
+        "Unexpected worker AppContainer identity");
+    TOKEN_GROUPS capabilities{};
+    check(GetTokenInformation(token.get(), TokenCapabilities, &capabilities, sizeof(capabilities), &bytes) != 0 &&
+        !capabilities.GroupCount, "Unexpected worker capabilities");
+    alignas(TOKEN_MANDATORY_LABEL) unsigned char integrity[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    check(GetTokenInformation(token.get(), TokenIntegrityLevel, integrity, sizeof(integrity), &bytes) != 0,
+        "Cannot query worker integrity level");
+    const auto label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity)->Label.Sid;
+    check(*GetSidSubAuthority(label, *GetSidSubAuthorityCount(label) - 1) <= SECURITY_MANDATORY_LOW_RID,
+        "Unexpected worker integrity level");
+}
+
 Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job)
 {
+    const auto package = new_package_sid();
+    const auto token = lowbox_token(package.get());
+    wchar_t system_directory[MAX_PATH];
+    const auto system_path_size = GetSystemDirectoryW(system_directory, MAX_PATH);
+    check(system_path_size && system_path_size < MAX_PATH, "Cannot locate system directory");
+    UNICODE_STRING directory{};
+    RtlInitUnicodeString(&directory, system_directory);
+    wchar_t environment[2]{};
     UNICODE_STRING image{};
     check(RtlDosPathNameToNtPathName_U(executable.c_str(), &image, nullptr, nullptr) != 0,
         "Cannot convert worker path");
@@ -57,14 +153,18 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
     arguments.Length = static_cast<USHORT>(command.size() * sizeof(wchar_t));
     arguments.MaximumLength = arguments.Length;
     PRTL_USER_PROCESS_PARAMETERS parameters = nullptr;
-    auto status = RtlCreateProcessParametersEx(&parameters, &image, nullptr, nullptr, &arguments,
-        nullptr, nullptr, nullptr, nullptr, nullptr, 1);
+    auto status = RtlCreateProcessParametersEx(&parameters, &image, nullptr, &directory, &arguments,
+        environment, nullptr, nullptr, nullptr, nullptr, 1);
     wani::CreateInfo information{};
     information.size = sizeof(information);
     wani::ProcessAttributes process_attributes{};
     process_attributes.size = sizeof(process_attributes);
     process_attributes.attributes[0] = {0x20005 /* image name */, image.Length, image.Buffer, nullptr};
     process_attributes.attributes[1] = {0x20013 /* job list */, sizeof(job), &job, nullptr};
+    process_attributes.attributes[2] = {0x60002 /* token */, sizeof(HANDLE), token.get(), nullptr};
+    ULONG package_policy = 1; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+    process_attributes.attributes[3] = {0x20015 /* all application packages policy */,
+        sizeof(package_policy), &package_policy, nullptr};
     HANDLE process_handle = nullptr, thread_handle = nullptr;
     if (status >= 0) {
         status = NtCreateUserProcess(&process_handle, &thread_handle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
@@ -80,10 +180,11 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
     }
     Child child{UniqueHandle(process_handle), UniqueHandle(thread_handle)};
     check(status >= 0, "Cannot create native worker");
+    verify_worker_token(child.process.get(), package.get());
     HANDLE remote_input = nullptr, remote_output = nullptr;
-    check(DuplicateHandle(GetCurrentProcess(), input, child.process.get(), &remote_input, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0,
+    check(DuplicateHandle(GetCurrentProcess(), input, child.process.get(), &remote_input, FILE_READ_DATA | SYNCHRONIZE, FALSE, 0) != 0,
         "Cannot transfer worker input handle");
-    check(DuplicateHandle(GetCurrentProcess(), output, child.process.get(), &remote_output, 0, FALSE, DUPLICATE_SAME_ACCESS) != 0,
+    check(DuplicateHandle(GetCurrentProcess(), output, child.process.get(), &remote_output, FILE_WRITE_DATA | SYNCHRONIZE, FALSE, 0) != 0,
         "Cannot transfer worker output handle");
     PROCESS_BASIC_INFORMATION basic{};
     check(NtQueryInformationProcess(child.process.get(), ProcessBasicInformation, &basic, sizeof(basic), nullptr) >= 0,
@@ -153,6 +254,49 @@ std::uint32_t random_bytes(void* buffer, std::uint32_t length)
     if (!length) return WANI_STATUS_SUCCESS;
     return static_cast<std::uint32_t>(BCryptGenRandom(nullptr, static_cast<PUCHAR>(buffer), length,
         BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+}
+
+std::uint32_t convert_code_page(std::uint32_t encoding, const void* source, std::uint32_t source_bytes,
+    void* destination, std::uint32_t capacity, std::uint32_t& result_bytes)
+{
+    const auto narrow = static_cast<const char*>(source);
+    const auto wide = static_cast<const wchar_t*>(source);
+    const auto bytes = static_cast<USHORT>(source_bytes);
+    ULONG count = 0;
+    NTSTATUS status = 0;
+    switch (encoding) {
+    case WANI_ANSI_TO_UTF16:
+        status = capacity ? RtlMultiByteToUnicodeN(static_cast<PWSTR>(destination), capacity, &count, narrow, bytes) :
+            RtlMultiByteToUnicodeSize(&count, narrow, bytes);
+        break;
+    case WANI_OEM_TO_UTF16:
+        if (capacity) {
+            status = RtlOemToUnicodeN(static_cast<PWSTR>(destination), capacity, &count, narrow, bytes);
+        } else {
+            const STRING text{bytes, bytes, const_cast<char*>(narrow)};
+            count = RtlxOemStringToUnicodeSize(&text) - sizeof(wchar_t);
+        }
+        break;
+    case WANI_UTF16_TO_ANSI:
+        status = capacity ? RtlUnicodeToMultiByteN(static_cast<PCHAR>(destination), capacity, &count, wide, bytes) :
+            RtlUnicodeToMultiByteSize(&count, const_cast<wchar_t*>(wide), bytes);
+        break;
+    case WANI_UTF16_TO_OEM:
+        if (capacity) {
+            status = RtlUnicodeToOemN(static_cast<PCHAR>(destination), capacity, &count, wide, bytes);
+        } else {
+            const UNICODE_STRING text{bytes, bytes, const_cast<wchar_t*>(wide)};
+            count = RtlxUnicodeStringToOemSize(&text) - 1;
+        }
+        break;
+    default:
+        return WANI_STATUS_INVALID_PARAMETER;
+    }
+    // OEM conversion can return a warning with a valid converted prefix.
+    if (capacity && static_cast<std::uint32_t>(status) == WANI_STATUS_BUFFER_OVERFLOW) status = 0;
+    if (!status && capacity && count > capacity) return 0xc0000023u; // STATUS_BUFFER_TOO_SMALL
+    if (!status) result_bytes = count;
+    return static_cast<std::uint32_t>(status);
 }
 
 struct Worker::State {
