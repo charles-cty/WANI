@@ -1,0 +1,9 @@
+[package]
+name = "wani-aot"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+wasmtime = { path = "../third_party/wasmtime/crates/wasmtime", default-features = false, features = ["cranelift", "std"] }
