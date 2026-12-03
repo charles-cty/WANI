@@ -1,3 +1,7 @@
 [submodule "third_party/wine"]
 	path = third_party/wine
 	url = https://github.com/wine-mirror/wine.git
+[submodule "third_party/wasmtime"]
+	path = third_party/wasmtime
+	url = https://github.com/charles-cty/wasmtime-wani.git
+	branch = wani/lts

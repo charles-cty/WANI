@@ -1,0 +1,66 @@
+# WANI native address memory
+
+The Windows x64 worker runs one guest address space. A guest pointer is the
+Windows virtual address used by the instruction. The Wasmtime engine uses a
+separate compilation mode for this address model. Its mode and guest address
+width must match the AOT artifact before the worker loads it. The broker accepts
+Wasm input and passes only output from its compiler process to the AOT loader.
+
+## Effective addresses
+
+| Guest | Dynamic operand | Static Wasm offset | Address range |
+| --- | --- | --- | --- |
+| wasm32 | Zero-extend `i32` to 64 bits | Add as an unsigned value without 32-bit wrap | `[0, 0x100000000)` |
+| wasm64 | Interpret `i64` as unsigned | Add as an unsigned value and trap on 64-bit overflow | Windows user virtual address range |
+
+The wasm32 worker reserves the 4 GiB range immediately above the guest range
+as inaccessible memory. The range covers every effective address that a
+wasm32 operand and static offset can generate above 4 GiB. A fixed reservation
+failure prevents startup. The guard also catches an access that starts below
+4 GiB and crosses it. A preceding Wasm integer operation such as `i32.add`
+still follows its own wrapping arithmetic.
+
+Ordinary loads and stores use the effective address directly. The Windows page
+tables enforce commit state and access permissions. Execution accepts only
+Windows user addresses supported by the processor and operating system. The
+LPAC process boundary protects the broker and other host resources even if a
+guest accesses worker internals. Keep broker handles and application resource
+grants outside the worker.
+
+## Reservations and backing
+
+Windows x64 uses 4 KiB protection and commit pages and a 64 KiB allocation
+granularity for reservation bases and section offsets. The Wasm page used by
+`memory.size` and `memory.grow` is 64 KiB. Keep those units distinct at API
+boundaries. `[0, 64 KiB)` stays inaccessible. SDK data and stack placement
+starts at or above 64 KiB.
+
+The VM manager owns guest reservations, backing, section views, and quota
+accounting. It carves reservations from owned placeholders. Release and unmap
+restore the placeholder before another guest allocation can use the range.
+Decommit retains the reservation. A new private commit after decommit has
+zeroed contents. Section views obey the section's access and share its backing.
+Guest memory APIs report the guest VM manager's records.
+
+The loader reserves a contiguous window for the module's linear-memory growth.
+`memory.size` reports the current size of that window in Wasm pages, including
+the inaccessible first page. `memory.grow` commits a suffix and returns the
+previous size. Failure returns the all-ones value for the guest address width
+and preserves the size. Heap, stack, and additional Win32 mappings share the
+guest address space and its commitment budget. Job limits cover the entire
+worker process independently of guest accounting.
+
+For bulk memory operations, check byte-length arithmetic and source and
+destination access before copying or filling. `memory.copy` allows overlap.
+Section views can alias the same bytes. Code generation and optimization must
+preserve observable effects across these aliases and the guest memory order.
+
+## Faults
+
+The VEH attributes an exception using the active guest thread state, the
+faulting PC and compiled trap metadata, and the operation and address reported
+by Windows. Access violations and guard-page exceptions from a recognized
+guest instruction follow the guest fault path. Unknown faults follow host
+exception handling. A handler may resume at the faulting instruction only
+after resolving the cause. Otherwise the worker transfers control to the trap
+path. Guest SEH dispatch is a later extension.
