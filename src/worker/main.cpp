@@ -152,6 +152,19 @@ m3ApiRawFunction(process_times)
     m3ApiReturn(status);
 }
 
+m3ApiRawFunction(process_cycles)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, result);
+    wani_process_cycles cycles;
+    static_assert(sizeof(cycles) == 16 && offsetof(wani_process_cycles, sample) == 8);
+    if (!range(_mem, result, sizeof(cycles))) return invalid_memory;
+    const auto status = wani::host::current_process_cycles(cycles);
+    if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &cycles, sizeof(cycles));
+    m3ApiReturn(status);
+}
+
 m3ApiRawFunction(memory_usage)
 {
     (void)_ctx;
@@ -852,7 +865,8 @@ std::uint32_t execute()
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"environment_get", "i(iii)", environment_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
-        {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
+        {"process_times", "i(i)", process_times}, {"process_cycles", "i(i)", process_cycles},
+        {"memory_usage", "i(i)", memory_usage},
         {"random_bytes", "i(ii)", random_bytes},
         {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},

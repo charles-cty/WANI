@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 44 NT APIs, including 22 file and directory APIs. File and
+The guest implements 46 NT APIs, including 22 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 44 of those names (8.9%). This count covers
+`Nt*` names. The guest implements 46 of those names (9.3%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -244,7 +244,9 @@ the worker's creation time and cumulative kernel and user CPU time, with
 zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
 `VM_COUNTERS_EX`. Its size and working-set fields report backed guest linear
 memory. The extended layout also reports that size as private usage.
-These classes require their exact structure length.
+`ProcessCycleTime` returns the worker's accumulated CPU cycles and the
+platform cycle counter at the sample. These classes require their exact
+structure length.
 
 `ProcessIoCounters` reports the guest's cumulative read and write operations
 and actual transferred bytes. Each nonempty `NtReadFile` or `NtWriteFile`
@@ -343,6 +345,11 @@ The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
+
+The Windows worker reads `KUSER_SHARED_DATA.InterruptTimeBias` to subtract
+system sleep from precise interrupt time. It repeats the sample if the bias
+changes while it reads the clock.
+[Windows shared clock data](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data)
 
 `NtDelayExecution` accepts NT relative intervals and absolute UTC deadlines.
 A null interval waits until the session deadline. The worker uses a native
@@ -443,6 +450,7 @@ original implementations through the guest NT layer.
 | Open the current guest process | `OpenProcess` with the value from `GetCurrentProcessId` | `NtOpenProcess` validates the ID and requested access | Guest handle state |
 | Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
+| Read current process CPU cycles | `QueryProcessCycleTime` | `NtQueryInformationProcess` with `ProcessCycleTime` | `process_cycles` |
 | Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
 | Query process I/O counters and affinity | `GetProcessIoCounters` and `GetProcessAffinityMask` | `NtQueryInformationProcess` with `ProcessIoCounters` and `ProcessAffinityMask` | Guest I/O accounting and processor topology |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
@@ -450,6 +458,7 @@ original implementations through the guest NT layer.
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
 | Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
+| Read the current guest processor number | `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` | `NtGetCurrentProcessorNumber` and `NtGetCurrentProcessorNumberEx` report processor 0 in group 0 | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class and the supported flags | `open` with delete access and `file_delete_pending` |
@@ -479,7 +488,7 @@ original implementations through the guest NT layer.
 | Convert to or from local time | `GetLocalTime`, `FileTimeToLocalFileTime`, and `LocalFileTimeToFileTime` | `RtlSystemTimeToLocalTime` and `RtlLocalTimeToSystemTime` | `clock_convert` |
 | Read a monotonic counter or its frequency | `QueryPerformanceCounter` and `QueryPerformanceFrequency` | `NtQueryPerformanceCounter` | `clock_read` |
 | Read uptime | `GetTickCount`, `GetTickCount64`, `QueryInterruptTime`, and `QueryInterruptTimePrecise` | Guest clock adapters and `NtGetTickCount` | `clock_read` in uptime mode |
-| Read uptime excluding system sleep | `QueryUnbiasedInterruptTime` | Guest `RtlQueryUnbiasedInterruptTime` | `clock_read` in active uptime mode |
+| Read uptime excluding system sleep | `QueryUnbiasedInterruptTime` and `QueryUnbiasedInterruptTimePrecise` | Guest clock adapters | `clock_read` in standard or precise active uptime mode |
 | Delay execution | `Sleep` and `SleepEx` | `NtDelayExecution` | `clock_wait` |
 | Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
 | Read the current time zone and its active rule | `GetTimeZoneInformation` and `GetDynamicTimeZoneInformation` | System records through `NtQuerySystemInformation` classes 44 and 102, and localized names through the host's display query | `clock_zone` |
@@ -529,7 +538,7 @@ workflows that combine the families, using independent programs as test cases.
 | File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, removal by path, and asynchronous I/O |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths, LX stat records, and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
-| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |
+| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |
-| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

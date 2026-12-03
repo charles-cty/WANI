@@ -33,6 +33,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define NtTicks NtGetTickCount
 #define InterruptTime QueryInterruptTime
 #define PreciseInterruptTime QueryInterruptTimePrecise
+#define PreciseActiveUptime QueryUnbiasedInterruptTimePrecise
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
 #define QueryProcess NtQueryInformationProcess
@@ -84,7 +85,7 @@ static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
 static DelayFn Delay;
 static NtTicksFn NtTicks;
-static InterruptTimeFn InterruptTime, PreciseInterruptTime;
+static InterruptTimeFn InterruptTime, PreciseInterruptTime, PreciseActiveUptime;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
 static QueryProcessFn QueryProcess;
@@ -637,6 +638,13 @@ static int check_processor_topology(void)
     CHECK(GetSystemCpuSetInformation(&cpu, sizeof(cpu), &length, GetCurrentProcess(), 0));
     CHECK(length == sizeof(cpu) && cpu.Size == sizeof(cpu) && cpu.Type == CpuSetInformation &&
         cpu.CpuSet.Group == 0 && cpu.CpuSet.LogicalProcessorIndex == 0 && cpu.CpuSet.NumaNodeIndex == node);
+    PROCESSOR_NUMBER processor = {99, 99, 99};
+    GetCurrentProcessorNumberEx(&processor);
+    CHECK(processor.Group == cpu.CpuSet.Group && processor.Number == cpu.CpuSet.LogicalProcessorIndex &&
+        processor.Reserved == 0 && GetCurrentProcessorNumber() == processor.Number);
+    processor = (PROCESSOR_NUMBER){99, 99, 99};
+    CHECK(NtGetCurrentProcessorNumberEx(&processor) == NtGetCurrentProcessorNumber() &&
+        processor.Group == 0 && processor.Number == 0 && processor.Reserved == 0);
     return 0;
 }
 #endif
@@ -660,6 +668,22 @@ static int check_process_times(void)
     CHECK(file_ticks(user) >= (uint64_t)times.user.QuadPart);
     LARGE_INTEGER now;
     CHECK(QueryClock(&now) == 0 && now.QuadPart >= times.creation.QuadPart);
+
+    const PROCESSINFOCLASS cycle_time = (PROCESSINFOCLASS)38;
+    struct { ULONG64 total, sample; } cycles = {11, 22};
+    returned = 99;
+    CHECK(QueryProcess(process, cycle_time, &cycles, sizeof(cycles.total), &returned) == TEST_LENGTH_MISMATCH &&
+        returned == 99 && cycles.total == 11 && cycles.sample == 22);
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(query && QueryProcess(query, cycle_time, &cycles, sizeof(cycles), &returned) == 0);
+    CHECK(returned == sizeof(cycles) && cycles.total && cycles.sample);
+    ULONG64 total;
+    CHECK(QueryProcessCycleTime(query, &total) && total >= cycles.total && CloseHandle(query));
+    HANDLE sync = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(sync);
+    total = 99;
+    CHECK(!QueryProcessCycleTime(sync, &total) && GetLastError() == ERROR_ACCESS_DENIED && total == 99);
+    CHECK(CloseHandle(sync));
     return 0;
 }
 
@@ -668,15 +692,20 @@ static int check_delay(void)
     LARGE_INTEGER before, after, rate, deadline;
     ULONGLONG uptime_before, uptime_after, precise_before, precise_after;
     ULONGLONG active_before, active_after;
+    ULONGLONG precise_active_before = 0, precise_active_after = 0;
     const ULONGLONG ticks_before = GetTickCount64();
     InterruptTime(&uptime_before);
     CHECK(QueryUnbiasedInterruptTime(&active_before));
+    PreciseActiveUptime(&precise_active_before);
     CHECK(QueryCounter(&before, &rate) == 0 && rate.QuadPart > 0);
     Sleep(50);
     CHECK(QueryCounter(&after, NULL) == 0);
     CHECK(after.QuadPart - before.QuadPart >= rate.QuadPart / 50);
     InterruptTime(&uptime_after);
     CHECK(QueryUnbiasedInterruptTime(&active_after) && active_after > active_before);
+    PreciseActiveUptime(&precise_active_after);
+    CHECK(precise_active_before && precise_active_after > precise_active_before &&
+        active_after <= precise_active_after + 1000000);
     PreciseInterruptTime(&precise_before);
     const ULONGLONG ticks_after = GetTickCount64();
     const DWORD ticks32 = GetTickCount();
@@ -685,6 +714,7 @@ static int check_delay(void)
     PreciseInterruptTime(&precise_after);
     CHECK(uptime_after > uptime_before && precise_after >= precise_before);
     CHECK(active_before <= uptime_before + 1000000 && active_after <= precise_after + 1000000);
+    CHECK(precise_active_after <= precise_after + 1000000);
     CHECK(ticks_after > ticks_before && ticks_end >= ticks_after);
     CHECK((DWORD)(ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);
     CHECK((DWORD)(nt_ticks32 - (DWORD)ticks_after) <= ticks_end - ticks_after);
@@ -839,6 +869,7 @@ int main(int argc, char** argv)
     NtTicks = (NtTicksFn)GetProcAddress(module, "NtGetTickCount");
     InterruptTime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryInterruptTime");
     PreciseInterruptTime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryInterruptTimePrecise");
+    PreciseActiveUptime = (InterruptTimeFn)GetProcAddress(kernelbase, "QueryUnbiasedInterruptTimePrecise");
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
     QueryProcess = (QueryProcessFn)GetProcAddress(module, "NtQueryInformationProcess");
@@ -852,7 +883,7 @@ int main(int argc, char** argv)
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && CancelFile && CancelFileEx &&
         Path && FreePath);
     CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
-    CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
+    CHECK(NtTicks && InterruptTime && PreciseInterruptTime && PreciseActiveUptime);
     CHECK(QueryProcess && SetProcess && QueryObject && SetObject && DuplicateObject);
 #endif
     const int random_error = check_random_bytes();

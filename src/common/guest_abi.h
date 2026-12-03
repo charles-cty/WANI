@@ -80,6 +80,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_CLOCK_MONOTONIC 3u
 #define WANI_CLOCK_UPTIME 4u
 #define WANI_CLOCK_ACTIVE_UPTIME 5u
+#define WANI_CLOCK_ACTIVE_UPTIME_PRECISE 6u
 #define WANI_CLOCK_ADJUSTMENT_STANDARD 1u
 #define WANI_CLOCK_ADJUSTMENT_PRECISE 2u
 #define WANI_CLOCK_ZONE_DYNAMIC 1u
@@ -296,6 +297,10 @@ typedef struct wani_process_times {
     int64_t creation, kernel, user;
 } wani_process_times;
 WANI_IMPORT("process_times") uint32_t wani_get_process_times(wani_process_times* times);
+typedef struct wani_process_cycles {
+    uint64_t total, sample;
+} wani_process_cycles;
+WANI_IMPORT("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycles* cycles);
 /* Session quota and bytes currently backed across its linear memories. */
 typedef struct wani_memory_usage {
     uint32_t limit_bytes, committed_bytes;

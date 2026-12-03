@@ -35,6 +35,7 @@ execution without returning.
 | `process_id` | Read the identifier of the current guest process |
 | `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
+| `process_cycles` | Read cumulative CPU cycles and the host cycle counter at the sample for the current guest process |
 | `memory_usage` | Read the session's linear-memory quota and backed bytes |
 | `random_bytes` | Fill a validated guest buffer with bytes from the host's system random number generator |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
@@ -82,6 +83,7 @@ environment_get(buffer:i32, capacity:i32, bytes_out:i32) -> i32
 process_id(id_out:i32) -> i32
 process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
+process_cycles(cycles_out:i32) -> i32
 memory_usage(usage_out:i32) -> i32
 random_bytes(buffer:i32, length:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
@@ -164,6 +166,12 @@ first is the creation time since 1601-01-01 UTC. The other two are cumulative
 kernel and user CPU durations. The worker reads its own process accounting,
 which includes runtime startup and interpreter work. Errors preserve the
 result.
+
+`process_cycles` writes two little-endian unsigned 64-bit fields. The first
+is the worker's accumulated CPU cycles. The second is the platform cycle
+counter sampled with that value. The counter's origin and rate are platform
+properties. Use `process_times` for CPU durations. The worker queries only
+its own process and writes the record on success.
 
 `stream_read` requires the `--stdin` grant and a redirected input pipe or file.
 A capacity of zero checks availability without consuming input. EOF returns
@@ -299,9 +307,10 @@ dispatched errors preserve the buffer and write a zero count. See
 `clock_read` writes two little-endian signed 64-bit fields, ticks and ticks
 per second. Modes 1 and 2 read standard and precise UTC respectively, at
 10,000,000 ticks per second since 1601-01-01 UTC. Mode 3 reads a monotonic
-counter with an unspecified origin and a fixed host tick rate. Modes 4 and 5
-read elapsed time since host boot, including and excluding system sleep
-respectively, at 10,000,000 ticks per second. The worker reads these clocks locally. An invalid mode returns
+counter with an unspecified origin and a fixed host tick rate. Modes 4, 5,
+and 6 read elapsed time since host boot at 10,000,000 ticks per second.
+Mode 4 includes sleep. Modes 5 and 6 exclude sleep and use standard and
+precise readings respectively. The worker reads these clocks locally. An invalid mode returns
 `STATUS_INVALID_PARAMETER` and preserves the output.
 
 `clock_wait` accepts unsigned 100 ns ticks up to `INT64_MAX`. Mode 1 waits

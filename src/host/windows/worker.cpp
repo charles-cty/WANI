@@ -105,6 +105,17 @@ std::uint32_t current_process_times(wani_process_times& times)
     return static_cast<std::uint32_t>(status);
 }
 
+std::uint32_t current_process_cycles(wani_process_cycles& cycles)
+{
+    constexpr auto process_cycle_time = static_cast<PROCESSINFOCLASS>(38);
+    struct CycleTime { ULONGLONG accumulated_cycles, current_cycle_count; } info{};
+    static_assert(sizeof(info) == 16);
+    const auto status = NtQueryInformationProcess(reinterpret_cast<HANDLE>(-1), process_cycle_time,
+        &info, sizeof(info), nullptr);
+    if (!status) cycles = {info.accumulated_cycles, info.current_cycle_count};
+    return static_cast<std::uint32_t>(status);
+}
+
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
 {
     LARGE_INTEGER ticks{}, rate{};
@@ -131,6 +142,18 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
         ULONGLONG active;
         if (!RtlQueryUnbiasedInterruptTime(&active)) return WANI_STATUS_INVALID_PARAMETER;
         ticks.QuadPart = static_cast<LONGLONG>(active);
+        rate.QuadPart = 10000000;
+        break;
+    }
+    case WANI_CLOCK_ACTIVE_UPTIME_PRECISE: {
+        // The x64 user shared page exposes KUSER_SHARED_DATA::InterruptTimeBias at offset 0x3b0.
+        const auto* sleep_bias = reinterpret_cast<const volatile ULONGLONG*>(0x7ffe03b0);
+        ULONGLONG bias, uptime, counter;
+        do {
+            bias = *sleep_bias;
+            uptime = RtlGetInterruptTimePrecise(&counter);
+        } while (bias != *sleep_bias);
+        ticks.QuadPart = static_cast<LONGLONG>(uptime - bias);
         rate.QuadPart = 10000000;
         break;
     }

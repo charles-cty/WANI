@@ -144,6 +144,12 @@ BOOL WINAPI RtlQueryUnbiasedInterruptTime(ULONGLONG* time)
 
 BOOL WINAPI QueryUnbiasedInterruptTime(ULONGLONG* time) { return RtlQueryUnbiasedInterruptTime(time); }
 
+void WINAPI QueryUnbiasedInterruptTimePrecise(ULONGLONG* time)
+{
+    wani_clock_reading reading;
+    if (!wani_clock_read(WANI_CLOCK_ACTIVE_UPTIME_PRECISE, &reading)) *time = reading.ticks;
+}
+
 ULONGLONG WINAPI GetTickCount64(void)
 {
     ULONGLONG time = 0;
@@ -323,6 +329,19 @@ static NTSTATUS copy_system_information(void* buffer, ULONG length, ULONG* requi
     memcpy(buffer, record, size);
     return STATUS_SUCCESS;
 }
+
+ULONG WINAPI NtGetCurrentProcessorNumber(void) { return 0; }
+
+ULONG WINAPI NtGetCurrentProcessorNumberEx(PROCESSOR_NUMBER* processor)
+{
+    if (processor) *processor = (PROCESSOR_NUMBER){0};
+    return NtGetCurrentProcessorNumber();
+}
+
+ULONG WINAPI RtlGetCurrentProcessorNumber(void) { return NtGetCurrentProcessorNumber(); }
+void WINAPI RtlGetCurrentProcessorNumberEx(PROCESSOR_NUMBER* processor) { NtGetCurrentProcessorNumberEx(processor); }
+DWORD WINAPI GetCurrentProcessorNumber(void) { return NtGetCurrentProcessorNumber(); }
+void WINAPI GetCurrentProcessorNumberEx(PROCESSOR_NUMBER* processor) { RtlGetCurrentProcessorNumberEx(processor); }
 
 static NTSTATUS query_legacy_topology(void* buffer, ULONG length, ULONG* required)
 {
@@ -1328,6 +1347,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessIoCounters: required = sizeof(process_io); break;
     case ProcessAffinityMask: required = sizeof(guest_affinity); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
+    case ProcessCycleTime: required = sizeof(PROCESS_CYCLE_TIME_INFORMATION); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
     case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
     case ProcessPriorityClass: required = sizeof(PROCESS_PRIORITY_CLASS); break;
@@ -1366,6 +1386,12 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         info.CreateTime.QuadPart = times.creation;
         info.KernelTime.QuadPart = times.kernel;
         info.UserTime.QuadPart = times.user;
+        memcpy(result, &info, sizeof(info));
+    } else if (kind == ProcessCycleTime) {
+        wani_process_cycles cycles;
+        const NTSTATUS status = (NTSTATUS)wani_get_process_cycles(&cycles);
+        if (status) return status;
+        const PROCESS_CYCLE_TIME_INFORMATION info = {cycles.total, cycles.sample};
         memcpy(result, &info, sizeof(info));
     } else if (kind == ProcessVmCounters) {
         wani_memory_usage usage;

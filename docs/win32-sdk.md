@@ -325,8 +325,8 @@ monotonic counter and its tick rate for measuring elapsed time.
 returns the low 32 bits. `QueryInterruptTime` and
 `QueryInterruptTimePrecise` both report the host's precise interrupt time in
 100 ns units, including time spent in system sleep.
-`QueryUnbiasedInterruptTime` reports active uptime in 100 ns units,
-excluding time spent in system sleep.
+`QueryUnbiasedInterruptTime` and `QueryUnbiasedInterruptTimePrecise` report
+active uptime in 100 ns units, excluding time spent in system sleep.
 `GetSystemTime` returns UTC calendar fields. `FileTimeToSystemTime` and
 `SystemTimeToFileTime` convert between UTC calendar fields and file timestamps
 with millisecond precision.
@@ -356,16 +356,20 @@ buffers on failure.
 ## Process and private heaps
 
 `GetCurrentProcessId` returns the guest's process identifier.
-`GetProcessId`, `GetExitCodeProcess`, `GetProcessHandleCount`, and `GetProcessTimes`
+`GetProcessId`, `GetExitCodeProcess`, `GetProcessHandleCount`, `GetProcessTimes`,
+and `QueryProcessCycleTime`
 accept the pseudohandle from `GetCurrentProcess()` or a guest process handle
 with query access. The handle count includes open files, directories, DOS
 device objects, process handles, and available standard streams.
-Process CPU time includes the worker's startup and interpreter work.
+Process CPU time and accumulated cycles include the worker's startup and
+interpreter work.
 
 `GetProcessIoCounters` reports the guest's file and standard-stream read and
 write counts and transferred bytes. One read or write counts once even when
 it spans multiple broker transfers. `GetProcessAffinityMask` returns process
 and system masks of 1, which identify the single guest processor.
+`GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` report that
+processor as number 0 in group 0.
 
 `GetProcessHeap` provides the default heap. `HeapCreate` creates a private
 heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed

@@ -212,6 +212,8 @@ uint32_t wani_main(void)
     wani_process_times process_times;
     if (wani_get_process_times(&process_times) || process_times.creation <= 0 ||
         process_times.kernel < 0 || process_times.user < 0) return 63;
+    wani_process_cycles* cycles = (void*)(uintptr_t)(3 * WANI_PAGE_BYTES - sizeof(*cycles));
+    if (wani_get_process_cycles(cycles) || !cycles->total || !cycles->sample) return 90;
     if (wani_random_bytes((void*)(uintptr_t)(3 * WANI_PAGE_BYTES), 0)) return 85;
     if (wani_random_bytes(data, WANI_MAX_TRANSFER_BYTES + 1) != WANI_STATUS_INVALID_PARAMETER) return 86;
     unsigned char* tail = (void*)(uintptr_t)(3 * WANI_PAGE_BYTES - 16);

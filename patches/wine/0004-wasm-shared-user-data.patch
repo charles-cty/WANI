@@ -27,3 +27,19 @@ diff --git a/wine-sync.c b/wine-sync.c
 
 
  /******************************************************************************
+@@ -232,6 +236,7 @@ void WINAPI DECLSPEC_HOTPATCH QueryInterruptTimePrecise( ULONGLONG *time )
+ }
+
+
++#ifndef __wasm__
+ /***********************************************************************
+  *           QueryUnbiasedInterruptTimePrecise  (kernelbase.@)
+  */
+@@ -242,6 +247,7 @@ void WINAPI DECLSPEC_HOTPATCH QueryUnbiasedInterruptTimePrecise( ULONGLONG *time )
+
+     RtlQueryUnbiasedInterruptTime( time );
+ }
++#endif
+
+
+ /***********************************************************************
