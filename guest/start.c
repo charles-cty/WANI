@@ -113,6 +113,55 @@ LPWSTR WINAPI GetCommandLineW(void)
     return line;
 }
 
+LPSTR WINAPI GetCommandLineA(void)
+{
+    static char* command_line;
+    if (command_line) return command_line;
+    const WCHAR* line = GetCommandLineW();
+    if (!line) return NULL;
+    uint32_t units = 0;
+    while (line[units++]) {}
+    /* A Windows ANSI code page uses at most four bytes per UTF-16 unit. */
+    const uint32_t capacity = 4 * units;
+    HANDLE heap = GetProcessHeap();
+    char* buffer = RtlAllocateHeap(heap, 0, capacity);
+    if (!buffer) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    uint32_t written = 0;
+    while (units) {
+        uint32_t chunk = min(units, UINT16_MAX / 4u);
+        if (chunk < units && (line[chunk - 1] & 0xfc00u) == 0xd800u) --chunk;
+        uint32_t bytes;
+        const NTSTATUS status = (NTSTATUS)wani_text_convert(WANI_UTF16_TO_ANSI, line, chunk * sizeof(WCHAR),
+            buffer + written, min(capacity - written, UINT16_MAX), &bytes);
+        if (!set_ntstatus(status)) {
+            RtlFreeHeap(heap, 0, buffer);
+            return NULL;
+        }
+        written += bytes;
+        line += chunk;
+        units -= chunk;
+    }
+    command_line = buffer;
+    return command_line;
+}
+
+void WINAPI GetStartupInfoA(STARTUPINFOA* output)
+{
+    STARTUPINFOW wide = {0};
+    GetStartupInfoW(&wide);
+    *output = (STARTUPINFOA){
+        .cb = sizeof(*output), .dwFlags = wide.dwFlags,
+        .dwX = wide.dwX, .dwY = wide.dwY, .dwXSize = wide.dwXSize, .dwYSize = wide.dwYSize,
+        .dwXCountChars = wide.dwXCountChars, .dwYCountChars = wide.dwYCountChars,
+        .dwFillAttribute = wide.dwFillAttribute, .wShowWindow = wide.wShowWindow,
+        .cbReserved2 = wide.cbReserved2, .lpReserved2 = wide.lpReserved2,
+        .hStdInput = wide.hStdInput, .hStdOutput = wide.hStdOutput, .hStdError = wide.hStdError
+    };
+}
+
 static void load_environment(void)
 {
     uint32_t bytes;

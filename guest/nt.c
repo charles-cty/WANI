@@ -35,6 +35,8 @@ static GuestStream standard_input, standard_output, standard_error;
 static PEB process_environment;
 static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
+/* An NT value of one is a Win32 error mode of zero. */
+static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
@@ -93,6 +95,21 @@ TEB* WINAPI NtCurrentTeb(void)
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(void*) == 4 && sizeof(LONG) == 4, "Guest Win32 data model");
 _Static_assert(offsetof(TEB, ClientId) == 8 * sizeof(void*), "WINE process identifier layout");
 _Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-error layout");
+
+PEB* WINAPI RtlGetCurrentPeb(void)
+{
+    static BOOL startup_handles_initialized;
+    PEB* peb = NtCurrentTeb()->Peb;
+    if (!startup_handles_initialized) {
+        uint32_t kind;
+        process_parameters.hStdInput = wani_stream_kind(0, &kind) ? NULL : WANI_STDIN_HANDLE;
+        process_parameters.hStdOutput = WANI_STDOUT_HANDLE;
+        process_parameters.hStdError = WANI_STDERR_HANDLE;
+        process_parameters.dwFlags = STARTF_USESTDHANDLES;
+        startup_handles_initialized = TRUE;
+    }
+    return peb;
+}
 
 NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
 {
@@ -1130,6 +1147,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
+    case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
     case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
@@ -1172,6 +1190,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
             .PrivateUsage = usage.committed_bytes
         };
         memcpy(result, &info, required);
+    } else if (kind == ProcessDefaultHardErrorMode) {
+        memcpy(result, &process_error_mode, sizeof(process_error_mode));
     } else {
         ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
             (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);
@@ -1180,6 +1200,17 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         memcpy(result, &count, sizeof(count));
     }
     if (returned_length) *returned_length = required;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* value, ULONG length)
+{
+    if (kind != ProcessDefaultHardErrorMode) return STATUS_INVALID_INFO_CLASS;
+    if (length != sizeof(process_error_mode)) return STATUS_INFO_LENGTH_MISMATCH;
+    const NTSTATUS access = check_current_process(process);
+    if (access) return access;
+    if (!value) return STATUS_ACCESS_VIOLATION;
+    memcpy(&process_error_mode, value, sizeof(process_error_mode));
     return STATUS_SUCCESS;
 }
 

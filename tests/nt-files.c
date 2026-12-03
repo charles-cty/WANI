@@ -31,6 +31,7 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define CompareUnicode RtlCompareUnicodeString
 #define QuerySystem NtQuerySystemInformation
 #define QueryProcess NtQueryInformationProcess
+#define SetProcess NtSetInformationProcess
 #define QueryObject NtQueryObject
 #define SetObject NtSetInformationObject
 #define DuplicateObject NtDuplicateObject
@@ -54,6 +55,7 @@ typedef void (WINAPI *InterruptTimeFn)(PULONGLONG);
 typedef LONG (NTAPI *CompareUnicodeFn)(const UNICODE_STRING*,const UNICODE_STRING*,BOOLEAN);
 typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *QueryProcessFn)(HANDLE,PROCESSINFOCLASS,PVOID,ULONG,PULONG);
+typedef NTSTATUS (NTAPI *SetProcessFn)(HANDLE,PROCESSINFOCLASS,PVOID,ULONG);
 typedef NTSTATUS (NTAPI *QueryObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
 typedef NTSTATUS (NTAPI *SetObjectFn)(HANDLE,OBJECT_INFORMATION_CLASS,PVOID,ULONG);
 typedef NTSTATUS (NTAPI *DuplicateObjectFn)(HANDLE,HANDLE,HANDLE,PHANDLE,ACCESS_MASK,ULONG,ULONG);
@@ -73,6 +75,7 @@ static InterruptTimeFn InterruptTime, PreciseInterruptTime;
 static CompareUnicodeFn CompareUnicode;
 static QuerySystemFn QuerySystem;
 static QueryProcessFn QueryProcess;
+static SetProcessFn SetProcess;
 static QueryObjectFn QueryObject;
 static SetObjectFn SetObject;
 static DuplicateObjectFn DuplicateObject;
@@ -108,6 +111,29 @@ static int check_process_information(HANDLE file)
     CHECK(returned == sizeof(result) && result == count + 1);
     CHECK(CloseHandle(duplicate));
     CHECK(GetProcessHandleCount(process, &result) && result == count);
+    return 0;
+}
+
+static int check_process_error_mode(HANDLE file)
+{
+    const HANDLE process = GetCurrentProcess();
+    const PROCESSINFOCLASS kind = (PROCESSINFOCLASS)12; /* ProcessDefaultHardErrorMode */
+    ULONG initial, returned;
+    CHECK(QueryProcess(process, kind, &initial, sizeof(initial), &returned) == 0 && returned == sizeof(initial));
+    CHECK(GetErrorMode() == (initial ^ SEM_FAILCRITICALERRORS));
+#ifdef __wasm__
+    CHECK(GetErrorMode() == 0);
+#endif
+    const UINT mode = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX;
+    CHECK(SetErrorMode(mode) == (initial ^ SEM_FAILCRITICALERRORS));
+    ULONG raw;
+    CHECK(QueryProcess(process, kind, &raw, sizeof(raw), &returned) == 0 && raw == (mode ^ SEM_FAILCRITICALERRORS));
+    CHECK(GetErrorMode() == mode);
+    CHECK(SetProcess(file, kind, &raw, sizeof(raw)) == TEST_OBJECT_TYPE_MISMATCH);
+    CHECK(SetProcess(process, kind, &raw, sizeof(raw) - 1) == TEST_LENGTH_MISMATCH);
+    CHECK(SetErrorMode(SEM_NOALIGNMENTFAULTEXCEPT) == mode);
+    CHECK(SetErrorMode(0) == SEM_NOALIGNMENTFAULTEXCEPT && GetErrorMode() == SEM_NOALIGNMENTFAULTEXCEPT);
+    CHECK(SetProcess(process, kind, &initial, sizeof(initial)) == 0 && GetErrorMode() == (initial ^ SEM_FAILCRITICALERRORS));
     return 0;
 }
 
@@ -432,6 +458,7 @@ int main(int argc, char** argv)
     CompareUnicode = (CompareUnicodeFn)GetProcAddress(module, "RtlCompareUnicodeString");
     QuerySystem = (QuerySystemFn)GetProcAddress(module, "NtQuerySystemInformation");
     QueryProcess = (QueryProcessFn)GetProcAddress(module, "NtQueryInformationProcess");
+    SetProcess = (SetProcessFn)GetProcAddress(module, "NtSetInformationProcess");
     QueryObject = (QueryObjectFn)GetProcAddress(module, "NtQueryObject");
     SetObject = (SetObjectFn)GetProcAddress(module, "NtSetInformationObject");
     DuplicateObject = (DuplicateObjectFn)GetProcAddress(module, "NtDuplicateObject");
@@ -441,7 +468,7 @@ int main(int argc, char** argv)
     CHECK(Open && Read && Write && Query && Set && QueryAttributes && FlushEx && Path && FreePath);
     CHECK(QueryClock && QueryCounter && Delay && CompareUnicode && QuerySystem && GetPreciseAdjustment);
     CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
-    CHECK(QueryProcess && QueryObject && SetObject && DuplicateObject);
+    CHECK(QueryProcess && SetProcess && QueryObject && SetObject && DuplicateObject);
 #endif
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
@@ -493,6 +520,8 @@ int main(int argc, char** argv)
     if (locks_error) return locks_error;
     const int process_information_error = check_process_information(input);
     if (process_information_error) return process_information_error;
+    const int error_mode_error = check_process_error_mode(input);
+    if (error_mode_error) return error_mode_error;
     const int handle_flags_error = check_handle_flags(input);
     if (handle_flags_error) return handle_flags_error;
     LARGE_INTEGER position;

@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements 36 NT APIs, including 18 file and directory APIs. File and
+The guest implements 37 NT APIs, including 18 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 excludes functions that only return an unsupported-operation error.
@@ -187,6 +187,13 @@ required byte count. The call accepts a larger buffer and reports the bytes
 it used. A command line longer than 32,766 UTF-16 units exceeds this class's
 string limit.
 
+`NtQueryInformationProcess` and `NtSetInformationProcess` accept
+`ProcessDefaultHardErrorMode` for the current process pseudohandle with an
+exact four-byte buffer. The NT value inverts the low bit of the Win32 mode.
+The Wine Win32 entry points translate that bit and preserve the alignment
+flag on subsequent `SetErrorMode` calls. A direct NT write replaces all
+four bytes.
+
 `NtTerminateProcess` ends the current guest when given its process
 pseudohandle. The full 32-bit status becomes the application exit code.
 The broker releases open file handles as part of session completion.
@@ -299,7 +306,9 @@ original implementations through the guest NT layer.
 | Compare UTF-16 strings | `CompareStringOrdinal` | Guest `RtlCompareUnicodeString` also supports counted strings | `text_compare` |
 | Convert multibyte text | `MultiByteToWideChar` and `WideCharToMultiByte` for UTF-8, ANSI, and OEM | Guest Win32 adapters and native NTDLL conversion routines | `text_convert` |
 | Read or update the process environment | Wide and ANSI variable get, set, expansion, snapshot and free, plus wide block replacement | Guest RTL environment routines and guest process parameters | `environment_get` for launch grants, guest linear memory, `text_compare` for names, and `text_convert` for encoding |
-| Read the original command line | `GetCommandLineW` | The same command line is available through `NtQueryInformationProcess(ProcessCommandLineInformation)` | Guest reconstruction from `arguments_size` and `arguments_get` |
+| Read the original command line | `GetCommandLineW` and `GetCommandLineA` | The wide command line is available through `NtQueryInformationProcess(ProcessCommandLineInformation)` | `arguments_size`, `arguments_get`, and `text_convert` for the ANSI copy |
+| Read startup standard handles | `GetStartupInfoW` and `GetStartupInfoA` | Guest process parameters | `stream_kind` checks the initial input grant |
+| Read or set process error mode | `GetErrorMode` and `SetErrorMode` | `NtQueryInformationProcess` and `NtSetInformationProcess` with `ProcessDefaultHardErrorMode` | Guest process state |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_query` with the identity selector |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | Batched guest file and volume summary, or guest-local `FileNameInformation` | `file_query` with the summary and volume serial |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | Guest volume and filesystem queries, batched when both outputs are requested | `volume_query` with volume, filesystem, or combined attributes |
@@ -388,7 +397,7 @@ workflows that combine the families, using independent programs as test cases.
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
-| Startup and streams | Native and WASM tests cover Win32 and NT command-line queries, standard streams, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
+| Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, committed anonymous allocation, memory queries, and release. WASM tests check allocation at the session quota and reuse of released pages | Reserve-only allocation, decommit, page protection, mappings, C runtime coverage, and loader behavior |
-| Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

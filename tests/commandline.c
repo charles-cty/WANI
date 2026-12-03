@@ -106,6 +106,36 @@ static int check_nt_command_line(const WCHAR* line, SIZE_T units)
     return HeapFree(heap, 0, output) ? 0 : 22;
 }
 
+static int check_ansi_command_line(const WCHAR* line)
+{
+    if (!line) return 23;
+    const int bytes = WideCharToMultiByte(CP_ACP, 0, line, -1, NULL, 0, NULL, NULL);
+    const HANDLE heap = GetProcessHeap();
+    char* expected = bytes > 0 ? HeapAlloc(heap, 0, bytes) : NULL;
+    if (!expected) return 24;
+    if (WideCharToMultiByte(CP_ACP, 0, line, -1, expected, bytes, NULL, NULL) != bytes) return 25;
+    const char* actual = GetCommandLineA();
+    if (!actual || !equal(actual, expected) || GetCommandLineA() != actual) return 26;
+    return HeapFree(heap, 0, expected) ? 0 : 27;
+}
+
+static int check_startup_info(void)
+{
+    STARTUPINFOW wide = {0};
+    STARTUPINFOA narrow = {0};
+    GetStartupInfoW(&wide);
+    GetStartupInfoA(&narrow);
+    if (wide.cb != sizeof(wide) || narrow.cb != sizeof(narrow) ||
+        !(wide.dwFlags & STARTF_USESTDHANDLES) || narrow.dwFlags != wide.dwFlags) return 28;
+    if (wide.hStdOutput != GetStdHandle(STD_OUTPUT_HANDLE) || wide.hStdError != GetStdHandle(STD_ERROR_HANDLE) ||
+        narrow.hStdInput != wide.hStdInput || narrow.hStdOutput != wide.hStdOutput ||
+        narrow.hStdError != wide.hStdError) return 29;
+#ifdef __wasm__
+    if (wide.hStdInput || wide.lpDesktop || wide.lpTitle || narrow.lpDesktop || narrow.lpTitle) return 30;
+#endif
+    return 0;
+}
+
 static int check_ansi_environment(void)
 {
     const WCHAR key[] = L"WANI_TEST_ANSI";
@@ -167,6 +197,7 @@ static int check_explicit_exit(const char* action)
 int main(int argc, char** argv)
 {
     if (argc == 2 && (equal(argv[1], "exit") || equal(argv[1], "terminate"))) return check_explicit_exit(argv[1]);
+    if (argc == 3 && equal(argv[1], "long")) return check_ansi_command_line(GetCommandLineW());
     if (argc != 6 || !argv[0][0] || argv[argc] || !equal(argv[1], "") ||
         !equal(argv[2], "two words") || !equal(argv[3], "--option") || !equal(argv[4], "a\"b\\")) return 10;
     argv[2][0] = 'T';
@@ -182,6 +213,10 @@ int main(int argc, char** argv)
     if (GetCommandLineW() != line) return 15;
     const int command_line_error = check_nt_command_line(line, end - line);
     if (command_line_error) return command_line_error;
+    const int ansi_command_line_error = check_ansi_command_line(line);
+    if (ansi_command_line_error) return ansi_command_line_error;
+    const int startup_error = check_startup_info();
+    if (startup_error) return startup_error;
     const int environment_error = check_environment();
     if (environment_error) return environment_error;
     const int ansi_error = check_ansi_environment();

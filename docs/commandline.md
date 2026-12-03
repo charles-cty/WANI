@@ -12,6 +12,7 @@ path. The string preserves argument values, including empty arguments and
 literal quotes. It can use different quoting from the launcher's command line.
 The guest allocates the string on its first command-line query. If allocation
 fails, `GetCommandLineW` returns null with `ERROR_NOT_ENOUGH_MEMORY`.
+`GetCommandLineA` returns a stable copy encoded in the host ANSI code page.
 
 Pass `--env NAME=VALUE` before `--` to set a guest startup variable. Repeat the
 option for each variable. For example, `--env 'REPORT_MODE=summary' --env 'LABEL='`
@@ -49,6 +50,16 @@ consumes no input. Reads and writes remain subject to the session deadline.
 `GetFileType` distinguishes disk files, pipes, and character devices on
 open standard stream handles. Unavailable or closed stream handles report
 `FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
+
+`GetStartupInfoW` and `GetStartupInfoA` return `STARTF_USESTDHANDLES` and the
+initial guest standard handles. The input field is null when the launcher
+granted no input. The record continues to describe startup after a guest
+closes a handle. Desktop and window title fields are null.
+
+`GetErrorMode` and `SetErrorMode` read and update the guest process error
+flags. The initial Win32 mode is zero. `SetErrorMode` returns the previous
+mode and preserves `SEM_NOALIGNMENTFAULTEXCEPT` once it is set. Host I/O
+errors are returned to the application without a dialog.
 
 The two output streams share a cumulative budget equal to `--write-mib`, separate from the file-write budget. Individual broker requests remain limited to 65,536 bytes. Guest file I/O still uses the existing capability and streaming implementation.
 

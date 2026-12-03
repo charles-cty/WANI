@@ -9,6 +9,9 @@ int main(int argc, char** argv)
     DWORD count = 0;
     if (argv[1][0] == 'u') {
         if (GetStdHandle(STD_INPUT_HANDLE) != NULL) return 28;
+        STARTUPINFOW startup;
+        GetStartupInfoW(&startup);
+        if (!(startup.dwFlags & STARTF_USESTDHANDLES) || startup.hStdInput) return 44;
         if (GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != FILE_TYPE_UNKNOWN ||
             GetLastError() != ERROR_INVALID_HANDLE) return 37;
         return 0;
@@ -16,6 +19,9 @@ int main(int argc, char** argv)
     if (argv[1][0] == 'i' || argv[1][0] == 'w' || argv[1][0] == 'd') {
         HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
         if (!input || input == INVALID_HANDLE_VALUE) return 29;
+        STARTUPINFOW startup;
+        GetStartupInfoW(&startup);
+        if (!(startup.dwFlags & STARTF_USESTDHANDLES) || startup.hStdInput != input) return 45;
         DWORD expected = argv[1][0] == 'd' ? FILE_TYPE_DISK : FILE_TYPE_PIPE;
         if (GetFileType(input) != expected ||
             GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != expected) return 38;
@@ -41,6 +47,9 @@ int main(int argc, char** argv)
         if (CloseHandle(output) || GetLastError() != ERROR_INVALID_HANDLE) return 42;
         if (!SetHandleInformation(output, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0)) return 43;
         if (!CloseHandle(output) || GetStdHandle(STD_OUTPUT_HANDLE) != NULL) return 21;
+        STARTUPINFOW startup;
+        GetStartupInfoW(&startup);
+        if (startup.hStdOutput != output || startup.hStdError != error) return 46;
         if (GetFileType(output) != FILE_TYPE_UNKNOWN || GetLastError() != ERROR_INVALID_HANDLE) return 40;
         if (WriteFile(output, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_HANDLE) return 22;
         if (!WriteFile(error, "closed", 6, &count, NULL) || count != 6) return 23;
