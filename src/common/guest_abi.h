@@ -300,6 +300,9 @@ typedef struct wani_memory_usage {
     uint32_t limit_bytes, committed_bytes;
 } wani_memory_usage;
 WANI_IMPORT("memory_usage") uint32_t wani_get_memory_usage(wani_memory_usage* result);
+
+/* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
+WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
 WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
     uint32_t length, uint32_t* transferred);

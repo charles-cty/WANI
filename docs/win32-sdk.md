@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and the complete WINE file, volume, memory, process, and sync translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for arguments, the environment, streams, and exit codes.
+The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and complete WINE translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for arguments, the environment, streams, and exit codes.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
 the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
@@ -257,9 +257,21 @@ flags, and alignment offsets from the backing volume of an open file or director
 Use the session's write budget to determine how much the guest may write.
 
 The build requires WIDL to generate headers from the pinned WINE IDL sources.
-It compiles the complete `kernelbase/file.c`, `kernelbase/volume.c`, `kernelbase/memory.c`, and `kernelbase/process.c`
-translation units and lets the linker discard unused functions. Unsupported dependencies in retained code
-remain link errors; API declarations alone do not establish support.
+It compiles the complete `kernelbase/file.c`, `kernelbase/volume.c`,
+`kernelbase/memory.c`, `kernelbase/process.c`, `kernelbase/sync.c`, and
+`bcryptprimitives/main.c` translation units. The linker discards unused
+functions and reports unresolved dependencies in retained code.
+
+## System random numbers
+
+Include `bcrypt.h` and call `BCryptGenRandom` with a null algorithm handle and
+`BCRYPT_USE_SYSTEM_PREFERRED_RNG`, or use `BCRYPT_RNG_ALG_HANDLE` with zero
+flags. Include `ntsecapi.h` for `RtlGenRandom`. Wine's `ProcessPrng` is also
+available with the declaration `BOOL WINAPI ProcessPrng(BYTE*, SIZE_T)`.
+These calls use the broker's system RNG and split long requests into chunks.
+If a later chunk fails, discard the entire result. The earlier chunks can
+already contain data. Custom and named algorithm handles are outside this
+contract.
 
 ## Discover input files
 

@@ -35,6 +35,9 @@ uint32_t wani_main(void)
     uint32_t count;
     wani_directory_query(0, 12u << 8, 0, 0, (void*)(uintptr_t)(3 * 65536 - 1), 2, &count);
     return 0;
+#elif defined(WANI_TEST_BAD_RANDOM_POINTER)
+    wani_random_bytes((void*)(uintptr_t)(3 * WANI_PAGE_BYTES - 16), 17);
+    return 0;
 #elif defined(WANI_TEST_SPIN)
     volatile uint32_t* counter = (volatile uint32_t*)data;
     for (;;) ++*counter;
@@ -209,6 +212,13 @@ uint32_t wani_main(void)
     wani_process_times process_times;
     if (wani_get_process_times(&process_times) || process_times.creation <= 0 ||
         process_times.kernel < 0 || process_times.user < 0) return 63;
+    if (wani_random_bytes((void*)(uintptr_t)(3 * WANI_PAGE_BYTES), 0)) return 85;
+    if (wani_random_bytes(data, WANI_MAX_TRANSFER_BYTES + 1) != WANI_STATUS_INVALID_PARAMETER) return 86;
+    unsigned char* tail = (void*)(uintptr_t)(3 * WANI_PAGE_BYTES - 16);
+    if (wani_random_bytes(tail, 16) || wani_random_bytes(data, 16)) return 87;
+    unsigned difference = 0;
+    for (unsigned i = 0; i < 16; ++i) difference |= tail[i] ^ data[i];
+    if (!difference) return 88;
     const uint16_t left[] = {0x00c4, 0, 'z'}, right[] = {0x00e4, 0, 'A'};
     int32_t order = 99;
     if (wani_text_compare(1, left, 3, right, 3, &order) || order != 1) return 52;

@@ -10,11 +10,11 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 40 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 41 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
-memory accounting, and text operations.
+memory accounting, entropy, and text operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
 the [Win32 SDK](win32-sdk.md), whose startup exports `wani_main() -> i32` and
 returns the result of the application's `main`. Imports that return use
@@ -36,6 +36,7 @@ execution without returning.
 | `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
 | `memory_usage` | Read the session's linear-memory quota and backed bytes |
+| `random_bytes` | Fill a validated guest buffer with bytes from the host's system random number generator |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
@@ -82,6 +83,7 @@ process_id(id_out:i32) -> i32
 process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
 memory_usage(usage_out:i32) -> i32
+random_bytes(buffer:i32, length:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
@@ -123,6 +125,12 @@ either grant. The call accepts the sharing and I/O flags for ordinary files.
 The broker opens the same file through its existing native handle and retains
 the original directory anchors. The call consumes one handle slot and leaves
 the result word unchanged on error.
+
+`random_bytes` accepts up to 65,536 bytes per call. A zero length succeeds
+with a valid empty range. An excessive length returns `STATUS_INVALID_PARAMETER`.
+The worker checks the complete destination before sending the request. The
+broker supplies the entire result in one response. An operation error preserves
+the guest buffer. No file or stream grant is required.
 
 The argument, environment, and standard-stream limits and semantics are defined
 in the [command-line contract](commandline.md). `environment_get` returns a

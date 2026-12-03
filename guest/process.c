@@ -3,6 +3,36 @@
 #include "winnls.h"
 #include <stdint.h>
 #include "common/guest_abi.h"
+#include "bcrypt.h"
+#include "ntsecapi.h"
+
+static NTSTATUS fill_random_bytes(void* buffer, ULONG length)
+{
+    if (length && !buffer) return STATUS_INVALID_PARAMETER;
+    unsigned char* next = buffer;
+    while (length) {
+        const ULONG count = min(length, WANI_MAX_TRANSFER_BYTES);
+        const NTSTATUS status = (NTSTATUS)wani_random_bytes(next, count);
+        if (status) return status;
+        next += count;
+        length -= count;
+    }
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN WINAPI SystemFunction036(void* buffer, ULONG length)
+{
+    return set_ntstatus(fill_random_bytes(buffer, length));
+}
+
+NTSTATUS WINAPI BCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, UCHAR* buffer, ULONG length, ULONG flags)
+{
+    if (algorithm && algorithm != BCRYPT_RNG_ALG_HANDLE) return STATUS_INVALID_HANDLE;
+    if (!algorithm && !(flags & BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return STATUS_INVALID_HANDLE;
+    const ULONG allowed = BCRYPT_RNG_USE_ENTROPY_IN_BUFFER | (algorithm ? 0 : BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!buffer || (flags & ~allowed)) return STATUS_INVALID_PARAMETER;
+    return fill_random_bytes(buffer, length);
+}
 
 /* All heap storage belongs to guest linear memory. Free private regions keep
  * their owner until the heap is destroyed. */

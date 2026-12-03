@@ -83,6 +83,7 @@ try {
     Invoke-Wani bad_pointer.wasm $false
     Invoke-Wani bad_info_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_directory_pointer.wasm $false -ExpectedError 'invalid guest memory'
+    Invoke-Wani bad_random_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani spin.wasm $false
     Invoke-Wani spin.wasm $false -Deadline
     Invoke-Wani 'win32\nt-files.wasm' $false -Deadline -TimeoutMs 1500 -GuestArguments 'wait'

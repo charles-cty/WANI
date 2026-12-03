@@ -13,7 +13,7 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -249,6 +249,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
             (request.handle == 1 || request.handle == 2);
     case Operation::stream_read:
+    case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::stream_kind:

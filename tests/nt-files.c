@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <realtimeapiset.h>
+#include <bcrypt.h>
 #include <stddef.h>
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
@@ -42,6 +43,8 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define GetPreciseAdjustment GetSystemTimeAdjustmentPrecise
 #define Path RtlDosPathNameToNtPathName_U
 #define FreePath RtlFreeUnicodeString
+BOOL WINAPI ProcessPrng(BYTE*, SIZE_T);
+BOOLEAN WINAPI SystemFunction036(PVOID, ULONG);
 BOOL WINAPI GetSystemTimeAdjustmentPrecise(DWORD64*, DWORD64*, BOOL*);
 #else
 typedef FILE_BASIC_INFO TestBasicInfo;
@@ -68,6 +71,8 @@ typedef NTSTATUS (NTAPI *DuplicateObjectFn)(HANDLE,HANDLE,HANDLE,PHANDLE,ACCESS_
 typedef BOOL (WINAPI *PreciseAdjustmentFn)(DWORD64*,DWORD64*,BOOL*);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreePathFn)(PUNICODE_STRING);
+typedef BOOL (WINAPI *ProcessPrngFn)(BYTE*, SIZE_T);
+WINADVAPI BOOLEAN WINAPI SystemFunction036(PVOID, ULONG);
 static OpenFn Open;
 static ReadFn Read, Write;
 static QueryFn Query, Set;
@@ -90,7 +95,41 @@ static DuplicateObjectFn DuplicateObject;
 static PreciseAdjustmentFn GetPreciseAdjustment;
 static PathFn Path;
 static FreePathFn FreePath;
+static ProcessPrngFn ProcessPrng;
 #endif
+
+static int check_random_bytes(void)
+{
+    static BYTE bytes[65536 + 18];
+    const ULONG length = sizeof(bytes) - 2;
+    const ULONG preferred = BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+    CHECK(SystemFunction036(NULL, 0) && ProcessPrng(NULL, 0));
+    CHECK(BCryptGenRandom(NULL, bytes, 0, 0) == TEST_INVALID_HANDLE);
+    CHECK(BCryptGenRandom(NULL, NULL, 0, preferred) == TEST_INVALID_PARAMETER);
+    CHECK(BCryptGenRandom(BCRYPT_RNG_ALG_HANDLE, bytes, 0, preferred) == TEST_INVALID_PARAMETER);
+    CHECK(BCryptGenRandom(NULL, bytes, 0, preferred | 4u) == TEST_INVALID_PARAMETER);
+    bytes[0] = 0x5a;
+    bytes[sizeof(bytes) - 1] = 0xa5;
+    CHECK(BCryptGenRandom(NULL, bytes, 0, preferred) == 0 && bytes[0] == 0x5a);
+    CHECK(BCryptGenRandom(NULL, bytes + 1, length, preferred) == 0);
+    unsigned head = 0, tail = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        head |= bytes[1 + i];
+        tail |= bytes[65537 + i];
+    }
+    CHECK(head && tail && bytes[0] == 0x5a && bytes[sizeof(bytes) - 1] == 0xa5);
+    BYTE system[16], process[16], pseudo[16];
+    CHECK(SystemFunction036(system, sizeof(system)));
+    CHECK(ProcessPrng(process, sizeof(process)));
+    CHECK(BCryptGenRandom(BCRYPT_RNG_ALG_HANDLE, pseudo, sizeof(pseudo), BCRYPT_RNG_USE_ENTROPY_IN_BUFFER) == 0);
+    unsigned difference = 0, second_difference = 0;
+    for (unsigned i = 0; i < sizeof(system); ++i) {
+        difference |= system[i] ^ process[i];
+        second_difference |= process[i] ^ pseudo[i];
+    }
+    CHECK(difference && second_difference);
+    return 0;
+}
 
 static int check_process_information(HANDLE file)
 {
@@ -639,6 +678,10 @@ int main(int argc, char** argv)
 #ifndef __wasm__
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
     HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+    HMODULE primitives = LoadLibraryExW(L"bcryptprimitives.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    CHECK(primitives);
+    ProcessPrng = (ProcessPrngFn)GetProcAddress(primitives, "ProcessPrng");
+    CHECK(ProcessPrng);
     Open = (OpenFn)GetProcAddress(module, "NtOpenFile");
     Read = (ReadFn)GetProcAddress(module, "NtReadFile");
     Write = (ReadFn)GetProcAddress(module, "NtWriteFile");
@@ -670,6 +713,8 @@ int main(int argc, char** argv)
     CHECK(NtTicks && InterruptTime && PreciseInterruptTime);
     CHECK(QueryProcess && SetProcess && QueryObject && SetObject && DuplicateObject);
 #endif
+    const int random_error = check_random_bytes();
+    if (random_error) return random_error;
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
     const int file_options_error = check_file_open_options();

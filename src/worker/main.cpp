@@ -59,6 +59,8 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_calendar_time))) return false;
     } else if (request.operation == wani::Operation::clock_zone_lookup) {
         if (response.payload_bytes != (response.status ? 0 : wani::zone_lookup_result_bytes(request.flags))) return false;
+    } else if (request.operation == wani::Operation::random_bytes) {
+        if (response.value || response.payload_bytes != (response.status ? 0 : request.length)) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::file_query ||
         request.operation == wani::Operation::volume_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
@@ -162,6 +164,24 @@ m3ApiRawFunction(memory_usage)
         static_cast<std::uint32_t>(m3_GetResourceUsage(runtime, c_m3Limit_MemoryBytes))};
     memcpy(static_cast<unsigned char*>(_mem) + result, &usage, sizeof(usage));
     m3ApiReturn(WANI_STATUS_SUCCESS);
+}
+
+m3ApiRawFunction(random_bytes)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, buffer);
+    m3ApiGetArg(std::uint32_t, length);
+    if (length > WANI_MAX_TRANSFER_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    if (!range(_mem, buffer, length)) return invalid_memory;
+    if (!length) m3ApiReturn(WANI_STATUS_SUCCESS);
+    wani::Request request{};
+    request.operation = wani::Operation::random_bytes;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) memcpy(static_cast<unsigned char*>(_mem) + buffer, channel.payload, length);
+    m3ApiReturn(response.status);
 }
 
 m3ApiRawFunction(clock_read)
@@ -833,6 +853,7 @@ std::uint32_t execute()
         {"environment_get", "i(iii)", environment_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
         {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
+        {"random_bytes", "i(ii)", random_bytes},
         {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},

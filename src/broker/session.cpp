@@ -174,6 +174,10 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             if (!result.status) payload_size = zone_lookup_result_bytes(request.flags);
             break;
         }
+        case wani::Operation::random_bytes:
+            result.status = host::random_bytes(payload.data(), request.length);
+            if (!result.status) payload_size = request.length;
+            break;
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

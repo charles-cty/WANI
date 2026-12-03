@@ -101,8 +101,7 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
     };
     std::uint64_t cookie = 0;
     do {
-        check(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&cookie), sizeof(cookie),
-            BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0, "Cannot generate worker security cookie");
+        check(!wani::host::random_bytes(&cookie, sizeof(cookie)), "Cannot generate worker security cookie");
         cookie &= UINT64_C(0x0000ffffffffffff);
     } while (!cookie);
     const auto handles = padded(remote_input) + L" " + padded(remote_output) + L" " +
@@ -149,6 +148,13 @@ private:
 }
 
 namespace wani::host {
+std::uint32_t random_bytes(void* buffer, std::uint32_t length)
+{
+    if (!length) return WANI_STATUS_SUCCESS;
+    return static_cast<std::uint32_t>(BCryptGenRandom(nullptr, static_cast<PUCHAR>(buffer), length,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+}
+
 struct Worker::State {
     UniqueHandle request_read, response_write, job;
     std::optional<Child> child;

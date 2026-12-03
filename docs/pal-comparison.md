@@ -10,12 +10,12 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **40 imports**. File, directory, and
-volume operations account for 21 of the 40 imports (52.5%). Standard streams
+to 31 at `c17e0b0`. The current ABI has **41 imports**. File, directory, and
+volume operations account for 21 of the 41 imports (51.2%). Standard streams
 account for three more. An environment import retrieves the startup values
-that the launcher grants. The 2011 Drawbridge ABI had 36 calls, four fewer
+that the launcher grants. The 2011 Drawbridge ABI had 36 calls, five fewer
 than the current WANI ABI. Its 12 stream calls (33%) also cover networking
-and mappings. The WANI broker has 27 guest-requested operations plus session
+and mappings. The WANI broker has 28 guest-requested operations plus session
 completion.
 [Current ABI](runtime-design.md#internal-guest-abi) ·
 [Current broker protocol](../src/common/protocol.hpp#L12)
@@ -90,6 +90,12 @@ little information about implementation and review cost.
 [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
 [WANI virtual memory](nt-coverage.md#guest-virtual-memory) ·
 [WANI process accounting](runtime-design.md#internal-guest-abi)
+
+Drawbridge exposes `DkRandomBitsRead` for entropy. WANI's `random_bytes`
+also fills a caller's buffer. One bounded call serves the Win32 system RNG
+wrappers and Wine's `ProcessPrng`. The broker uses the Windows system RNG.
+[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
+[WANI entropy contract](runtime-design.md#internal-guest-abi)
 
 ## ABI consolidation
 

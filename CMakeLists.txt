@@ -94,7 +94,8 @@ if(WASI_SDK_DIR)
     set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
     if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
-        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/sync.c")
+        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
+        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c")
         message(FATAL_ERROR "Initialize the WINE submodule with git submodule update --init")
     endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
@@ -126,7 +127,7 @@ if(WASI_SDK_DIR)
             "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
-            "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" VERBATIM)
+            "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c" VERBATIM)
     add_custom_target(win32_guests ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
         "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
         "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"
@@ -141,7 +142,7 @@ if(WASI_SDK_DIR)
         add_executable(commandline-native tests/commandline.c)
         add_executable(file-operations-native tests/file-operations.c)
         add_executable(nt-files-native tests/nt-files.c)
-        target_link_libraries(nt-files-native PRIVATE mincore)
+        target_link_libraries(nt-files-native PRIVATE mincore bcrypt advapi32)
         add_executable(directory-native tests/directory.c)
         add_executable(nt-directory-native tests/nt-directory.c)
         add_executable(scan-native examples/win32/scan.c)
@@ -191,6 +192,7 @@ if(WASI_SDK_DIR)
         wani_abi_guest(bad_pointer tests/guest.c -DWANI_TEST_BAD_POINTER)
         wani_abi_guest(bad_info_pointer tests/guest.c -DWANI_TEST_BAD_INFO_POINTER)
         wani_abi_guest(bad_directory_pointer tests/guest.c -DWANI_TEST_BAD_DIRECTORY_POINTER)
+        wani_abi_guest(bad_random_pointer tests/guest.c -DWANI_TEST_BAD_RANDOM_POINTER)
         wani_abi_guest(spin tests/guest.c -DWANI_TEST_SPIN)
         wani_abi_guest(memory_limit tests/guest.c -DWANI_TEST_MEMORY)
         wani_abi_guest(unknown_import tests/guest.c -DWANI_TEST_UNKNOWN_IMPORT)

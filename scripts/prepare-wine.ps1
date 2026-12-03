@@ -19,6 +19,7 @@ Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\volume.c") -De
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\memory.c") -Destination (Join-Path $OutputDirectory "wine-memory.c") -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\process.c") -Destination (Join-Path $OutputDirectory "wine-process.c") -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\sync.c") -Destination (Join-Path $OutputDirectory "wine-sync.c") -Force
+Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\bcryptprimitives\main.c") -Destination (Join-Path $OutputDirectory "wine-bcryptprimitives.c") -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory "dlls\kernelbase\kernelbase.h") -Destination $OutputDirectory -Force
 Copy-Item -LiteralPath (Join-Path $WineDirectory 'include') -Destination $OutputDirectory -Recurse -Force
 $patch = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine\0001-wasm32-headers.patch'
