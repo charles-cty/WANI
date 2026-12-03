@@ -12,7 +12,7 @@ constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
-    file_query, volume_query, file_lock, file_allocate
+    file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -64,6 +64,7 @@ inline bool request_has_payload(Operation operation)
     return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
+        operation == Operation::file_zero_range ||
         operation == Operation::file_rename || operation == Operation::finish;
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
@@ -109,6 +110,10 @@ inline bool valid_lock_mode(std::uint32_t mode)
 inline bool valid_lock_range(std::uint64_t offset, std::uint64_t length)
 {
     return length && offset <= INT64_MAX && length <= INT64_MAX - offset;
+}
+inline bool valid_zero_range(std::uint64_t begin, std::uint64_t end)
+{
+    return begin <= end && end <= INT64_MAX;
 }
 inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
 {
@@ -160,6 +165,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::close:
     case Operation::file_duplicate:
     case Operation::flush:
+    case Operation::file_make_sparse:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::resize:
     case Operation::file_allocate:
@@ -167,6 +173,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_lock:
         return valid_lock_mode(request.flags) && request.offset <= INT64_MAX &&
             request.length == sizeof(std::uint64_t);
+    case Operation::file_zero_range:
+        return request.flags == 0 && request.offset <= INT64_MAX && request.length == sizeof(std::uint64_t);
     case Operation::file_query:
     case Operation::volume_query:
         return request.offset == 0 && request.length == 0 && metadata_size(request.operation, request.flags) != 0;

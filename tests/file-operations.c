@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <fileapi.h>
+#include <winioctl.h>
 #include <stddef.h>
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
@@ -205,6 +206,50 @@ static int check_virtual_memory(void)
     return 0;
 }
 
+static int check_sparse_file(void)
+{
+    HANDLE file = CreateFileW(L"output/sparse.tmp", GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+
+    DWORD count = 99;
+    CHECK(DeviceIoControl(file, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &count, NULL) && count == 0);
+    FILE_SET_SPARSE_BUFFER sparse = {TRUE};
+    CHECK(DeviceIoControl(file, FSCTL_SET_SPARSE, &sparse, sizeof(sparse), NULL, 0, &count, NULL) && count == 0);
+    FILE_BASIC_INFO basic;
+    CHECK(GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)) &&
+        (basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE));
+    CHECK(WriteFile(file, "ABCDEFGH", 8, &count, NULL) && count == 8);
+    LARGE_INTEGER distance, position;
+    distance.QuadPart = 3;
+    CHECK(SetFilePointerEx(file, distance, NULL, FILE_BEGIN));
+
+    FILE_ZERO_DATA_INFORMATION range;
+    range.FileOffset.QuadPart = 1;
+    range.BeyondFinalZero.QuadPart = 3;
+    CHECK(DeviceIoControl(file, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &count, NULL) && count == 0);
+    range.FileOffset.QuadPart = 6;
+    range.BeyondFinalZero.QuadPart = 12;
+    CHECK(DeviceIoControl(file, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &count, NULL) && count == 0);
+    distance.QuadPart = 0;
+    CHECK(SetFilePointerEx(file, distance, &position, FILE_CURRENT) && position.QuadPart == 3);
+    CHECK(SetFilePointerEx(file, distance, NULL, FILE_BEGIN));
+    char data[10] = {0};
+    CHECK(ReadFile(file, data, sizeof(data), &count, NULL) && count == 8);
+    const char expected[] = "A\0\0DEF\0\0";
+    for (DWORD i = 0; i < count; ++i) CHECK(data[i] == expected[i]);
+
+#ifdef __wasm__
+    sparse.SetSparse = FALSE;
+    CHECK(!DeviceIoControl(file, FSCTL_SET_SPARSE, &sparse, sizeof(sparse), NULL, 0, &count, NULL) &&
+        GetLastError() == ERROR_NOT_SUPPORTED);
+    CHECK(!DeviceIoControl(file, CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS),
+        NULL, 0, NULL, 0, &count, NULL) && GetLastError() == ERROR_INVALID_FUNCTION);
+#endif
+    CHECK(CloseHandle(file));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') {
@@ -222,9 +267,17 @@ int main(int argc, char** argv)
     if (heap_error) return heap_error;
     const int virtual_error = check_virtual_memory();
     if (virtual_error) return virtual_error;
+    const int sparse_error = check_sparse_file();
+    if (sparse_error) return sparse_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(input != INVALID_HANDLE_VALUE);
+    FILE_COMPRESSION_INFO compression;
+    CHECK(GetFileInformationByHandleEx(input, FileCompressionInfo, &compression, sizeof(compression)));
+    USHORT format = UINT16_MAX;
+    DWORD control_bytes = 99;
+    CHECK(DeviceIoControl(input, FSCTL_GET_COMPRESSION, NULL, 0, &format, sizeof(format), &control_bytes, NULL) &&
+        control_bytes == sizeof(format) && format == compression.CompressionFormat);
     LARGE_INTEGER size, distance, position;
     CHECK(GetFileSizeEx(input, &size) && size.QuadPart == 131077);
     WIN32_FILE_ATTRIBUTE_DATA attributes;

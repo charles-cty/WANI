@@ -3,6 +3,7 @@
 #include "handle.hpp"
 #include "native.hpp"
 #include <winternl.h>
+#include <winioctl.h>
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -13,6 +14,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_A
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtLockFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID,
     PIO_STATUS_BLOCK, PLARGE_INTEGER, PLARGE_INTEGER, PULONG, BOOLEAN, BOOLEAN);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtUnlockFile(HANDLE, PIO_STATUS_BLOCK,
@@ -460,6 +463,25 @@ FileResult File::allocate(std::uint64_t size) const
     IO_STATUS_BLOCK io{};
     const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &allocation, sizeof(allocation),
         static_cast<FILE_INFORMATION_CLASS>(19)); // FileAllocationInformation
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::make_sparse() const
+{
+    IO_STATUS_BLOCK io{};
+    const auto status = NtFsControlFile(NativeAccess::get(object_), nullptr, nullptr, nullptr, &io,
+        FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0);
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::zero_range(std::uint64_t begin, std::uint64_t end) const
+{
+    FILE_ZERO_DATA_INFORMATION range{};
+    range.FileOffset.QuadPart = static_cast<LONGLONG>(begin);
+    range.BeyondFinalZero.QuadPart = static_cast<LONGLONG>(end);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtFsControlFile(NativeAccess::get(object_), nullptr, nullptr, nullptr, &io,
+        FSCTL_SET_ZERO_DATA, &range, sizeof(range), nullptr, 0);
     return {static_cast<std::uint32_t>(status)};
 }
 

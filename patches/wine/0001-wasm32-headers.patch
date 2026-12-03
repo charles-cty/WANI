@@ -64,3 +64,19 @@
  WINBASEAPI DWORD       WINAPI GetProcessId(HANDLE);
  WINBASEAPI DWORD       WINAPI GetProcessIdOfThread(HANDLE);
  WINBASEAPI BOOL        WINAPI GetProcessInformation(HANDLE,PROCESS_INFORMATION_CLASS,void*,DWORD);
+--- a/include/winioctl.h
++++ b/include/winioctl.h
+@@ -600,4 +600,13 @@
++typedef struct _FILE_SET_SPARSE_BUFFER {
++    BOOLEAN SetSparse;
++} FILE_SET_SPARSE_BUFFER, *PFILE_SET_SPARSE_BUFFER;
++
++typedef struct _FILE_ZERO_DATA_INFORMATION {
++    LARGE_INTEGER FileOffset;
++    LARGE_INTEGER BeyondFinalZero;
++} FILE_ZERO_DATA_INFORMATION, *PFILE_ZERO_DATA_INFORMATION;
++
+ /*
+  * structures for NtQueryVolumeInformationFile
+  * (wdm.h)
+  */

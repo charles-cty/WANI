@@ -97,6 +97,13 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
         case wani::Operation::file_allocate: result = files.allocate(request.handle, request.offset); break;
+        case wani::Operation::file_make_sparse: result = files.make_sparse(request.handle); break;
+        case wani::Operation::file_zero_range: {
+            std::uint64_t end;
+            memcpy(&end, payload.data(), sizeof(end));
+            result = files.zero_range(request.handle, request.offset, end);
+            break;
+        }
         case wani::Operation::flush: result = files.flush(request.handle); break;
         case wani::Operation::file_lock: {
             std::uint64_t range_length;

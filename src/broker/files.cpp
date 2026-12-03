@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "files.hpp"
 #include "common/protocol.hpp"
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
@@ -228,6 +229,35 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 FileResult Files::allocate(std::uint32_t id, std::uint64_t size)
 {
     return set_size(id, size, true);
+}
+
+FileResult Files::make_sparse(std::uint32_t id)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    return found->second.opened->file.make_sparse();
+}
+
+FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end)
+{
+    if (!valid_zero_range(begin, end)) return {WANI_STATUS_INVALID_PARAMETER};
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
+    if (begin == end) return {};
+
+    const auto& file = found->second.opened->file;
+    wani_file_info info{};
+    if (const auto result = file.information(info); result.status) return result;
+    end = (std::min)(end, info.size);
+    if (begin >= end) return {};
+    const auto length = end - begin;
+    if (length > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
+
+    // Charge the entire submitted range. A failed I/O can still change the file.
+    write_budget_ -= length;
+    return file.zero_range(begin, end);
 }
 
 FileResult Files::flush(std::uint32_t id)

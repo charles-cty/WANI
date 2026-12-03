@@ -25,6 +25,8 @@ public:
     FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult allocate(std::uint32_t id, std::uint64_t size);
+    FileResult make_sparse(std::uint32_t id);
+    FileResult zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end);
     FileResult flush(std::uint32_t id);
     FileResult lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode);
     FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);

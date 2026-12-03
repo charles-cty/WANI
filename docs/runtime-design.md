@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 34 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 36 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -48,6 +48,8 @@ execution without returning.
 | `file_rename` | Move a newly created output file with delete access to an unused path in the output grant |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `file_allocate` | Change a writable file's storage allocation within the session quota |
+| `file_make_sparse` | Enable sparse allocation on a newly created writable output file |
+| `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `flush` | Flush a writable file |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -88,6 +90,8 @@ file_delete_pending(handle:i32, pending:i32) -> i32
 file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
+file_make_sparse(handle:i32) -> i32
+file_zero_range(handle:i32, begin:i64, end:i64) -> i32
 flush(handle:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -208,6 +212,15 @@ same cumulative budget. The maximum extent bounds the requested byte count.
 The filesystem can round storage up to its allocation unit. Releasing space
 does not refund the budget. Allocation alone does not extend EOF. Reducing
 allocation can truncate data. Use `resize` to set the exact EOF.
+
+`file_make_sparse` enables sparse allocation where the backing filesystem can
+provide it. `file_zero_range` takes inclusive start and exclusive end byte
+offsets, each a nonnegative signed 64-bit value. An empty interval or one
+entirely beyond EOF succeeds without consuming quota. The broker clips other
+intervals at EOF and charges their length to the cumulative write budget
+before dispatch. A failed host call retains that charge because it can modify
+the file. Neither call changes EOF or the guest file position. Both require a
+new writable output file.
 
 `file_lock` accepts an ordinary session handle with file read or write
 authority. Mode 1 requests a shared lock, mode 2 requests an exclusive lock,

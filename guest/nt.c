@@ -473,6 +473,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0x80000005: return ERROR_MORE_DATA;
     case (uint32_t)STATUS_UNSUCCESSFUL: return ERROR_GEN_FAILURE;
     case 0xc000000f: return ERROR_FILE_NOT_FOUND;
+    case (uint32_t)STATUS_INVALID_DEVICE_REQUEST: return ERROR_INVALID_FUNCTION;
     case 0xc0000017: return ERROR_NOT_ENOUGH_MEMORY;
     case (uint32_t)STATUS_CONFLICTING_ADDRESSES:
     case (uint32_t)STATUS_FREE_VM_NOT_AT_BASE:
@@ -1763,6 +1764,58 @@ NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameter
         return io->Status = STATUS_NOT_SUPPORTED;
     }
     return NtFlushBuffersFile(handle, io);
+}
+
+NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, ULONG code, void* input, ULONG input_length, void* output, ULONG output_length)
+{
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    io->Information = 0;
+    if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+    if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION)
+        return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+    const unsigned slot = find_file_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    const uint32_t id = handles[slot].id;
+    if (code == FSCTL_GET_COMPRESSION) {
+        if (input_length) return io->Status = STATUS_INVALID_PARAMETER;
+        if (output_length < sizeof(USHORT)) return io->Status = STATUS_BUFFER_TOO_SMALL;
+        if (!output) return io->Status = STATUS_ACCESS_VIOLATION;
+        wani_file_storage storage;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(id, WANI_FILE_COMPRESSION, &storage);
+        if (!status) {
+            memcpy(output, &storage.compression_format, sizeof(USHORT));
+            io->Information = sizeof(USHORT);
+        }
+        return io->Status = status;
+    }
+    if (output_length) return io->Status = STATUS_INVALID_PARAMETER;
+    if (code == FSCTL_SET_SPARSE) {
+        if (input_length) {
+            if (!input || input_length != sizeof(FILE_SET_SPARSE_BUFFER))
+                return io->Status = STATUS_INVALID_PARAMETER;
+            if (!((const FILE_SET_SPARSE_BUFFER*)input)->SetSparse)
+                return io->Status = STATUS_NOT_SUPPORTED;
+        }
+        return io->Status = (NTSTATUS)wani_file_make_sparse(id);
+    }
+
+    FILE_ZERO_DATA_INFORMATION range;
+    if (!input || input_length != sizeof(range)) return io->Status = STATUS_INVALID_PARAMETER;
+    memcpy(&range, input, sizeof(range));
+    if (range.FileOffset.QuadPart < 0 || range.BeyondFinalZero.QuadPart < range.FileOffset.QuadPart)
+        return io->Status = STATUS_INVALID_PARAMETER;
+    return io->Status = (NTSTATUS)wani_file_zero_range(id, range.FileOffset.QuadPart, range.BeyondFinalZero.QuadPart);
+}
+
+NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, ULONG code, void* input, ULONG input_length, void* output, ULONG output_length)
+{
+    (void)handle; (void)event; (void)apc; (void)context; (void)code;
+    (void)input; (void)input_length; (void)output; (void)output_length;
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    io->Information = 0;
+    return io->Status = STATUS_INVALID_DEVICE_REQUEST;
 }
 
 static NTSTATUS format_volume_info(const wani_volume_info* info, IO_STATUS_BLOCK* io, void* buffer, ULONG length)

@@ -121,6 +121,24 @@ calls. Locks require an ordinary file handle with read or write authority.
 They affect other opens of the same backing file, including host opens.
 Duplicate handles share locks and final close releases them.
 
+Use synchronous `DeviceIoControl` on a writable file created under `output/`
+for these filesystem controls:
+
+- `FSCTL_SET_SPARSE` enables sparse allocation if the volume supports it.
+  Pass an empty input or a `FILE_SET_SPARSE_BUFFER` with `SetSparse` set to true.
+- `FSCTL_SET_ZERO_DATA` uses `FILE_ZERO_DATA_INFORMATION` to zero the byte
+  interval from `FileOffset` to `BeyondFinalZero`, excluding the end.
+  The broker clips the interval at EOF and charges the affected bytes to
+  the write budget before dispatch. EOF and the file position stay the same.
+
+Pass a null output buffer, zero output size, and a null overlapped pointer.
+See `FILE_SUPPORTS_SPARSE_FILES` in the volume flags before marking a file
+sparse. Clearing sparse mode and querying allocated ranges are unsupported.
+
+`DeviceIoControl(FSCTL_GET_COMPRESSION)` returns the compression format as a
+`USHORT` on a granted file or directory handle. Pass no input and a null
+overlapped pointer.
+
 ## Rebuild and relink the library
 
 The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build produces headers and the library under `build/win32/sdk`. For another build directory, pass its `win32/sdk` path with `-SdkDirectory`. Git is needed to apply the patch during a rebuild.

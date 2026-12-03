@@ -2,6 +2,7 @@
 #include "broker/files.hpp"
 #include "common/protocol.hpp"
 #include "host/windows/handle.hpp"
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -178,6 +179,30 @@ static void allocation_tests(const fs::path& root)
     require(files.allocate(file.value, 1).status == WANI_STATUS_QUOTA_EXCEEDED, "Allocation release refunded quota");
 }
 
+static void zero_range_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 2, 10);
+    const auto input = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    const auto output = files.open(WANI_OUTPUT_DIRECTORY, "zeroed", WANI_CREATE_READ_WRITE);
+    require(input.status == 0 && output.status == 0, "Cannot open zero-range fixtures");
+    require(files.make_sparse(input.value).status == WANI_STATUS_ACCESS_DENIED &&
+        files.zero_range(input.value, 1, 3).status == WANI_STATUS_ACCESS_DENIED,
+        "Input file allowed storage controls");
+    require(files.write(output.value, 0, "abcdef", 6).value == 6, "Cannot initialize zero-range fixture");
+    require(files.zero_range(output.value, 1, UINT64_C(1) << 63).status == WANI_STATUS_INVALID_PARAMETER,
+        "Signed range overflow accepted");
+    require(files.zero_range(output.value, 1, 6).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Zeroing exceeded remaining write budget");
+    require(files.zero_range(output.value, 2, INT64_MAX).status == 0,
+        "Zeroing did not clip the range to EOF or honor the exact quota");
+    char data[8]{};
+    const auto read = files.read(output.value, 0, data, sizeof(data));
+    require(read.status == 0 && read.value == 6 && std::memcmp(data, "ab\0\0\0\0", 6) == 0,
+        "Zeroing changed EOF or neighboring bytes");
+    require(files.zero_range(output.value, 1, 2).status == WANI_STATUS_QUOTA_EXCEEDED &&
+        files.zero_range(output.value, 6, 7).status == 0, "Zeroing skipped a quota charge or charged past EOF");
+}
+
 static void rename_tests(const fs::path& root)
 {
     const auto output = root / "output";
@@ -222,6 +247,7 @@ int main()
         share_tests(root);
         lock_tests(root);
         allocation_tests(root);
+        zero_range_tests(root);
         rename_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
