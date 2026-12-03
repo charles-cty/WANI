@@ -62,10 +62,13 @@ Ordinary read and metadata opens accept any combination of `FILE_SHARE_READ`,
 `FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`, including zero. The mask applies
 to the file handle. Parent directory handles retain their own sharing policy.
 
-An NT directory open with `SYNCHRONIZE`, zero sharing, and
-`FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT` returns a metadata handle.
-It can query the directory and its volume under either grant. Enumeration
-requires a separate listing handle.
+An NT open with `SYNCHRONIZE` and optional `FILE_READ_ATTRIBUTES` can open a
+directory for metadata under either grant. It accepts synchronous directory
+or backup-intent mode and any combination of the three share flags. An
+empty path relative to the grant opens its root. The handle can query the
+directory and its volume. Enumeration requires a separate listing handle.
+Backup-intent mode can also open an ordinary file for metadata. A trailing
+separator requires a directory.
 
 Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
 same handle needs both operations. The broker still uses exclusive creation.
@@ -420,7 +423,7 @@ original implementations through the guest NT layer.
 
 | Operation | Win32 entry or mode | Guest NT path | WANI service |
 | --- | --- | --- | --- |
-| Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` | `NtCreateFile` | `open` |
+| Open an existing directory | `CreateFileW` with `FILE_FLAG_BACKUP_SEMANTICS` and either listing access, attribute-read access, or zero desired access | `NtCreateFile` | `open` in listing or directory metadata mode |
 | Create a directory | `CreateDirectoryW` | Synchronous `NtCreateFile` with `FILE_CREATE` and `FILE_DIRECTORY_FILE` | `open` in directory creation mode |
 | Read or change the current directory | `GetCurrentDirectoryW` and `SetCurrentDirectoryW` | Guest RTL directory functions and `NtOpenFile` for validation | `open` in directory mode for validation |
 | Expand a guest path and open a file | `GetFullPathNameW` and `CreateFile2` | Guest `RtlGetFullPathName_U` and existing `NtCreateFile` modes | `open` for file access |

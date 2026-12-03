@@ -469,7 +469,8 @@ Mode 5 exclusively creates a single directory at a nonempty relative path
 under the output grant and returns a directory handle. Its parent must exist.
 
 Mode 6 opens an existing directory for metadata under either grant. An empty
-path selects the grant root. The handle can query file and volume metadata.
+path selects the grant root. Mode 6 also accepts the explicit sharing mask
+described for modes 1 and 4. The handle can query file and volume metadata.
 Enumeration requires mode 3 or a newly created directory handle.
 
 Mode 7 exclusively creates a new output file with read and write access on

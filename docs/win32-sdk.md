@@ -118,6 +118,12 @@ either grant for metadata queries. The handle permits metadata queries only.
 For existing ordinary files, read and metadata opens accept any combination
 of `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`.
 
+Add `FILE_FLAG_BACKUP_SEMANTICS` to open a directory for metadata. Use zero
+desired access or `FILE_READ_ATTRIBUTES`. Both grant roots and nested
+directories support this mode. The same open can query an ordinary file
+when the path has no trailing separator. Directory enumeration requires
+`FILE_LIST_DIRECTORY`.
+
 `CancelIo` succeeds on a valid file or stream handle. `CancelIoEx` returns
 `ERROR_NOT_FOUND` because guest I/O completes synchronously. Both calls
 validate the handle and leave the file position unchanged.

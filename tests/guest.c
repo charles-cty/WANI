@@ -185,7 +185,8 @@ uint32_t wani_main(void)
     filesystem.name_units = 99;
     if (wani_volume_query(first, WANI_VOLUME_FILESYSTEM, &filesystem) != WANI_STATUS_INVALID_HANDLE || filesystem.name_units != 99)
         return 44;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "", 0, WANI_OPEN_DIRECTORY_METADATA, &directory)) return 45;
+    if (wani_open(WANI_OUTPUT_DIRECTORY, "", 0, WANI_OPEN_DIRECTORY_METADATA | WANI_OPEN_SHARING |
+        WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE, &directory)) return 45;
     if (wani_volume_query(directory, WANI_VOLUME_FILESYSTEM, &filesystem) || !filesystem.name_units) return 46;
     if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_ACCESS_DENIED)
         return 47;

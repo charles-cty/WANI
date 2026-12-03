@@ -1232,14 +1232,15 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const BOOL open_file = !directory && disposition == FILE_OPEN;
     const ULONG all_sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const ULONG allowed_attributes = create_file ? WANI_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
-    const BOOL directory_metadata = disposition == FILE_OPEN && options == directory_options &&
-        access == SYNCHRONIZE && sharing == 0;
+    const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    const BOOL directory_metadata = directory && disposition == FILE_OPEN &&
+        (access == SYNCHRONIZE || access == base);
     const BOOL supported_options = backup_open || (create_directory ?
         options == directory_options :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
-    const BOOL supported_sharing = open_file ? !(sharing & ~all_sharing) :
+    const BOOL supported_sharing = open_file || directory_metadata ? !(sharing & ~all_sharing) :
         sharing == FILE_SHARE_READ || (directory && sharing == all_sharing) ||
-        ((directory_metadata || create_file) && !sharing);
+        (create_file && !sharing);
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
         !supported_sharing || !supported_options || (directory && io_flags) ||
@@ -1260,11 +1261,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     GuestPath resolved;
     NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
     if (status) return io->Status = status;
-    const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
     if (directory_metadata)
-        mode = WANI_OPEN_DIRECTORY_METADATA;
+        mode = WANI_OPEN_DIRECTORY_METADATA | read_sharing(sharing);
     else if (create_directory && !backup_open && sharing == FILE_SHARE_READ &&
         (access == (GENERIC_READ | SYNCHRONIZE) || read_file))
         mode = WANI_CREATE_DIRECTORY;
@@ -1315,8 +1315,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     status = (NTSTATUS)wani_open(resolved.grant, path, length, mode | io_flags, &id);
     if (status == STATUS_OBJECT_NAME_COLLISION && create_file && disposition != FILE_CREATE)
         status = STATUS_ACCESS_DENIED;
-    if (status == STATUS_NOT_A_DIRECTORY && backup_open && read_file && !trailing_separator) {
-        status = (NTSTATUS)wani_open(resolved.grant, path, length, WANI_OPEN_READ | read_sharing(sharing), &id);
+    if (status == STATUS_NOT_A_DIRECTORY && backup_open && !trailing_separator && (read_file || directory_metadata)) {
+        const uint32_t fallback = directory_metadata ? WANI_OPEN_METADATA : WANI_OPEN_READ;
+        status = (NTSTATUS)wani_open(resolved.grant, path, length, fallback | read_sharing(sharing), &id);
         directory = FALSE;
     }
     if (!status) {

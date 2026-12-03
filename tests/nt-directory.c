@@ -487,6 +487,41 @@ static int check_final_name(void)
     CHECK(!GetFinalPathNameByHandleW(file, path, ARRAYSIZE(path), VOLUME_NAME_DOS) && GetLastError() == ERROR_INVALID_HANDLE);
     return 0;
 }
+static int check_metadata_opens(void)
+{
+    const struct {
+        const WCHAR* path;
+        DWORD access, sharing;
+        BOOL directory;
+    } cases[] = {
+        {L"input", 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, TRUE},
+        {L"input/nested/", FILE_READ_ATTRIBUTES, 0, TRUE},
+        {L"output", FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, TRUE},
+        {L"input/file001.txt", FILE_READ_ATTRIBUTES, 0, FALSE}
+    };
+    for (unsigned index = 0; index < ARRAYSIZE(cases); ++index) {
+        HANDLE handle = CreateFileW(cases[index].path, cases[index].access, cases[index].sharing, NULL,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        CHECK(handle != INVALID_HANDLE_VALUE);
+        FILE_STANDARD_INFO info;
+        CHECK(GetFileInformationByHandleEx(handle, FileStandardInfo, &info, sizeof(info)) &&
+            (info.Directory != FALSE) == cases[index].directory);
+        if (cases[index].directory) {
+            CHECK(!GetFileInformationByHandleEx(handle, FileIdBothDirectoryRestartInfo, buffer, sizeof(buffer)) &&
+                GetLastError() == ERROR_ACCESS_DENIED);
+        } else {
+            char byte;
+            DWORD count;
+            CHECK(info.EndOfFile.QuadPart == 1);
+            CHECK(!ReadFile(handle, &byte, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+        }
+        CHECK(CloseHandle(handle));
+    }
+    CHECK(CreateFileW(L"input/file001.txt/", 0, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_DIRECTORY);
+    return 0;
+}
+
 static HANDLE directory(void)
 {
     UNICODE_STRING name;
@@ -630,6 +665,8 @@ int main(void)
     if (narrow_error) return narrow_error;
     const int final_name_error = check_final_name();
     if (final_name_error) return final_name_error;
+    const int metadata_open_error = check_metadata_opens();
+    if (metadata_open_error) return metadata_open_error;
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
