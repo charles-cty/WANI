@@ -892,6 +892,21 @@ m3ApiRawFunction(flush_file)
     if (!exchange(request, response)) return failed_channel;
     m3ApiReturn(response.status);
 }
+m3ApiRawFunction(file_flush_cache)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, mode);
+    if (!mode || mode > WANI_FLUSH_DATA_TO_STORAGE) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    wani::Request request{};
+    request.operation = wani::Operation::flush;
+    request.handle = handle;
+    request.flags = mode;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    m3ApiReturn(response.status);
+}
 m3ApiRawFunction(close_file)
 {
     (void)runtime; (void)_ctx; (void)_mem;
@@ -953,6 +968,7 @@ std::uint32_t execute()
         {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
+        {"file_flush_cache", "i(ii)", file_flush_cache},
         {"file_allocate", "i(iI)", file_allocate},
         {"file_make_sparse", "i(i)", file_make_sparse}, {"file_zero_range", "i(iII)", file_zero_range},
         {"file_allocated_ranges", "i(iIIiii)", file_allocated_ranges},

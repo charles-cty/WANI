@@ -13,7 +13,7 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_A
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
-extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFile(HANDLE, PIO_STATUS_BLOCK);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFileEx(HANDLE, ULONG, PVOID, ULONG, PIO_STATUS_BLOCK);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtLockFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID,
@@ -526,10 +526,18 @@ FileResult File::allocated_ranges(std::uint64_t offset, std::uint64_t length, vo
     return {status, static_cast<std::uint32_t>(io.Information)};
 }
 
-FileResult File::flush() const
+FileResult File::flush(std::uint32_t mode) const
 {
+    ULONG flags;
+    switch (mode) {
+    case 0: flags = 0; break;
+    case WANI_FLUSH_DATA_IN_MEMORY: flags = FLUSH_FLAGS_FILE_DATA_ONLY; break;
+    case WANI_FLUSH_DATA_AND_METADATA_IN_MEMORY: flags = FLUSH_FLAGS_NO_SYNC; break;
+    case WANI_FLUSH_DATA_TO_STORAGE: flags = FLUSH_FLAGS_FILE_DATA_SYNC_ONLY; break;
+    default: return {WANI_STATUS_INVALID_PARAMETER};
+    }
     IO_STATUS_BLOCK io{};
-    return {static_cast<std::uint32_t>(NtFlushBuffersFile(NativeAccess::get(object_), &io))};
+    return {static_cast<std::uint32_t>(NtFlushBuffersFileEx(NativeAccess::get(object_), flags, nullptr, 0, &io))};
 }
 
 FileResult File::lock_range(std::uint64_t offset, std::uint64_t length, std::uint32_t mode) const

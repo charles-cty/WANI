@@ -26,7 +26,7 @@ entry points. The tables describe the supported modes and workflows.
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, and case sensitivity classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
-| `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
+| `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, mark a writable output as sparse, or zero a range in a writable output |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
@@ -120,6 +120,14 @@ their operations complete before control returns to the caller. The wait uses
 guest handle state and completes regardless of the timeout or alertable flag.
 The guest returns `STATUS_INVALID_HANDLE` for closed handles and
 `STATUS_NOT_SUPPORTED` for other live handle types.
+
+The supported filesystem controls also write their status and byte count
+before returning and accept an unused completion context. The caller must
+pass null event and APC parameters.
+
+`NtFlushBuffersFileEx` accepts zero or one of `FLUSH_FLAGS_FILE_DATA_ONLY`,
+`FLUSH_FLAGS_NO_SYNC`, and `FLUSH_FLAGS_FILE_DATA_SYNC_ONLY`. The Windows
+backend issues the selected native flush on the same broker-owned file.
 
 Byte-range locks use nonnegative offsets and positive lengths. Windows arbitrates
 conflicts against other opens of the same file. Locks can extend beyond EOF
@@ -484,7 +492,7 @@ original implementations through the guest NT layer.
 | Read from a console input stream | `GetConsoleMode`, `GetConsoleCP`, `ReadConsoleW/A`, and `ReadFile` | Guest standard input handle with the explicit console input grant | `terminal_query`, `terminal_read`, and `stream_read` |
 | Inspect or consume console input events | `GetNumberOfConsoleInputEvents`, `PeekConsoleInputW/A`, and `ReadConsoleInputW/A` | The same granted input handle | `terminal_query` and `terminal_read` with event selectors |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
-| Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile`; direct NT callers can also use zero-flag `NtFlushBuffersFileEx` | `flush` |
+| Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile` for a full flush. Direct `NtFlushBuffersFileEx` callers can select the cache scope | `flush` and `file_flush_cache` |
 | Cancel I/O on an idle handle | `CancelIo` and `CancelIoEx` | `NtCancelIoFile` and `NtCancelIoFileEx` validate the handle and report that there is no pending I/O to cancel | Guest handle state |
 | Lock and unlock a file range | `LockFile`, `UnlockFile`, and the `Ex` variants with immediate locking and no event | `NtLockFile` and `NtUnlockFile` | `file_lock` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |

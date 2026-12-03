@@ -976,6 +976,9 @@ int main(int argc, char** argv)
     CHECK(Read(input, NULL, NULL, NULL, &io, data, 8, &position, NULL) == 0 && io.Information == 2);
     CHECK(Query(input, &io, &position, sizeof(position), 14) == 0 && position.QuadPart == 131077);
     CHECK(Read(input, NULL, NULL, NULL, &io, data, 1, NULL, NULL) == TEST_END_OF_FILE);
+#ifdef __wasm__
+    CHECK(FlushEx(input, 2, NULL, 0, &io) == (NTSTATUS)0xc0000022 && io.Information == 0);
+#endif
     CHECK(CloseHandle(input));
     CHECK(Query(input, &io, &position, sizeof(position), 14) == TEST_INVALID_HANDLE);
 
@@ -993,9 +996,13 @@ int main(int argc, char** argv)
     CHECK(Write(output, NULL, NULL, NULL, &io, data, 0, &position, NULL) == 0 && io.Information == 0);
     CHECK(Query(output, &io, &position, sizeof(position), 14) == 0 && position.QuadPart == 4);
 #ifdef __wasm__
-    CHECK(FlushEx(output, 1, NULL, 0, &io) == (NTSTATUS)0xc00000bb && io.Information == 0);
+    CHECK(FlushEx(output, 8, NULL, 0, &io) == (NTSTATUS)0xc00000bb && io.Information == 0);
+    CHECK(FlushEx(input, 2, NULL, 0, &io) == TEST_INVALID_HANDLE && io.Information == 0);
 #endif
     CHECK(FlushEx(output, 0, NULL, 0, &io) == 0);
+    CHECK(FlushEx(output, 1, NULL, 0, &io) == 0 && io.Information == 0);
+    CHECK(FlushEx(output, 2, NULL, 0, &io) == 0 && io.Information == 0);
+    CHECK(FlushEx(output, 4, NULL, 0, &io) == 0 && io.Information == 0);
     const SYSTEMTIME sample_date = {2020, 2, 0, 29, 16, 35, 10, 123};
     FILETIME sample_utc, sample_local, roundtrip;
     CHECK(SystemTimeToFileTime(&sample_date, &sample_utc));

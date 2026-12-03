@@ -56,6 +56,9 @@
 #define WANI_LOCK_SHARED 1u
 #define WANI_LOCK_EXCLUSIVE 2u
 #define WANI_UNLOCK 3u
+#define WANI_FLUSH_DATA_IN_MEMORY 1u
+#define WANI_FLUSH_DATA_AND_METADATA_IN_MEMORY 2u
+#define WANI_FLUSH_DATA_TO_STORAGE 3u
 #define WANI_DIRECTORY_SINGLE 1u
 #define WANI_DIRECTORY_RESTART 2u
 #define WANI_DIRECTORY_MASK 4u
@@ -277,6 +280,7 @@ typedef struct wani_file_range {
 WANI_IMPORT("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_t handle, uint64_t offset,
     uint64_t length, void* buffer, uint32_t capacity, uint32_t* bytes);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
+WANI_IMPORT("file_flush_cache") uint32_t wani_file_flush_cache(uint32_t handle, uint32_t mode);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
 /* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.

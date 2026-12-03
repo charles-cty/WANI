@@ -29,7 +29,7 @@ public:
     FileResult zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end);
     FileResult allocated_ranges(std::uint32_t id, std::uint64_t offset, std::uint64_t length,
         void* buffer, std::uint32_t capacity);
-    FileResult flush(std::uint32_t id);
+    FileResult flush(std::uint32_t id, std::uint32_t mode = 0);
     FileResult lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode);
     FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);
     FileResult set_delete_pending(std::uint32_t id, bool pending);

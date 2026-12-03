@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 45 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 46 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -57,6 +57,7 @@ execution without returning.
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
 | `flush` | Flush a writable file |
+| `file_flush_cache` | Flush data or data and metadata for a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
 | `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
@@ -108,6 +109,7 @@ file_make_sparse(handle:i32) -> i32
 file_zero_range(handle:i32, begin:i64, end:i64) -> i32
 file_allocated_ranges(handle:i32, offset:i64, length:i64, buffer:i32, capacity:i32, bytes_out:i32) -> i32
 flush(handle:i32) -> i32
+file_flush_cache(handle:i32, mode:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
@@ -286,7 +288,14 @@ consumes no session handle. The worker validates both buffers and copies
 the path before writing the result. A failed query preserves the destination.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
-refund it. Both resize and flush require output-file write authority.
+refund it. Resize and both flush calls require output-file write authority.
+
+`flush` requests a full native file flush. `file_flush_cache` selects one
+of three alternatives on the same file handle. Mode 1 writes data out of the
+operating system cache. Mode 2 writes data and metadata out of that cache.
+Mode 3 writes data and requests a storage-device flush, with reduced
+timestamp updates where the filesystem supports them. The broker routes both
+imports through the same request type and checks the handle before dispatch.
 
 `file_allocate` takes a byte count on a writable output handle. Allocation
 growth charges the requested size above the current allocation against the

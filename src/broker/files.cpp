@@ -297,12 +297,12 @@ FileResult Files::allocated_ranges(std::uint32_t id, std::uint64_t offset, std::
     return found->second.opened->file.allocated_ranges(offset, length, buffer, capacity);
 }
 
-FileResult Files::flush(std::uint32_t id)
+FileResult Files::flush(std::uint32_t id, std::uint32_t mode)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.opened->file.flush();
+    return found->second.opened->file.flush(mode);
 }
 
 FileResult Files::lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode)

@@ -429,7 +429,9 @@ static int check_sparse_file(void)
     CHECK(DeviceIoControl(file, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &count, NULL) && count == 0);
     range.FileOffset.QuadPart = 6;
     range.BeyondFinalZero.QuadPart = 12;
-    CHECK(DeviceIoControl(file, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &count, NULL) && count == 0);
+    OVERLAPPED completion = {0};
+    CHECK(DeviceIoControl(file, FSCTL_SET_ZERO_DATA, &range, sizeof(range), NULL, 0, &count, &completion) && count == 0);
+    CHECK(GetOverlappedResult(file, &completion, &count, FALSE) && count == 0);
     distance.QuadPart = 0;
     CHECK(SetFilePointerEx(file, distance, &position, FILE_CURRENT) && position.QuadPart == 3);
     CHECK(SetFilePointerEx(file, distance, NULL, FILE_BEGIN));
@@ -483,6 +485,17 @@ int main(int argc, char** argv)
     DWORD control_bytes = 99;
     CHECK(DeviceIoControl(input, FSCTL_GET_COMPRESSION, NULL, 0, &format, sizeof(format), &control_bytes, NULL) &&
         control_bytes == sizeof(format) && format == compression.CompressionFormat);
+    OVERLAPPED control = {0};
+    format = UINT16_MAX;
+    CHECK(DeviceIoControl(input, FSCTL_GET_COMPRESSION, NULL, 0, &format, sizeof(format), &control_bytes, &control) &&
+        control.Internal == 0 && control.InternalHigh == sizeof(format) && format == compression.CompressionFormat);
+    CHECK(GetOverlappedResult(input, &control, &control_bytes, FALSE) && control_bytes == sizeof(format));
+#ifdef __wasm__
+    control.hEvent = input;
+    format = UINT16_MAX;
+    CHECK(!DeviceIoControl(input, FSCTL_GET_COMPRESSION, NULL, 0, &format, sizeof(format), &control_bytes, &control) &&
+        GetLastError() == ERROR_NOT_SUPPORTED && format == UINT16_MAX);
+#endif
     LARGE_INTEGER size, distance, position;
     CHECK(GetFileSizeEx(input, &size) && size.QuadPart == 131077);
     DWORD high = UINT32_MAX;

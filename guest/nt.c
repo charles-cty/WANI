@@ -2425,11 +2425,20 @@ NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameters,
     ULONG parameter_length, IO_STATUS_BLOCK* io)
 {
-    if (flags || parameters || parameter_length) {
-        io->Information = 0;
-        return io->Status = STATUS_NOT_SUPPORTED;
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    io->Information = 0;
+    if (parameters || parameter_length) return io->Status = STATUS_NOT_SUPPORTED;
+    uint32_t mode;
+    switch (flags) {
+    case 0: return NtFlushBuffersFile(handle, io);
+    case 1: mode = WANI_FLUSH_DATA_IN_MEMORY; break; /* FLUSH_FLAGS_FILE_DATA_ONLY */
+    case 2: mode = WANI_FLUSH_DATA_AND_METADATA_IN_MEMORY; break; /* FLUSH_FLAGS_NO_SYNC */
+    case 4: mode = WANI_FLUSH_DATA_TO_STORAGE; break; /* FLUSH_FLAGS_FILE_DATA_SYNC_ONLY */
+    default: return io->Status = STATUS_NOT_SUPPORTED;
     }
-    return NtFlushBuffersFile(handle, io);
+    const unsigned slot = find_file_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    return io->Status = (NTSTATUS)wani_file_flush_cache(handles[slot].id, mode);
 }
 
 NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
@@ -2437,7 +2446,9 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
 {
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+    /* The controls below complete inline and do not use the caller's context. */
+    (void)context;
+    if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
     if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION &&
         code != FSCTL_QUERY_ALLOCATED_RANGES)
         return io->Status = STATUS_INVALID_DEVICE_REQUEST;

@@ -263,9 +263,10 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             request.offset <= INT64_MAX && request.length <= INT64_MAX - request.offset;
     case Operation::close:
     case Operation::file_duplicate:
-    case Operation::flush:
     case Operation::file_make_sparse:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
+    case Operation::flush:
+        return request.flags <= WANI_FLUSH_DATA_TO_STORAGE && request.offset == 0 && request.length == 0;
     case Operation::resize:
     case Operation::file_allocate:
         return request.flags == 0 && request.offset <= INT64_MAX && request.length == 0;

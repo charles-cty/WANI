@@ -59,6 +59,9 @@ uint32_t wani_main(void)
     if (wani_file_query(first, WANI_FILE_BASIC, &info) != WANI_STATUS_INVALID_HANDLE || info.size != 123) return 12;
     if (wani_resize(second, 0) != WANI_STATUS_ACCESS_DENIED) return 13;
     if (wani_flush(second) != WANI_STATUS_ACCESS_DENIED) return 14;
+    if (wani_file_flush_cache(second, WANI_FLUSH_DATA_IN_MEMORY) != WANI_STATUS_ACCESS_DENIED ||
+        wani_file_flush_cache(second, 0) != WANI_STATUS_INVALID_PARAMETER ||
+        wani_file_flush_cache(second, UINT32_MAX) != WANI_STATUS_INVALID_PARAMETER) return 98;
     uint32_t directory;
     if (wani_open(1, "", 0, WANI_OPEN_DIRECTORY, &directory)) return 15;
     uint32_t extra = 99;

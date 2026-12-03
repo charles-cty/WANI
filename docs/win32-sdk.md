@@ -171,18 +171,17 @@ for these filesystem controls:
   The broker clips the interval at EOF and charges the affected bytes to
   the write budget before dispatch. EOF and the file position stay the same.
 
-Pass a null output buffer, zero output size, and a null overlapped pointer.
+Pass a null output buffer and zero output size.
 See `FILE_SUPPORTS_SPARSE_FILES` in the volume flags before marking a file
 sparse. Clearing sparse mode is unsupported.
 
 `DeviceIoControl(FSCTL_GET_COMPRESSION)` returns the compression format as a
-`USHORT` on a granted file or directory handle. Pass no input and a null
-overlapped pointer.
+`USHORT` on a granted file or directory handle. Pass no input.
 
 Use `DeviceIoControl(FSCTL_QUERY_ALLOCATED_RANGES)` on an ordinary file opened
 with read access. Pass a `FILE_ALLOCATED_RANGE_BUFFER` with the starting
-offset and length, an output buffer for records of the same type, and a null
-overlapped pointer. A complete query succeeds, including a query with zero
+offset and length and an output buffer for records of the same type.
+A complete query succeeds, including a query with zero
 reported bytes in a hole. If the output holds only some records, the call
 reports `ERROR_MORE_DATA` and the bytes of the complete records it returned.
 Continue at the end of the last range. A buffer that cannot hold the first
@@ -190,6 +189,9 @@ record returns `ERROR_INSUFFICIENT_BUFFER` if the interval has allocated
 bytes. The SDK returns at most 64 KiB of records per call. Use the reported
 ranges with file reads and writes to copy allocated data to a sparse output,
 then set the output length to match the source.
+
+For these controls, pass a null overlapped pointer or an `OVERLAPPED`
+record with a null `hEvent`. The control completes before the call returns.
 
 ## Rebuild and relink the library
 
