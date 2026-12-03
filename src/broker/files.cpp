@@ -57,6 +57,22 @@ FileResult query_volume_attributes(const host::File& file, void* buffer)
     std::memcpy(buffer, &attributes, sizeof(attributes));
     return {};
 }
+
+FileResult query_path(const host::File& directory, std::string_view path, std::uint32_t kind, void* result)
+{
+    if (!metadata_size(Operation::path_info, kind)) return {WANI_STATUS_INVALID_PARAMETER};
+    host::File file;
+    const auto status = directory.open_metadata(path, file);
+    if (status) return {status};
+    switch (kind) {
+    case WANI_PATH_BASIC: return query_record(result, file, &host::File::information);
+    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, result);
+    case WANI_FILE_STAT: return query_record(result, file, &host::File::stat);
+    case WANI_FILE_STAT_LX: return query_record(result, file, &host::File::stat_lx);
+    case WANI_FILE_CASE_SENSITIVITY: return query_record(result, file, &host::File::case_sensitivity);
+    }
+    return {WANI_STATUS_INVALID_PARAMETER};
+}
 }
 
 Files::Files(const std::filesystem::path& input, const std::filesystem::path& output,
@@ -208,18 +224,16 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
 {
     if (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY)
         return {WANI_STATUS_INVALID_PARAMETER};
-    if (!metadata_size(Operation::path_info, kind)) return {WANI_STATUS_INVALID_PARAMETER};
-    host::File file;
-    const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open_metadata(path, file);
-    if (status) return {status};
-    switch (kind) {
-    case WANI_PATH_BASIC: return query_record(result, file, &host::File::information);
-    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, result);
-    case WANI_FILE_STAT: return query_record(result, file, &host::File::stat);
-    case WANI_FILE_STAT_LX: return query_record(result, file, &host::File::stat_lx);
-    case WANI_FILE_CASE_SENSITIVITY: return query_record(result, file, &host::File::case_sensitivity);
-    }
-    return {WANI_STATUS_INVALID_PARAMETER};
+    return query_path(directory == WANI_INPUT_DIRECTORY ? input_ : output_, path, kind, result);
+}
+
+FileResult Files::path_information_at(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result)
+{
+    const auto found = files_.find(directory);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
+    if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
+    return query_path(found->second.opened->file, path, kind, result);
 }
 
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)

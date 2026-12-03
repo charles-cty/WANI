@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <winternl.h>
+#include <stdint.h>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
 
 static int check_dos_devices(void)
@@ -84,6 +85,15 @@ int main(void)
     lx.FileId.QuadPart = -1;
     CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatLxByNameInfo, &lx, sizeof(lx)));
     CHECK(lx.FileId.QuadPart == -1);
+    HANDLE root = CreateFileW(L"input", GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    CHECK(root != INVALID_HANDLE_VALUE);
+    UNICODE_STRING path = RTL_CONSTANT_STRING(L"junction\\secret");
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, root, NULL);
+    FILE_BASIC_INFORMATION basic = {.FileAttributes = UINT32_MAX};
+    CHECK(NtQueryAttributesFile(&attributes, &basic) == (NTSTATUS)0xc0000022 && basic.FileAttributes == UINT32_MAX);
+    CHECK(CloseHandle(root));
     DWORD high = 1;
     CHECK(GetCompressedFileSizeW(L"output/junction/secret", &high) == INVALID_FILE_SIZE && high == 1);
     CHECK(!CreateDirectoryW(L"input/denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);

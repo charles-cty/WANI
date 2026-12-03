@@ -28,9 +28,9 @@ entry points. The tables describe the supported modes and workflows.
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, set or clear sparse allocation, or zero a range in a writable output |
-| `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
-| `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
-| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` for a file or directory under either grant |
+| `NtQueryAttributesFile` | Basic metadata for a file or directory by grant path or relative to a directory listing handle |
+| `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF by grant path or relative to a directory listing handle |
+| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` by grant path or relative to a directory listing handle |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
@@ -91,8 +91,13 @@ independently. Use `OBJ_INHERIT` and `OBJ_PROTECT_CLOSE` to set the duplicate's
 handle flags. Add `DUPLICATE_SAME_ATTRIBUTES` to copy the source flags.
 
 Path metadata queries accept both grant roots, ordinary files, and directories.
-A trailing separator requires a directory. The broker opens and closes a
-temporary metadata handle within the grant. The query consumes no session handle.
+Set `OBJECT_ATTRIBUTES.RootDirectory` to an open directory listing handle to
+query a counted name relative to that directory. An empty relative name
+selects the directory itself. A trailing separator requires a directory.
+The broker rejects metadata-only handles as lookup roots. It also rejects
+parent components, alternate data streams, and reparse points during lookup.
+The broker opens and closes a temporary metadata handle within the grant.
+The query consumes no session handle.
 
 The stat classes report sizes, timestamps, file IDs, and attributes. The basic
 stat class also includes volume identity and device information. The LX stat

@@ -10,11 +10,11 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **47 imports**. File, directory, and
-volume operations account for 23 of the 47 imports (48.9%). Standard streams
+to 31 at `c17e0b0`. The current ABI has **48 imports**. File, directory, and
+volume operations account for 24 of the 48 imports (50%). Standard streams
 account for six more, including terminal queries and text I/O. An environment
 import retrieves the startup values that the launcher grants. The 2011
-Drawbridge ABI had 36 calls, eleven fewer than the current WANI ABI. Its 12
+Drawbridge ABI had 36 calls, twelve fewer than the current WANI ABI. Its 12
 stream calls (33%) also cover networking
 and mappings. The WANI broker has 29 guest-requested operations plus session
 completion.
@@ -66,8 +66,8 @@ stream calls include mapping and accepting a client. Section 4 lists three
 attribute and name queries and gives no field layout for `DK_STREAM_ATTRIBUTES`.
 `wani_v1` used 12 imports for read-only file and volume metadata alone, including
 an identity pair, a file index, storage alignment and compression, and six
-volume records. The current ABI uses two typed query imports plus the distinct
-path and name queries for the same metadata. The directory query returns twelve NT record
+volume records. The current ABI uses typed queries for the records and
+separate imports for resolving paths or returning names. The directory query returns twelve NT record
 classes with their matching and cursor semantics. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
 [WANI record definitions](../src/common/guest_abi.h#L120) ·
 [Directory enumeration](directory-enumeration.md#nt-records-and-cursor-semantics)
@@ -106,11 +106,11 @@ wrappers and Wine's `ProcessPrng`. The broker uses the Windows system RNG.
 | `volume_info`, `filesystem_info`, `volume_space`, `volume_usage`, `volume_device`, `volume_sectors` | One `volume_query` import with typed selectors. Basic capacity and detailed usage retain distinct native queries and results. The combined selector can retrieve volume and filesystem attributes in one request. [Volume contract](runtime-design.md#internal-guest-abi) |
 | `file_info`, `file_identity`, `file_index`, `file_storage` | One `file_query` import. The file index and the volume plus 128-bit file identity remain distinct. Alignment and compression are separate selectors. The summary selector can retrieve the records needed for `FileAllInformation` in one request. [File contract](runtime-design.md#internal-guest-abi) |
 
-The consolidation keeps `path_info` for grant-relative lookup without a guest
-handle and `file_name` for variable-length normalized names and partial results.
-The stat, case sensitivity, and compression selectors serve both `path_info`
-and `file_query`. The broker resolves the path under a grant or uses the
-already open session handle, then returns the same bounded record.
+`path_info` resolves paths from a grant. `path_info_at` resolves paths from
+a directory listing handle with a full session ID. Both use the same broker
+operation. The stat, case sensitivity, and compression selectors also serve
+`file_query`, which queries an already open object. `file_name` returns
+variable-length normalized names and can return partial results.
 Duplication shares open state and allocates another ID. Reopen creates
 independent state under read or metadata rules. Deletion and renaming require
 delete access. Resize charges the write budget on extension. Standard streams

@@ -72,6 +72,12 @@ uint32_t wani_main(void)
     if (wani_get_path_info(1, "", 0, &info) || !(info.attributes & 0x10u)) return 36;
     if (wani_get_path_info(2, "output.bin", 10, &info) || info.size != 5 || (info.attributes & 0x10u)) return 37;
     if (wani_get_path_info(1, "../secret", 9, &info) != WANI_STATUS_INVALID_PARAMETER || info.size != 5) return 38;
+    if (wani_get_path_info_at(directory, WANI_PATH_BASIC, "input.bin", 9, &info) || info.size != 5) return 100;
+    if (wani_get_path_info_at(directory, WANI_PATH_BASIC, "../secret", 9, &info) != WANI_STATUS_INVALID_PARAMETER ||
+        info.size != 5) return 101;
+    wani_file_info root_info;
+    if (wani_get_path_info_at(directory, WANI_PATH_BASIC, "", 0, &root_info) ||
+        !(root_info.attributes & 0x10u)) return 104;
     uint16_t mask[] = {'i','n','p','u','t','.','b','i','n'};
     /* Input mask and output deliberately overlap: dispatch must use its copy. */
     for (unsigned i = 0; i < sizeof(mask); ++i) data[i] = ((unsigned char*)mask)[i];
@@ -79,6 +85,8 @@ uint32_t wani_main(void)
         (const uint16_t*)data, sizeof(mask), data, sizeof(data), &count) || count != 30) return 16;
     if (data[12] != 'i' || data[13] != 0 || data[28] != 'n') return 17;
     if (wani_close(directory)) return 18;
+    if (wani_get_path_info_at(directory, WANI_PATH_BASIC, "input.bin", 9, &info) != WANI_STATUS_INVALID_HANDLE ||
+        info.size != 5) return 102;
     if (wani_file_duplicate(first, &extra) != WANI_STATUS_INVALID_HANDLE || extra != 99) return 55;
     if (wani_file_duplicate(second, &extra) || extra == second || extra == first) return 56;
     if (wani_read(extra, 1, data, 1, &count) || count != 1 || data[0] != 'B') return 57;
@@ -190,6 +198,8 @@ uint32_t wani_main(void)
     if (wani_volume_query(directory, WANI_VOLUME_FILESYSTEM, &filesystem) || !filesystem.name_units) return 46;
     if (wani_directory_query(directory, 12u << 8, 0, 0, data, sizeof(data), &count) != WANI_STATUS_ACCESS_DENIED)
         return 47;
+    if (wani_get_path_info_at(directory, WANI_PATH_BASIC, "output.bin", 10, &info) != WANI_STATUS_ACCESS_DENIED)
+        return 103;
     wani_volume_space space;
     if (wani_volume_query(directory, WANI_VOLUME_SPACE, &space) || !space.total_units || !space.bytes_per_sector) return 48;
     wani_volume_usage usage;

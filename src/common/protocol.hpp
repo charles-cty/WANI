@@ -253,7 +253,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_reopen:
         return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
     case Operation::path_info:
-        return request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES &&
+        return request.offset <= 1 && request.length <= WANI_MAX_PATH_BYTES &&
             metadata_size(request.operation, request.flags) != 0;
     case Operation::file_name:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_FILE_NAME_BYTES &&

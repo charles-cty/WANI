@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 47 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 48 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -46,6 +46,7 @@ execution without returning.
 | `terminal_write` | Write text to a granted standard output terminal under the shared stream budget |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
 | `path_info` | Query a fixed-size metadata record for a relative path under either grant |
+| `path_info_at` | Query the same records for a path relative to a directory listing handle |
 | `file_query` | Query fixed-size metadata for an open file or directory |
 | `volume_query` | Query fixed-size metadata for the volume of an open file or directory |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
@@ -99,6 +100,7 @@ terminal_read(mode:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 terminal_write(stream:i32, encoding:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
 path_info(options:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
+path_info_at(directory:i32, kind:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
 file_query(handle:i32, kind:i32, result_out:i32) -> i32
 volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
@@ -289,11 +291,18 @@ through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_COMPRESSION` (5),
 `WANI_FILE_STAT` (8), `WANI_FILE_CASE_SENSITIVITY` (9), or
 `WANI_FILE_STAT_LX` (10). Basic returns
 `wani_file_info`. The other selectors return the same records as `file_query`.
-UTF-8 paths use the same components as `open`. An empty path selects the grant
-root. A trailing slash or backslash requires a directory. The broker opens the object with
-metadata access, queries it, and closes it within the request. The query
-consumes no session handle. The worker validates both buffers and copies
-the path before writing the result. A failed query preserves the destination.
+`path_info_at` takes a full session handle ID and the same selector in a
+separate argument. The handle must name a directory opened for listing.
+The broker keeps that directory and its ancestors open without delete sharing
+for the lifetime of the handle. A metadata-only directory handle can query
+its own records through `file_query` and `volume_query`.
+
+Both imports use the same broker request. UTF-8 paths use the same components
+as `open`. An empty path selects the starting directory. A trailing slash or
+backslash requires a directory. The broker opens the object with metadata
+access, queries it, and closes it within the request. The query consumes no
+session handle. The worker validates both buffers and copies the path before
+writing the result. A failed query preserves the destination.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
 refund it. Resize and both flush calls require output-file write authority.

@@ -580,6 +580,33 @@ m3ApiRawFunction(file_reopen)
     m3ApiReturn(response.status);
 }
 
+M3Result query_path(void* memory, std::uint32_t directory, std::uint32_t kind, std::uint32_t path,
+    std::uint32_t length, std::uint32_t result, bool relative, std::uint32_t& status)
+{
+    const auto size = wani::metadata_size(wani::Operation::path_info, kind);
+    if (!size) {
+        status = WANI_STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
+    if (!range(memory, path, length) || !range(memory, result, size)) return invalid_memory;
+    if (length > WANI_MAX_PATH_BYTES) {
+        status = WANI_STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
+    memcpy(channel.payload, static_cast<unsigned char*>(memory) + path, length);
+    wani::Request request{};
+    request.operation = wani::Operation::path_info;
+    request.handle = directory;
+    request.flags = kind;
+    request.offset = relative;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) memcpy(static_cast<unsigned char*>(memory) + result, channel.payload, size);
+    status = response.status;
+    return nullptr;
+}
+
 m3ApiRawFunction(path_info)
 {
     (void)runtime; (void)_ctx;
@@ -588,22 +615,24 @@ m3ApiRawFunction(path_info)
     m3ApiGetArg(std::uint32_t, path);
     m3ApiGetArg(std::uint32_t, length);
     m3ApiGetArg(std::uint32_t, result);
-    const auto kind = options >> WANI_PATH_QUERY_SHIFT;
-    const auto size = wani::metadata_size(wani::Operation::path_info, kind);
-    if (!size) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
-    if (!range(_mem, path, length) || !range(_mem, result, size)) return invalid_memory;
-    if (length > WANI_MAX_PATH_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
-    memcpy(channel.payload, static_cast<unsigned char*>(_mem) + path, length);
-    wani::Request request{};
-    request.operation = wani::Operation::path_info;
-    request.handle = options & WANI_PATH_GRANT_MASK;
-    request.flags = kind;
-    request.length = length;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    if (!response.status)
-        memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, size);
-    m3ApiReturn(response.status);
+    std::uint32_t status;
+    if (const auto error = query_path(_mem, options & WANI_PATH_GRANT_MASK, options >> WANI_PATH_QUERY_SHIFT,
+        path, length, result, false, status)) return error;
+    m3ApiReturn(status);
+}
+
+m3ApiRawFunction(path_info_at)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, directory);
+    m3ApiGetArg(std::uint32_t, kind);
+    m3ApiGetArg(std::uint32_t, path);
+    m3ApiGetArg(std::uint32_t, length);
+    m3ApiGetArg(std::uint32_t, result);
+    std::uint32_t status;
+    if (const auto error = query_path(_mem, directory, kind, path, length, result, true, status)) return error;
+    m3ApiReturn(status);
 }
 
 const void* file_io(std::uint64_t* stack, void* memory, bool writing)
@@ -977,7 +1006,8 @@ std::uint32_t execute()
         {"memory_usage", "i(i)", memory_usage},
         {"random_bytes", "i(ii)", random_bytes},
         {"stream_write", "i(iiii)", stream_write},
-        {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
+        {"path_info", "i(iiii)", path_info}, {"path_info_at", "i(iiiii)", path_info_at},
+        {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"file_flush_cache", "i(ii)", file_flush_cache},
         {"file_allocate", "i(iI)", file_allocate},

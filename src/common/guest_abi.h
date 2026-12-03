@@ -187,6 +187,9 @@ typedef struct wani_file_info {
 /* The low 16 bits select a grant. The high 16 bits select the result record. */
 WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t options, const char* path,
     uint32_t path_bytes, void* info);
+/* Use the same selectors with a session directory listing handle as the root. */
+WANI_IMPORT("path_info_at") uint32_t wani_get_path_info_at(uint32_t directory, uint32_t kind,
+    const char* path, uint32_t path_bytes, void* info);
 typedef struct wani_file_stat {
     uint64_t index;
     int64_t creation_time, access_time, write_time, change_time;

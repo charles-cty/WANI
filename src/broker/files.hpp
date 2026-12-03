@@ -22,6 +22,7 @@ public:
     FileResult query_file(std::uint32_t id, std::uint32_t kind, void* buffer);
     FileResult query_volume(std::uint32_t id, std::uint32_t kind, void* buffer);
     FileResult path_information(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result);
+    FileResult path_information_at(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result);
     FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult allocate(std::uint32_t id, std::uint64_t size);

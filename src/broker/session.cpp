@@ -75,7 +75,8 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         }
         case wani::Operation::path_info: {
             const std::string_view path(reinterpret_cast<char*>(payload.data()), request.length);
-            result = files.path_information(request.handle, path, request.flags, payload.data());
+            result = request.offset ? files.path_information_at(request.handle, path, request.flags, payload.data())
+                                    : files.path_information(request.handle, path, request.flags, payload.data());
             if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
             break;
         }
