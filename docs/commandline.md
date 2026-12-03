@@ -51,6 +51,14 @@ consumes no input. Reads and writes remain subject to the session deadline.
 open standard stream handles. Unavailable or closed stream handles report
 `FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
 
+Use `GetConsoleMode` on an inherited stdout or stderr handle to check whether
+it is a Windows console. For a console, `GetConsoleOutputCP` reports its
+encoding. `WriteConsoleW` writes UTF-16, and `WriteConsoleA` writes bytes in
+the console output code page. Pass a null reserved argument. A call accepts
+up to 32,768 UTF-16 code units or 65,536 ANSI bytes. Text output uses the
+shared standard-output budget. For a file or pipe, use `WriteFile` to write
+the byte encoding chosen by the application.
+
 Use `SetStdHandle` to bind a guest handle to standard input, standard output,
 or standard error. `SetStdHandleEx` can also return the previous binding.
 Pass null to clear a slot. Changing a slot preserves the lifetime and access
@@ -92,3 +100,5 @@ WANI, including the command-line query, startup environment, standard-handle
 replacement, binary stdout, separate stderr, and exit code 37. `streams` checks
 binary stdin, EOF, the input grant, unbinding and restoring standard input,
 shared output quotas, closure, broken pipes, and blocked reads and writes.
+The suite also checks console text through a Windows pseudoconsole and
+verifies that console calls reject redirected pipes.

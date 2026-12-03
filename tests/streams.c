@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
+#include <consoleapi.h>
 static unsigned char block[65536];
 int main(int argc, char** argv)
 {
@@ -7,6 +8,28 @@ int main(int argc, char** argv)
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
+    if (argv[1][0] == 't') {
+        DWORD mode;
+        if (!GetConsoleMode(output, &mode)) return 60 + GetLastError();
+        if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
+        const UINT code_page = GetConsoleOutputCP();
+        if (!code_page) return 49;
+        const WCHAR wide[] = L"WANI-W-\x03a9-\x4e2d\r\n";
+        if (!WriteConsoleW(output, wide, ARRAYSIZE(wide) - 1, &count, NULL) || count != ARRAYSIZE(wide) - 1) return 50;
+        const char narrow[] = "WANI-A\r\n";
+        if (!WriteConsoleA(error, narrow, sizeof(narrow) - 1, &count, NULL) || count != sizeof(narrow) - 1) return 51;
+        if (!CloseHandle(output) || GetConsoleOutputCP() != code_page) return 56;
+        return 0;
+    }
+    if (argv[1][0] == 'r') {
+        DWORD mode = 99;
+        if (GetConsoleMode(output, &mode) || GetLastError() != ERROR_INVALID_HANDLE || mode != 99) return 52;
+        if (GetConsoleOutputCP() || GetLastError() != ERROR_INVALID_HANDLE) return 53;
+        count = 99;
+        if (WriteConsoleW(output, L"X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 54;
+        if (WriteConsoleA(error, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 55;
+        return 0;
+    }
     if (argv[1][0] == 'u') {
         if (GetStdHandle(STD_INPUT_HANDLE) != NULL) return 28;
         STARTUPINFOW startup;

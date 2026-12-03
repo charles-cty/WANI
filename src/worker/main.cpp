@@ -375,6 +375,27 @@ m3ApiRawFunction(text_compare)
     m3ApiReturn(WANI_STATUS_SUCCESS);
 }
 
+M3Result write_stream(void* memory, std::uint32_t stream, std::uint32_t encoding, std::uint32_t buffer,
+    std::uint32_t length, std::uint32_t result, std::uint32_t& status)
+{
+    if (!range(memory, buffer, length) || !range(memory, result, 4)) return invalid_memory;
+    if (!wani::valid_stream_write(stream, encoding, length)) {
+        status = WANI_STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
+    memcpy(channel.payload, static_cast<unsigned char*>(memory) + buffer, length);
+    wani::Request request{};
+    request.operation = wani::Operation::stream_write;
+    request.handle = stream;
+    request.flags = encoding;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response) || (encoding == WANI_TERMINAL_UTF16 && (response.value & 1))) return failed_channel;
+    if (!response.status) result_word(memory, result, response.value);
+    status = response.status;
+    return nullptr;
+}
+
 m3ApiRawFunction(stream_write)
 {
     (void)runtime; (void)_ctx;
@@ -383,13 +404,39 @@ m3ApiRawFunction(stream_write)
     m3ApiGetArg(std::uint32_t, buffer);
     m3ApiGetArg(std::uint32_t, length);
     m3ApiGetArg(std::uint32_t, result);
-    if (!range(_mem, buffer, length) || !range(_mem, result, 4)) return invalid_memory;
-    if ((stream != 1 && stream != 2) || length > WANI_MAX_TRANSFER_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
-    memcpy(channel.payload, static_cast<unsigned char*>(_mem) + buffer, length);
+    std::uint32_t status;
+    if (const auto error = write_stream(_mem, stream, 0, buffer, length, result, status)) return error;
+    m3ApiReturn(status);
+}
+
+m3ApiRawFunction(terminal_write)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, stream);
+    m3ApiGetArg(std::uint32_t, encoding);
+    m3ApiGetArg(std::uint32_t, buffer);
+    m3ApiGetArg(std::uint32_t, length);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!encoding) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    std::uint32_t status;
+    if (const auto error = write_stream(_mem, stream, encoding, buffer, length, result, status)) return error;
+    m3ApiReturn(status);
+}
+
+m3ApiRawFunction(terminal_query)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, stream);
+    m3ApiGetArg(std::uint32_t, kind);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, result, 4)) return invalid_memory;
+    if (!wani::valid_terminal_query(stream, kind)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     wani::Request request{};
-    request.operation = wani::Operation::stream_write;
+    request.operation = wani::Operation::terminal_query;
     request.handle = stream;
-    request.length = length;
+    request.flags = kind;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (!response.status) result_word(_mem, result, response.value);
@@ -888,7 +935,8 @@ std::uint32_t execute()
         {"file_delete_pending", "i(ii)", file_delete_pending},
         {"file_rename", "i(iii)", file_rename},
         {"stream_read", "i(iii)", stream_read},
-        {"stream_kind", "i(ii)", stream_kind}};
+        {"stream_kind", "i(ii)", stream_kind}, {"terminal_query", "i(iii)", terminal_query},
+        {"terminal_write", "i(iiiii)", terminal_write}};
     for (const auto& import : imports) {
         if (error) break;
         error = m3_LinkRawFunction(module, WANI_ABI_MODULE, import.name, import.signature, import.function);

@@ -13,7 +13,7 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup, random_bytes
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -197,6 +197,18 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
     }
     return 0;
 }
+inline bool valid_stream_write(std::uint32_t stream, std::uint32_t encoding, std::uint32_t length)
+{
+    return (stream == 1 || stream == 2) && length <= WANI_MAX_TRANSFER_BYTES &&
+        (encoding == 0 || encoding == WANI_TERMINAL_ANSI ||
+         (encoding == WANI_TERMINAL_UTF16 && !(length & 1)));
+}
+
+inline bool valid_terminal_query(std::uint32_t stream, std::uint32_t kind)
+{
+    return (stream == 1 || stream == 2) && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE);
+}
+
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {
     if (request.magic != protocol_magic || request.version != transport_version ||
@@ -246,14 +258,15 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_rename:
         return request.flags == 0 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::stream_write:
-        return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
-            (request.handle == 1 || request.handle == 2);
+        return request.offset == 0 && valid_stream_write(request.handle, request.flags, request.length);
     case Operation::stream_read:
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::stream_kind:
         return request.handle <= 2 && request.flags == 0 && request.offset == 0 && request.length == 0;
+    case Operation::terminal_query:
+        return request.offset == 0 && request.length == 0 && valid_terminal_query(request.handle, request.flags);
     case Operation::clock_zone:
         return request.handle == 0 && request.offset == 0 && request.length == 0 &&
             (request.flags == WANI_CLOCK_ZONE_DISPLAY ||

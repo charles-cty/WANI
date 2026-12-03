@@ -99,6 +99,10 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_STREAM_DISK 1u
 #define WANI_STREAM_CHARACTER 2u
 #define WANI_STREAM_PIPE 3u
+#define WANI_TERMINAL_ANSI 1u
+#define WANI_TERMINAL_UTF16 2u
+#define WANI_TERMINAL_MODE 1u
+#define WANI_TERMINAL_CODE_PAGE 2u
 #define WANI_FILE_BASIC 1u
 #define WANI_FILE_IDENTITY 2u
 #define WANI_FILE_INDEX 3u
@@ -316,6 +320,9 @@ WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const vo
 WANI_IMPORT("stream_read") uint32_t wani_stream_read(void* buffer, uint32_t capacity, uint32_t* transferred);
 /* Stream 0 is stdin, 1 is stdout, and 2 is stderr. */
 WANI_IMPORT("stream_kind") uint32_t wani_stream_kind(uint32_t stream, uint32_t* kind);
+WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, uint32_t* result);
+WANI_IMPORT("terminal_write") uint32_t wani_terminal_write(uint32_t stream, uint32_t encoding,
+    const void* buffer, uint32_t length, uint32_t* transferred);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

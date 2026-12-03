@@ -3,6 +3,25 @@
 #include <windows.h>
 
 namespace wani::host {
+static HANDLE output_handle(std::uint32_t stream)
+{
+    return GetStdHandle(stream == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+}
+
+static std::uint32_t terminal_error()
+{
+    return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
+}
+
+FileResult query_terminal(std::uint32_t stream, std::uint32_t kind)
+{
+    DWORD mode;
+    if (!GetConsoleMode(output_handle(stream), &mode)) return {terminal_error()};
+    if (kind == WANI_TERMINAL_MODE) return {WANI_STATUS_SUCCESS, mode};
+    const UINT code_page = GetConsoleOutputCP();
+    return code_page ? FileResult{WANI_STATUS_SUCCESS, code_page} : FileResult{terminal_error()};
+}
+
 FileResult stream_kind(std::uint32_t stream)
 {
     constexpr DWORD standard_handles[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
@@ -35,10 +54,18 @@ FileResult read_stdin(void* buffer, std::uint32_t capacity)
     }
 }
 
-FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t length)
+FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t length, std::uint32_t encoding)
 {
-    const HANDLE handle = GetStdHandle(stream == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    const HANDLE handle = output_handle(stream);
     DWORD written = 0;
+    if (encoding == WANI_TERMINAL_UTF16) {
+        if (!WriteConsoleW(handle, buffer, length / sizeof(wchar_t), &written, nullptr)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, written * static_cast<DWORD>(sizeof(wchar_t))};
+    }
+    if (encoding == WANI_TERMINAL_ANSI) {
+        if (!WriteConsoleA(handle, buffer, length, &written, nullptr)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, written};
+    }
     if (!WriteFile(handle, buffer, length, &written, nullptr)) {
         const DWORD error = GetLastError();
         return {error == ERROR_BROKEN_PIPE || error == ERROR_NO_DATA ? 0xc000014b :

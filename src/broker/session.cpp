@@ -129,7 +129,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         }
         case wani::Operation::stream_write: {
             if (request.length > stream_budget) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }
-            result = host::write_stream(request.handle, payload.data(), request.length);
+            result = host::write_stream(request.handle, payload.data(), request.length, request.flags);
             stream_budget -= result.value;
             break;
         }
@@ -145,6 +145,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 result = {WANI_STATUS_INVALID_HANDLE};
             if (request.handle == 0 && result.value == WANI_STREAM_CHARACTER)
                 result = {WANI_STATUS_INVALID_HANDLE};
+            break;
+        case wani::Operation::terminal_query:
+            result = host::query_terminal(request.handle, request.flags);
             break;
         case wani::Operation::clock_zone: {
             wani_time_zone zone{};

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "consoleapi.h"
 #include "realtimeapiset.h"
 #include "winioctl.h"
 #include <stdint.h>
@@ -103,6 +104,57 @@ static GuestStream* find_stream(HANDLE handle)
 {
     GuestStream* stream = standard_stream(handle);
     return stream && !stream->closed ? stream : NULL;
+}
+
+static uint32_t output_stream(HANDLE handle)
+{
+    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) return 1;
+    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) return 2;
+    return 0;
+}
+
+BOOL WINAPI GetConsoleMode(HANDLE handle, DWORD* mode)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (!mode) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    uint32_t result;
+    if (!set_ntstatus((NTSTATUS)wani_terminal_query(stream, WANI_TERMINAL_MODE, &result))) return FALSE;
+    *mode = result;
+    return TRUE;
+}
+
+UINT WINAPI GetConsoleOutputCP(void)
+{
+    uint32_t code_page;
+    NTSTATUS status = STATUS_INVALID_HANDLE;
+    if (!standard_output.closed) status = (NTSTATUS)wani_terminal_query(1, WANI_TERMINAL_CODE_PAGE, &code_page);
+    if (status && !standard_error.closed) status = (NTSTATUS)wani_terminal_query(2, WANI_TERMINAL_CODE_PAGE, &code_page);
+    return set_ntstatus(status) ? code_page : 0;
+}
+
+static BOOL write_console(HANDLE handle, const void* buffer, DWORD length, DWORD* written,
+    const void* reserved, uint32_t encoding, uint32_t unit_bytes)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (reserved || length > WANI_MAX_TRANSFER_BYTES / unit_bytes) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (!buffer && length) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    uint32_t transferred;
+    if (!set_ntstatus((NTSTATUS)wani_terminal_write(stream, encoding, buffer, length * unit_bytes, &transferred)))
+        return FALSE;
+    if (written) *written = transferred / unit_bytes;
+    return TRUE;
+}
+
+BOOL WINAPI WriteConsoleA(HANDLE handle, const void* buffer, DWORD length, DWORD* written, void* reserved)
+{
+    return write_console(handle, buffer, length, written, reserved, WANI_TERMINAL_ANSI, 1);
+}
+
+BOOL WINAPI WriteConsoleW(HANDLE handle, const void* buffer, DWORD length, DWORD* written, void* reserved)
+{
+    return write_console(handle, buffer, length, written, reserved, WANI_TERMINAL_UTF16, sizeof(WCHAR));
 }
 
 HANDLE WINAPI GetStdHandle(DWORD kind)

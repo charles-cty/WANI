@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-streams-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory "$root\input", "$root\output" | Out-Null
 try {
-    foreach ($mode in @('close', 'quota', 'broken', 'blocked', 'input', 'wait-input', 'ungranted')) {
+    foreach ($mode in @('close', 'quota', 'broken', 'blocked', 'input', 'wait-input', 'ungranted', 'redirected')) {
         $start = [Diagnostics.ProcessStartInfo]::new("$BuildDirectory\wani.exe")
         $start.UseShellExecute = $false
         $start.RedirectStandardOutput = $true
@@ -49,5 +49,8 @@ try {
             }
         } finally { $stdout.Dispose(); $stderr.Dispose(); $process.Dispose() }
     }
-    'Redirected input, stream quotas, closure, broken pipe, and deadlines passed'
+    $consoleArguments = @("$BuildDirectory\wani.exe", "$BuildDirectory\win32\streams.wasm", "$root\input", "$root\output")
+    & "$BuildDirectory\win32\console-native.exe" @consoleArguments
+    if ($LASTEXITCODE) { throw "Console stream test failed: $LASTEXITCODE" }
+    'Redirected streams, console output, stream quotas, closure, broken pipe, and deadlines passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
