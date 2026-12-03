@@ -4,6 +4,7 @@
 #include "host/process.hpp"
 #include "host/channel.hpp"
 #include "common/protocol.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -84,6 +85,11 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             }
             break;
         }
+        case wani::Operation::file_name:
+            result = files.normalized_name(request.handle, payload.data(), request.length);
+            if (!result.status || result.status == WANI_STATUS_BUFFER_OVERFLOW)
+                payload_size = (std::min)(result.value, request.length);
+            break;
         case wani::Operation::file_identity: {
             wani_file_identity identity{};
             result = files.identity(request.handle, identity);

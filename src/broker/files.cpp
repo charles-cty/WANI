@@ -34,7 +34,7 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::make_shared<host::File>(std::move(file)),
+    files_.emplace(id, File{std::make_shared<host::File>(std::move(file)), directory,
         mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
         (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0});
     return {WANI_STATUS_SUCCESS, id};
@@ -151,6 +151,14 @@ FileResult Files::volume_device(std::uint32_t id, wani_volume_device& result)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     return found->second.object->volume_device(result);
+}
+
+FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& file = found->second;
+    return file.object->normalized_name(file.grant == WANI_INPUT_DIRECTORY ? input_ : output_, buffer, capacity);
 }
 
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)

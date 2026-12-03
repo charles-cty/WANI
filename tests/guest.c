@@ -154,7 +154,13 @@ uint32_t wani_main(void)
         usage.bytes_per_sector != space.bytes_per_sector) return 74;
     wani_volume_device device;
     if (wani_get_volume_device(directory, &device) || !device.type) return 76;
+    uint16_t root_name = 0;
+    uint32_t name_bytes = 0;
+    if (wani_get_file_name(directory, &root_name, sizeof(root_name), &name_bytes) ||
+        name_bytes != sizeof(root_name) || root_name != '\\') return 78;
     if (wani_close(directory)) return 49;
+    if (wani_get_file_name(directory, &root_name, sizeof(root_name), &name_bytes) != WANI_STATUS_INVALID_HANDLE ||
+        name_bytes != sizeof(root_name) || root_name != '\\') return 79;
     space.total_units = 99;
     if (wani_get_volume_space(directory, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
         return 50;

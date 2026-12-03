@@ -58,11 +58,14 @@ int main(void)
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(boundary != INVALID_HANDLE_VALUE, 19);
     CHECK(ReadFile(boundary, &byte, 1, &count, NULL) && count == 1 && byte == 'X', 20);
+    CHECK(GetFinalPathNameByHandleW(boundary, NULL, 0, VOLUME_NAME_DOS) == position + 2, 23);
     CHECK(CloseHandle(boundary), 21);
     long_path[position++] = 'a';
     long_path[position] = 0;
     boundary = CreateFileW(long_path, GENERIC_READ, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(boundary == INVALID_HANDLE_VALUE && GetLastError() == ERROR_INVALID_PARAMETER, 22);
+    CHECK(rejected(L"\\\\?\\O:\\..\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_INVALID_PARAMETER), 24);
+    CHECK(rejected(L"\\\\?\\C:\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_ACCESS_DENIED), 25);
     return 0;
 }

@@ -371,6 +371,11 @@ int main(int argc, char** argv)
     CHECK(renamed_file.bytes >= suffix_bytes && renamed_file.bytes <= sizeof(renamed_file.name));
     for (DWORD i = 0; i < suffix_bytes / sizeof(WCHAR); ++i)
         CHECK(renamed_file.name[(renamed_file.bytes - suffix_bytes) / sizeof(WCHAR) + i] == renamed_suffix[i]);
+    WCHAR final_name[MAX_PATH];
+    const DWORD final_units = GetFinalPathNameByHandleW(file_copy, final_name, ARRAYSIZE(final_name), VOLUME_NAME_NONE);
+    CHECK(final_units >= ARRAYSIZE(renamed_suffix) - 1 && final_units < ARRAYSIZE(final_name));
+    for (DWORD i = 0; i < ARRAYSIZE(renamed_suffix); ++i)
+        CHECK(final_name[final_units + 1 - ARRAYSIZE(renamed_suffix) + i] == renamed_suffix[i]);
     FILE_DISPOSITION_INFO disposition = {TRUE};
     CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
     CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);

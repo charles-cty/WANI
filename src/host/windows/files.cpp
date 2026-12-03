@@ -5,6 +5,7 @@
 #include <winternl.h>
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
@@ -370,6 +371,39 @@ FileResult File::volume_device(wani_volume_device& result) const
         &device, sizeof(device), 4 /* FileFsDeviceInformation */);
     if (!status) result = device;
     return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const
+{
+    struct Name { ULONG bytes; WCHAR text[32767]; };
+    constexpr auto normalized = static_cast<FILE_INFORMATION_CLASS>(48);
+    const auto query_name = [](HANDLE handle, Name& target, std::wstring_view& name) -> std::uint32_t {
+        IO_STATUS_BLOCK io{};
+        const auto status = NtQueryInformationFile(handle, &io, &target, sizeof(target), normalized);
+        if (static_cast<std::uint32_t>(status) == WANI_STATUS_BUFFER_OVERFLOW) return WANI_STATUS_NAME_TOO_LONG;
+        if (status) return static_cast<std::uint32_t>(status);
+        if (io.Information < offsetof(Name, text) || target.bytes > sizeof(target.text) ||
+            target.bytes > io.Information - offsetof(Name, text) || target.bytes % sizeof(WCHAR))
+            return WANI_STATUS_INVALID_PARAMETER;
+        name = {target.text, target.bytes / sizeof(WCHAR)};
+        return !name.empty() && name.front() == L'\\' ? WANI_STATUS_SUCCESS : WANI_STATUS_INVALID_PARAMETER;
+    };
+
+    auto root_data = std::make_unique<Name>();
+    auto file_data = std::make_unique<Name>();
+    std::wstring_view root, name;
+    if (const auto status = query_name(NativeAccess::get(grant.object_), *root_data, root)) return {status};
+    if (const auto status = query_name(NativeAccess::get(object_), *file_data, name)) return {status};
+    if (root.back() == L'\\') root.remove_suffix(1);
+    if (name.substr(0, root.size()) != root) return {WANI_STATUS_ACCESS_DENIED};
+    name.remove_prefix(root.size());
+    if (name.empty()) name = L"\\";
+    if (name.front() != L'\\') return {WANI_STATUS_ACCESS_DENIED};
+
+    const auto required = static_cast<std::uint32_t>(name.size() * sizeof(WCHAR));
+    const auto copied = (std::min)(capacity, required);
+    if (copied) memcpy(buffer, name.data(), copied);
+    return {copied == required ? WANI_STATUS_SUCCESS : WANI_STATUS_BUFFER_OVERFLOW, required};
 }
 
 FileResult File::resize(std::uint64_t size) const

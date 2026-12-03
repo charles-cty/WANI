@@ -35,6 +35,7 @@ execution without returning.
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
 | `file_info` | Query size, allocation size, timestamps, attributes, and link count |
+| `file_name` | Query the normalized path of an open file or directory relative to its grant |
 | `path_info` | Query the same metadata for a relative path under either grant |
 | `file_identity` | Query the volume and file identity of an open file or directory |
 | `file_index` | Query the 64-bit filesystem index for an open object |
@@ -78,6 +79,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 file_info(handle:i32, info_out:i32) -> i32
+file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
 path_info(directory:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
 file_identity(handle:i32, identity_out:i32) -> i32
 file_index(handle:i32, index_out:i32) -> i32
@@ -189,6 +191,13 @@ running the broker. WANI enforces its session write budget separately.
 `volume_device` writes two little-endian 32-bit fields for an open session
 handle. The fields contain the backing volume's NT device type and
 characteristic bits. Errors preserve the output.
+
+`file_name` returns a counted UTF-16 name beginning with a backslash. The root
+name is a single backslash. The broker gets the normalized names of the file
+and the grant root from their existing handles, verifies the root prefix at a
+component boundary, and returns the suffix. The capacity is an even byte count
+up to 65,534. A short buffer receives the prefix that fits and the full byte
+count with `STATUS_BUFFER_OVERFLOW`. Other errors preserve both outputs.
 
 `file_storage` writes a 24-byte record for an existing session handle.
 Kind 1 returns the alignment requirement in bytes. Kind 2 returns the

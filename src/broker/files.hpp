@@ -27,6 +27,7 @@ public:
     FileResult volume_space(std::uint32_t id, wani_volume_space& result);
     FileResult volume_usage(std::uint32_t id, wani_volume_usage& result);
     FileResult volume_device(std::uint32_t id, wani_volume_device& result);
+    FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result);
     FileResult resize(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);
@@ -39,6 +40,7 @@ public:
 private:
     struct File {
         std::shared_ptr<host::File> object;
+        std::uint32_t grant;
         std::uint32_t mode;
         bool delete_access;
     };

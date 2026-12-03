@@ -162,6 +162,16 @@ prefix `\\?\` or `\\.\` on an absolute drive path is preserved. A buffer
 with room for all characters except the trailing backslash returns the root
 without that backslash. Host mount points are outside the guest namespace.
 
+`GetFinalPathNameByHandleW/A` can return a guest-qualified DOS path or a
+path relative to its guest volume with a leading backslash. Use
+`FILE_NAME_OPENED` for the spelling tracked by the handle. The default
+normalizes the path to the backing filesystem spelling within the grant.
+Use the resulting `\\?\I:\` or `\\?\O:\` path with `CreateFileW` to
+reopen a granted file.
+`GetFileInformationByHandleEx(FileNormalizedNameInfo)` returns the same
+normalized relative name in a counted `FILE_NAME_INFO` record. GUID and NT
+device name modes require APIs for guest volume identities.
+
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 either grant. They report available space and capacity on the backing volume.
 `GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage

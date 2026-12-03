@@ -280,6 +280,51 @@ typedef struct FileIdentity {
     uint64_t volume;
     unsigned char id[16];
 } FileIdentity;
+
+static int check_final_name(void)
+{
+    const HANDLE file = CreateFileW(L"input/FILE001.TXT", 0, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    const WCHAR suffix[] = L"\\file001.txt";
+    WCHAR path[MAX_PATH];
+    const DWORD required = GetFinalPathNameByHandleW(file, NULL, 0, VOLUME_NAME_DOS);
+    CHECK(required >= ARRAYSIZE(suffix) + 6 && required <= ARRAYSIZE(path));
+    path[0] = L'?';
+    CHECK(GetFinalPathNameByHandleW(file, path, required - 1, VOLUME_NAME_DOS) == required && path[0] == L'?');
+    CHECK(GetFinalPathNameByHandleW(file, path, required, VOLUME_NAME_DOS) == required - 1);
+    CHECK(path[0] == L'\\' && path[1] == L'\\' && path[2] == L'?' && path[3] == L'\\');
+    for (DWORD i = 0; i < ARRAYSIZE(suffix); ++i) CHECK(path[required - ARRAYSIZE(suffix) + i] == suffix[i]);
+    const HANDLE reopened = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(reopened != INVALID_HANDLE_VALUE && CloseHandle(reopened));
+
+    char narrow[MAX_PATH];
+    const DWORD ansi_count = GetFinalPathNameByHandleA(file, NULL, 0, VOLUME_NAME_DOS);
+    CHECK(ansi_count && ansi_count < ARRAYSIZE(narrow));
+    CHECK(GetFinalPathNameByHandleA(file, narrow, ansi_count + 1, VOLUME_NAME_DOS) == ansi_count && !narrow[ansi_count]);
+    const char narrow_suffix[] = "\\file001.txt";
+    CHECK(ansi_count >= sizeof(narrow_suffix) - 1);
+    for (DWORD i = 0; i < sizeof(narrow_suffix); ++i)
+        CHECK(narrow[ansi_count + 1 - sizeof(narrow_suffix) + i] == narrow_suffix[i]);
+
+    struct { ULONG bytes; WCHAR name[MAX_PATH]; } normalized;
+    IO_STATUS_BLOCK io;
+    CHECK(QueryFile(file, &io, &normalized, sizeof(normalized), 48 /* FileNormalizedNameInformation */) == 0);
+    CHECK(normalized.bytes >= sizeof(suffix) - sizeof(WCHAR) && normalized.bytes <= sizeof(normalized.name));
+#ifdef __wasm__
+    CHECK(required == ARRAYSIZE(suffix) + 6 && path[4] == L'I');
+    CHECK(normalized.bytes == sizeof(suffix) - sizeof(WCHAR));
+    CHECK(GetFileInformationByHandleEx(file, FileNormalizedNameInfo, &normalized, sizeof(normalized)));
+    for (DWORD i = 0; i < ARRAYSIZE(suffix) - 1; ++i) CHECK(normalized.name[i] == suffix[i]);
+    const WCHAR opened[] = L"\\FILE001.TXT";
+    CHECK(GetFinalPathNameByHandleW(file, path, ARRAYSIZE(path), FILE_NAME_OPENED | VOLUME_NAME_NONE) == ARRAYSIZE(opened) - 1);
+    for (DWORD i = 0; i < ARRAYSIZE(opened); ++i) CHECK(path[i] == opened[i]);
+#endif
+    CHECK(CloseHandle(file));
+    CHECK(!GetFinalPathNameByHandleW(file, path, ARRAYSIZE(path), VOLUME_NAME_DOS) && GetLastError() == ERROR_INVALID_HANDLE);
+    return 0;
+}
 static HANDLE directory(void)
 {
     UNICODE_STRING name;
@@ -387,6 +432,8 @@ int main(void)
     if (extended_error) return extended_error;
     const int narrow_error = check_narrow_file_names();
     if (narrow_error) return narrow_error;
+    const int final_name_error = check_final_name();
+    if (final_name_error) return final_name_error;
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);

@@ -12,6 +12,7 @@ typedef struct GuestOpenFile {
     BOOL directory;
     BOOL delete_pending;
     ACCESS_MASK access;
+    WCHAR drive;
     ULONG name_bytes;
     unsigned references;
     WCHAR* name;
@@ -387,6 +388,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc00000ef: return ERROR_INVALID_PARAMETER;
     case 0xc00000f0: return ERROR_INVALID_PARAMETER;
     case 0xc0000100: return ERROR_ENVVAR_NOT_FOUND;
+    case (uint32_t)STATUS_NAME_TOO_LONG: return ERROR_FILENAME_EXCED_RANGE;
     case 0xc0000003: return ERROR_INVALID_PARAMETER;
     case 0xc0000004: return ERROR_BAD_LENGTH;
     case 0xc0000005: return ERROR_NOACCESS;
@@ -519,6 +521,9 @@ NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR* source, UNI
 {
     (void)relative;
     if (!source) return STATUS_OBJECT_NAME_INVALID;
+    /* Accept the extended DOS spelling returned by GetFinalPathNameByHandle. */
+    if (source[0] == '\\' && source[1] == '\\' && source[2] == '?' && source[3] == '\\' &&
+        source[4] && source[5] == ':' && source[6] == '\\') source += 4;
     size_t source_length = 0;
     while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
     WCHAR path_storage[DOS_PATH_CAPACITY];
@@ -743,6 +748,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->position = 0;
         opened->directory = directory;
         opened->delete_pending = FALSE;
+        opened->drive = name->Buffer[0];
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
         if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
@@ -935,9 +941,46 @@ static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)
     return slot < ARRAYSIZE(handles) ? &handles[slot].flags : NULL;
 }
 
+NTSTATUS wani_query_file_object_name(HANDLE handle, void* result, ULONG length, ULONG* required, BOOL normalized)
+{
+    const unsigned slot = find_file_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    if (!result && length) return STATUS_ACCESS_VIOLATION;
+
+    const GuestOpenFile* file = handles[slot].file;
+    const ULONG prefix_bytes = sizeof(nt_dos_prefix) + 2 * sizeof(WCHAR);
+    const ULONG fixed_bytes = sizeof(OBJECT_NAME_INFORMATION) + prefix_bytes + sizeof(WCHAR);
+    unsigned char* output = result;
+    WCHAR* name = length >= fixed_bytes ? (WCHAR*)(output + sizeof(OBJECT_NAME_INFORMATION)) : NULL;
+    uint32_t path_bytes = file->name_bytes;
+    if (normalized) {
+        void* path = name ? (unsigned char*)name + prefix_bytes : NULL;
+        const ULONG capacity = name ? (length - fixed_bytes) & ~1u : 0;
+        const NTSTATUS status = (NTSTATUS)wani_get_file_name(handles[slot].id, path,
+            min(capacity, WANI_MAX_FILE_NAME_BYTES), &path_bytes);
+        if (status && status != STATUS_BUFFER_OVERFLOW) return status;
+    }
+    const ULONG size = fixed_bytes + path_bytes;
+    if (path_bytes + prefix_bytes + sizeof(WCHAR) > UINT16_MAX) return STATUS_NAME_TOO_LONG;
+    if (required) *required = size;
+    if (length < sizeof(OBJECT_NAME_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (length < size) return STATUS_BUFFER_OVERFLOW;
+
+    memcpy(name, nt_dos_prefix, sizeof(nt_dos_prefix));
+    name[ARRAYSIZE(nt_dos_prefix)] = file->drive;
+    name[ARRAYSIZE(nt_dos_prefix) + 1] = ':';
+    if (!normalized) memcpy((unsigned char*)name + prefix_bytes, file->name, path_bytes);
+    const USHORT bytes = prefix_bytes + path_bytes;
+    name[bytes / sizeof(WCHAR)] = 0;
+    const OBJECT_NAME_INFORMATION info = {{bytes, bytes + sizeof(WCHAR), name}};
+    memcpy(result, &info, sizeof(info));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* result,
     ULONG length, ULONG* required)
 {
+    if (kind == ObjectNameInformation) return wani_query_file_object_name(handle, result, length, required, FALSE);
     if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
     const ULONG size = sizeof(OBJECT_HANDLE_FLAG_INFORMATION);
     if (length < size) {
@@ -1224,7 +1267,8 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileAttributeTagInformation: required = sizeof(FILE_ATTRIBUTE_TAG_INFORMATION); break;
     case FileIdInformation: required = sizeof(FILE_ID_INFORMATION); break;
     case FileInternalInformation: required = sizeof(FILE_INTERNAL_INFORMATION); break;
-    case FileNameInformation: required = sizeof(FILE_NAME_INFORMATION); break;
+    case FileNameInformation:
+    case FileNormalizedNameInformation: required = sizeof(FILE_NAME_INFORMATION); break;
     case FileAllInformation: required = sizeof(FILE_ALL_INFORMATION); break;
     case FileAlignmentInformation: required = sizeof(FILE_ALIGNMENT_INFORMATION); break;
     case FileCompressionInformation: required = sizeof(FILE_COMPRESSION_INFO); break;
@@ -1244,6 +1288,17 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         memcpy(buffer, &handles[slot].file->name_bytes, header_bytes);
         return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
             length - header_bytes, header_bytes);
+    }
+    if (kind == FileNormalizedNameInformation) {
+        const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
+        const ULONG capacity = min((length - header_bytes) & ~1u, WANI_MAX_FILE_NAME_BYTES);
+        uint32_t name_bytes;
+        const NTSTATUS status = (NTSTATUS)wani_get_file_name(handles[slot].id,
+            (unsigned char*)buffer + header_bytes, capacity, &name_bytes);
+        if (status && status != STATUS_BUFFER_OVERFLOW) return io->Status = status;
+        memcpy(buffer, &name_bytes, sizeof(name_bytes));
+        io->Information = header_bytes + min(capacity, name_bytes);
+        return io->Status = status;
     }
     if (kind == FileInternalInformation || kind == FileAllInformation) {
         uint64_t index;

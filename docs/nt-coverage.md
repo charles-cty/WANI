@@ -13,7 +13,7 @@ an unsupported-operation error.
 | `NtWriteFile` | Synchronous writes; current position, explicit offset, or `FILE_WRITE_TO_END_OF_FILE`; stdout and stderr accept sequential writes |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
 | `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, `FileBasicInformation`, and deletion and no-replace rename classes for output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
@@ -113,6 +113,13 @@ cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. The guest has no child process creation.
 
+`NtQueryObject(ObjectNameInformation)` reports the guest DOS object path
+of a file or filesystem directory. The counted name uses the `\??\X:\`
+prefix for its grant and includes a terminator after the counted characters.
+The shared name follows a successful guest rename. Use
+`NtQueryInformationFile(FileNormalizedNameInformation)` for filesystem
+spelling relative to the grant, including the leading separator.
+
 ## DOS device directory
 
 `NtOpenDirectoryObject` opens the guest directory at `\DosDevices` or `\??`
@@ -188,6 +195,8 @@ The rename patch validates the caller's counted name before path conversion.
 The drive-type patch accepts bare drive letters and uses the device information
 from an opened volume for WASM drive classification.
 The volume-path patch resolves WASM paths to the roots of the two directory grants.
+The file-name patch selects guest opened and normalized names for WASM and
+routes `FileNormalizedNameInfo` to its NT information class.
 WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
@@ -224,6 +233,7 @@ original implementations through the guest NT layer.
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_device` |
 | Find the guest drive for a path | `GetVolumePathNameW/A` | Guest DOS path conversion and `NtQueryAttributesFile` on the grant root | `path_info` |
+| Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS` or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling and the normalized name query for filesystem spelling | Guest handle state and `file_name` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |

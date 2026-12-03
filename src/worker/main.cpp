@@ -39,6 +39,13 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::directory_query) {
         if (response.value > request.offset || response.payload_bytes != response.value ||
             (response.status != 0 && response.status != 0x80000005 && response.value)) return false;
+    } else if (request.operation == wani::Operation::file_name) {
+        if (!response.status || response.status == WANI_STATUS_BUFFER_OVERFLOW) {
+            const bool fits = response.value <= request.length;
+            if (response.value < 2 || response.value > WANI_MAX_FILE_NAME_BYTES || (response.value & 1) ||
+                fits != (response.status == WANI_STATUS_SUCCESS) ||
+                response.payload_bytes != (fits ? response.value : request.length)) return false;
+        } else if (response.value || response.payload_bytes) return false;
     } else if (request.operation == wani::Operation::file_info || request.operation == wani::Operation::path_info) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
     } else if (request.operation == wani::Operation::file_identity) {
@@ -437,6 +444,28 @@ m3ApiRawFunction(directory_query)
     result_word(_mem, result, response.value);
     m3ApiReturn(response.status);
 }
+m3ApiRawFunction(file_name)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, buffer);
+    m3ApiGetArg(std::uint32_t, capacity);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, buffer, capacity) || !range(_mem, result, sizeof(std::uint32_t))) return invalid_memory;
+    if (capacity > WANI_MAX_FILE_NAME_BYTES || (capacity & 1)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    wani::Request request{};
+    request.operation = wani::Operation::file_name;
+    request.handle = handle;
+    request.length = capacity;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status || response.status == WANI_STATUS_BUFFER_OVERFLOW) {
+        memcpy(static_cast<unsigned char*>(_mem) + buffer, channel.payload, response.payload_bytes);
+        result_word(_mem, result, response.value);
+    }
+    m3ApiReturn(response.status);
+}
 const void* file_metadata(std::uint64_t* stack, void* memory, wani::Operation operation, std::uint32_t size)
 {
     const auto handle = static_cast<std::uint32_t>(stack[1]);
@@ -643,7 +672,7 @@ std::uint32_t execute()
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
         {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
         {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
-        {"path_info", "i(iiii)", path_info},
+        {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
         {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
         {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},

@@ -7,6 +7,7 @@
 #define WANI_ABI_VERSION 1u
 #define WANI_MAX_PATH_BYTES 4096u
 #define WANI_MAX_TRANSFER_BYTES 65536u
+#define WANI_MAX_FILE_NAME_BYTES 65534u
 #define WANI_MAX_ARGUMENT_BYTES 65536u
 #define WANI_MAX_ARGUMENTS 1024u
 /* Broker-issued handles stay below the guest-local handle range. */
@@ -71,6 +72,8 @@
 #define WANI_UTF16_TO_UTF8 6u
 #define WANI_TEXT_STRICT 0x0100u
 #define WANI_STATUS_SUCCESS UINT32_C(0x00000000)
+#define WANI_STATUS_BUFFER_OVERFLOW UINT32_C(0x80000005)
+#define WANI_STATUS_NAME_TOO_LONG UINT32_C(0xc0000106)
 #define WANI_STATUS_END_OF_FILE UINT32_C(0xc0000011)
 #define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
 #define WANI_STATUS_INVALID_PARAMETER UINT32_C(0xc000000d)
@@ -151,6 +154,9 @@ typedef struct wani_volume_device {
     uint32_t type, characteristics;
 } wani_volume_device;
 WANI_IMPORT("volume_device") uint32_t wani_get_volume_device(uint32_t handle, wani_volume_device* device);
+/* Counted UTF-16 name within the grant, starting with a separator. */
+WANI_IMPORT("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
+    uint32_t capacity, uint32_t* name_bytes);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
     uint64_t alignment_bytes;

@@ -5,8 +5,10 @@
 #include <stdarg.h>
 #include "windef.h"
 #include "winbase.h"
+#include "winternl.h"
 BOOL wani_heap_contains(const void*, size_t);
 BOOL wani_get_volume_path(const WCHAR*, WCHAR*, DWORD);
+NTSTATUS wani_query_file_object_name(HANDLE, void*, ULONG, ULONG*, BOOL);
 /* WINE normally gets these UTF-16 CRT declarations from its native toolchain.
  * WASI's wide-character library has a different ABI and is not linked here. */
 size_t wcslen(const WCHAR*);
