@@ -53,7 +53,8 @@ extension. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/upl
 
 Drawbridge uses one URI-based stream family for files, pipes, and network
 endpoints. Its monitor checks the URI against the application manifest.
-WANI opens a counted relative path under a selected input or output grant.
+WANI opens a counted relative path under a selected input or output grant
+or from an authorized directory listing handle through the same import.
 File reads and writes use explicit offsets. Standard streams are fixed endpoints
 from the launcher and have sequential I/O and a separate output budget. WANI's
 file imports return NTSTATUS and write results to checked guest memory. The

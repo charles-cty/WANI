@@ -166,6 +166,14 @@ std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result
     return open_path(path, mode, result, false);
 }
 
+std::uint32_t File::open_at(std::shared_ptr<const File> directory, std::string_view path,
+    std::uint32_t mode, File& result)
+{
+    const auto status = directory->open(path, mode, result);
+    if (!status) result.root_ = std::move(directory);
+    return status;
+}
+
 std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, File& result, bool path_query) const
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
@@ -186,6 +194,7 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = ancestors.empty() ? nullptr : std::make_shared<const std::vector<Object>>(std::move(ancestors));
+    result.root_.reset();
     return WANI_STATUS_SUCCESS;
 }
 
@@ -198,6 +207,7 @@ std::uint32_t File::reopen(std::uint32_t open_mode, File& result) const
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = ancestors_;
+    result.root_ = root_;
     return WANI_STATUS_SUCCESS;
 }
 
@@ -208,7 +218,8 @@ FileResult File::rename(const File& grant, std::string_view path)
     HANDLE parent = NativeAccess::get(grant.object_);
     std::vector<Object> ancestors;
     if (const auto status = open_parent(parent, parts, ancestors)) return {status};
-    const HANDLE source_parent = ancestors_ ? NativeAccess::get(ancestors_->back()) : NativeAccess::get(grant.object_);
+    const File& source_root = root_ ? *root_ : grant;
+    const HANDLE source_parent = ancestors_ ? NativeAccess::get(ancestors_->back()) : NativeAccess::get(source_root.object_);
     // A null root keeps a sibling rename independent of the parent's write sharing.
     const bool moving = !same_directory(source_parent, parent);
     auto destination = moving && !ancestors.empty() ?
@@ -229,7 +240,10 @@ FileResult File::rename(const File& grant, std::string_view path)
         (std::max)(static_cast<ULONG>(sizeof(FILE_RENAME_INFO)),
             static_cast<ULONG>(offsetof(Rename, name)) + info.name_bytes),
         static_cast<FILE_INFORMATION_CLASS>(10)); // FileRenameInformation
-    if (!status && moving) ancestors_ = std::move(destination);
+    if (!status && moving) {
+        ancestors_ = std::move(destination);
+        root_.reset();
+    }
     return {static_cast<std::uint32_t>(status)};
 }
 

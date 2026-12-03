@@ -227,7 +227,20 @@ static int check_relative_metadata(void)
     CHECK(QueryByName(&attributes, &io, &stat, sizeof(stat), 77 /* FileStatBasicInformation */) == 0);
     CHECK(io.Information == sizeof(stat) && stat.EndOfFile.QuadPart == full.EndOfFile.QuadPart &&
         stat.FileAttributes == basic.FileAttributes);
+    HANDLE opened;
+    CHECK(OpenDirectory(&opened, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0x60) == 0);
     CHECK(CloseHandle(directory));
+    char bytes[sizeof("nested") - 1];
+    DWORD count = 0;
+    CHECK(ReadFile(opened, bytes, sizeof(bytes), &count, NULL) && count == sizeof(bytes));
+    for (DWORD i = 0; i < count; ++i) CHECK(bytes[i] == "nested"[i]);
+    WCHAR final[MAX_PATH];
+    const WCHAR suffix[] = L"\\nested\\inside";
+    const DWORD length = GetFinalPathNameByHandleW(opened, final, ARRAYSIZE(final), FILE_NAME_OPENED | VOLUME_NAME_NONE);
+    CHECK(length >= ARRAYSIZE(suffix) - 1 && length < ARRAYSIZE(final));
+    const WCHAR* tail = final + length - (ARRAYSIZE(suffix) - 1);
+    for (DWORD i = 0; i < ARRAYSIZE(suffix); ++i) CHECK(tail[i] == suffix[i]);
+    CHECK(CloseHandle(opened));
     return 0;
 }
 

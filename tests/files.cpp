@@ -285,16 +285,26 @@ static void rename_tests(const fs::path& root)
     fs::create_directories(destination);
     std::ofstream(destination / "occupied") << "keep";
     wani::Files files(root / "input", output, 2, 8);
-    const auto source = files.open(WANI_OUTPUT_DIRECTORY, "origin/file", WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS);
+    const auto directory = files.open(WANI_OUTPUT_DIRECTORY, "origin", WANI_OPEN_DIRECTORY);
+    require(directory.status == 0, "Cannot open the rename source directory");
+    const auto mode = WANI_CREATE_NEW | WANI_CREATE_DELETE_ACCESS;
+    require(files.open(directory.value, "../escaped", mode).status == WANI_STATUS_INVALID_PARAMETER,
+        "Rooted open accepted a parent component");
+    const auto source = files.open(directory.value, "file", mode);
     require(source.status == 0, "Cannot create rename source");
+    require(files.close(directory.value).status == 0, "Cannot close the rename source directory");
+    require(files.open(directory.value, "stale", mode).status == WANI_STATUS_INVALID_HANDLE,
+        "Rooted open accepted a closed directory handle");
     const auto duplicate = files.duplicate(source.value);
     require(duplicate.status == 0, "Cannot duplicate rename source");
+    require(files.rename(source.value, "origin/renamed").status == 0 && fs::exists(origin / "renamed"),
+        "Same-directory rename failed for rooted open");
     require(files.rename(source.value, "nested/destination/occupied").status == 0xc0000035u,
         "Rename did not report an existing destination");
     require(!MoveFileExW(origin.c_str(), (output / "old-origin").c_str(), 0),
         "Failed rename lost the source directory anchor");
     require(files.rename(duplicate.value, "nested/destination/new").status == 0, "Cross-directory rename failed");
-    require(!fs::exists(origin / "file") && fs::exists(destination / "new") &&
+    require(!fs::exists(origin / "renamed") && fs::exists(destination / "new") &&
         fs::file_size(destination / "occupied") == 4, "Cross-directory rename changed the wrong file");
     require(MoveFileExW(origin.c_str(), (output / "old-origin").c_str(), 0) != 0,
         "Rename retained the old directory anchor");

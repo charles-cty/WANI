@@ -50,6 +50,7 @@ private:
         std::uint32_t mode;
         bool delete_access;
         bool append_only = false;
+        std::size_t path_bytes = 0;
     };
     host::File input_;
     host::File output_;

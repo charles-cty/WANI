@@ -85,23 +85,36 @@ Files::Files(const std::filesystem::path& input, const std::filesystem::path& ou
 
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t open_mode)
 {
-    if (!valid_open_mode(open_mode) ||
-        (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY))
-        return {WANI_STATUS_INVALID_PARAMETER};
+    if (path.size() > WANI_MAX_PATH_BYTES || !valid_open_mode(open_mode)) return {WANI_STATUS_INVALID_PARAMETER};
+    auto grant = directory;
+    std::size_t path_bytes = path.size();
+    std::shared_ptr<const host::File> root;
+    if (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY) {
+        const auto found = files_.find(directory);
+        if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+        const auto& entry = found->second;
+        if (entry.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
+        if (entry.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
+        if (path.empty()) return {WANI_STATUS_INVALID_PARAMETER};
+        grant = entry.grant;
+        if (entry.path_bytes) path_bytes += entry.path_bytes + 1;
+        if (path_bytes > WANI_MAX_PATH_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
+        root = std::shared_ptr<const host::File>(entry.opened, &entry.opened->file);
+    }
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
-    if ((directory == WANI_INPUT_DIRECTORY && create) ||
-        (directory == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
+    if ((grant == WANI_INPUT_DIRECTORY && create) || (grant == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
         return {WANI_STATUS_ACCESS_DENIED};
     if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
-    const auto status = (directory == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
+    const auto status = root ? host::File::open_at(std::move(root), path, open_mode, file)
+                             : (grant == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), directory,
+    files_.emplace(id, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), grant,
         mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
         (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0,
-        (open_mode & WANI_CREATE_APPEND_ONLY) != 0});
+        (open_mode & WANI_CREATE_APPEND_ONLY) != 0, path_bytes});
     return {WANI_STATUS_SUCCESS, id};
 }
 

@@ -23,7 +23,7 @@ execution without returning.
 
 | Import | Authority and behavior |
 | --- | --- |
-| `open` | Open a relative UTF-8 path for input data, open a file or directory for metadata under either grant, open a directory for listing, or create an output file or directory |
+| `open` | Open a relative UTF-8 path from a grant or a directory listing handle for input data, metadata, directory listing, or exclusive output creation |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
@@ -134,6 +134,15 @@ object and its authority anchors. A failed duplicate preserves the result
 word. File I/O uses explicit offsets at the PAL boundary. The guest completes
 synchronous file status blocks and resolves waits on idle file or directory
 handles within its own handle table.
+
+`open` accepts a grant ID (1 for input, 2 for output) or a session handle to
+a directory opened for listing. A handle-relative open requires a nonempty
+path. The path from the grant root to the new object is limited to 4096 UTF-8
+bytes, including separators. The broker applies the original grant's access
+rules and retains the starting directory and its ancestors after the guest
+closes the directory handle. Metadata-only directory handles have no lookup
+authority. The broker rejects parent components, alternate data streams, and
+reparse points during resolution.
 
 `file_reopen` accepts `WANI_OPEN_READ` for an input file or for an output file
 when the supplied handle has data-read access. `WANI_OPEN_METADATA` works under

@@ -1250,18 +1250,36 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         (attributes->Attributes & ~OBJ_INHERIT) != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (delete_on_close && !(access & DELETE)) return io->Status = STATUS_INVALID_PARAMETER;
+    if (!attributes->ObjectName) return io->Status = STATUS_ACCESS_VIOLATION;
+    uint32_t root_id;
+    WCHAR drive;
+    UNICODE_STRING relative;
+    const GuestOpenFile* root = NULL;
     if (attributes->RootDirectory) {
-        if (!open_file || options != allowed_options || !attributes->ObjectName || attributes->ObjectName->Length)
-            return io->Status = STATUS_NOT_SUPPORTED;
-        const NTSTATUS status = reopen_file(result, access, attributes, sharing, file_mode, io_flags);
-        if (!status) io->Information = FILE_OPENED;
-        return io->Status = status;
+        if (!attributes->ObjectName->Length) {
+            if (!open_file || options != allowed_options) return io->Status = STATUS_NOT_SUPPORTED;
+            const NTSTATUS status = reopen_file(result, access, attributes, sharing, file_mode, io_flags);
+            if (!status) io->Information = FILE_OPENED;
+            return io->Status = status;
+        }
+        const unsigned source = find_file_handle(attributes->RootDirectory);
+        if (source == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+        root = handles[source].file;
+        if (!root->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
+        root_id = handles[source].id;
+        drive = root->drive;
+        relative = *attributes->ObjectName;
+        if (!relative.Buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+    } else {
+        GuestPath resolved;
+        const NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
+        if (status) return io->Status = status;
+        root_id = resolved.grant;
+        drive = resolved.drive;
+        relative = skip_name(&resolved.relative, sizeof(WCHAR));
     }
     const unsigned slot = free_handle_slot();
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
-    GuestPath resolved;
-    NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
-    if (status) return io->Status = status;
     uint32_t mode;
     const BOOL read_file = access == (GENERIC_READ | base) || access == FILE_GENERIC_READ;
     if (directory_metadata)
@@ -1299,27 +1317,32 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     } else return io->Status = STATUS_ACCESS_DENIED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
-    const UNICODE_STRING relative = skip_name(&resolved.relative, sizeof(WCHAR));
-    status = utf8_path(&relative, path, &length);
+    NTSTATUS status = utf8_path(&relative, path, &length);
     if (status) return io->Status = status;
+    if (root && (path[0] == '/' || path[0] == '\\')) return io->Status = STATUS_OBJECT_NAME_INVALID;
     const BOOL trailing_separator = length && (path[length - 1] == '/' || path[length - 1] == '\\');
     if (directory && trailing_separator) --length;
-    ULONG name_bytes = resolved.relative.Length;
-    if (directory && trailing_separator && name_bytes > sizeof(WCHAR)) name_bytes -= sizeof(WCHAR);
+    const ULONG prefix_bytes = root ? root->name_bytes : 0;
+    const ULONG separator_bytes = prefix_bytes == sizeof(WCHAR) ? 0 : sizeof(WCHAR);
+    const ULONG name_bytes = prefix_bytes + separator_bytes + relative.Length -
+        (directory && trailing_separator ? sizeof(WCHAR) : 0);
     GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + name_bytes);
     if (!opened) return io->Status = STATUS_NO_MEMORY;
     opened->name = opened->initial_name;
-    for (ULONG index = 0; index < name_bytes / sizeof(WCHAR); ++index) {
-        const WCHAR unit = resolved.relative.Buffer[index];
+    ULONG index = prefix_bytes / sizeof(WCHAR);
+    if (root) memcpy(opened->name, root->name, prefix_bytes);
+    if (separator_bytes) opened->name[index++] = '\\';
+    for (ULONG unit_index = 0; index < name_bytes / sizeof(WCHAR); ++index, ++unit_index) {
+        const WCHAR unit = relative.Buffer[unit_index];
         opened->name[index] = path_separator(unit) ? '\\' : unit;
     }
 
-    status = (NTSTATUS)wani_open(resolved.grant, path, length, mode | io_flags, &id);
+    status = (NTSTATUS)wani_open(root_id, path, length, mode | io_flags, &id);
     if (status == STATUS_OBJECT_NAME_COLLISION && create_file && disposition != FILE_CREATE)
         status = STATUS_ACCESS_DENIED;
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && !trailing_separator && (read_file || directory_metadata)) {
         const uint32_t fallback = directory_metadata ? WANI_OPEN_METADATA : WANI_OPEN_READ;
-        status = (NTSTATUS)wani_open(resolved.grant, path, length, fallback | read_sharing(sharing), &id);
+        status = (NTSTATUS)wani_open(root_id, path, length, fallback | read_sharing(sharing), &id);
         directory = FALSE;
     }
     if (!status) {
@@ -1327,7 +1350,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->position = 0;
         opened->directory = directory;
         opened->delete_pending = FALSE;
-        opened->drive = resolved.drive;
+        opened->drive = drive;
         opened->mode = file_mode;
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;

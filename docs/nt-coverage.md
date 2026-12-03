@@ -12,8 +12,8 @@ entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Read an existing input file, open an existing file for metadata under either grant, exclusively create an output file or directory, or open an existing directory |
-| `NtOpenFile` | Existing files and directories with the same path and sharing policy |
+| `NtCreateFile` | Read an existing input file, open a file for metadata, open a directory, or exclusively create an output file or directory by grant path or by name relative to a directory listing handle |
+| `NtOpenFile` | Open existing files and directories by grant path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
 | `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access |
@@ -47,11 +47,16 @@ mode field of `FileAllInformation` report the synchronous mode, write-through,
 and the sequential hint for that open. Opens that request
 `FILE_OPEN_REPARSE_POINT` still reject reparse points at the grant boundary.
 
-The `RootDirectory` field of `OBJECT_ATTRIBUTES` accepts an ordinary file
-handle with an empty object name for `FILE_OPEN`. This reopens the same
-file with an independent position. The new handle can read an input file or
-an output file when the supplied handle already has data-read access.
-Metadata access is available under either grant. Extended attributes,
+The `RootDirectory` field of `OBJECT_ATTRIBUTES` accepts a directory listing
+handle with a nonempty relative name. The original grant controls the child's
+access and creation rules. The child retains the directory and its ancestors
+until the child closes or moves to another directory. A metadata-only directory
+handle has no path lookup authority.
+
+For `FILE_OPEN`, an ordinary file handle with an empty object name reopens
+the same file with an independent position. The new handle can read an
+input file or an output file when the supplied handle already has data-read
+access. Metadata access is available under either grant. Extended attributes,
 nonzero initial allocation sizes, and security descriptors are rejected.
 
 Open an existing file under either grant with

@@ -13,6 +13,8 @@ namespace wani::host {
 class File {
 public:
     File() = default;
+    // Close the native object before releasing the directory anchors.
+    ~File() { object_.reset(); }
     File(const File&) = delete;
     File& operator=(const File&) = delete;
     File(File&&) noexcept = default;
@@ -22,6 +24,8 @@ public:
     // reopen the grant with an independent cursor. Mode uses the existing ABI.
     // Failure leaves result unchanged. Success retains all authority anchors.
     std::uint32_t open(std::string_view path, std::uint32_t mode, File& result) const;
+    static std::uint32_t open_at(std::shared_ptr<const File> directory, std::string_view path,
+        std::uint32_t mode, File& result);
     std::uint32_t reopen(std::uint32_t mode, File& result) const;
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
@@ -57,5 +61,6 @@ private:
     std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query) const;
     Object object_;
     std::shared_ptr<const std::vector<Object>> ancestors_;
+    std::shared_ptr<const File> root_;
 };
 }

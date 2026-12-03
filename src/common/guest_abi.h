@@ -168,6 +168,7 @@ extern "C" {
  * read also writes a zero byte count on end-of-file. Handles are session-local.
  * Buffers must lie in guest linear memory, including result pointers.
  */
+/* Open from an input or output grant ID or a session directory listing handle. */
 WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
     uint32_t path_bytes, uint32_t mode, uint32_t* handle);
 WANI_IMPORT("read") uint32_t wani_read(uint32_t handle, uint64_t offset,
