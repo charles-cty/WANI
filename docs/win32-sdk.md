@@ -269,3 +269,21 @@ Processor topology queries from `GetLogicalProcessorInformation`,
 `GetLogicalProcessorInformationEx`, and `GetSystemCpuSetInformation`
 describe one guest CPU in processor group 0. `GetNumaHighestNodeNumber` and
 `GetNumaNodeProcessorMaskEx` describe NUMA node 0 with processor mask 1.
+
+## Committed virtual memory
+
+Use `VirtualAlloc` with a null address, `PAGE_READWRITE`, and `MEM_COMMIT`
+or `MEM_RESERVE | MEM_COMMIT` to allocate zeroed guest pages. The allocation
+uses 64 KiB granularity and shares the session's linear-memory quota with the
+heaps. `VirtualAllocEx` accepts `GetCurrentProcess()`. `VirtualAlloc2` also
+accepts a null process handle. Pass a null extended-parameter array and a
+zero count.
+
+`VirtualQuery` and `VirtualQueryEx` report live and released pages managed by
+the virtual allocator. To release a region, pass its original base and a zero
+size to `VirtualFree` or `VirtualFreeEx` with `MEM_RELEASE`. Release makes
+the pages available to later virtual allocations. The linear-memory size
+and quota usage stay the same. Stop using pointers into the released region.
+Reserve-only allocation, decommit, protection changes, and mapped views
+are unsupported.
+[NT virtual memory contract](nt-coverage.md#guest-virtual-memory)

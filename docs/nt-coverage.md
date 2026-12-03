@@ -191,12 +191,31 @@ these relationships and `RelationAll`. A short topology buffer reports the
 required size. The CPU set query accepts the current process pseudohandle or
 a null process handle.
 
+## Guest virtual memory
+
+These APIs operate on anonymous memory in the current guest. Pass the current
+process pseudohandle. Addresses and sizes use 64 KiB guest pages.
+
+| API | Supported mode |
+| --- | --- |
+| `NtAllocateVirtualMemory` | Allocate zeroed `PAGE_READWRITE` memory with an unspecified base, zero `ZeroBits`, and `MEM_COMMIT` or `MEM_RESERVE \| MEM_COMMIT`. With a specified address, `MEM_COMMIT` accepts ranges wholly contained in one live allocation and preserves their contents. |
+| `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
+| `NtFreeVirtualMemory` | Use `MEM_RELEASE` with the exact allocation base and a zero input size. The call returns the released size. |
+| `NtQueryVirtualMemory` | `MemoryBasicInformation` for a live or released allocation page. The returned range starts at the queried page and continues through the remaining pages with the same allocation or free state. |
+
+Release makes the pages available to later virtual allocations. The pages
+stay backed and count toward the session quota. The allocator clears reused
+pages before returning them. The engine still allows ordinary WASM memory
+access to released pages. Queries cover pages managed by these APIs. Module,
+heap, and unbacked addresses are outside the query contract. Reserve-only
+allocations, decommit, page protection, and mappings are unsupported.
+
 ## Clocks
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
 `SystemTimeAdjustmentInformation`. Across these families the guest
-implements twenty-nine NT APIs. The worker gets UTC time, uptime,
+implements thirty-three NT APIs. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -282,6 +301,7 @@ original implementations through the guest NT layer.
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
+| Allocate, query, or release committed guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
@@ -318,7 +338,9 @@ original implementations through the guest NT layer.
 wide and narrow file paths, size and metadata, seeks relative to the beginning/current position/EOF,
 negative seeks, short reads, EOF, overwrites inside newly created files,
 truncation, extension, flush, and stale handles. The host compares resulting
-files against both native output and independently specified bytes.
+files against both native output and independently specified bytes. The same
+test checks virtual memory alignment, range boundaries, query results, and
+release. The WASM run also checks the quota and reuse of cleared pages.
 The directory suite compares the encoded names returned by Wine's narrow
 enumeration functions with native Windows in both ANSI and OEM modes.
 It compares the filesystem name, flags, and maximum name length returned on
@@ -345,5 +367,5 @@ workflows that combine the families, using independent programs as test cases.
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The WASM directory suite checks discovery of the two drive grants | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover guest command-line access, standard streams, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input and startup environment grants |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, fixed-size allocation failure, resizing, release, and system and memory queries. Worker tests check memory usage at the linear-memory limit | Virtual memory allocation, C runtime coverage, mappings, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, committed anonymous allocation, memory queries, and release. WASM tests check allocation at the session quota and reuse of released pages | Reserve-only allocation, decommit, page protection, mappings, C runtime coverage, and loader behavior |
 | Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

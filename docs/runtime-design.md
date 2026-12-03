@@ -12,8 +12,9 @@ and batching.
 
 [`guest_abi.h`](../src/common/guest_abi.h) defines the 33 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
-Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
-uses the remaining imports for file, directory, and stream operations.
+Startup uses `arguments_size` and `arguments_get`. The guest NT and Win32
+adapters use the other imports for file, directory, stream, clock, process,
+memory accounting, and text operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
 the [Win32 SDK](win32-sdk.md), whose startup exports `wani_main() -> i32` and
 returns the result of the application's `main`. Imports that return use
@@ -123,7 +124,8 @@ as it does after `wani_main` returns.
 `memory_usage` writes two little-endian 32-bit byte counts. The first is the
 session's linear-memory quota. The second is the number of bytes backed across
 the guest's linear memories. The worker reads both from the WASM runtime.
-Freeing a heap block makes it available for reuse within those backed bytes.
+Freeing a heap block or releasing a virtual allocation makes it available for
+reuse by its allocator within those backed bytes.
 
 `process_times` writes three signed 64-bit fields in 100 ns units. The
 first is the creation time since 1601-01-01 UTC. The other two are cumulative

@@ -10,9 +10,12 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **33 imports**, including 18 file,
-directory, and volume imports. The broker has 21 guest-requested operations
-plus session completion. [Current ABI](runtime-design.md#internal-guest-abi) ·
+to 31 at `c17e0b0`. The current ABI has **33 imports**. File, directory, and
+volume operations account for 18 of the 33 imports (55%). Standard streams
+account for three more. Drawbridge's stream family accounts for 12 of its 36
+calls (33%) and includes network and memory-mapping operations. The WANI
+broker has 21 guest-requested operations plus session completion.
+[Current ABI](runtime-design.md#internal-guest-abi) ·
 [Current broker protocol](../src/common/protocol.hpp#L12)
 
 ## Drawbridge interface list
@@ -75,14 +78,15 @@ removal at the final close, with delete access checked on the supplied handle.
 [WANI handle operations](runtime-design.md#internal-guest-abi)
 
 Drawbridge also provides native virtual memory, threads, waitable objects, child
-processes, and object serialization. WANI's guest uses a single execution
-thread, grows its own linear memory, and queries the current worker's process
+processes, and object serialization. WANI's guest handles committed virtual
+allocations in its own linear memory through WASM instructions. The guest
+uses a single execution thread and queries the current worker's process
 accounting. The Drawbridge authors report that an earlier design used 19 calls
 by expressing synchronization through pipes. They expanded the interface to
 make the LibOS easier to implement and reason about. Entry count alone gives
 little information about implementation and review cost.
 [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
-[WANI heap growth](../guest/process.c#L64) ·
+[WANI virtual memory](nt-coverage.md#guest-virtual-memory) ·
 [WANI process accounting](runtime-design.md#internal-guest-abi)
 
 ## ABI consolidation

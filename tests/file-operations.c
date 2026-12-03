@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <fileapi.h>
 #include <stddef.h>
+#include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
 static int check_reopen_file(void)
@@ -169,6 +170,41 @@ static int check_temporary_paths(void)
     return 0;
 }
 
+static int check_virtual_memory(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const SIZE_T page = system.dwPageSize;
+    unsigned char* memory = VirtualAlloc(NULL, page + 3, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(memory && (uintptr_t)memory % system.dwAllocationGranularity == 0);
+    CHECK(memory[0] == 0 && memory[page + 2] == 0);
+    memory[page + 2] = 93;
+
+    MEMORY_BASIC_INFORMATION info;
+    CHECK(VirtualQuery(memory + page + 2, &info, sizeof(info)) == sizeof(info));
+    CHECK(info.BaseAddress == memory + page && info.AllocationBase == memory && info.RegionSize == page &&
+        info.State == MEM_COMMIT && info.Protect == PAGE_READWRITE && info.Type == MEM_PRIVATE);
+    CHECK(VirtualAlloc(memory + page + 2, 1, MEM_COMMIT, PAGE_READWRITE) == memory + page && memory[page + 2] == 93);
+    CHECK(!VirtualAlloc(memory + 2 * page - 1, 2, MEM_COMMIT, PAGE_READWRITE) &&
+        GetLastError() == ERROR_INVALID_ADDRESS && memory[page + 2] == 93);
+    CHECK(!VirtualFree(memory + page, 0, MEM_RELEASE) && GetLastError() == ERROR_INVALID_ADDRESS);
+    CHECK(VirtualFree(memory, 0, MEM_RELEASE));
+    CHECK(!VirtualFree(memory, 0, MEM_RELEASE) && GetLastError() == ERROR_INVALID_ADDRESS);
+    CHECK(VirtualQuery(memory, &info, sizeof(info)) == sizeof(info) && info.State == MEM_FREE);
+
+#ifdef __wasm__
+    const SIZE_T backed = __builtin_wasm_memory_size(0);
+    CHECK(!VirtualAlloc(NULL, page, MEM_RESERVE, PAGE_NOACCESS) && GetLastError() == ERROR_NOT_SUPPORTED);
+    CHECK(!VirtualAlloc(NULL, page, MEM_COMMIT, PAGE_EXECUTE_READWRITE) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(!VirtualAlloc(NULL, 17 * 1024 * 1024, MEM_COMMIT, PAGE_READWRITE) &&
+        GetLastError() == ERROR_NOT_ENOUGH_MEMORY);
+    unsigned char* recycled = VirtualAlloc2(NULL, NULL, page + 3, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, NULL, 0);
+    CHECK(recycled && __builtin_wasm_memory_size(0) == backed && recycled[page + 2] == 0);
+    CHECK(VirtualFreeEx(GetCurrentProcess(), recycled, 0, MEM_RELEASE));
+#endif
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') {
@@ -184,6 +220,8 @@ int main(int argc, char** argv)
     if (heap_error) return heap_error;
     heap_error = check_private_heaps();
     if (heap_error) return heap_error;
+    const int virtual_error = check_virtual_memory();
+    if (virtual_error) return virtual_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(input != INVALID_HANDLE_VALUE);

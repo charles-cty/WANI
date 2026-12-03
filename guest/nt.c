@@ -50,7 +50,6 @@ static size_t current_directory_length = 3;
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
 #define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
-#define LINEAR_PAGE_BYTES 65536u
 
 HANDLE WINAPI GetStdHandle(DWORD kind)
 {
@@ -291,20 +290,20 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     wani_memory_usage usage;
     const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
     if (status) return status;
-    const ULONG limit_pages = usage.limit_bytes / LINEAR_PAGE_BYTES;
+    const ULONG limit_pages = usage.limit_bytes / WANI_PAGE_BYTES;
     if (kind == SystemBasicInformation) {
         const SYSTEM_BASIC_INFORMATION info = {
-            .PageSize = LINEAR_PAGE_BYTES,
+            .PageSize = WANI_PAGE_BYTES,
             .MmNumberOfPhysicalPages = limit_pages,
             .MmHighestPhysicalPage = limit_pages - 1,
-            .AllocationGranularity = LINEAR_PAGE_BYTES,
+            .AllocationGranularity = WANI_PAGE_BYTES,
             .HighestUserAddress = (void*)(uintptr_t)(usage.limit_bytes - 1),
             .ActiveProcessorsAffinityMask = 1,
             .NumberOfProcessors = 1
         };
         memcpy(buffer, &info, sizeof(info));
     } else {
-        const ULONG committed_pages = usage.committed_bytes / LINEAR_PAGE_BYTES;
+        const ULONG committed_pages = usage.committed_bytes / WANI_PAGE_BYTES;
         const SYSTEM_PERFORMANCE_INFORMATION info = {
             .AvailablePages = limit_pages - committed_pages,
             .TotalCommittedPages = committed_pages,
@@ -471,6 +470,10 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case (uint32_t)STATUS_UNSUCCESSFUL: return ERROR_GEN_FAILURE;
     case 0xc000000f: return ERROR_FILE_NOT_FOUND;
     case 0xc0000017: return ERROR_NOT_ENOUGH_MEMORY;
+    case (uint32_t)STATUS_CONFLICTING_ADDRESSES:
+    case (uint32_t)STATUS_FREE_VM_NOT_AT_BASE:
+    case (uint32_t)STATUS_MEMORY_NOT_ALLOCATED: return ERROR_INVALID_ADDRESS;
+    case (uint32_t)STATUS_INVALID_PAGE_PROTECTION: return ERROR_INVALID_PARAMETER;
     case 0xc0000103: return ERROR_DIRECTORY;
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;

@@ -5,6 +5,8 @@
 
 /* Internal interface shared by the guest runtime and worker. */
 #define WANI_ABI_MODULE "wani_v2"
+#define WANI_PAGE_BYTES 65536u
+#define WANI_MAX_MEMORY_BYTES (256u * 1024u * 1024u)
 #define WANI_MAX_PATH_BYTES 4096u
 #define WANI_MAX_TRANSFER_BYTES 65536u
 #define WANI_MAX_FILE_NAME_BYTES 65534u

@@ -631,7 +631,7 @@ std::uint32_t execute()
     wani::Startup startup{};
     if (!channel.connection.receive(&startup, sizeof(startup)) || startup.magic != wani::protocol_magic ||
         startup.version != wani::transport_version || !startup.module_bytes || startup.module_bytes > wani::max_module_bytes ||
-        startup.memory_bytes < 65536 || startup.memory_bytes > 256 * 1024 * 1024 ||
+        startup.memory_bytes < WANI_PAGE_BYTES || startup.memory_bytes > WANI_MAX_MEMORY_BYTES ||
         !startup.gas || startup.gas > INT64_MAX || !startup.argument_count || startup.argument_count > WANI_MAX_ARGUMENTS ||
         !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES) return 10;
     auto bytes = static_cast<unsigned char*>(calloc(startup.module_bytes, 1));

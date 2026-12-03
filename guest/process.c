@@ -46,7 +46,7 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
 {
     const PrivateHeap* private_heap = heap == process_heap ? NULL : *find_private_heap(heap);
     if (heap != process_heap && !private_heap) return NULL;
-    if (size > UINT32_MAX - 65536 - sizeof(HeapBlock)) return NULL;
+    if (size > UINT32_MAX - WANI_PAGE_BYTES - sizeof(HeapBlock)) return NULL;
     const uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
     const HANDLE free_owner = private_heap ? heap : NULL;
     HeapBlock* shared = NULL;
@@ -62,11 +62,11 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
     if (!selected && private_heap && !private_heap->growable) return NULL;
     if (!selected) selected = shared;
     if (!selected) {
-        uint32_t pages = (capacity + sizeof(HeapBlock) + 65535) / 65536;
+        uint32_t pages = (capacity + sizeof(HeapBlock) + WANI_PAGE_BYTES - 1) / WANI_PAGE_BYTES;
         size_t previous = __builtin_wasm_memory_grow(0, pages);
         if (previous == (size_t)-1) return NULL;
-        selected = (HeapBlock*)(uintptr_t)(previous * 65536);
-        selected->capacity = pages * 65536 - sizeof(HeapBlock);
+        selected = (HeapBlock*)(uintptr_t)(previous * WANI_PAGE_BYTES);
+        selected->capacity = pages * WANI_PAGE_BYTES - sizeof(HeapBlock);
         selected->next = NULL;
         selected->owner = NULL;
         if (tail) tail->next = selected;
