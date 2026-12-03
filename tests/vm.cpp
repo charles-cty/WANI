@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+#define WIN32_NO_STATUS
+#include "host/windows/vm.hpp"
+#include "host/windows/handle.hpp"
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <atomic>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+using wani::host::GuestAddressWidth;
+using wani::host::GuestVm;
+using wani::host::VmRegion;
+constexpr auto page = wani::host::host_page_bytes;
+constexpr auto granularity = wani::host::host_allocation_granularity;
+constexpr std::uintptr_t limit = 0x100000000ull;
+
+void require(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+void expect(NTSTATUS status, NTSTATUS expected, const char* operation)
+{
+    if (status == expected) return;
+    std::cerr << operation << ": status 0x" << std::hex << static_cast<ULONG>(status)
+        << ", expected 0x" << static_cast<ULONG>(expected) << '\n';
+    throw std::runtime_error("Unexpected virtual memory status");
+}
+
+DWORD access(std::uintptr_t address, bool write)
+{
+    auto* byte = reinterpret_cast<volatile unsigned char*>(address);
+    __try {
+        if (write) *byte = 0x57;
+        else (void)*byte;
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+void require_retained(std::uintptr_t base, std::size_t bytes)
+{
+    auto* stolen = VirtualAlloc(reinterpret_cast<void*>(base), bytes, MEM_RESERVE, PAGE_NOACCESS);
+    if (stolen) VirtualFree(stolen, 0, MEM_RELEASE);
+    require(!stolen, "A host allocation took a guest placeholder");
+}
+
+void private_ranges()
+{
+    GuestVm vm(GuestAddressWidth::wasm32, 2 * page);
+    auto* conflict_guard = VirtualAlloc(reinterpret_cast<void*>(limit), page, MEM_RESERVE, PAGE_NOACCESS);
+    require(conflict_guard != nullptr, "Cannot place a conflicting reservation in the wasm32 guard");
+    const auto conflict_status = vm.initialize();
+    require(VirtualFree(conflict_guard, 0, MEM_RELEASE) != 0, "Cannot remove the conflicting reservation");
+    expect(conflict_status, STATUS_CONFLICTING_ADDRESSES, "Reject a partially occupied guard range");
+    expect(vm.initialize(), 0, "Initialize wasm32 address space");
+    require_retained(limit, granularity);
+    require(access(limit, false) == EXCEPTION_ACCESS_VIOLATION, "The wasm32 guard is accessible");
+
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 3 * granularity, PAGE_READWRITE, false), 0, "Reserve low range");
+    require(base && !(base % granularity) && base + 3 * granularity <= limit, "Invalid low placement");
+    VmRegion info{};
+    expect(vm.query(base + page, info), 0, "Query private reservation");
+    require(info.pages.State == MEM_RESERVE && info.allocation_bytes == 3 * granularity && !info.charged_bytes,
+        "Reservation accounting is incorrect");
+    require(access(base + page, false) == EXCEPTION_ACCESS_VIOLATION, "Uncommitted storage is accessible");
+
+    expect(vm.commit(base + page, 2 * page, PAGE_READWRITE), 0, "Commit two interior pages");
+    expect(vm.commit(base + 2 * page, page, PAGE_READWRITE), 0, "Commit a page again within quota");
+    expect(vm.commit(base, page, PAGE_READWRITE), STATUS_QUOTA_EXCEEDED, "Charge only newly committed pages");
+    expect(vm.query(base + page, info), 0, "Query committed region");
+    require(info.pages.State == MEM_COMMIT && info.charged_bytes == 2 * page, "Commit accounting is incorrect");
+    require(access(base + page, true) == 0, "Committed page is unwritable");
+
+    ULONG previous = 0;
+    expect(vm.protect(base + page, page, PAGE_READONLY, previous), 0, "Protect a committed page");
+    require(previous == PAGE_READWRITE && access(base + page, false) == 0 &&
+        access(base + page, true) == EXCEPTION_ACCESS_VIOLATION && access(base + 2 * page, true) == 0,
+        "Protection affected the wrong range");
+    expect(vm.protect(base + 2 * page, page, PAGE_READWRITE | PAGE_GUARD, previous), 0, "Set a guard page");
+    require(access(base + 2 * page, false) == STATUS_GUARD_PAGE_VIOLATION && access(base + 2 * page, false) == 0,
+        "Guard protection did not fault once");
+
+    expect(vm.decommit(base + page, page), 0, "Decommit protected page");
+    expect(vm.decommit(base + page, page), 0, "Decommit the same page again");
+    require(access(base + page, false) == EXCEPTION_ACCESS_VIOLATION, "Decommitted page is accessible");
+    expect(vm.commit(base, 2 * page, PAGE_READWRITE), STATUS_QUOTA_EXCEEDED, "Check commitment after decommit");
+    require(access(base, false) == EXCEPTION_ACCESS_VIOLATION, "Failed commit changed backing");
+    expect(vm.commit(base + page, page, PAGE_READWRITE), 0, "Recommit at the same address");
+    require(*reinterpret_cast<volatile unsigned char*>(base + page) == 0, "Recommitted page retained old data");
+
+    auto conflict = base;
+    expect(vm.reserve(conflict, page, PAGE_READWRITE, false), STATUS_CONFLICTING_ADDRESSES, "Reject overlapping reserve");
+    expect(vm.release(base + page), STATUS_FREE_VM_NOT_AT_BASE, "Reject release at an interior address");
+    expect(vm.release(base), 0, "Restore the private range placeholder");
+    require_retained(base, 3 * granularity);
+    require(access(base + 2 * page, false) == EXCEPTION_ACCESS_VIOLATION, "Released backing remains accessible");
+
+    auto interior = base + granularity;
+    expect(vm.reserve(interior, page, PAGE_READWRITE, true), 0, "Replace a page in the middle of a placeholder");
+    require(interior == base + granularity && access(interior, true) == 0, "Incorrect interior placement");
+    expect(vm.query(interior + page, info), 0, "Query suffix placeholder");
+    require(info.pages.State == MEM_FREE && info.pages.RegionSize == 2 * granularity - page,
+        "Unexpected suffix after placeholder split");
+    require_retained(base, page);
+    expect(vm.release(interior), 0, "Coalesce released page with both neighbors");
+    expect(vm.query(interior, info), 0, "Query coalesced placeholder");
+    require(info.pages.State == MEM_FREE && info.pages.RegionSize == 3 * granularity, "Placeholders did not coalesce");
+    expect(vm.reserve(base, 3 * granularity, PAGE_READWRITE, false), 0, "Reuse the full coalesced reservation");
+    auto above = limit;
+    expect(vm.reserve(above, page, PAGE_READWRITE, false), STATUS_CONFLICTING_ADDRESSES, "Reject address above wasm32 range");
+    auto crossing = limit - granularity;
+    expect(vm.reserve(crossing, granularity + page, PAGE_READWRITE, false), STATUS_CONFLICTING_ADDRESSES,
+        "Reject a reservation that starts in wasm32 and ends outside it");
+}
+
+void high_section_views()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 2 * page);
+    expect(vm.initialize(), 0, "Initialize wasm64 address space");
+    constexpr std::uintptr_t above = 3 * limit;
+    auto first = above;
+    expect(vm.reserve(first, 2 * granularity, PAGE_NOACCESS, false), 0, "Reserve above 4 GiB");
+    expect(vm.release(first), 0, "Restore high placeholder");
+
+    wani::UniqueHandle section(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2 * granularity, nullptr));
+    require(static_cast<bool>(section), "Cannot create a test section");
+    require(vm.map(first, page, section.get(), 2 * granularity, PAGE_READWRITE) < 0,
+        "A view mapped outside the section");
+    VmRegion info{};
+    expect(vm.query(first, info), 0, "Query the placeholder after failed map");
+    require(info.pages.State == MEM_FREE && info.pages.RegionSize == 2 * granularity,
+        "Failed map changed reservation coverage");
+
+    auto second = above + granularity;
+    expect(vm.map(first, page, section.get(), granularity, PAGE_READWRITE), 0, "Map a writable section view above 4 GiB");
+    expect(vm.map(second, page, section.get(), granularity, PAGE_READONLY), 0, "Map a read-only alias");
+    require(first == above && second == above + granularity, "Wrong high mapping addresses");
+    require(access(first + 17, true) == 0 && *reinterpret_cast<volatile const unsigned char*>(second + 17) == 0x57 &&
+        access(second, true) == EXCEPTION_ACCESS_VIOLATION, "Section views did not share backing and preserve protection");
+    expect(vm.query(second, info), 0, "Query mapped region");
+    require(info.pages.Type == MEM_MAPPED && info.charged_bytes == page, "Section view accounting is incorrect");
+    expect(vm.decommit(first, page), STATUS_CONFLICTING_ADDRESSES, "Reject decommit of section storage");
+    expect(vm.release(first), STATUS_MEMORY_NOT_ALLOCATED, "Reject private release of a section view");
+    auto overflow = above + 2 * granularity;
+    expect(vm.map(overflow, page, section.get(), 0, PAGE_READONLY), STATUS_QUOTA_EXCEEDED, "Enforce section view quota");
+    expect(vm.unmap(first + 17), 0, "Unmap a view by interior address");
+    require_retained(first, page);
+    require(access(first, false) == EXCEPTION_ACCESS_VIOLATION &&
+        *reinterpret_cast<volatile const unsigned char*>(second + 17) == 0x57, "Unmapping damaged the remaining view");
+    expect(vm.unmap(second), 0, "Restore the second view placeholder");
+    expect(vm.reserve(first, 2 * granularity, PAGE_READWRITE, false), 0, "Reserve across the restored section views");
+}
+
+void concurrent_quota()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, page);
+    expect(vm.initialize(), 0, "Initialize concurrent address space");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 2 * page, PAGE_READWRITE, false), 0, "Reserve pages for competing threads");
+    std::atomic<bool> start{false};
+    NTSTATUS second;
+    std::thread other([&] {
+        while (!start.load()) std::this_thread::yield();
+        second = vm.commit(base + page, page, PAGE_READWRITE);
+    });
+    start.store(true);
+    const auto first = vm.commit(base, page, PAGE_READWRITE);
+    other.join();
+    require((first == 0 && second == STATUS_QUOTA_EXCEEDED) || (second == 0 && first == STATUS_QUOTA_EXCEEDED),
+        "Two competing commits did not serialize against the quota");
+}
+}
+
+int main()
+{
+    try {
+        SYSTEM_INFO host{};
+        GetSystemInfo(&host);
+        require(host.dwPageSize == page && host.dwAllocationGranularity == granularity,
+            "Unexpected Windows memory granularity");
+        private_ranges();
+        high_section_views();
+        concurrent_quota();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

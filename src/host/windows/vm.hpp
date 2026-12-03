@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include <windows.h>
+#include <winternl.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace wani::host {
+constexpr std::size_t host_page_bytes = 4096;
+constexpr std::size_t host_allocation_granularity = 65536;
+
+enum class GuestAddressWidth { wasm32, wasm64 };
+
+struct VmRegion {
+    MEMORY_BASIC_INFORMATION pages;
+    std::size_t allocation_bytes;
+    std::size_t charged_bytes;
+};
+
+class GuestVm {
+public:
+    GuestVm(GuestAddressWidth width, std::size_t budget) noexcept;
+    ~GuestVm();
+    GuestVm(const GuestVm&) = delete;
+    GuestVm& operator=(const GuestVm&) = delete;
+
+    // Establish the address contract before exposing any mappings to the guest.
+    NTSTATUS initialize();
+    // A zero address requests placement. Otherwise, use the exact address.
+    // Sizes use host pages. Reservation bases and section offsets use the allocation granularity.
+    NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed);
+    NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
+    NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection);
+    NTSTATUS decommit(std::uintptr_t address, std::size_t bytes);
+    NTSTATUS protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous);
+    NTSTATUS release(std::uintptr_t address);
+    NTSTATUS unmap(std::uintptr_t address);
+    NTSTATUS query(std::uintptr_t address, VmRegion& result);
+
+private:
+    struct Region;
+    Region* containing(std::uintptr_t address) const;
+    NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
+    NTSTATUS split(Region* region, std::uintptr_t boundary);
+    NTSTATUS restore(Region* region);
+    void coalesce();
+
+    SRWLOCK lock_ = SRWLOCK_INIT;
+    Region* regions_ = nullptr;
+    const GuestAddressWidth width_;
+    const std::size_t budget_;
+    std::size_t charge_ = 0;
+    bool initialized_ = false;
+};
+}

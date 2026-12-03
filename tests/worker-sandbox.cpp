@@ -11,6 +11,7 @@ struct ProbeRequest {
 };
 struct ProbeResult {
     NTSTATUS private_file, appcontainer_file, lpac_file, broker_process, reverse_pipe_write;
+    NTSTATUS wasm32_vm, wasm64_vm;
 };
 }
 
@@ -18,10 +19,13 @@ struct ProbeResult {
 #include "host/worker.hpp"
 #include "host/windows/native.hpp"
 #include "host/windows/nt_io.hpp"
+#include "host/windows/vm.hpp"
 
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtOpenProcess(PHANDLE, ACCESS_MASK,
     POBJECT_ATTRIBUTES, CLIENT_ID*);
 extern "C" __declspec(dllimport) BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR, PUNICODE_STRING, PWSTR*, void*);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+    PLARGE_INTEGER, ULONG, ULONG, HANDLE);
 
 namespace {
 NTSTATUS open_file(const wchar_t* path)
@@ -49,6 +53,32 @@ NTSTATUS open_broker(DWORD pid)
     if (status >= 0) NtClose(process);
     return status;
 }
+
+NTSTATUS check_vm(wani::host::GuestAddressWidth width)
+{
+    constexpr auto page = wani::host::host_page_bytes;
+    constexpr std::uintptr_t high_address = 0x300000000ull;
+    wani::host::GuestVm vm(width, page);
+    auto status = vm.initialize();
+    if (status < 0) return status;
+
+    LARGE_INTEGER bytes{};
+    bytes.QuadPart = page;
+    HANDLE section = nullptr;
+    status = NtCreateSection(&section, SECTION_MAP_READ | SECTION_MAP_WRITE, nullptr,
+        &bytes, PAGE_READWRITE, SEC_COMMIT, nullptr);
+    if (status < 0) return status;
+    std::uintptr_t base = width == wani::host::GuestAddressWidth::wasm32 ? 0 : high_address;
+    status = vm.map(base, page, section, 0, PAGE_READWRITE);
+    NtClose(section);
+    if (status < 0) return status;
+    *reinterpret_cast<volatile char*>(base) = 42;
+    status = vm.unmap(base);
+    if (status < 0) return status;
+    status = vm.reserve(base, page, PAGE_READWRITE, true);
+    if (status < 0) return status;
+    return *reinterpret_cast<volatile const char*>(base) ? static_cast<NTSTATUS>(0xc0000001) : 0;
+}
 }
 
 extern "C" WANI_NOINLINE void worker_main()
@@ -62,7 +92,8 @@ extern "C" WANI_NOINLINE void worker_main()
     const auto reverse_write = NtWriteFile(wani::host::NativeAccess::input(channel),
         nullptr, nullptr, nullptr, &io, &byte, sizeof(byte), nullptr, nullptr);
     const ProbeResult result{open_file(request.private_file), open_file(request.appcontainer_file),
-        open_file(request.lpac_file), open_broker(request.broker_pid), reverse_write};
+        open_file(request.lpac_file), open_broker(request.broker_pid), reverse_write,
+        check_vm(wani::host::GuestAddressWidth::wasm32), check_vm(wani::host::GuestAddressWidth::wasm64)};
     const bool sent = channel.send(&result, sizeof(result));
     wani::host::destroy_worker();
     wani::host::exit_worker(sent ? 0 : 2);
@@ -137,6 +168,8 @@ int main()
         expect(result.lpac_file, 0, "Open file for all restricted application packages");
         expect(result.broker_process, denied, "Open broker process");
         expect(result.reverse_pipe_write, denied, "Write to read-only IPC handle");
+        expect(result.wasm32_vm, 0, "Use the low address space in LPAC");
+        expect(result.wasm64_vm, 0, "Use a wasm64 address above 4 GiB in LPAC");
         fs::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

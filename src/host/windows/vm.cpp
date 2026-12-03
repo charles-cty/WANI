@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: Apache-2.0
+#define WIN32_NO_STATUS
+#include "vm.hpp"
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <intrin.h>
+#include <new>
+#include <stdlib.h>
+
+extern "C" {
+__declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, PSIZE_T,
+    ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtFreeVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE, HANDLE, PVOID*, PLARGE_INTEGER, PSIZE_T,
+    ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE, PVOID, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
+__declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
+__declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
+}
+
+namespace wani::host {
+namespace {
+constexpr std::uintptr_t wasm32_limit = 0x100000000ull;
+HANDLE current_process() { return reinterpret_cast<HANDLE>(-1); }
+
+class VmLock {
+public:
+    explicit VmLock(SRWLOCK& lock) : lock_(lock) { RtlAcquireSRWLockExclusive(&lock_); }
+    ~VmLock() { RtlReleaseSRWLockExclusive(&lock_); }
+    VmLock(const VmLock&) = delete;
+    VmLock& operator=(const VmLock&) = delete;
+
+private:
+    SRWLOCK& lock_;
+};
+
+bool page_range(std::uintptr_t address, std::size_t bytes)
+{
+    return bytes && !(address % host_page_bytes) && !(bytes % host_page_bytes) && bytes <= UINTPTR_MAX - address;
+}
+
+NTSTATUS free_range(std::uintptr_t base, std::size_t bytes, ULONG type)
+{
+    auto* pointer = reinterpret_cast<void*>(base);
+    return NtFreeVirtualMemory(current_process(), &pointer, &bytes, type);
+}
+
+NTSTATUS read_pages(std::uintptr_t address, MEMORY_BASIC_INFORMATION& pages)
+{
+    return NtQueryVirtualMemory(current_process(), reinterpret_cast<const void*>(address),
+        0 /* MemoryBasicInformation */, &pages, sizeof(pages), nullptr);
+}
+
+std::size_t committed_bytes(std::uintptr_t address, std::size_t bytes)
+{
+    // The caller holds the VM lock and has checked that the range is private.
+    const auto end = address + bytes;
+    std::size_t committed = 0;
+    while (address < end) {
+        MEMORY_BASIC_INFORMATION pages{};
+        if (read_pages(address, pages) < 0 || (pages.State != MEM_COMMIT && pages.State != MEM_RESERVE))
+            __fastfail(7);
+        const auto page_end = reinterpret_cast<std::uintptr_t>(pages.BaseAddress) + pages.RegionSize;
+        const auto next = page_end < end ? page_end : end;
+        if (pages.State == MEM_COMMIT) committed += next - address;
+        address = next;
+    }
+    return committed;
+}
+}
+
+struct GuestVm::Region {
+    enum Kind { placeholder, private_memory, section_view };
+    Region* next;
+    std::uintptr_t base;
+    std::size_t bytes;
+    std::size_t charge;
+    Kind kind;
+
+    bool contains(std::uintptr_t address) const { return address >= base && address - base < bytes; }
+    bool covers(std::uintptr_t address, std::size_t size) const
+    {
+        return contains(address) && size <= bytes - (address - base);
+    }
+};
+
+GuestVm::GuestVm(GuestAddressWidth width, std::size_t budget) noexcept : width_(width), budget_(budget) {}
+
+GuestVm::~GuestVm()
+{
+    while (regions_) {
+        auto* region = regions_;
+        regions_ = region->next;
+        const auto status = region->kind == Region::section_view
+            ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), 0)
+            : free_range(region->base, 0, MEM_RELEASE);
+        if (status < 0) __fastfail(7);
+        free(region);
+    }
+    if (initialized_ && width_ == GuestAddressWidth::wasm32 && free_range(wasm32_limit, 0, MEM_RELEASE) < 0)
+        __fastfail(7);
+}
+
+NTSTATUS GuestVm::initialize()
+{
+    VmLock locked(lock_);
+    if (initialized_) return STATUS_INVALID_PARAMETER;
+    if (width_ == GuestAddressWidth::wasm32) {
+        auto* base = reinterpret_cast<void*>(wasm32_limit);
+        std::size_t bytes = wasm32_limit;
+        const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
+            MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+        if (status < 0) return status;
+    }
+    initialized_ = true;
+    return STATUS_SUCCESS;
+}
+
+GuestVm::Region* GuestVm::containing(std::uintptr_t address) const
+{
+    for (auto* region = regions_; region && region->base <= address; region = region->next) {
+        if (region->contains(address)) return region;
+    }
+    return nullptr;
+}
+
+NTSTATUS GuestVm::split(Region* region, std::uintptr_t boundary)
+{
+    const auto left_bytes = boundary - region->base;
+    auto* storage = calloc(1, sizeof(Region));
+    if (!storage) return STATUS_NO_MEMORY;
+    const auto status = free_range(region->base, left_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+    if (status < 0) {
+        free(storage);
+        return status;
+    }
+    auto* right = ::new (storage) Region{region->next, boundary, region->bytes - left_bytes, 0, Region::placeholder};
+    region->next = right;
+    region->bytes = left_bytes;
+    return STATUS_SUCCESS;
+}
+
+void GuestVm::coalesce()
+{
+    for (auto* left = regions_; left && left->next;) {
+        auto* right = left->next;
+        if (left->kind != Region::placeholder || right->kind != Region::placeholder ||
+            left->base + left->bytes != right->base) {
+            left = right;
+            continue;
+        }
+        const auto size = left->bytes + right->bytes;
+        if (free_range(left->base, size, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) < 0) {
+            left = right;
+            continue;
+        }
+        left->bytes = size;
+        left->next = right->next;
+        free(right);
+    }
+}
+
+NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& region)
+{
+    if (!initialized_ || !page_range(address, bytes) || address % host_allocation_granularity)
+        return STATUS_INVALID_PARAMETER;
+    if (width_ == GuestAddressWidth::wasm32 &&
+        (address >= wasm32_limit || bytes > wasm32_limit - address)) return STATUS_CONFLICTING_ADDRESSES;
+    if (address && address < host_allocation_granularity) return STATUS_CONFLICTING_ADDRESSES;
+
+    for (auto* candidate = regions_; candidate; candidate = candidate->next) {
+        const auto start = address ? address : (candidate->base + host_allocation_granularity - 1) &
+            ~(host_allocation_granularity - 1);
+        if (!candidate->contains(start)) continue;
+        if (candidate->kind != Region::placeholder || !candidate->covers(start, bytes)) {
+            if (address) return STATUS_CONFLICTING_ADDRESSES;
+            continue;
+        }
+        if (start != candidate->base) {
+            const auto status = split(candidate, start);
+            if (status < 0) return status;
+            candidate = candidate->next;
+        }
+        if (bytes != candidate->bytes) {
+            const auto status = split(candidate, start + bytes);
+            if (status < 0) {
+                coalesce();
+                return status;
+            }
+        }
+        region = candidate;
+        return STATUS_SUCCESS;
+    }
+
+    auto* storage = calloc(1, sizeof(Region));
+    if (!storage) return STATUS_NO_MEMORY;
+    MEM_ADDRESS_REQUIREMENTS bounds{reinterpret_cast<void*>(host_allocation_granularity),
+        reinterpret_cast<void*>(wasm32_limit - 1), 0};
+    MEM_EXTENDED_PARAMETER parameter{};
+    parameter.Type = MemExtendedParameterAddressRequirements;
+    parameter.Pointer = &bounds;
+    const bool use_bounds = width_ == GuestAddressWidth::wasm32 && !address;
+    auto* base = reinterpret_cast<void*>(address);
+    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
+        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, use_bounds ? &parameter : nullptr, use_bounds ? 1 : 0);
+    if (status < 0) {
+        free(storage);
+        return status;
+    }
+    address = reinterpret_cast<std::uintptr_t>(base);
+    auto** link = &regions_;
+    while (*link && (*link)->base < address) link = &(*link)->next;
+    auto* created = ::new (storage) Region{*link, address, bytes, 0, Region::placeholder};
+    *link = created;
+    region = created;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed)
+{
+    VmLock locked(lock_);
+    const auto cost = committed ? bytes : 0;
+    if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
+    Region* region = nullptr;
+    auto status = place(address, bytes, region);
+    if (status < 0) return status;
+    auto* base = reinterpret_cast<void*>(region->base);
+    status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
+        MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0), protection, nullptr, 0);
+    if (status < 0) {
+        coalesce();
+        return status;
+    }
+    region->kind = Region::private_memory;
+    region->charge = cost;
+    charge_ += cost;
+    address = region->base;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection)
+{
+    if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
+    VmLock locked(lock_);
+    if (bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
+    Region* region = nullptr;
+    auto status = place(address, bytes, region);
+    if (status < 0) return status;
+    auto* base = reinterpret_cast<void*>(region->base);
+    LARGE_INTEGER section_offset{};
+    section_offset.QuadPart = static_cast<LONGLONG>(offset);
+    status = NtMapViewOfSectionEx(section, current_process(), &base, &section_offset, &bytes,
+        MEM_REPLACE_PLACEHOLDER, protection, nullptr, 0);
+    if (status < 0) {
+        coalesce();
+        return status;
+    }
+    region->kind = Region::section_view;
+    region->charge = bytes;
+    charge_ += bytes;
+    address = region->base;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protection)
+{
+    VmLock locked(lock_);
+    auto* region = containing(address);
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
+        return STATUS_CONFLICTING_ADDRESSES;
+    const auto cost = bytes - committed_bytes(address, bytes);
+    if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
+    auto* base = reinterpret_cast<void*>(address);
+    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, protection, nullptr, 0);
+    if (status < 0) return status;
+    region->charge += cost;
+    charge_ += cost;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::decommit(std::uintptr_t address, std::size_t bytes)
+{
+    VmLock locked(lock_);
+    auto* region = containing(address);
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
+        return STATUS_CONFLICTING_ADDRESSES;
+    const auto cost = committed_bytes(address, bytes);
+    const auto status = free_range(address, bytes, MEM_DECOMMIT);
+    if (status < 0) return status;
+    region->charge -= cost;
+    charge_ -= cost;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous)
+{
+    VmLock locked(lock_);
+    const auto* region = containing(address);
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    if (!region || region->kind == Region::placeholder || !region->covers(address, bytes))
+        return STATUS_CONFLICTING_ADDRESSES;
+    auto* base = reinterpret_cast<void*>(address);
+    return NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
+}
+
+NTSTATUS GuestVm::release(std::uintptr_t address)
+{
+    VmLock locked(lock_);
+    auto* region = containing(address);
+    if (!region || region->kind != Region::private_memory) return STATUS_MEMORY_NOT_ALLOCATED;
+    if (region->base != address) return STATUS_FREE_VM_NOT_AT_BASE;
+    return restore(region);
+}
+
+NTSTATUS GuestVm::unmap(std::uintptr_t address)
+{
+    VmLock locked(lock_);
+    auto* region = containing(address);
+    if (!region || region->kind != Region::section_view) return STATUS_NOT_MAPPED_VIEW;
+    return restore(region);
+}
+
+NTSTATUS GuestVm::restore(Region* region)
+{
+    const auto status = region->kind == Region::section_view
+        ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), MEM_PRESERVE_PLACEHOLDER)
+        : free_range(region->base, region->bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+    if (status < 0) return status;
+    charge_ -= region->charge;
+    region->charge = 0;
+    region->kind = Region::placeholder;
+    coalesce();
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
+{
+    VmLock locked(lock_);
+    const auto* region = containing(address);
+    if (!region) return STATUS_MEMORY_NOT_ALLOCATED;
+    VmRegion info{};
+    if (region->kind == Region::placeholder) {
+        info.pages.BaseAddress = reinterpret_cast<void*>(region->base);
+        info.pages.RegionSize = region->bytes;
+        info.pages.State = MEM_FREE;
+    } else {
+        const auto status = read_pages(address, info.pages);
+        if (status < 0) return status;
+        info.allocation_bytes = region->bytes;
+        info.charged_bytes = region->charge;
+    }
+    result = info;
+    return STATUS_SUCCESS;
+}
+}
