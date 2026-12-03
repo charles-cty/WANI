@@ -41,7 +41,7 @@ void append(wani::Arguments& arguments, const wchar_t* value)
 int wmain(int argc, wchar_t** argv)
 {
     if (argc == 2 && std::wstring_view(argv[1]) == L"--version") {
-        std::cout << "WANI 0.3.0 (ABI 1)\n";
+        std::cout << "WANI 0.3.0 (" WANI_ABI_MODULE ")\n";
         return 0;
     }
     if (argc < 5 || std::wstring_view(argv[1]) != L"run") {
