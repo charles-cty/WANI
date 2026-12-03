@@ -13,7 +13,7 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
     file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info, filesystem_info,
     volume_space, file_duplicate, file_set_basic, volume_usage, file_delete_pending, file_rename, volume_device,
-    file_name
+    file_name, file_reopen
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -94,6 +94,11 @@ inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
     return length <= WANI_MAX_PATH_BYTES && valid_open_mode(open_mode) &&
         (length || open_mode == WANI_OPEN_DIRECTORY || open_mode == WANI_OPEN_DIRECTORY_METADATA);
 }
+inline bool valid_reopen_mode(std::uint32_t open_mode)
+{
+    const auto mode = open_mode & ~WANI_OPEN_SHARE_FLAGS;
+    return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) && valid_open_mode(open_mode);
+}
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {
     if (request.magic != protocol_magic || request.version != WANI_ABI_VERSION ||
@@ -101,6 +106,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     switch (request.operation) {
     case Operation::open:
         return request.offset == 0 && valid_open(request.flags, request.length);
+    case Operation::file_reopen:
+        return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
     case Operation::path_info:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::file_name:

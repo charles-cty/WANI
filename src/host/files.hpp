@@ -3,6 +3,7 @@
 #include "object.hpp"
 #include "result.hpp"
 #include <filesystem>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +22,7 @@ public:
     // reopen the grant with an independent cursor. Mode uses the existing ABI.
     // Failure leaves result unchanged. Success retains all authority anchors.
     std::uint32_t open(std::string_view path, std::uint32_t mode, File& result) const;
+    std::uint32_t reopen(std::uint32_t mode, File& result) const;
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
@@ -45,6 +47,6 @@ public:
 private:
     std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query) const;
     Object object_;
-    std::vector<Object> ancestors_;
+    std::shared_ptr<const std::vector<Object>> ancestors_;
 };
 }

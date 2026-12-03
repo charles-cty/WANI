@@ -356,6 +356,25 @@ m3ApiRawFunction(file_duplicate)
     m3ApiReturn(response.status);
 }
 
+m3ApiRawFunction(file_reopen)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, mode);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, result, 4)) return invalid_memory;
+    if (!wani::valid_reopen_mode(mode)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    wani::Request request{};
+    request.operation = wani::Operation::file_reopen;
+    request.handle = handle;
+    request.flags = mode;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) result_word(_mem, result, response.value);
+    m3ApiReturn(response.status);
+}
+
 m3ApiRawFunction(path_info)
 {
     (void)runtime; (void)_ctx;
@@ -667,7 +686,7 @@ std::uint32_t execute()
     struct Import { const char* name; const char* signature; M3RawCall function; };
     const Import imports[] = {{"open", "i(iiiii)", open_file}, {"read", "i(iIiii)", read_file},
         {"write", "i(iIiii)", write_file}, {"close", "i(i)", close_file},
-        {"file_duplicate", "i(ii)", file_duplicate},
+        {"file_duplicate", "i(ii)", file_duplicate}, {"file_reopen", "i(iii)", file_reopen},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
         {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},

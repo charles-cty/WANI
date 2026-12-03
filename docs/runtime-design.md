@@ -25,6 +25,7 @@ execution without returning.
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `close` | Release the session-local handle |
 | `file_duplicate` | Issue another handle with the same authority to an open file or directory |
+| `file_reopen` | Reopen the same ordinary file for input reads or metadata with independent state |
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
 | `process_id` | Read the identifier of the current guest process |
@@ -69,6 +70,7 @@ read(handle:i32, offset:i64, buffer:i32, capacity:i32, transferred_out:i32) -> i
 write(handle:i32, offset:i64, buffer:i32, length:i32, transferred_out:i32) -> i32
 close(handle:i32) -> i32
 file_duplicate(handle:i32, handle_out:i32) -> i32
+file_reopen(handle:i32, mode:i32, handle_out:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
 process_id(id_out:i32) -> i32
@@ -109,6 +111,12 @@ share the underlying open file or directory, including the directory cursor.
 Each ID can be closed separately. The last close releases the underlying
 object and its authority anchors. A failed duplicate preserves the result
 word. File I/O still uses explicit offsets at the PAL boundary.
+
+`file_reopen` accepts `WANI_OPEN_READ` for an input file and
+`WANI_OPEN_METADATA` for a file under either grant. It accepts the existing
+sharing flags for ordinary files. The broker opens the same file through its
+existing native handle and retains the original directory anchors. The call
+consumes one handle slot and leaves the result word unchanged on error.
 
 The argument and standard-stream limits and semantics are defined in the
 [command-line contract](commandline.md). Stream identifiers 1 and 2 select

@@ -102,6 +102,8 @@ WANI_IMPORT("write") uint32_t wani_write(uint32_t handle, uint64_t offset,
     const void* buffer, uint32_t length, uint32_t* transferred);
 WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
 WANI_IMPORT("file_duplicate") uint32_t wani_file_duplicate(uint32_t handle, uint32_t* new_handle);
+/* Open the same ordinary file with independent state using a read or metadata mode. */
+WANI_IMPORT("file_reopen") uint32_t wani_file_reopen(uint32_t handle, uint32_t mode, uint32_t* new_handle);
 /* Fixed-width file metadata, with NT timestamps in 100 ns units since 1601. */
 typedef struct wani_file_info {
     uint64_t size, allocation_size;

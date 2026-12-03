@@ -62,6 +62,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         case wani::Operation::close: result = files.close(request.handle); break;
         case wani::Operation::file_duplicate: result = files.duplicate(request.handle); break;
+        case wani::Operation::file_reopen: result = files.reopen(request.handle, request.flags); break;
         case wani::Operation::directory_query: {
             // The output shares the transport buffer, so retain the mask first.
             const std::vector<unsigned char> mask(payload.begin(), payload.begin() + request.length);

@@ -79,6 +79,9 @@ Use `DuplicateHandle` with `GetCurrentProcess()` for both process arguments
 and `DUPLICATE_SAME_ACCESS` to duplicate an open file or
 directory handle. Both handles share the file position or directory cursor.
 Each counts toward the handle limit and can be closed independently.
+`ReOpenFile` opens the same ordinary file with its own position, initially
+zero. Use `GENERIC_READ` for input files or zero desired access for metadata
+under either grant. The caller supplies the new handle's sharing flags.
 `GetHandleInformation` and `SetHandleInformation` support inheritance and
 close protection on file, directory, and available standard stream handles.
 The inheritance flag is stored in the guest. The guest has no child processes.

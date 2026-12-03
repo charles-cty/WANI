@@ -163,7 +163,19 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
         open_mode & WANI_OPEN_FLAGS);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
-    result.ancestors_ = std::move(ancestors);
+    result.ancestors_ = ancestors.empty() ? nullptr : std::make_shared<const std::vector<Object>>(std::move(ancestors));
+    return WANI_STATUS_SUCCESS;
+}
+
+std::uint32_t File::reopen(std::uint32_t open_mode, File& result) const
+{
+    UniqueHandle file;
+    // An empty relative name on a file handle opens the same file object anew.
+    const auto status = relative_open(NativeAccess::get(object_), L"", open_mode & ~WANI_OPEN_FLAGS,
+        non_directory_file, file, open_mode & WANI_OPEN_FLAGS);
+    if (status < 0) return static_cast<std::uint32_t>(status);
+    result.object_ = NativeAccess::adopt(file.release());
+    result.ancestors_ = ancestors_;
     return WANI_STATUS_SUCCESS;
 }
 
@@ -174,7 +186,7 @@ FileResult File::rename(const File& grant, std::string_view path) const
     HANDLE parent = NativeAccess::get(grant.object_);
     std::vector<Object> ancestors;
     if (const auto status = open_parent(parent, parts, ancestors)) return {status};
-    const HANDLE source_parent = ancestors_.empty() ? NativeAccess::get(grant.object_) : NativeAccess::get(ancestors_.back());
+    const HANDLE source_parent = ancestors_ ? NativeAccess::get(ancestors_->back()) : NativeAccess::get(grant.object_);
     if (parent != source_parent) {
         FILE_ID_INFO source{}, destination{};
         if (!GetFileInformationByHandleEx(source_parent, FileIdInfo, &source, sizeof(source)) ||

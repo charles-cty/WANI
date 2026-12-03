@@ -166,6 +166,10 @@ int main()
             require(files.read(input.value, UINT64_MAX, buffer, 1).status == WANI_STATUS_INVALID_PARAMETER, "Offset overflow accepted");
             const auto output = files.open(2, "result", 2);
             require(output.status == 0, "Output create failed");
+            require(files.reopen(input.value, WANI_OPEN_READ).status == WANI_STATUS_TOO_MANY_OPENED_FILES,
+                "Reopen exceeded the handle limit");
+            require(files.reopen(output.value, WANI_OPEN_READ).status == WANI_STATUS_ACCESS_DENIED,
+                "Reopen granted read access to output");
             require(files.open(1, "nested/data", 1).status == WANI_STATUS_TOO_MANY_OPENED_FILES, "Handle quota ignored");
             require(files.write(input.value, 0, "x", 1).status == WANI_STATUS_ACCESS_DENIED, "Input handle writable");
             require(files.read(output.value, 0, buffer, 1).status == WANI_STATUS_ACCESS_DENIED, "Output handle readable");
@@ -178,6 +182,13 @@ int main()
                 "Empty write bypassed extent limit");
             require(files.close(input.value).status == 0, "Close failed");
             require(files.close(input.value).status == WANI_STATUS_INVALID_HANDLE, "Stale close accepted");
+            require(files.reopen(input.value, WANI_OPEN_READ).status == WANI_STATUS_INVALID_HANDLE,
+                "Reopen accepted a closed handle");
+            const auto metadata = files.reopen(output.value, WANI_OPEN_METADATA | WANI_OPEN_SHARING | WANI_OPEN_SHARE_WRITE);
+            require(metadata.status == 0 && files.close(output.value).status == 0, "Output metadata reopen failed");
+            wani_file_info reopened_info{};
+            require(files.information(metadata.value, reopened_info).status == 0 && reopened_info.size == 3 &&
+                files.close(metadata.value).status == 0, "Reopened metadata handle lost the output");
             const auto reopened = files.open(1, "nested/data", 1);
             require(reopened.status == 0 && reopened.value != input.value, "Handle reused");
             require(files.read(input.value, 0, buffer, 1).status == WANI_STATUS_INVALID_HANDLE, "Stale read accepted");

@@ -4,6 +4,32 @@
 #include <stddef.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
+static int check_reopen_file(void)
+{
+    HANDLE source = CreateFileW(L"input\\input.bin", GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(source != INVALID_HANDLE_VALUE);
+    DWORD count;
+    unsigned char data[2];
+    CHECK(ReadFile(source, data, sizeof(data), &count, NULL) && count == 2 && data[0] == 'a' && data[1] == 'B');
+    CHECK(ReOpenFile(source, GENERIC_READ, 0, 0) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
+    HANDLE reopened = ReOpenFile(source, GENERIC_READ, FILE_SHARE_READ, 0);
+    CHECK(reopened != INVALID_HANDLE_VALUE && reopened != source);
+    CHECK(ReadFile(reopened, data, 1, &count, NULL) && count == 1 && data[0] == 'a');
+    CHECK(ReadFile(source, data, 1, &count, NULL) && count == 1 && data[0] == 0);
+    CHECK(CloseHandle(source));
+    CHECK(ReadFile(reopened, data, 1, &count, NULL) && count == 1 && data[0] == 'B');
+    HANDLE metadata = ReOpenFile(reopened, 0, FILE_SHARE_READ, 0);
+    CHECK(metadata != INVALID_HANDLE_VALUE);
+    LARGE_INTEGER size;
+    CHECK(GetFileSizeEx(metadata, &size) && size.QuadPart == 5);
+    CHECK(!ReadFile(metadata, data, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(metadata) && CloseHandle(reopened));
+    CHECK(ReOpenFile(reopened, GENERIC_READ, FILE_SHARE_READ, 0) == INVALID_HANDLE_VALUE &&
+        GetLastError() == ERROR_INVALID_HANDLE);
+    return 0;
+}
+
 static int check_process_heap(void)
 {
     HANDLE heap = GetProcessHeap();
@@ -150,6 +176,8 @@ int main(int argc, char** argv)
         CHECK(GetLastError() == ERROR_NOT_ENOUGH_QUOTA);
         return 0;
     }
+    const int reopen_error = check_reopen_file();
+    if (reopen_error) return reopen_error;
     const int temporary_paths_error = check_temporary_paths();
     if (temporary_paths_error) return temporary_paths_error;
     int heap_error = check_process_heap();

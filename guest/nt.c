@@ -651,6 +651,38 @@ static uint32_t read_sharing(ULONG sharing)
     return flags;
 }
 
+static unsigned find_file_handle(HANDLE handle);
+
+static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes, ULONG sharing)
+{
+    const unsigned source = find_file_handle(attributes->RootDirectory);
+    if (source == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    const GuestOpenFile* existing = handles[source].file;
+    if (existing->directory) return STATUS_FILE_IS_A_DIRECTORY;
+
+    const ACCESS_MASK metadata = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
+    const BOOL read = access == (GENERIC_READ | metadata) || access == FILE_GENERIC_READ;
+    if (!read && access != metadata) return STATUS_ACCESS_DENIED;
+    const unsigned slot = free_handle_slot();
+    if (slot == ARRAYSIZE(handles)) return STATUS_TOO_MANY_OPENED_FILES;
+    GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + existing->name_bytes);
+    if (!opened) return STATUS_NO_MEMORY;
+
+    uint32_t id;
+    const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing);
+    const NTSTATUS status = (NTSTATUS)wani_file_reopen(handles[source].id, mode, &id);
+    if (status) {
+        RtlFreeHeap(GetProcessHeap(), 0, opened);
+        return status;
+    }
+    *opened = (GuestOpenFile){.access = read ? FILE_GENERIC_READ : metadata, .drive = existing->drive,
+        .name_bytes = existing->name_bytes, .references = 1, .name = opened->initial_name};
+    memcpy(opened->name, existing->name, existing->name_bytes);
+    handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
+    *result = (HANDLE)(uintptr_t)id;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
@@ -658,6 +690,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    if (attributes->RootDirectory && (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == allowed_options)
+        options = allowed_options;
     const BOOL delete_on_close = (options & FILE_DELETE_ON_CLOSE) != 0;
     options &= ~FILE_DELETE_ON_CLOSE;
     const BOOL backup_open = options == (FILE_OPEN_FOR_BACKUP_INTENT | FILE_SYNCHRONOUS_IO_NONALERT);
@@ -680,11 +714,18 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
         !supported_sharing || !supported_options ||
-        attributes->RootDirectory || attributes->SecurityDescriptor ||
+        attributes->SecurityDescriptor ||
         attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_INHERIT) != OBJ_CASE_INSENSITIVE)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (delete_on_close && !(access & DELETE)) return io->Status = STATUS_INVALID_PARAMETER;
+    if (attributes->RootDirectory) {
+        if (!open_file || options != allowed_options || !attributes->ObjectName || attributes->ObjectName->Length)
+            return io->Status = STATUS_NOT_SUPPORTED;
+        const NTSTATUS status = reopen_file(result, access, attributes, sharing);
+        if (!status) io->Information = FILE_OPENED;
+        return io->Status = status;
+    }
     const unsigned slot = free_handle_slot();
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
     const UNICODE_STRING path_name = dos_object_path(attributes->ObjectName);

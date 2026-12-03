@@ -83,6 +83,25 @@ FileResult Files::duplicate(std::uint32_t id)
     return {WANI_STATUS_SUCCESS, duplicate};
 }
 
+FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (!valid_reopen_mode(open_mode)) return {WANI_STATUS_INVALID_PARAMETER};
+    const auto grant = found->second.grant;
+    const auto mode = open_mode & ~WANI_OPEN_FLAGS;
+    if (found->second.mode == WANI_OPEN_DIRECTORY || found->second.mode == WANI_OPEN_DIRECTORY_METADATA ||
+        (mode == WANI_OPEN_READ && grant != WANI_INPUT_DIRECTORY)) return {WANI_STATUS_ACCESS_DENIED};
+    if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
+
+    host::File file;
+    const auto status = found->second.object->reopen(open_mode, file);
+    if (status) return {status};
+    const auto reopened = next_id_++;
+    files_.emplace(reopened, File{std::make_shared<host::File>(std::move(file)), grant, mode, false});
+    return {WANI_STATUS_SUCCESS, reopened};
+}
+
 FileResult Files::information(std::uint32_t id, wani_file_info& info)
 {
     const auto found = files_.find(id);

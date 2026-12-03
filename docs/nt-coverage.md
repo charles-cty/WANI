@@ -30,8 +30,12 @@ and `output/` prefixes to those grants. Access masks can use `FILE_GENERIC_READ`
 or `FILE_GENERIC_WRITE`, or the corresponding generic bit with `SYNCHRONIZE |
 FILE_READ_ATTRIBUTES`. Open calls accept zero or `FILE_ATTRIBUTE_NORMAL`
 when opening an existing file.
-The `RootDirectory` field of `OBJECT_ATTRIBUTES`, extended attributes, nonzero initial allocation sizes,
-security descriptors, and other open modes are rejected.
+The `RootDirectory` field of `OBJECT_ATTRIBUTES` accepts an ordinary file
+handle with an empty object name for `FILE_OPEN`. This reopens the same
+file with an independent position. Read access is available for input files,
+and metadata access is available for files under either grant. Extended
+attributes, nonzero initial allocation sizes, and security descriptors are
+rejected.
 
 Open an existing file under either grant with
 `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for metadata access. Win32 callers
@@ -239,6 +243,7 @@ original implementations through the guest NT layer.
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
 | Copy an ordinary input file to an absent output path | `CopyFileW`, `CopyFileExW`, or `CopyFile2` | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update | Existing file and metadata services |
 | Duplicate a file or directory handle | `DuplicateHandle` with `GetCurrentProcess()` and `DUPLICATE_SAME_ACCESS` | `NtDuplicateObject` shares the open file state | `file_duplicate` |
+| Reopen the same ordinary file | `ReOpenFile` for input reads or metadata | `NtCreateFile` with an empty name relative to a file handle | `file_reopen` |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
