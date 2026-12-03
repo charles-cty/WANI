@@ -159,6 +159,18 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             }
             break;
         }
+        case wani::Operation::clock_calendar: {
+            wani_calendar_time calendar, converted{};
+            wani_time_zone zone{};
+            memcpy(&calendar, payload.data(), sizeof(calendar));
+            memcpy(&zone, payload.data() + sizeof(calendar), calendar_zone_bytes(request.flags));
+            result.status = host::convert_calendar(request.flags, calendar, zone, converted);
+            if (!result.status) {
+                payload_size = sizeof(converted);
+                memcpy(payload.data(), &converted, payload_size);
+            }
+            break;
+        }
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

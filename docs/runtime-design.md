@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 38 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 39 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -59,6 +59,7 @@ execution without returning.
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
 | `clock_zone` | Read the host's current time zone rules and names |
+| `clock_calendar` | Convert calendar fields between UTC and a selected time zone |
 | `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
@@ -103,6 +104,7 @@ clock_wait(mode:i32, ticks:i64) -> i32
 clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
 clock_zone(mode:i32, zone_out:i32) -> i32
+clock_calendar(mode:i32, time:i32, zone:i32, time_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
@@ -309,6 +311,18 @@ for no active switch rule, one for standard time, and two for daylight time.
 The worker reads system records through NT. The broker reads localized
 records through the host time-zone service. The reserved bytes and unused
 fields are zero. Errors preserve the output.
+
+`clock_calendar` reads and writes 16-byte little-endian calendar records.
+The fields are year, month, weekday, day, hour, minute, second, and
+millisecond, in that order, with two bytes per field. Mode bit 0 converts
+from local time to UTC. Clear it to convert from UTC to local time. Mode
+bit 1 selects dynamic rules. With mode bit 2 clear, the host selects its
+current time zone and the zone pointer is unused. Set bit 2 to pass
+explicit rules in the first 172 bytes of a `wani_time_zone` record, or the
+first 429 bytes for a dynamic zone. The Windows backend accepts a NUL-terminated
+time zone key without path separators in a dynamic record. The worker copies
+the input and zone before the broker call, so buffers may overlap. Only a
+successful call writes the output. Windows errors use the NTWIN32 facility.
 
 Directions 1 and 2 of `text_convert` convert the host ANSI and OEM code
 pages to UTF-16LE. Directions 3 and 4 reverse those conversions. Directions

@@ -247,6 +247,40 @@ DWORD WINAPI GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION* info)
         ? rule : TIME_ZONE_ID_INVALID;
 }
 
+static BOOL convert_calendar(uint32_t mode, const void* zone, const SYSTEMTIME* input, SYSTEMTIME* output)
+{
+    _Static_assert(sizeof(SYSTEMTIME) == sizeof(wani_calendar_time) &&
+        offsetof(SYSTEMTIME, wDay) == offsetof(wani_calendar_time, day), "Calendar record layout");
+    if (!input || !output) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (zone) mode |= WANI_CALENDAR_EXPLICIT_ZONE;
+    return set_ntstatus((NTSTATUS)wani_clock_calendar(mode, (const wani_calendar_time*)input,
+        zone, (wani_calendar_time*)output));
+}
+
+BOOL WINAPI SystemTimeToTzSpecificLocalTime(const TIME_ZONE_INFORMATION* zone, const SYSTEMTIME* utc,
+    SYSTEMTIME* local)
+{
+    return convert_calendar(0, zone, utc, local);
+}
+
+BOOL WINAPI TzSpecificLocalTimeToSystemTime(const TIME_ZONE_INFORMATION* zone, const SYSTEMTIME* local,
+    SYSTEMTIME* utc)
+{
+    return convert_calendar(WANI_CALENDAR_TO_UTC, zone, local, utc);
+}
+
+BOOL WINAPI SystemTimeToTzSpecificLocalTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION* zone, const SYSTEMTIME* utc,
+    SYSTEMTIME* local)
+{
+    return convert_calendar(WANI_CALENDAR_DYNAMIC, zone, utc, local);
+}
+
+BOOL WINAPI TzSpecificLocalTimeToSystemTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION* zone, const SYSTEMTIME* local,
+    SYSTEMTIME* utc)
+{
+    return convert_calendar(WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_TO_UTC, zone, local, utc);
+}
+
 static NTSTATUS copy_system_information(void* buffer, ULONG length, ULONG* required, const void* record, ULONG size)
 {
     if (required) *required = size;
@@ -540,6 +574,7 @@ BOOLEAN WINAPI RtlTimeFieldsToTime(TIME_FIELDS* fields, LARGE_INTEGER* time)
 
 ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
 {
+    if (((uint32_t)status & UINT32_C(0xffff0000)) == WANI_STATUS_WIN32) return (uint32_t)status & UINT16_MAX;
     switch ((uint32_t)status) {
     case 0: return ERROR_SUCCESS;
     case 0x80000006: return ERROR_NO_MORE_FILES;

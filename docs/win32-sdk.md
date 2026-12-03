@@ -267,8 +267,14 @@ with millisecond precision.
 `GetTimeZoneInformation` reports the host's current standard and daylight
 rules, their localized names, and the active rule. The dynamic query
 `GetDynamicTimeZoneInformation` also reports the Windows time zone key and
-the dynamic daylight-disable flag. Year-specific queries and lookups of
-other zones are outside the current SDK contract.
+the dynamic daylight-disable flag.
+`SystemTimeToTzSpecificLocalTime` and `TzSpecificLocalTimeToSystemTime`
+use the current zone when passed null or use the rules in a supplied
+`TIME_ZONE_INFORMATION` record. Their `Ex` variants use the date's applicable
+dynamic rule for the current zone or a supplied Windows time zone key. The
+backing host resolves ambiguous and skipped local times. Output stays
+unchanged on failure. Time zone enumeration and year-specific rule queries
+are outside the current SDK contract.
 `Sleep` and `SleepEx` suspend guest execution for the requested time.
 `INFINITE` waits until the session deadline. The guest has no APC queue.
 

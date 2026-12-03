@@ -13,8 +13,9 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone
+    clock_zone, clock_calendar
 };
+static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
@@ -69,7 +70,16 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
-        operation == Operation::file_rename || operation == Operation::finish;
+        operation == Operation::file_rename || operation == Operation::clock_calendar || operation == Operation::finish;
+}
+inline std::uint32_t calendar_zone_bytes(std::uint32_t mode)
+{
+    if (!(mode & WANI_CALENDAR_EXPLICIT_ZONE)) return 0;
+    return mode & WANI_CALENDAR_DYNAMIC ? offsetof(wani_time_zone, reserved) : offsetof(wani_time_zone, key_name);
+}
+inline bool valid_calendar_mode(std::uint32_t mode)
+{
+    return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
 static_assert(sizeof(Response) == 24 && sizeof(Startup) == 40);
@@ -207,6 +217,9 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.handle == 0 && request.offset == 0 && request.length == 0 &&
             (request.flags == WANI_CLOCK_ZONE_DISPLAY ||
              request.flags == (WANI_CLOCK_ZONE_DISPLAY | WANI_CLOCK_ZONE_DYNAMIC));
+    case Operation::clock_calendar:
+        return request.handle == 0 && request.offset == 0 && valid_calendar_mode(request.flags) &&
+            request.length == sizeof(wani_calendar_time) + calendar_zone_bytes(request.flags);
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

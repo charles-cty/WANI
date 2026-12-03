@@ -63,6 +63,9 @@
 #define WANI_CLOCK_ADJUSTMENT_PRECISE 2u
 #define WANI_CLOCK_ZONE_DYNAMIC 1u
 #define WANI_CLOCK_ZONE_DISPLAY 2u
+#define WANI_CALENDAR_TO_UTC 1u
+#define WANI_CALENDAR_DYNAMIC 2u
+#define WANI_CALENDAR_EXPLICIT_ZONE 4u
 #define WANI_CLOCK_WAIT_RELATIVE 1u
 #define WANI_CLOCK_WAIT_UNTIL_UTC 2u
 #define WANI_TIME_UTC_TO_LOCAL 1u
@@ -102,6 +105,8 @@
 #define WANI_STATUS_TOO_MANY_OPENED_FILES UINT32_C(0xc000011f)
 #define WANI_STATUS_QUOTA_EXCEEDED UINT32_C(0xc0000044)
 #define WANI_STATUS_NO_UNICODE_TRANSLATION UINT32_C(0xc0000717)
+/* NTWIN32 facility for errors returned by a host Win32 service. */
+#define WANI_STATUS_WIN32 UINT32_C(0xc0070000)
 
 #if defined(__wasm__)
 #define WANI_IMPORT(name) __attribute__((import_module(WANI_ABI_MODULE), import_name(name)))
@@ -276,16 +281,16 @@ typedef struct wani_clock_adjustment {
     uint32_t disabled, reserved;
 } wani_clock_adjustment;
 WANI_IMPORT("clock_adjustment") uint32_t wani_get_clock_adjustment(uint32_t precision, wani_clock_adjustment* result);
-typedef struct wani_zone_transition {
+typedef struct wani_calendar_time {
     uint16_t year, month, weekday, day, hour, minute, second, millisecond;
-} wani_zone_transition;
+} wani_calendar_time;
 typedef struct wani_time_zone {
     int32_t bias_minutes;
     uint16_t standard_name[32];
-    wani_zone_transition standard_date;
+    wani_calendar_time standard_date;
     int32_t standard_bias_minutes;
     uint16_t daylight_name[32];
-    wani_zone_transition daylight_date;
+    wani_calendar_time daylight_date;
     int32_t daylight_bias_minutes;
     uint16_t key_name[128];
     uint8_t dynamic_daylight_disabled, reserved[3];
@@ -295,6 +300,9 @@ typedef struct wani_time_zone {
 WANI_IMPORT("clock_zone") uint32_t wani_clock_zone(uint32_t mode, wani_time_zone* result);
 /* Convert 100 ns ticks using the host's current local UTC offset. */
 WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
+/* Convert a calendar date using the selected time zone's rules. */
+WANI_IMPORT("clock_calendar") uint32_t wani_clock_calendar(uint32_t mode, const wani_calendar_time* time,
+    const wani_time_zone* zone, wani_calendar_time* result);
 /* Count bytes. A zero capacity queries the full size. Conversion writes only
  * complete characters that fit. Buffers may overlap. */
 WANI_IMPORT("text_convert") uint32_t wani_text_convert(uint32_t direction, const void* source,

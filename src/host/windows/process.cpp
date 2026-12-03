@@ -11,6 +11,7 @@
 #include <atomic>
 #include <optional>
 #include <cstring>
+#include <iterator>
 #include <bcrypt.h>
 
 extern "C" {
@@ -231,5 +232,41 @@ std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result)
     clear_tail(result.daylight_name);
     clear_tail(result.key_name);
     return result.active_rule == TIME_ZONE_ID_INVALID ? 0xc0000001u /* STATUS_UNSUCCESSFUL */ : WANI_STATUS_SUCCESS;
+}
+
+std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& input,
+    const wani_time_zone& zone, wani_calendar_time& result)
+{
+    static_assert(sizeof(SYSTEMTIME) == sizeof(input) && offsetof(SYSTEMTIME, wDay) == offsetof(wani_calendar_time, day));
+    SYSTEMTIME source, converted{};
+    std::memcpy(&source, &input, sizeof(source));
+    const bool explicit_zone = (mode & WANI_CALENDAR_EXPLICIT_ZONE) != 0;
+    const bool to_utc = (mode & WANI_CALENDAR_TO_UTC) != 0;
+    BOOL success;
+    SetLastError(ERROR_SUCCESS);
+    if (mode & WANI_CALENDAR_DYNAMIC) {
+        DYNAMIC_TIME_ZONE_INFORMATION info{};
+        if (explicit_zone) {
+            const auto end = std::end(zone.key_name);
+            const auto terminator = std::find(std::begin(zone.key_name), end, 0);
+            if (terminator == end ||
+                std::any_of(std::begin(zone.key_name), terminator, [](std::uint16_t ch) { return ch == '\\' || ch == '/'; }))
+                return WANI_STATUS_INVALID_PARAMETER;
+            std::memcpy(&info, &zone, offsetof(wani_time_zone, reserved));
+        }
+        success = to_utc ? TzSpecificLocalTimeToSystemTimeEx(explicit_zone ? &info : nullptr, &source, &converted)
+                         : SystemTimeToTzSpecificLocalTimeEx(explicit_zone ? &info : nullptr, &source, &converted);
+    } else {
+        TIME_ZONE_INFORMATION info{};
+        if (explicit_zone) std::memcpy(&info, &zone, sizeof(info));
+        success = to_utc ? TzSpecificLocalTimeToSystemTime(explicit_zone ? &info : nullptr, &source, &converted)
+                         : SystemTimeToTzSpecificLocalTime(explicit_zone ? &info : nullptr, &source, &converted);
+    }
+    if (!success) {
+        const DWORD error = GetLastError();
+        return error ? WANI_STATUS_WIN32 | (error & UINT16_MAX) : 0xc0000001u; // STATUS_UNSUCCESSFUL
+    }
+    std::memcpy(&result, &converted, sizeof(result));
+    return WANI_STATUS_SUCCESS;
 }
 }

@@ -57,6 +57,8 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
     } else if (request.operation == wani::Operation::clock_zone) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_time_zone))) return false;
+    } else if (request.operation == wani::Operation::clock_calendar) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_calendar_time))) return false;
     } else if (request.operation == wani::Operation::file_query || request.operation == wani::Operation::volume_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
             return false;
@@ -234,6 +236,32 @@ m3ApiRawFunction(clock_zone)
     const auto status = wani::host::read_system_time_zone((mode & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
     if (!status) memcpy(output, &zone, sizeof(zone));
     m3ApiReturn(status);
+}
+
+m3ApiRawFunction(clock_calendar)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, mode);
+    m3ApiGetArg(std::uint32_t, input);
+    m3ApiGetArg(std::uint32_t, zone);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!wani::valid_calendar_mode(mode)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    constexpr auto size = sizeof(wani_calendar_time);
+    const auto zone_size = wani::calendar_zone_bytes(mode);
+    if (!range(_mem, input, size) || (zone_size && !range(_mem, zone, zone_size)) ||
+        !range(_mem, result, size)) return invalid_memory;
+    auto* memory = static_cast<unsigned char*>(_mem);
+    memcpy(channel.payload, memory + input, size);
+    if (zone_size) memcpy(channel.payload + size, memory + zone, zone_size);
+    wani::Request request{};
+    request.operation = wani::Operation::clock_calendar;
+    request.flags = mode;
+    request.length = size + zone_size;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) memcpy(memory + result, channel.payload, size);
+    m3ApiReturn(response.status);
 }
 
 m3ApiRawFunction(text_convert)
@@ -788,6 +816,7 @@ std::uint32_t execute()
         {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},
         {"clock_zone", "i(ii)", clock_zone},
+        {"clock_calendar", "i(iiii)", clock_calendar},
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_set_basic", "i(ii)", file_set_basic},
         {"file_delete_pending", "i(ii)", file_delete_pending},

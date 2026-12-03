@@ -145,6 +145,43 @@ static void clear_name_tail(WCHAR* name, SIZE_T units)
     for (; i < units; ++i) name[i] = 0;
 }
 
+static int check_calendar_conversion(void)
+{
+    const TIME_ZONE_INFORMATION zone = {
+        .Bias = 480, .DaylightBias = -60,
+        .StandardDate = {.wMonth = 11, .wDay = 1, .wHour = 2},
+        .DaylightDate = {.wMonth = 3, .wDay = 2, .wHour = 2}
+    };
+    SYSTEMTIME utc = {.wYear = 2024, .wMonth = 3, .wDay = 10,
+        .wHour = 9, .wMinute = 59, .wSecond = 59, .wMilliseconds = 999};
+    SYSTEMTIME local, back;
+    CHECK(SystemTimeToTzSpecificLocalTime(&zone, &utc, &local) &&
+        local.wHour == 1 && local.wMinute == 59 && local.wSecond == 59 && local.wMilliseconds == 999);
+    utc.wHour = 10;
+    utc.wMinute = utc.wSecond = utc.wMilliseconds = 0;
+    CHECK(SystemTimeToTzSpecificLocalTime(&zone, &utc, &local) && local.wHour == 3 && !local.wMinute);
+    CHECK(TzSpecificLocalTimeToSystemTime(&zone, &local, &back) && back.wHour == 10 && back.wDay == 10);
+
+    const DYNAMIC_TIME_ZONE_INFORMATION historical = {
+        .Bias = 480, .DaylightBias = -60, .TimeZoneKeyName = L"Pacific Standard Time",
+        .StandardDate = {.wMonth = 11, .wDay = 1, .wHour = 2},
+        .DaylightDate = {.wMonth = 3, .wDay = 2, .wHour = 2}
+    };
+    utc = (SYSTEMTIME){.wYear = 2006, .wMonth = 3, .wDay = 20, .wHour = 12};
+    CHECK(SystemTimeToTzSpecificLocalTimeEx(&historical, &utc, &local) && local.wHour == 4);
+    ++utc.wYear;
+    CHECK(SystemTimeToTzSpecificLocalTimeEx(&historical, &utc, &local) && local.wHour == 5);
+    CHECK(TzSpecificLocalTimeToSystemTimeEx(&historical, &local, &back) &&
+        back.wYear == 2007 && back.wDay == 20 && back.wHour == 12);
+
+    utc.wMonth = 13;
+    CHECK(!SystemTimeToTzSpecificLocalTime(&zone, &utc, &local) && GetLastError() == ERROR_INVALID_PARAMETER);
+#ifdef __wasm__
+    CHECK(local.wYear == 2007 && local.wMonth == 3 && local.wHour == 5);
+#endif
+    return 0;
+}
+
 static int check_time_zone(void)
 {
     const SYSTEM_INFORMATION_CLASS current = (SYSTEM_INFORMATION_CLASS)44;
@@ -191,8 +228,15 @@ static int check_time_zone(void)
     CHECK(WriteFile(output, &win32_dynamic, dynamic_size, &count, NULL) && count == dynamic_size);
     CHECK(WriteFile(output, &state, sizeof(state), &count, NULL) && count == sizeof(state));
     CHECK(WriteFile(output, &dynamic_state, sizeof(dynamic_state), &count, NULL) && count == sizeof(dynamic_state));
+    const SYSTEMTIME timestamp = {.wYear = 2024, .wMonth = 7, .wDay = 19, .wHour = 12, .wMinute = 23};
+    SYSTEMTIME converted[4];
+    CHECK(SystemTimeToTzSpecificLocalTime(NULL, &timestamp, &converted[0]) &&
+        TzSpecificLocalTimeToSystemTime(NULL, &converted[0], &converted[1]));
+    CHECK(SystemTimeToTzSpecificLocalTimeEx(NULL, &timestamp, &converted[2]) &&
+        TzSpecificLocalTimeToSystemTimeEx(NULL, &converted[2], &converted[3]));
+    CHECK(WriteFile(output, converted, sizeof(converted), &count, NULL) && count == sizeof(converted));
     CHECK(CloseHandle(output));
-    return 0;
+    return check_calendar_conversion();
 }
 
 static int check_handle_flags(HANDLE handle)
