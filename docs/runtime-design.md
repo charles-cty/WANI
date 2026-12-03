@@ -5,11 +5,13 @@ WANI runs a wasm32 module in an NT-only worker. A per-session broker owns direct
 The [host boundary](host-boundary.md) sits half a level above NTAPI. It keeps NT
 semantics, separates common session policy
 from native execution, and confines Windows mechanisms to the host implementation.
-Boundary changes must preserve the Windows I/O path's calls, copies, and batching.
+Boundary changes must preserve or improve the Windows I/O path's calls, copies,
+and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 31 `wani_v2` imports shared by the worker and guest runtime.
+Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
 uses the remaining imports for file, directory, and stream operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
@@ -35,19 +37,10 @@ execution without returning.
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
-| `file_info` | Query size, allocation size, timestamps, attributes, and link count |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
-| `path_info` | Query the same metadata for a relative path under either grant |
-| `file_identity` | Query the volume and file identity of an open file or directory |
-| `file_index` | Query the 64-bit filesystem index for an open object |
-| `volume_info` | Query the volume containing an open object |
-| `filesystem_info` | Query the name and attributes of the filesystem containing an open object |
-| `volume_space` | Query capacity and allocation-unit geometry for the volume containing an open object |
-| `volume_usage` | Query detailed space accounting for the volume containing an open object |
-| `volume_device` | Query the device class and characteristics of the volume containing an open object |
-| `volume_sectors` | Query sector sizes and alignment on the volume containing an open object |
-| `file_storage` | Query buffer alignment or compression metadata for an open object |
-| `file_set_times` | Set creation, access, or write time on a live writable output file |
+| `path_info` | Query basic file metadata for a relative path under either grant |
+| `file_query` | Query fixed-size metadata for an open file or directory |
+| `volume_query` | Query fixed-size metadata for the volume of an open file or directory |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
 | `file_delete_pending` | Set or clear a deletion mark on a newly created output file with delete access |
 | `file_rename` | Rename a newly created output file with delete access to an unused name in its parent directory |
@@ -81,19 +74,10 @@ memory_usage(usage_out:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
-file_info(handle:i32, info_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
 path_info(directory:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
-file_identity(handle:i32, identity_out:i32) -> i32
-file_index(handle:i32, index_out:i32) -> i32
-volume_info(handle:i32, volume_out:i32) -> i32
-filesystem_info(handle:i32, filesystem_out:i32) -> i32
-volume_space(handle:i32, space_out:i32) -> i32
-volume_usage(handle:i32, usage_out:i32) -> i32
-volume_device(handle:i32, device_out:i32) -> i32
-volume_sectors(handle:i32, sectors_out:i32) -> i32
-file_storage(handle:i32, kind:i32, storage_out:i32) -> i32
-file_set_times(handle:i32, times:i32) -> i32
+file_query(handle:i32, kind:i32, result_out:i32) -> i32
+volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
 file_delete_pending(handle:i32, pending:i32) -> i32
 file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
@@ -153,61 +137,55 @@ On success it writes 1 for a disk file, 2 for a character device, or 3 for
 a pipe. Standard input requires the same grant and handle type as
 `stream_read`. Errors preserve the output.
 
-`file_info` writes the 56-byte `wani_file_info` record,
-with little-endian 64-bit size/allocation fields, four signed 64-bit NT
-timestamps, and 32-bit attributes/link-count fields. The output can be
-unaligned. Errors preserve the record. Resize extension consumes the cumulative
-write budget; shrinking does not refund it. Both resize and flush require
-output-file write authority. See [NT coverage](nt-coverage.md) for the guest NT
-adapter and complete WINE translation-unit build.
+`file_query` and `volume_query` take an open session handle and a selector
+from `guest_abi.h`. Selectors are specific to each import. An unknown selector
+returns `STATUS_INVALID_PARAMETER`. For a known selector, the worker checks the
+entire fixed-size destination before sending the request. The buffer can be
+unaligned. A failed request preserves it.
+
+| File selector | Result | Bytes |
+| --- | --- | ---: |
+| `WANI_FILE_BASIC` (1) | `wani_file_info` with allocation, size, NT timestamps, attributes, and link count | 56 |
+| `WANI_FILE_IDENTITY` (2) | `wani_file_identity` with an opaque 64-bit volume ID and 128-bit file ID | 24 |
+| `WANI_FILE_INDEX` (3) | 64-bit index used by Win32 handle information | 8 |
+| `WANI_FILE_ALIGNMENT` (4) | `wani_file_storage` with alignment in bytes | 24 |
+| `WANI_FILE_COMPRESSION` (5) | `wani_file_storage` with stored size, compression format, and unit, chunk, and cluster shifts | 24 |
+| `WANI_FILE_SUMMARY` (6) | `wani_file_summary` with basic metadata, index, and alignment | 80 |
+| `WANI_FILE_SUMMARY_WITH_VOLUME` (7) | Same summary with the 32-bit volume serial number when available | 80 |
+
+Unused storage fields are zero. Summary queries require the index, basic
+metadata, and alignment to succeed. The serial field is zero when omitted or
+when the optional volume query fails. The guest uses the summary for
+`FileAllInformation` and includes the volume serial for
+`GetFileInformationByHandle`, with one broker round trip for each call.
+
+| Volume selector | Result | Bytes |
+| --- | --- | ---: |
+| `WANI_VOLUME_INFO` (1) | `wani_volume_info` with creation time, serial, object support, and counted UTF-16 label | 528 |
+| `WANI_VOLUME_FILESYSTEM` (2) | `wani_filesystem_info` with attribute flags, maximum component length, and counted UTF-16 name | 524 |
+| `WANI_VOLUME_SPACE` (3) | `wani_volume_space` with total and available allocation units and sector geometry | 24 |
+| `WANI_VOLUME_USAGE` (4) | `wani_volume_usage` with volume and caller views, quota, reserve and pool counts, and sector geometry | 96 |
+| `WANI_VOLUME_DEVICE` (5) | `wani_volume_device` with NT device type and characteristic bits | 8 |
+| `WANI_VOLUME_SECTORS` (6) | `wani_volume_sectors` with logical and physical sector sizes, NT storage flags, and sector and partition alignment offsets | 28 |
+| `WANI_VOLUME_ATTRIBUTES` (7) | `wani_volume_attributes` with volume information, filesystem attributes, and the separate filesystem query status | 1056 |
+
+Volume labels and filesystem names fit up to 256 UTF-16 code units. Sector
+sizes and offsets are in bytes. An unknown offset is `UINT32_MAX`. Available
+space and filesystem features describe the backing volume. The broker enforces
+the session write budget separately. The combined attributes query requires
+volume information to succeed and reports a separate NTSTATUS for filesystem
+attributes. Wine uses this result when `GetVolumeInformationByHandleW` asks
+for both groups, so it can preserve the first group's outputs if the second
+group fails or has a short buffer.
 
 `path_info` accepts the same grant IDs and UTF-8 path components as `open`.
 An empty path selects the grant root. A trailing slash or backslash requires a
 directory. The broker opens the object with metadata access, queries it, and
 closes it within the request. No session handle is issued. The worker validates
-both buffers and copies the path before writing a successful result.
+both buffers and copies the path before writing a successful `wani_file_info`.
 
-`file_identity` writes a 24-byte record with a little-endian 64-bit volume ID
-and 16 file ID bytes. It accepts an open session handle and preserves the result
-on failure. The pair identifies an object for comparison. Access still requires
-a session handle issued by the broker.
-
-`file_index` writes the 64-bit index used by the Win32 handle information API.
-`volume_info` writes the volume creation time and 32-bit serial number, a count
-of UTF-16 label units, a flag for object support, and up to 256 label units.
-Both imports require an open session handle and preserve the result on failure.
-
-`filesystem_info` writes the 524-byte `wani_filesystem_info` record. It carries
-32-bit filesystem attribute flags and maximum component length, followed by a
-16-bit count, a reserved field, and space for up to 256 UTF-16 name units.
-The query requires an open session handle and preserves the result on failure.
-The flags describe the host filesystem. The session grant still controls
-operations on that filesystem.
-
-`volume_space` writes a 24-byte record with the total and available allocation
-unit counts as 64-bit values, followed by 32-bit counts for sectors per
-allocation unit and bytes per sector. It requires an open session handle and
-preserves the result on failure. The reported space describes the backing
-volume and can change between calls. WANI enforces the session write budget
-separately.
-
-`volume_usage` writes a 96-byte record. Its 64-bit fields contain allocation
-unit counts for the backing volume, the host caller's quota view, used and
-reserved space, and storage pools. Two 32-bit fields give sectors per allocation
-unit and bytes per sector. The query requires an open session handle and
-preserves the result on failure. The host caller's view reflects the account
-running the broker. WANI enforces its session write budget separately.
-
-`volume_device` writes two little-endian 32-bit fields for an open session
-handle. The fields contain the backing volume's NT device type and
-characteristic bits. Errors preserve the output.
-
-`volume_sectors` writes seven little-endian 32-bit fields. The record contains
-the logical sector size, the physical sector sizes for atomicity and
-performance, the filesystem's effective physical sector size for atomicity,
-NT storage flags, and the sector and partition alignment offsets. Sizes and
-offsets are in bytes. An unknown offset is `UINT32_MAX`. Errors preserve the
-output.
+Resize extension consumes the cumulative write budget. Shrinking does not
+refund it. Both resize and flush require output-file write authority.
 
 `file_name` returns a counted UTF-16 name beginning with a backslash. The root
 name is a single backslash. The broker gets the normalized names of the file
@@ -216,21 +194,11 @@ component boundary, and returns the suffix. The capacity is an even byte count
 up to 65,534. A short buffer receives the prefix that fits and the full byte
 count with `STATUS_BUFFER_OVERFLOW`. Other errors preserve both outputs.
 
-`file_storage` writes a 24-byte record for an existing session handle.
-Kind 1 returns the alignment requirement in bytes. Kind 2 returns the
-stored size, NT compression format code, and compression unit, chunk, and
-cluster shifts. Unused and reserved fields are zero. Errors preserve the
-output. A host that cannot provide a query's metadata can reject that kind.
-
-`file_set_times` reads a 24-byte record of little-endian signed 64-bit
-creation, access, and write timestamps in NT time units. A positive value sets
-the corresponding time and zero leaves it unchanged. The broker only accepts
-live writable output file handles and rejects negative timestamps.
-
-`file_set_basic` reads a 40-byte record. It starts with the same three
-timestamps, followed by a signed 64-bit change timestamp and two 32-bit
-fields for the attribute mask and a reserved zero. The allowed NT attribute
-bits are read-only, hidden, system, archive, normal, and temporary.
+`file_set_basic` reads a 40-byte record with four little-endian signed 64-bit
+NT timestamps for creation, access, write, and change time, followed by a
+32-bit attribute mask and a reserved zero. Positive values set their
+timestamps. Zero preserves a timestamp and negative values fail. The allowed NT
+attribute bits are read-only, hidden, system, archive, normal, and temporary.
 `NORMAL` is valid on its own. A zero attribute mask leaves the attributes
 unchanged. The broker checks the entire request before applying the update
 to the writable output handle.
@@ -347,7 +315,7 @@ Each component is opened relative to its parent handle through `NtCreateFile`, w
 
 ## Transport
 
-`src/common/protocol.hpp` defines fixed-width little-endian records. Startup carries module size, linear-memory limit, and instruction budget. Requests contain a magic number, ABI version, sequence number, operation, guest handle, offset, and payload length. The broker rejects unknown operations, reserved bits, out-of-order requests, oversized payloads, and arithmetic overflow before dispatch.
+`src/common/protocol.hpp` defines fixed-width little-endian records. Startup carries module size, linear-memory limit, and instruction budget. Requests contain a magic number, transport version, sequence number, operation, guest handle, offset, and payload length. The broker rejects unknown operations, reserved bits, out-of-order requests, oversized payloads, and arithmetic overflow before dispatch.
 
 The transport must handle partial reads and writes, disconnected peers, and worker death. Guest metadata and write buffers are copied before broker dispatch. Reads copy validated response bytes back only after the reply is checked. Malformed guest memory traps the worker; ordinary file errors return status values.
 

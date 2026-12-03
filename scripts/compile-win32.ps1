@@ -33,7 +33,7 @@ try {
         $objects += $object
     }
     if ($entries -ne 1) { throw 'Supply exactly one standard C main function.' }
-    # Unresolved functions are link errors. Only explicit wani_v1 imports survive.
+    # Unresolved functions are link errors. Only explicit wani_v2 imports survive.
     & "$WasiSdkDirectory\bin\wasm-ld.exe" --no-entry --export=wani_main @objects "$SdkDirectory\lib\wani-win32.a" -o "$temporary\application.wasm"
     Move-Item -LiteralPath "$temporary\application.wasm" -Destination $OutputFile -Force
 } finally { Remove-Item -LiteralPath $temporary -Recurse -Force }

@@ -6,6 +6,9 @@ implementation details, and preserve the Windows execution path's performance.
 The boundary uses existing NT operations, status values, and records as its
 contract. New services extend the supported NT subset when a caller needs them.
 
+See the [PAL comparison](pal-comparison.md) for the Drawbridge interface list
+and an analysis of where WANI's guest ABI has grown.
+
 For coverage work, group NT entry points and information classes by operation
 family. For each family, trace the Wine exports to their NT dependencies and
 record the supported parameter modes in the [coverage table](nt-coverage.md).
@@ -19,7 +22,7 @@ while keeping WANI's operations above the native syscall layer.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the existing `wani_v1` imports. Guest pointers and
+It reduces those calls to the existing `wani_v2` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -107,8 +110,8 @@ own implementation and acceptance tests.
 
 ## Performance and verification
 
-For an existing operation, preserve the number of guest calls, IPC round trips,
-native I/O calls, and file-content copies for the same operation. Read and write
+For an existing operation, preserve or reduce the number of guest calls, IPC
+round trips, native I/O calls, and file-content copies. Read and write
 must not acquire new heap allocations. Directory records remain batched and use
 the caller's output buffer. Existing metadata queries remain aggregated behind
 one guest request.

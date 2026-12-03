@@ -277,7 +277,7 @@ FileResult File::storage(std::uint32_t kind, wani_file_storage& result) const
 {
     const auto handle = NativeAccess::get(object_);
     IO_STATUS_BLOCK io{};
-    if (kind == WANI_STORAGE_ALIGNMENT) {
+    if (kind == WANI_FILE_ALIGNMENT) {
         ULONG mask = 0;
         const auto status = NtQueryInformationFile(handle, &io, &mask, sizeof(mask),
             static_cast<FILE_INFORMATION_CLASS>(17)); // FileAlignmentInformation
@@ -457,9 +457,9 @@ FileResult File::set_delete_pending(bool pending) const
 FileResult File::set_basic(const wani_file_basic_update& update) const
 {
     FILE_BASIC_INFO info{};
-    info.CreationTime.QuadPart = update.times.creation;
-    info.LastAccessTime.QuadPart = update.times.access;
-    info.LastWriteTime.QuadPart = update.times.write;
+    info.CreationTime.QuadPart = update.creation;
+    info.LastAccessTime.QuadPart = update.access;
+    info.LastWriteTime.QuadPart = update.write;
     info.ChangeTime.QuadPart = update.change;
     info.FileAttributes = update.attributes;
     IO_STATUS_BLOCK io{};

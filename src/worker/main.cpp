@@ -25,13 +25,13 @@ bool exchange(wani::Request request, wani::Response& response)
 {
     if (channel.sequence == UINT32_MAX) return false;
     request.magic = wani::protocol_magic;
-    request.version = WANI_ABI_VERSION;
+    request.version = wani::transport_version;
     request.sequence = ++channel.sequence;
     if (!channel.connection.send(&request, sizeof(request))) return false;
     if (wani::request_has_payload(request.operation) &&
         !channel.connection.send(channel.payload, request.length)) return false;
     if (!channel.connection.receive(&response, sizeof(response))) return false;
-    if (response.magic != wani::protocol_magic || response.version != WANI_ABI_VERSION ||
+    if (response.magic != wani::protocol_magic || response.version != wani::transport_version ||
         response.sequence != request.sequence || response.payload_bytes > WANI_MAX_TRANSFER_BYTES) return false;
     if (request.operation == wani::Operation::read || request.operation == wani::Operation::stream_read) {
         if (response.value > request.length || response.payload_bytes != response.value ||
@@ -46,26 +46,11 @@ bool exchange(wani::Request request, wani::Response& response)
                 fits != (response.status == WANI_STATUS_SUCCESS) ||
                 response.payload_bytes != (fits ? response.value : request.length)) return false;
         } else if (response.value || response.payload_bytes) return false;
-    } else if (request.operation == wani::Operation::file_info || request.operation == wani::Operation::path_info) {
+    } else if (request.operation == wani::Operation::path_info) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
-    } else if (request.operation == wani::Operation::file_identity) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_identity))) return false;
-    } else if (request.operation == wani::Operation::file_index) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(std::uint64_t))) return false;
-    } else if (request.operation == wani::Operation::volume_info) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_info))) return false;
-    } else if (request.operation == wani::Operation::filesystem_info) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_filesystem_info))) return false;
-    } else if (request.operation == wani::Operation::volume_space) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_space))) return false;
-    } else if (request.operation == wani::Operation::volume_usage) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_usage))) return false;
-    } else if (request.operation == wani::Operation::volume_device) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_device))) return false;
-    } else if (request.operation == wani::Operation::volume_sectors) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_volume_sectors))) return false;
-    } else if (request.operation == wani::Operation::file_storage) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_storage))) return false;
+    } else if (request.operation == wani::Operation::file_query || request.operation == wani::Operation::volume_query) {
+        if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
+            return false;
     } else if (response.payload_bytes != 0) return false;
     if ((request.operation == wani::Operation::write || request.operation == wani::Operation::stream_write) &&
         response.value > request.length) return false;
@@ -487,83 +472,36 @@ m3ApiRawFunction(file_name)
     }
     m3ApiReturn(response.status);
 }
-const void* file_metadata(std::uint64_t* stack, void* memory, wani::Operation operation, std::uint32_t size)
+const void* query_metadata(std::uint64_t* stack, void* memory, wani::Operation operation)
 {
     const auto handle = static_cast<std::uint32_t>(stack[1]);
-    const auto result = static_cast<std::uint32_t>(stack[2]);
+    const auto kind = static_cast<std::uint32_t>(stack[2]);
+    const auto result = static_cast<std::uint32_t>(stack[3]);
+    const auto size = wani::metadata_size(operation, kind);
+    if (!size) {
+        stack[0] = WANI_STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
     if (!range(memory, result, size)) return invalid_memory;
     wani::Request request{};
     request.operation = operation;
     request.handle = handle;
+    request.flags = kind;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (!response.status) memcpy(static_cast<unsigned char*>(memory) + result, channel.payload, size);
     stack[0] = response.status;
     return nullptr;
 }
-m3ApiRawFunction(file_info)
+m3ApiRawFunction(file_query)
 {
     (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::file_info, sizeof(wani_file_info));
+    return query_metadata(_sp, _mem, wani::Operation::file_query);
 }
-m3ApiRawFunction(file_identity)
+m3ApiRawFunction(volume_query)
 {
     (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::file_identity, sizeof(wani_file_identity));
-}
-m3ApiRawFunction(file_index)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::file_index, sizeof(std::uint64_t));
-}
-m3ApiRawFunction(volume_info)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::volume_info, sizeof(wani_volume_info));
-}
-m3ApiRawFunction(filesystem_info)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::filesystem_info, sizeof(wani_filesystem_info));
-}
-m3ApiRawFunction(volume_space)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::volume_space, sizeof(wani_volume_space));
-}
-m3ApiRawFunction(volume_usage)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::volume_usage, sizeof(wani_volume_usage));
-}
-m3ApiRawFunction(volume_device)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::volume_device, sizeof(wani_volume_device));
-}
-m3ApiRawFunction(volume_sectors)
-{
-    (void)runtime; (void)_ctx;
-    return file_metadata(_sp, _mem, wani::Operation::volume_sectors, sizeof(wani_volume_sectors));
-}
-m3ApiRawFunction(file_storage)
-{
-    (void)runtime; (void)_ctx;
-    m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, handle);
-    m3ApiGetArg(std::uint32_t, kind);
-    m3ApiGetArg(std::uint32_t, result);
-    if (!range(_mem, result, sizeof(wani_file_storage))) return invalid_memory;
-    if (kind != WANI_STORAGE_ALIGNMENT && kind != WANI_STORAGE_COMPRESSION)
-        m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
-    wani::Request request{};
-    request.operation = wani::Operation::file_storage;
-    request.handle = handle;
-    request.flags = kind;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    if (!response.status) memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, sizeof(wani_file_storage));
-    m3ApiReturn(response.status);
+    return query_metadata(_sp, _mem, wani::Operation::volume_query);
 }
 m3ApiRawFunction(resize_file)
 {
@@ -580,30 +518,22 @@ m3ApiRawFunction(resize_file)
     if (!exchange(request, response)) return failed_channel;
     m3ApiReturn(response.status);
 }
-const void* update_file_metadata(std::uint64_t* stack, void* memory, wani::Operation operation, std::uint32_t length)
-{
-    const auto handle = static_cast<std::uint32_t>(stack[1]);
-    const auto update = static_cast<std::uint32_t>(stack[2]);
-    if (!range(memory, update, length)) return invalid_memory;
-    memcpy(channel.payload, static_cast<const unsigned char*>(memory) + update, length);
-    wani::Request request{};
-    request.operation = operation;
-    request.handle = handle;
-    request.length = length;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    stack[0] = response.status;
-    return nullptr;
-}
-m3ApiRawFunction(file_set_times)
-{
-    (void)runtime; (void)_ctx;
-    return update_file_metadata(_sp, _mem, wani::Operation::file_set_times, sizeof(wani_file_times));
-}
 m3ApiRawFunction(file_set_basic)
 {
     (void)runtime; (void)_ctx;
-    return update_file_metadata(_sp, _mem, wani::Operation::file_set_basic, sizeof(wani_file_basic_update));
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, handle);
+    m3ApiGetArg(std::uint32_t, update);
+    constexpr auto size = sizeof(wani_file_basic_update);
+    if (!range(_mem, update, size)) return invalid_memory;
+    memcpy(channel.payload, static_cast<const unsigned char*>(_mem) + update, size);
+    wani::Request request{};
+    request.operation = wani::Operation::file_set_basic;
+    request.handle = handle;
+    request.length = size;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    m3ApiReturn(response.status);
 }
 m3ApiRawFunction(file_delete_pending)
 {
@@ -697,27 +627,23 @@ std::uint32_t execute()
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
         {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
-        {"stream_write", "i(iiii)", stream_write}, {"file_info", "i(ii)", file_info},
+        {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
-        {"directory_query", "i(iiiiiii)", directory_query}, {"file_identity", "i(ii)", file_identity},
-        {"file_index", "i(ii)", file_index}, {"volume_info", "i(ii)", volume_info},
-        {"filesystem_info", "i(ii)", filesystem_info}, {"volume_space", "i(ii)", volume_space},
-        {"volume_usage", "i(ii)", volume_usage}, {"volume_device", "i(ii)", volume_device},
-        {"volume_sectors", "i(ii)", volume_sectors},
+        {"directory_query", "i(iiiiiii)", directory_query},
+        {"file_query", "i(iii)", file_query}, {"volume_query", "i(iii)", volume_query},
         {"clock_read", "i(ii)", clock_read}, {"clock_wait", "i(iI)", clock_wait},
         {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
-        {"file_storage", "i(iii)", file_storage},
-        {"file_set_times", "i(ii)", file_set_times}, {"file_set_basic", "i(ii)", file_set_basic},
+        {"file_set_basic", "i(ii)", file_set_basic},
         {"file_delete_pending", "i(ii)", file_delete_pending},
         {"file_rename", "i(iii)", file_rename},
         {"stream_read", "i(iii)", stream_read},
         {"stream_kind", "i(ii)", stream_kind}};
     for (const auto& import : imports) {
         if (error) break;
-        error = m3_LinkRawFunction(module, "wani_v1", import.name, import.signature, import.function);
+        error = m3_LinkRawFunction(module, WANI_ABI_MODULE, import.name, import.signature, import.function);
         if (error == m3Err_functionLookupFailed) error = nullptr;
     }
     IM3Function entry = nullptr;

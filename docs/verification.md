@@ -11,7 +11,7 @@ use Windows-local paths.
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
-| Internal guest ABI | `wani_v1`, explicit wasm32 pointers, unsigned offsets, owned copied request data, bounded sequenced records |
+| Internal guest ABI | `wani_v2`, explicit wasm32 pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
 | File capabilities | `file_authority`: rights, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, and rejected-query cursor preservation |
 | Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, wall-clock timeout during execution and indefinite sleep |
 | Resource accounting | Handle count, cumulative writes and file extent checked in `file_authority`; worker has one-process and 512 MiB job limits |

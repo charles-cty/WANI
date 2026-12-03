@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "files.hpp"
 #include "common/protocol.hpp"
+#include <cstring>
 #include <stdexcept>
 
 namespace wani {
@@ -8,6 +9,44 @@ namespace {
 bool writable_output(std::uint32_t mode)
 {
     return mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
+}
+
+template<typename Record>
+FileResult query_record(void* buffer, const host::File& file, FileResult (host::File::*query)(Record&) const)
+{
+    Record record{};
+    const auto result = (file.*query)(record);
+    if (!result.status) std::memcpy(buffer, &record, sizeof(record));
+    return result;
+}
+
+FileResult query_file_summary(const host::File& file, bool with_volume, void* buffer)
+{
+    wani_file_summary summary{};
+    auto result = file.index(summary.index);
+    if (result.status) return result;
+    result = file.information(summary.info);
+    if (result.status) return result;
+    wani_file_storage storage{};
+    result = file.storage(WANI_FILE_ALIGNMENT, storage);
+    if (result.status) return result;
+    summary.alignment_bytes = storage.alignment_bytes;
+    if (with_volume) {
+        wani_volume_info volume{};
+        if (!file.volume(volume).status) summary.serial = volume.serial;
+    }
+    std::memcpy(buffer, &summary, sizeof(summary));
+    return {};
+}
+
+FileResult query_volume_attributes(const host::File& file, void* buffer)
+{
+    wani_volume_attributes attributes{};
+    const auto result = file.volume(attributes.volume);
+    if (result.status) return result;
+    attributes.filesystem_status = file.filesystem(attributes.filesystem).status;
+    std::memcpy(buffer, &attributes, sizeof(attributes));
+    return {};
 }
 }
 
@@ -102,11 +141,44 @@ FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
     return {WANI_STATUS_SUCCESS, reopened};
 }
 
-FileResult Files::information(std::uint32_t id, wani_file_info& info)
+FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->information(info);
+    const auto& file = *found->second.object;
+    switch (kind) {
+    case WANI_FILE_BASIC: return query_record(buffer, file, &host::File::information);
+    case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
+    case WANI_FILE_INDEX: return query_record(buffer, file, &host::File::index);
+    case WANI_FILE_ALIGNMENT:
+    case WANI_FILE_COMPRESSION: {
+        wani_file_storage storage{};
+        const auto result = file.storage(kind, storage);
+        if (!result.status) std::memcpy(buffer, &storage, sizeof(storage));
+        return result;
+    }
+    case WANI_FILE_SUMMARY:
+    case WANI_FILE_SUMMARY_WITH_VOLUME:
+        return query_file_summary(file, kind == WANI_FILE_SUMMARY_WITH_VOLUME, buffer);
+    }
+    return {WANI_STATUS_INVALID_PARAMETER};
+}
+
+FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffer)
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& file = *found->second.object;
+    switch (kind) {
+    case WANI_VOLUME_INFO: return query_record(buffer, file, &host::File::volume);
+    case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
+    case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
+    case WANI_VOLUME_USAGE: return query_record(buffer, file, &host::File::volume_usage);
+    case WANI_VOLUME_DEVICE: return query_record(buffer, file, &host::File::volume_device);
+    case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
+    case WANI_VOLUME_ATTRIBUTES: return query_volume_attributes(file, buffer);
+    }
+    return {WANI_STATUS_INVALID_PARAMETER};
 }
 
 FileResult Files::path_information(std::uint32_t directory, std::string_view path, wani_file_info& info)
@@ -114,69 +186,6 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
     if (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY)
         return {WANI_STATUS_INVALID_PARAMETER};
     return (directory == WANI_INPUT_DIRECTORY ? input_ : output_).path_information(path, info);
-}
-
-FileResult Files::identity(std::uint32_t id, wani_file_identity& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->identity(result);
-}
-
-FileResult Files::storage(std::uint32_t id, std::uint32_t kind, wani_file_storage& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->storage(kind, result);
-}
-
-FileResult Files::index(std::uint32_t id, std::uint64_t& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->index(result);
-}
-
-FileResult Files::volume(std::uint32_t id, wani_volume_info& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->volume(result);
-}
-
-FileResult Files::filesystem(std::uint32_t id, wani_filesystem_info& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->filesystem(result);
-}
-
-FileResult Files::volume_space(std::uint32_t id, wani_volume_space& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->volume_space(result);
-}
-
-FileResult Files::volume_usage(std::uint32_t id, wani_volume_usage& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->volume_usage(result);
-}
-
-FileResult Files::volume_device(std::uint32_t id, wani_volume_device& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->volume_device(result);
-}
-
-FileResult Files::volume_sectors(std::uint32_t id, wani_volume_sectors& result)
-{
-    const auto found = files_.find(id);
-    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-    return found->second.object->volume_sectors(result);
 }
 
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
@@ -195,7 +204,7 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (size > max_file_bytes_) return {WANI_STATUS_QUOTA_EXCEEDED};
     wani_file_info current{};
-    const auto queried = information(id, current);
+    const auto queried = found->second.object->information(current);
     if (queried.status) return queried;
     const auto growth = size > current.size ? size - current.size : 0;
     if (growth > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
@@ -233,12 +242,11 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
-    const auto& times = update.times;
-    if (times.creation < 0 || times.access < 0 || times.write < 0 || update.change < 0 ||
+    if (update.creation < 0 || update.access < 0 || update.write < 0 || update.change < 0 ||
         update.reserved || (update.attributes & ~WANI_FILE_ATTRIBUTES) ||
         ((update.attributes & WANI_FILE_ATTR_NORMAL) && update.attributes != WANI_FILE_ATTR_NORMAL))
         return {WANI_STATUS_INVALID_PARAMETER};
-    if (!times.creation && !times.access && !times.write && !update.change && !update.attributes) return {};
+    if (!update.creation && !update.access && !update.write && !update.change && !update.attributes) return {};
     return found->second.object->set_basic(update);
 }
 

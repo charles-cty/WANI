@@ -1,0 +1,97 @@
+diff --git a/wine-file.c b/wine-file.c
+--- a/wine-file.c
++++ b/wine-file.c
+@@ -3134,12 +3134,20 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandle( HANDLE file, BY_HANDLE_FILE_INFORMATION *info )
+ {
++#ifdef __wasm__
++    ULONG serial;
++#else
+     FILE_FS_VOLUME_INFORMATION volume_info;
++#endif
+     FILE_ALL_INFORMATION all_info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+ 
++#ifdef __wasm__
++    status = wani_query_file_all( file, &io, &all_info, &serial );
++#else
+     status = NtQueryInformationFile( file, &io, &all_info, sizeof(all_info), FileAllInformation );
++#endif
+     if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_SUCCESS;
+     if (!set_ntstatus( status )) return FALSE;
+ 
+@@ -3157,9 +3165,13 @@
+     info->nFileIndexHigh                  = all_info.InternalInformation.IndexNumber.u.HighPart;
+     info->nFileIndexLow                   = all_info.InternalInformation.IndexNumber.u.LowPart;
+ 
++#ifdef __wasm__
++    info->dwVolumeSerialNumber = serial;
++#else
+     status = NtQueryVolumeInformationFile( file, &io, &volume_info, sizeof(volume_info), FileFsVolumeInformation );
+     if (status == STATUS_SUCCESS || status == STATUS_BUFFER_OVERFLOW)
+         info->dwVolumeSerialNumber = volume_info.VolumeSerialNumber;
++#endif
+ 
+     return TRUE;
+ }
+diff --git a/wine-volume.c b/wine-volume.c
+--- a/wine-volume.c
++++ b/wine-volume.c
+@@ -1156,6 +1156,11 @@
+                                            WCHAR *fsname, DWORD fsname_len )
+ {
+     IO_STATUS_BLOCK io;
++#ifdef __wasm__
++    const BOOL query_both = (label || serial) && (filename_len || flags || fsname);
++    char filesystem_buffer[sizeof(FILE_FS_ATTRIBUTE_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
++    NTSTATUS filesystem_status;
++#endif
+ 
+     TRACE( "%p\n", handle );
+ 
+@@ -1164,9 +1169,15 @@
+         char buffer[sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
+         FILE_FS_VOLUME_INFORMATION *info = (FILE_FS_VOLUME_INFORMATION *)buffer;
+ 
+-        if (!set_ntstatus( NtQueryVolumeInformationFile( handle, &io, info, sizeof(buffer),
+-                                                         FileFsVolumeInformation ) ))
+-            return FALSE;
++        NTSTATUS status;
++#ifdef __wasm__
++        if (query_both)
++            status = wani_query_volume_attributes( handle, info, sizeof(buffer), filesystem_buffer,
++                                                   sizeof(filesystem_buffer), &filesystem_status );
++        else
++#endif
++            status = NtQueryVolumeInformationFile( handle, &io, info, sizeof(buffer), FileFsVolumeInformation );
++        if (!set_ntstatus( status )) return FALSE;
+ 
+         if (label)
+         {
+@@ -1183,12 +1194,18 @@
+ 
+     if (filename_len || flags || fsname)
+     {
+-        char buffer[sizeof(FILE_FS_ATTRIBUTE_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
+-        FILE_FS_ATTRIBUTE_INFORMATION *info = (FILE_FS_ATTRIBUTE_INFORMATION *)buffer;
+-
+-        if (!set_ntstatus( NtQueryVolumeInformationFile( handle, &io, info, sizeof(buffer),
+-                                                         FileFsAttributeInformation ) ))
+-            return FALSE;
++#ifndef __wasm__
++        char filesystem_buffer[sizeof(FILE_FS_ATTRIBUTE_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
++#endif
++        FILE_FS_ATTRIBUTE_INFORMATION *info = (FILE_FS_ATTRIBUTE_INFORMATION *)filesystem_buffer;
++        NTSTATUS status;
++#ifdef __wasm__
++        if (query_both) status = filesystem_status;
++        else
++#endif
++            status = NtQueryVolumeInformationFile( handle, &io, info, sizeof(filesystem_buffer),
++                                                   FileFsAttributeInformation );
++        if (!set_ntstatus( status )) return FALSE;
+ 
+         if (fsname)
+         {

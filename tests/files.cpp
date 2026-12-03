@@ -187,7 +187,7 @@ int main()
             const auto metadata = files.reopen(output.value, WANI_OPEN_METADATA | WANI_OPEN_SHARING | WANI_OPEN_SHARE_WRITE);
             require(metadata.status == 0 && files.close(output.value).status == 0, "Output metadata reopen failed");
             wani_file_info reopened_info{};
-            require(files.information(metadata.value, reopened_info).status == 0 && reopened_info.size == 3 &&
+            require(files.query_file(metadata.value, WANI_FILE_BASIC, &reopened_info).status == 0 && reopened_info.size == 3 &&
                 files.close(metadata.value).status == 0, "Reopened metadata handle lost the output");
             const auto reopened = files.open(1, "nested/data", 1);
             require(reopened.status == 0 && reopened.value != input.value, "Handle reused");
@@ -282,7 +282,7 @@ int main()
             const auto output = files.open(2, "resized", 2);
             require(input.status == 0 && output.status == 0, "Resize fixture failed");
             wani_file_info info{};
-            require(files.information(input.value, info).status == 0 && info.size == 8 && info.links > 0,
+            require(files.query_file(input.value, WANI_FILE_BASIC, &info).status == 0 && info.size == 8 && info.links > 0,
                 "Input metadata mismatch");
             require(files.resize(input.value, 0).status == WANI_STATUS_ACCESS_DENIED, "Input truncated");
             require(files.flush(input.value).status == WANI_STATUS_ACCESS_DENIED, "Read-only flush accepted");
@@ -292,19 +292,27 @@ int main()
             require(files.resize(output.value, 8).status == 0, "Exact growth quota failed");
             require(files.resize(output.value, 3).status == 0, "Truncation failed");
             require(files.resize(output.value, 4).status == WANI_STATUS_QUOTA_EXCEEDED, "Truncation refunded quota");
-            require(files.information(output.value, info).status == 0 && info.size == 3, "Failed resize changed size");
+            require(files.query_file(output.value, WANI_FILE_BASIC, &info).status == 0 && info.size == 3, "Failed resize changed size");
             require(files.flush(output.value).status == 0, "Flush failed");
             require(files.close(output.value).status == 0, "Resize fixture close failed");
-            require(files.information(output.value, info).status == WANI_STATUS_INVALID_HANDLE, "Stale metadata accepted");
+            require(files.query_file(output.value, WANI_FILE_BASIC, &info).status == WANI_STATUS_INVALID_HANDLE, "Stale metadata accepted");
             require(files.resize(output.value, 0).status == WANI_STATUS_INVALID_HANDLE, "Stale resize accepted");
             require(files.flush(output.value).status == WANI_STATUS_INVALID_HANDLE, "Stale flush accepted");
         }
         require(!wani::valid_range(65536, 65536, 1), "End overflow accepted");
         require(!wani::valid_range(65536, UINT32_MAX, 2), "Wrapped range accepted");
-        wani::Request request{wani::protocol_magic, 1, wani::Operation::read, 1, 3, 0, 0, 65536, 0};
+        wani::Request request{wani::protocol_magic, wani::transport_version, wani::Operation::read,
+            1, 3, 0, 0, 65536, 0};
         require(wani::valid_request(request, 1), "Valid request rejected");
         request.offset = INT64_MAX;
         require(!wani::valid_request(request, 1), "Request offset overflow accepted");
+        request.operation = wani::Operation::volume_query;
+        request.offset = 0;
+        request.length = 0;
+        request.flags = WANI_VOLUME_ATTRIBUTES;
+        require(wani::valid_request(request, 1), "Volume attributes selector rejected");
+        request.flags = UINT32_MAX;
+        require(!wani::valid_request(request, 1), "Unknown volume selector accepted");
         request.offset = 0;
         require(!wani::valid_request(request, 2), "Wrong sequence accepted");
         fs::remove_all(root);

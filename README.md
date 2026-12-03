@@ -47,7 +47,7 @@ new files, and both grants permit directory enumeration.
 
 The SDK targets single-threaded wasm32 integer code and links WINE file
 functions compiled from the complete file and volume translation units. The [runtime contract](docs/runtime-design.md)
-describes the internal `wani_v1` imports used by startup, the guest NT
+describes the internal `wani_v2` imports used by startup, the guest NT
 adapter, and direct-ABI tests and benchmarks.
 
 ## Build on Windows

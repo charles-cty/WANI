@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_VERSION 1u
+#define WANI_ABI_MODULE "wani_v2"
 #define WANI_MAX_PATH_BYTES 4096u
 #define WANI_MAX_TRANSFER_BYTES 65536u
 #define WANI_MAX_FILE_NAME_BYTES 65534u
@@ -62,8 +62,20 @@
 #define WANI_STREAM_DISK 1u
 #define WANI_STREAM_CHARACTER 2u
 #define WANI_STREAM_PIPE 3u
-#define WANI_STORAGE_ALIGNMENT 1u
-#define WANI_STORAGE_COMPRESSION 2u
+#define WANI_FILE_BASIC 1u
+#define WANI_FILE_IDENTITY 2u
+#define WANI_FILE_INDEX 3u
+#define WANI_FILE_ALIGNMENT 4u
+#define WANI_FILE_COMPRESSION 5u
+#define WANI_FILE_SUMMARY 6u
+#define WANI_FILE_SUMMARY_WITH_VOLUME 7u
+#define WANI_VOLUME_INFO 1u
+#define WANI_VOLUME_FILESYSTEM 2u
+#define WANI_VOLUME_SPACE 3u
+#define WANI_VOLUME_USAGE 4u
+#define WANI_VOLUME_DEVICE 5u
+#define WANI_VOLUME_SECTORS 6u
+#define WANI_VOLUME_ATTRIBUTES 7u
 #define WANI_ANSI_TO_UTF16 1u
 #define WANI_OEM_TO_UTF16 2u
 #define WANI_UTF16_TO_ANSI 3u
@@ -83,7 +95,7 @@
 #define WANI_STATUS_NO_UNICODE_TRANSLATION UINT32_C(0xc0000717)
 
 #if defined(__wasm__)
-#define WANI_IMPORT(name) __attribute__((import_module("wani_v1"), import_name(name)))
+#define WANI_IMPORT(name) __attribute__((import_module(WANI_ABI_MODULE), import_name(name)))
 #else
 #define WANI_IMPORT(name)
 #endif
@@ -110,7 +122,6 @@ typedef struct wani_file_info {
     int64_t creation_time, access_time, write_time, change_time;
     uint32_t attributes, links;
 } wani_file_info;
-WANI_IMPORT("file_info") uint32_t wani_get_file_info(uint32_t handle, wani_file_info* info);
 WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t directory, const char* path,
     uint32_t path_bytes, wani_file_info* info);
 /* Opaque volume and file identities for an open object. Compare for equality. */
@@ -118,8 +129,6 @@ typedef struct wani_file_identity {
     uint64_t volume;
     uint8_t file[16];
 } wani_file_identity;
-WANI_IMPORT("file_identity") uint32_t wani_get_file_identity(uint32_t handle, wani_file_identity* identity);
-WANI_IMPORT("file_index") uint32_t wani_get_file_index(uint32_t handle, uint64_t* index);
 #define WANI_MAX_VOLUME_LABEL 256u
 typedef struct wani_volume_info {
     int64_t creation_time;
@@ -128,19 +137,16 @@ typedef struct wani_volume_info {
     uint8_t supports_objects, reserved;
     uint16_t label[WANI_MAX_VOLUME_LABEL];
 } wani_volume_info;
-WANI_IMPORT("volume_info") uint32_t wani_get_volume_info(uint32_t handle, wani_volume_info* info);
 #define WANI_MAX_FILESYSTEM_NAME 256u
 typedef struct wani_filesystem_info {
     uint32_t attributes, max_component_units;
     uint16_t name_units, reserved;
     uint16_t name[WANI_MAX_FILESYSTEM_NAME];
 } wani_filesystem_info;
-WANI_IMPORT("filesystem_info") uint32_t wani_get_filesystem_info(uint32_t handle, wani_filesystem_info* info);
 typedef struct wani_volume_space {
     uint64_t total_units, available_units;
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_space;
-WANI_IMPORT("volume_space") uint32_t wani_get_volume_space(uint32_t handle, wani_volume_space* space);
 /* Counts are in allocation units. Pool and reservation counts may be zero. */
 typedef struct wani_volume_usage {
     uint64_t total_units, available_units, pool_unavailable_units;
@@ -149,20 +155,24 @@ typedef struct wani_volume_usage {
     uint64_t available_committed_units, pool_available_units;
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_usage;
-WANI_IMPORT("volume_usage") uint32_t wani_get_volume_usage(uint32_t handle, wani_volume_usage* usage);
 /* Device class and characteristic bits for the volume containing an open file.
  * Both fields use NT values. */
 typedef struct wani_volume_device {
     uint32_t type, characteristics;
 } wani_volume_device;
-WANI_IMPORT("volume_device") uint32_t wani_get_volume_device(uint32_t handle, wani_volume_device* device);
 /* Sector sizes and alignment offsets in bytes. Unknown offsets are UINT32_MAX.
  * Flags describe sector and partition alignment and storage capabilities. */
 typedef struct wani_volume_sectors {
     uint32_t logical_bytes, atomic_bytes, performance_bytes, filesystem_atomic_bytes;
     uint32_t flags, sector_offset, partition_offset;
 } wani_volume_sectors;
-WANI_IMPORT("volume_sectors") uint32_t wani_get_volume_sectors(uint32_t handle, wani_volume_sectors* result);
+/* The volume label query is required. The filesystem query has its own status. */
+typedef struct wani_volume_attributes {
+    wani_volume_info volume;
+    wani_filesystem_info filesystem;
+    uint32_t filesystem_status;
+} wani_volume_attributes;
+WANI_IMPORT("volume_query") uint32_t wani_volume_query(uint32_t handle, uint32_t kind, void* result);
 /* Counted UTF-16 name within the grant, starting with a separator. */
 WANI_IMPORT("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
     uint32_t capacity, uint32_t* name_bytes);
@@ -174,17 +184,16 @@ typedef struct wani_file_storage {
     uint8_t unit_shift, chunk_shift, cluster_shift;
     uint8_t reserved[3];
 } wani_file_storage;
-WANI_IMPORT("file_storage") uint32_t wani_get_file_storage(uint32_t handle,
-    uint32_t kind, wani_file_storage* result);
-/* Positive NT timestamps. A zero field leaves that timestamp unchanged. */
-typedef struct wani_file_times {
-    int64_t creation, access, write;
-} wani_file_times;
-WANI_IMPORT("file_set_times") uint32_t wani_set_file_times(uint32_t handle, const wani_file_times* times);
+/* The optional volume query sets serial to zero on failure. */
+typedef struct wani_file_summary {
+    wani_file_info info;
+    uint64_t index, alignment_bytes;
+    uint32_t serial, reserved;
+} wani_file_summary;
+WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. */
 typedef struct wani_file_basic_update {
-    wani_file_times times;
-    int64_t change;
+    int64_t creation, access, write, change;
     uint32_t attributes, reserved;
 } wani_file_basic_update;
 WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);

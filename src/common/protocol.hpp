@@ -7,13 +7,12 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 2;
+constexpr std::uint32_t transport_version = 3;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
-    open = 1, read, write, close, finish, stream_write, file_info, resize, flush, directory_query, file_identity,
-    file_storage, file_set_times, stream_read, stream_kind, file_index, volume_info, path_info, filesystem_info,
-    volume_space, file_duplicate, file_set_basic, volume_usage, file_delete_pending, file_rename, volume_device,
-    file_name, file_reopen, volume_sectors
+    open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
+    path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
+    file_query, volume_query
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -24,7 +23,8 @@ static_assert(sizeof(wani_volume_usage) == 96 && offsetof(wani_volume_usage, sec
 static_assert(sizeof(wani_volume_device) == 8);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
-static_assert(sizeof(wani_file_times) == 24 && offsetof(wani_file_times, write) == 16);
+static_assert(sizeof(wani_file_summary) == 80 && offsetof(wani_file_summary, serial) == 72);
+static_assert(sizeof(wani_volume_attributes) == 1056 && offsetof(wani_volume_attributes, filesystem_status) == 1052);
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
     offsetof(wani_file_basic_update, attributes) == 32);
 
@@ -61,7 +61,7 @@ inline bool request_has_payload(Operation operation)
 {
     return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
-        operation == Operation::file_set_times || operation == Operation::file_set_basic ||
+        operation == Operation::file_set_basic ||
         operation == Operation::file_rename || operation == Operation::finish;
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
@@ -100,9 +100,34 @@ inline bool valid_reopen_mode(std::uint32_t open_mode)
     const auto mode = open_mode & ~WANI_OPEN_SHARE_FLAGS;
     return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) && valid_open_mode(open_mode);
 }
+inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
+{
+    if (operation == Operation::file_query) {
+        switch (kind) {
+        case WANI_FILE_BASIC: return sizeof(wani_file_info);
+        case WANI_FILE_IDENTITY: return sizeof(wani_file_identity);
+        case WANI_FILE_INDEX: return sizeof(std::uint64_t);
+        case WANI_FILE_ALIGNMENT:
+        case WANI_FILE_COMPRESSION: return sizeof(wani_file_storage);
+        case WANI_FILE_SUMMARY:
+        case WANI_FILE_SUMMARY_WITH_VOLUME: return sizeof(wani_file_summary);
+        }
+    } else if (operation == Operation::volume_query) {
+        switch (kind) {
+        case WANI_VOLUME_INFO: return sizeof(wani_volume_info);
+        case WANI_VOLUME_FILESYSTEM: return sizeof(wani_filesystem_info);
+        case WANI_VOLUME_SPACE: return sizeof(wani_volume_space);
+        case WANI_VOLUME_USAGE: return sizeof(wani_volume_usage);
+        case WANI_VOLUME_DEVICE: return sizeof(wani_volume_device);
+        case WANI_VOLUME_SECTORS: return sizeof(wani_volume_sectors);
+        case WANI_VOLUME_ATTRIBUTES: return sizeof(wani_volume_attributes);
+        }
+    }
+    return 0;
+}
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
 {
-    if (request.magic != protocol_magic || request.version != WANI_ABI_VERSION ||
+    if (request.magic != protocol_magic || request.version != transport_version ||
         request.sequence != expected_sequence || request.reserved != 0) return false;
     switch (request.operation) {
     case Operation::open:
@@ -124,24 +149,13 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             request.offset <= INT64_MAX && request.length <= INT64_MAX - request.offset;
     case Operation::close:
     case Operation::file_duplicate:
-    case Operation::file_info:
-    case Operation::file_identity:
-    case Operation::file_index:
-    case Operation::volume_info:
-    case Operation::filesystem_info:
-    case Operation::volume_space:
-    case Operation::volume_usage:
-    case Operation::volume_device:
-    case Operation::volume_sectors:
     case Operation::flush:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::resize:
         return request.flags == 0 && request.offset <= INT64_MAX && request.length == 0;
-    case Operation::file_storage:
-        return (request.flags == WANI_STORAGE_ALIGNMENT || request.flags == WANI_STORAGE_COMPRESSION) &&
-            request.offset == 0 && request.length == 0;
-    case Operation::file_set_times:
-        return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_times);
+    case Operation::file_query:
+    case Operation::volume_query:
+        return request.offset == 0 && request.length == 0 && metadata_size(request.operation, request.flags) != 0;
     case Operation::file_set_basic:
         return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_basic_update);
     case Operation::file_delete_pending:

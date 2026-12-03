@@ -182,6 +182,16 @@ static int check_filesystem(HANDLE handle)
     for (ULONG i = 0; i < copied; ++i)
         CHECK(((const unsigned char*)info.name)[i] == ((const unsigned char*)name)[i]);
     CHECK(!GetVolumeInformationByHandleW(handle, NULL, 0, NULL, NULL, NULL, name, 1));
+#ifdef __wasm__
+    DWORD partial_serial = serial ^ 1, partial_flags = flags ^ 1;
+    WCHAR short_name = L'?';
+    CHECK(!GetVolumeInformationByHandleW(handle, NULL, 0, &partial_serial, NULL, &partial_flags, &short_name, 1));
+    CHECK(GetLastError() == ERROR_BAD_LENGTH && partial_serial == serial &&
+        partial_flags == (flags ^ 1) && short_name == L'?');
+    partial_serial = serial ^ 1;
+    CHECK(!GetVolumeInformationByHandleW(handle, label, 0, &partial_serial, NULL, &partial_flags, NULL, 0));
+    CHECK(GetLastError() == ERROR_BAD_LENGTH && partial_serial == (serial ^ 1) && partial_flags == (flags ^ 1));
+#endif
     return 0;
 }
 
