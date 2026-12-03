@@ -443,6 +443,16 @@ FileResult File::resize(std::uint64_t size) const
     return {static_cast<std::uint32_t>(status)};
 }
 
+FileResult File::allocate(std::uint64_t size) const
+{
+    LARGE_INTEGER allocation{};
+    allocation.QuadPart = static_cast<LONGLONG>(size);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &allocation, sizeof(allocation),
+        static_cast<FILE_INFORMATION_CLASS>(19)); // FileAllocationInformation
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::flush() const
 {
     IO_STATUS_BLOCK io{};

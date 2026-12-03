@@ -160,6 +160,24 @@ static void lock_tests(const fs::path& root)
         "Metadata-only handle locked a range");
 }
 
+static void allocation_tests(const fs::path& root)
+{
+    constexpr std::uint64_t budget = 65536;
+    wani::Files files(root / "input", root / "output", 2, budget);
+    const auto file = files.open(WANI_OUTPUT_DIRECTORY, "reserved", WANI_CREATE_NEW);
+    const auto input = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    require(file.status == 0 && input.status == 0, "Cannot open allocation fixtures");
+    require(files.allocate(input.value, 0).status == WANI_STATUS_ACCESS_DENIED, "Input allocation changed");
+    require(files.allocate(file.value, UINT64_MAX).status == WANI_STATUS_INVALID_PARAMETER, "Negative allocation accepted");
+    require(files.allocate(file.value, budget + 1).status == WANI_STATUS_QUOTA_EXCEEDED, "Allocation extent exceeded");
+    require(files.allocate(file.value, budget).status == 0, "Exact allocation quota rejected");
+    wani_file_info info{};
+    require(files.query_file(file.value, WANI_FILE_BASIC, &info).status == 0 &&
+        !info.size && info.allocation_size >= budget, "Preallocation changed EOF or failed to reserve space");
+    require(files.allocate(file.value, 0).status == 0, "Allocation release failed");
+    require(files.allocate(file.value, 1).status == WANI_STATUS_QUOTA_EXCEEDED, "Allocation release refunded quota");
+}
+
 int main()
 {
     const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
@@ -172,6 +190,7 @@ int main()
         reparse_tests(root);
         share_tests(root);
         lock_tests(root);
+        allocation_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);
             for (const char* path : {"../outside", "/outside", "nested/../data", "nested//data", "C:outside",

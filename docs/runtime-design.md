@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 32 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 33 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size` and `arguments_get`. The guest NT adapter
 uses the remaining imports for file, directory, and stream operations.
@@ -45,6 +45,7 @@ execution without returning.
 | `file_delete_pending` | Set or clear a deletion mark on a newly created output file with delete access |
 | `file_rename` | Rename a newly created output file with delete access to an unused name in its parent directory |
 | `resize` | Change the EOF of a writable file within the session quota |
+| `file_allocate` | Change a writable file's storage allocation within the session quota |
 | `flush` | Flush a writable file |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -83,6 +84,7 @@ file_set_basic(handle:i32, update:i32) -> i32
 file_delete_pending(handle:i32, pending:i32) -> i32
 file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
+file_allocate(handle:i32, size:i64) -> i32
 flush(handle:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -188,6 +190,13 @@ both buffers and copies the path before writing a successful `wani_file_info`.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
 refund it. Both resize and flush require output-file write authority.
+
+`file_allocate` takes a byte count on a writable output handle. Allocation
+growth charges the requested size above the current allocation against the
+same cumulative budget. The maximum extent bounds the requested byte count.
+The filesystem can round storage up to its allocation unit. Releasing space
+does not refund the budget. Allocation alone does not extend EOF. Reducing
+allocation can truncate data. Use `resize` to set the exact EOF.
 
 `file_lock` accepts an ordinary session handle with file read or write
 authority. Mode 1 requests a shared lock, mode 2 requests an exclusive lock,

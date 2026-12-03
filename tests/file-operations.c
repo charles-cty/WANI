@@ -293,6 +293,13 @@ int main(int argc, char** argv)
     HANDLE output = CreateFile2(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, NULL);
     CHECK(output != INVALID_HANDLE_VALUE && GetLastError() == ERROR_SUCCESS);
     CHECK(WriteFile(output, "abcdefgh", 8, &count, NULL) && count == 8);
+    FILE_ALLOCATION_INFO allocation;
+    allocation.AllocationSize.QuadPart = 131073;
+    CHECK(SetFileInformationByHandle(output, FileAllocationInfo, &allocation, sizeof(allocation)));
+    CHECK(GetFileInformationByHandleEx(output, FileStandardInfo, &standard, sizeof(standard)));
+    CHECK(standard.AllocationSize.QuadPart >= allocation.AllocationSize.QuadPart && standard.EndOfFile.QuadPart == 8);
+    distance.QuadPart = 0;
+    CHECK(SetFilePointerEx(output, distance, &position, FILE_CURRENT) && position.QuadPart == 8);
     distance.QuadPart = 2;
     CHECK(SetFilePointerEx(output, distance, NULL, FILE_BEGIN));
     CHECK(WriteFile(output, "XY", 2, &count, NULL) && count == 2);
@@ -407,11 +414,17 @@ int main(int argc, char** argv)
     FILE_DISPOSITION_INFO disposition = {TRUE};
     CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
     CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);
-    disposition.DeleteFile = FALSE;
-    CHECK(SetFileInformationByHandle(file_copy, FileDispositionInfo, &disposition, sizeof(disposition)));
+    DWORD disposition_flags = 0;
+    CHECK(SetFileInformationByHandle(file_copy, FileDispositionInfoEx, &disposition_flags, sizeof(disposition_flags)));
     CHECK(GetFileInformationByHandleEx(removable, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
-    disposition.DeleteFile = TRUE;
-    CHECK(SetFileInformationByHandle(removable, FileDispositionInfo, &disposition, sizeof(disposition)));
+#ifdef __wasm__
+    disposition_flags = 3; /* DELETE | POSIX_SEMANTICS */
+    CHECK(!SetFileInformationByHandle(removable, FileDispositionInfoEx, &disposition_flags, sizeof(disposition_flags)) &&
+        GetLastError() == ERROR_NOT_SUPPORTED);
+    CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
+#endif
+    disposition_flags = 1; /* DELETE */
+    CHECK(SetFileInformationByHandle(removable, FileDispositionInfoEx, &disposition_flags, sizeof(disposition_flags)));
     CHECK(CloseHandle(removable));
     CHECK(GetFileSizeEx(file_copy, &size) && !size.QuadPart);
     CHECK(CloseHandle(file_copy));

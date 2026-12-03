@@ -10,8 +10,8 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **32 imports**, including 17 file,
-directory, and volume imports. The broker has 20 guest-requested operations
+to 31 at `c17e0b0`. The current ABI has **33 imports**, including 18 file,
+directory, and volume imports. The broker has 21 guest-requested operations
 plus session completion. [Current ABI](runtime-design.md#internal-guest-abi) ·
 [Current broker protocol](../src/common/protocol.hpp#L12)
 

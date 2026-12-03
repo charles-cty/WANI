@@ -94,6 +94,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 payload_size = (std::min)(result.value, request.length);
             break;
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
+        case wani::Operation::file_allocate: result = files.allocate(request.handle, request.offset); break;
         case wani::Operation::flush: result = files.flush(request.handle); break;
         case wani::Operation::file_lock: {
             std::uint64_t range_length;

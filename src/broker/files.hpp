@@ -24,6 +24,7 @@ public:
     FileResult path_information(std::uint32_t directory, std::string_view path, wani_file_info& info);
     FileResult normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity);
     FileResult resize(std::uint32_t id, std::uint64_t size);
+    FileResult allocate(std::uint32_t id, std::uint64_t size);
     FileResult flush(std::uint32_t id);
     FileResult lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode);
     FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);
@@ -33,6 +34,7 @@ public:
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size(); }
 private:
+    FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);
     struct OpenFile {
         host::File file;
         std::uint32_t locks = 0;

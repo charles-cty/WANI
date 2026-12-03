@@ -53,7 +53,8 @@ output from earlier successful transfers.
 
 For revocable deletion, add `DELETE` to the desired access when creating a
 new output file. Use `SetFileInformationByHandle(FileDispositionInfo)` to
-mark it for removal at final close or to clear the mark.
+mark it for removal at final close or to clear the mark. With
+`FileDispositionInfoEx`, use the delete flag or zero for the same operations.
 
 A new output file created with `DELETE` access can also be renamed through
 `SetFileInformationByHandle(FileRenameInfo)`, with `ReplaceIfExists` set to
@@ -145,6 +146,9 @@ resizing are restricted to ordinary file handles; input files remain read-only.
 `FileBasicInfo` on writable output files. A single `FileBasicInfo` update
 can set timestamps and the read-only, hidden, system, archive, or temporary
 bits. Set `FILE_ATTRIBUTE_NORMAL` alone to clear those bits.
+`FileAllocationInfo` reserves storage beyond EOF without extending the file.
+The filesystem can truncate data when the allocation shrinks. Allocation
+growth uses the session write budget.
 See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.
 

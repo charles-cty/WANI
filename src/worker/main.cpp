@@ -503,20 +503,32 @@ m3ApiRawFunction(volume_query)
     (void)runtime; (void)_ctx;
     return query_metadata(_sp, _mem, wani::Operation::volume_query);
 }
-m3ApiRawFunction(resize_file)
+const void* set_file_size(std::uint64_t* stack, wani::Operation operation)
 {
-    (void)runtime; (void)_ctx; (void)_mem;
-    m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, handle);
-    m3ApiGetArg(std::uint64_t, size);
-    if (size > INT64_MAX) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    const auto handle = static_cast<std::uint32_t>(stack[1]);
+    const auto size = stack[2];
+    if (size > INT64_MAX) {
+        stack[0] = WANI_STATUS_INVALID_PARAMETER;
+        return nullptr;
+    }
     wani::Request request{};
-    request.operation = wani::Operation::resize;
+    request.operation = operation;
     request.handle = handle;
     request.offset = size;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    m3ApiReturn(response.status);
+    stack[0] = response.status;
+    return nullptr;
+}
+m3ApiRawFunction(resize_file)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    return set_file_size(_sp, wani::Operation::resize);
+}
+m3ApiRawFunction(file_allocate)
+{
+    (void)runtime; (void)_ctx; (void)_mem;
+    return set_file_size(_sp, wani::Operation::file_allocate);
 }
 m3ApiRawFunction(file_lock)
 {
@@ -651,6 +663,7 @@ std::uint32_t execute()
         {"stream_write", "i(iiii)", stream_write},
         {"path_info", "i(iiii)", path_info}, {"file_name", "i(iiii)", file_name},
         {"resize", "i(iI)", resize_file}, {"flush", "i(i)", flush_file},
+        {"file_allocate", "i(iI)", file_allocate},
         {"file_lock", "i(iIIi)", file_lock},
         {"directory_query", "i(iiiiiii)", directory_query},
         {"file_query", "i(iii)", file_query}, {"volume_query", "i(iii)", volume_query},

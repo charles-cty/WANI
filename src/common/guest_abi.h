@@ -203,6 +203,7 @@ WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, cons
 WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t pending);
 WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t path_bytes);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
+WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);

@@ -12,7 +12,7 @@ constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
-    file_query, volume_query, file_lock
+    file_query, volume_query, file_lock, file_allocate
 };
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -160,6 +160,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::flush:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::resize:
+    case Operation::file_allocate:
         return request.flags == 0 && request.offset <= INT64_MAX && request.length == 0;
     case Operation::file_lock:
         return valid_lock_mode(request.flags) && request.offset <= INT64_MAX &&

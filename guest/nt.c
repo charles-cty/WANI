@@ -1591,12 +1591,22 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind == FileRenameInformation || kind == FileRenameInformationEx)
         return io->Status = rename_file(&handles[slot], buffer, length, kind == FileRenameInformationEx);
-    if (kind == FileDispositionInformation) {
-        FILE_DISPOSITION_INFORMATION disposition;
-        if (length < sizeof(disposition)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == FileDispositionInformation || kind == FileDispositionInformationEx) {
+        const ULONG size = kind == FileDispositionInformationEx ?
+            sizeof(FILE_DISPOSITION_INFORMATION_EX) : sizeof(FILE_DISPOSITION_INFORMATION);
+        if (length < size) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!(handles[slot].file->access & DELETE)) return io->Status = STATUS_ACCESS_DENIED;
-        memcpy(&disposition, buffer, sizeof(disposition));
-        const BOOL pending = disposition.DoDeleteFile != 0;
+        BOOL pending;
+        if (kind == FileDispositionInformationEx) {
+            FILE_DISPOSITION_INFORMATION_EX disposition;
+            memcpy(&disposition, buffer, sizeof(disposition));
+            if (disposition.Flags & ~FILE_DISPOSITION_DELETE) return io->Status = STATUS_NOT_SUPPORTED;
+            pending = disposition.Flags == FILE_DISPOSITION_DELETE;
+        } else {
+            FILE_DISPOSITION_INFORMATION disposition;
+            memcpy(&disposition, buffer, sizeof(disposition));
+            pending = disposition.DoDeleteFile != 0;
+        }
         const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(handles[slot].id, pending);
         if (!status) handles[slot].file->delete_pending = pending;
         return io->Status = status;
@@ -1612,7 +1622,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
             basic.ChangeTime.QuadPart, basic.FileAttributes, 0};
         return io->Status = (NTSTATUS)wani_set_file_basic(handles[slot].id, &update);
     }
-    if (kind != FilePositionInformation && kind != FileEndOfFileInformation)
+    if (kind != FilePositionInformation && kind != FileEndOfFileInformation && kind != FileAllocationInformation)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (length < sizeof(LARGE_INTEGER)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     LARGE_INTEGER value;
@@ -1620,6 +1630,8 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     if (value.QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
     if (kind == FileEndOfFileInformation)
         return io->Status = (NTSTATUS)wani_resize(handles[slot].id, value.QuadPart);
+    if (kind == FileAllocationInformation)
+        return io->Status = (NTSTATUS)wani_file_allocate(handles[slot].id, value.QuadPart);
     handles[slot].file->position = value.QuadPart;
     return io->Status = STATUS_SUCCESS;
 }

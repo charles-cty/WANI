@@ -201,7 +201,7 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
     return file.opened->file.normalized_name(file.grant == WANI_INPUT_DIRECTORY ? input_ : output_, buffer, capacity);
 }
 
-FileResult Files::resize(std::uint32_t id, std::uint64_t size)
+FileResult Files::set_size(std::uint32_t id, std::uint64_t size, bool allocation)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
@@ -211,11 +211,23 @@ FileResult Files::resize(std::uint32_t id, std::uint64_t size)
     wani_file_info current{};
     const auto queried = found->second.opened->file.information(current);
     if (queried.status) return queried;
-    const auto growth = size > current.size ? size - current.size : 0;
+    const auto previous = allocation ? current.allocation_size : current.size;
+    const auto growth = size > previous ? size - previous : 0;
     if (growth > write_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
-    const auto result = found->second.opened->file.resize(size);
+    const auto& file = found->second.opened->file;
+    const auto result = allocation ? file.allocate(size) : file.resize(size);
     if (static_cast<std::int32_t>(result.status) >= 0) write_budget_ -= growth;
     return result;
+}
+
+FileResult Files::resize(std::uint32_t id, std::uint64_t size)
+{
+    return set_size(id, size, false);
+}
+
+FileResult Files::allocate(std::uint32_t id, std::uint64_t size)
+{
+    return set_size(id, size, true);
 }
 
 FileResult Files::flush(std::uint32_t id)

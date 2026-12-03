@@ -16,7 +16,7 @@ an unsupported-operation error.
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
-| `NtSetInformationFile` | `FilePositionInformation`, `FileEndOfFileInformation`, `FileBasicInformation`, and deletion and no-replace rename classes for output files created with delete access |
+| `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
@@ -97,6 +97,19 @@ does not change the current position. Fixed-size metadata queries preserve the
 result on failure. File name, combined information, volume, and filesystem queries can
 return partial variable-length data with `STATUS_BUFFER_OVERFLOW`. The host
 validates the complete metadata destination before dispatch.
+
+`FileAllocationInformation` sets the requested allocation size of a writable
+output file. Reserving space past EOF preserves the logical file size.
+Shrinking the allocation can truncate the file according to the filesystem's
+allocation units. An allocation of zero truncates a nonempty file. The broker
+checks the requested size against the extent limit and charges growth above
+the current allocation to the cumulative budget. The guest file position
+stays unchanged.
+
+`FileDispositionInformationEx` accepts `FILE_DISPOSITION_DELETE` or zero.
+These modes set or clear the same deletion mark as
+`FileDispositionInformation`. POSIX unlink, modification of the creation-time
+delete-on-close flag, and the bypass flags are unsupported.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
 host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
 for an already-open file or directory. The pair is suitable for identity
@@ -221,6 +234,7 @@ The file-name patch selects guest opened and normalized names for WASM and
 routes `FileNormalizedNameInfo` to its NT information class.
 The metadata patch batches file summaries and paired volume attributes
 through the guest adapter.
+The allocation patch routes `FileAllocationInfo` to the guest NT adapter.
 WIDL generates the COM headers referenced by the translation
 unit from the same pinned WINE IDL files. A small header patch adds the wasm32
 context/TEB declarations and excludes native unwind declarations. The
@@ -271,7 +285,7 @@ original implementations through the guest NT layer.
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
-| Mark or unmark a new output for deletion | `SetFileInformationByHandle(FileDispositionInfo)` | `NtSetInformationFile(FileDispositionInformation)` | `open` with delete access and `file_delete_pending` |
+| Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class and the supported flags | `open` with delete access and `file_delete_pending` |
 | Rename a new output file within its parent | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
@@ -280,6 +294,7 @@ original implementations through the guest NT layer.
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
+| Reserve or release file allocation | `SetFileInformationByHandle(FileAllocationInfo)` | `NtSetInformationFile(FileAllocationInformation)` | `file_allocate` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |

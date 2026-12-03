@@ -38,6 +38,7 @@ public:
     FileResult normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;
+    FileResult allocate(std::uint64_t size) const;
     FileResult flush() const;
     FileResult lock_range(std::uint64_t offset, std::uint64_t length, std::uint32_t mode) const;
     FileResult set_basic(const wani_file_basic_update& update) const;
