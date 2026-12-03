@@ -142,10 +142,13 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             result = request.handle ? host::stream_kind(request.handle) :
                 host::stdin_kind(config.stdin_enabled, config.console_input_enabled);
             break;
-        case wani::Operation::terminal_query:
+        case wani::Operation::terminal_query: {
+            const auto size = terminal_query_size(request.handle, request.flags);
             result = request.handle || config.console_input_enabled ?
-                host::query_terminal(request.handle, request.flags) : FileResult{WANI_STATUS_INVALID_HANDLE};
+                host::query_terminal(request.handle, request.flags, payload.data()) : FileResult{WANI_STATUS_INVALID_HANDLE};
+            if (!result.status && size > sizeof(std::uint32_t)) payload_size = size;
             break;
+        }
         case wani::Operation::clock_zone: {
             wani_time_zone zone{};
             result.status = host::display_time_zone((request.flags & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);

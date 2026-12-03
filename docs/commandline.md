@@ -76,6 +76,14 @@ up to 32,768 UTF-16 code units or 65,536 ANSI bytes. Text output uses the
 shared standard-output budget. For a file or pipe, use `WriteFile` to write
 the byte encoding chosen by the application.
 
+`GetConsoleScreenBufferInfo` and `GetConsoleScreenBufferInfoEx` report the
+buffer size, cursor position, viewport, and text attributes for an inherited
+stdout or stderr console handle. Set `cbSize` to `sizeof(CONSOLE_SCREEN_BUFFER_INFOEX)`
+for the extended query, which also returns the palette and popup attributes.
+`GetConsoleCursorInfo` reports the cursor size and visibility.
+`GetLargestConsoleWindowSize` reports the host's maximum window size in
+character cells.
+
 Use `SetStdHandle` to bind a guest handle to standard input, standard output,
 or standard error. `SetStdHandleEx` can also return the previous binding.
 Pass null to clear a slot. Changing a slot preserves the lifetime and access

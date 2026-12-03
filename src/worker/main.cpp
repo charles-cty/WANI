@@ -63,6 +63,9 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes != (response.status ? 0 : wani::zone_lookup_result_bytes(request.flags))) return false;
     } else if (request.operation == wani::Operation::random_bytes) {
         if (response.value || response.payload_bytes != (response.status ? 0 : request.length)) return false;
+    } else if (request.operation == wani::Operation::terminal_query) {
+        const auto size = wani::terminal_query_size(request.handle, request.flags);
+        if (response.payload_bytes != (response.status || size == sizeof(std::uint32_t) ? 0 : size)) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::file_query ||
         request.operation == wani::Operation::volume_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
@@ -433,15 +436,19 @@ m3ApiRawFunction(terminal_query)
     m3ApiGetArg(std::uint32_t, stream);
     m3ApiGetArg(std::uint32_t, kind);
     m3ApiGetArg(std::uint32_t, result);
-    if (!range(_mem, result, 4)) return invalid_memory;
-    if (!wani::valid_terminal_query(stream, kind)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    const auto size = wani::terminal_query_size(stream, kind);
+    if (!size) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    if (!range(_mem, result, size)) return invalid_memory;
     wani::Request request{};
     request.operation = wani::Operation::terminal_query;
     request.handle = stream;
     request.flags = kind;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    if (!response.status) result_word(_mem, result, response.value);
+    if (!response.status) {
+        if (size == sizeof(std::uint32_t)) result_word(_mem, result, response.value);
+        else memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, size);
+    }
     m3ApiReturn(response.status);
 }
 

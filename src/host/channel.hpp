@@ -18,5 +18,5 @@ FileResult write_stream(std::uint32_t stream, const void* buffer, std::uint32_t 
 FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t mode, bool redirected, bool console);
 FileResult stdin_kind(bool redirected, bool console);
 FileResult stream_kind(std::uint32_t stream);
-FileResult query_terminal(std::uint32_t stream, std::uint32_t kind);
+FileResult query_terminal(std::uint32_t stream, std::uint32_t kind, void* buffer);
 }

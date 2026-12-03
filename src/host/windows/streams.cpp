@@ -16,18 +16,71 @@ static std::uint32_t terminal_error()
     return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
 }
 
-FileResult query_terminal(std::uint32_t stream, std::uint32_t kind)
+template <typename Info>
+static wani_terminal_screen screen_record(const Info& info)
 {
-    DWORD mode;
-    if (!GetConsoleMode(standard_handle(stream), &mode)) return {terminal_error()};
-    if (kind == WANI_TERMINAL_MODE) return {WANI_STATUS_SUCCESS, mode};
-    if (kind == WANI_TERMINAL_EVENT_COUNT) {
+    return {{info.dwSize.X, info.dwSize.Y}, {info.dwCursorPosition.X, info.dwCursorPosition.Y},
+        {info.dwMaximumWindowSize.X, info.dwMaximumWindowSize.Y}, info.srWindow.Left, info.srWindow.Top,
+        info.srWindow.Right, info.srWindow.Bottom, info.wAttributes, 0};
+}
+
+FileResult query_terminal(std::uint32_t stream, std::uint32_t kind, void* buffer)
+{
+    const HANDLE handle = standard_handle(stream);
+    switch (kind) {
+    case WANI_TERMINAL_MODE: {
+        DWORD mode;
+        if (!GetConsoleMode(handle, &mode)) return {terminal_error()};
+        return {WANI_STATUS_SUCCESS, mode};
+    }
+    case WANI_TERMINAL_CODE_PAGE: {
+        DWORD mode;
+        if (!GetConsoleMode(handle, &mode)) return {terminal_error()};
+        const UINT code_page = stream == 0 ? GetConsoleCP() : GetConsoleOutputCP();
+        return code_page ? FileResult{WANI_STATUS_SUCCESS, code_page} : FileResult{terminal_error()};
+    }
+    case WANI_TERMINAL_EVENT_COUNT: {
         DWORD count;
-        if (!GetNumberOfConsoleInputEvents(standard_handle(stream), &count)) return {terminal_error()};
+        if (!GetNumberOfConsoleInputEvents(handle, &count)) return {terminal_error()};
         return {WANI_STATUS_SUCCESS, count};
     }
-    const UINT code_page = stream == 0 ? GetConsoleCP() : GetConsoleOutputCP();
-    return code_page ? FileResult{WANI_STATUS_SUCCESS, code_page} : FileResult{terminal_error()};
+    case WANI_TERMINAL_SCREEN: {
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        if (!GetConsoleScreenBufferInfo(handle, &info)) return {terminal_error()};
+        const auto screen = screen_record(info);
+        std::memcpy(buffer, &screen, sizeof(screen));
+        return {};
+    }
+    case WANI_TERMINAL_SCREEN_EX: {
+        CONSOLE_SCREEN_BUFFER_INFOEX info{};
+        info.cbSize = sizeof(info);
+        if (!GetConsoleScreenBufferInfoEx(handle, &info)) return {terminal_error()};
+        wani_terminal_screen_ex screen{};
+        screen.screen = screen_record(info);
+        screen.popup_attributes = info.wPopupAttributes;
+        screen.fullscreen = info.bFullscreenSupported != 0;
+        std::memcpy(screen.colors, info.ColorTable, sizeof(screen.colors));
+        std::memcpy(buffer, &screen, sizeof(screen));
+        return {};
+    }
+    case WANI_TERMINAL_CURSOR: {
+        CONSOLE_CURSOR_INFO info;
+        if (!GetConsoleCursorInfo(handle, &info)) return {terminal_error()};
+        const wani_terminal_cursor cursor{info.dwSize, info.bVisible != 0};
+        std::memcpy(buffer, &cursor, sizeof(cursor));
+        return {};
+    }
+    case WANI_TERMINAL_LARGEST_WINDOW: {
+        const COORD size = GetLargestConsoleWindowSize(handle);
+        if (!size.X && !size.Y) return {terminal_error()};
+        const wani_terminal_extent extent{size.X, size.Y};
+        std::uint32_t word;
+        static_assert(sizeof(extent) == sizeof(word));
+        std::memcpy(&word, &extent, sizeof(word));
+        return {WANI_STATUS_SUCCESS, word};
+    }
+    default: return {WANI_STATUS_INVALID_PARAMETER};
+    }
 }
 
 FileResult stream_kind(std::uint32_t stream)
@@ -45,7 +98,7 @@ FileResult stdin_kind(bool redirected, bool console)
     if (redirected || console) {
         const auto kind = stream_kind(0);
         if (redirected && (kind.value == WANI_STREAM_DISK || kind.value == WANI_STREAM_PIPE)) return kind;
-        if (console && kind.value == WANI_STREAM_CHARACTER && !query_terminal(0, WANI_TERMINAL_MODE).status)
+        if (console && kind.value == WANI_STREAM_CHARACTER && !query_terminal(0, WANI_TERMINAL_MODE, nullptr).status)
             return kind;
     }
     return {WANI_STATUS_INVALID_HANDLE};

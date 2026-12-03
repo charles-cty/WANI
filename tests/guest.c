@@ -141,6 +141,9 @@ uint32_t wani_main(void)
     if (wani_stream_kind(3, &stream_kind) != WANI_STATUS_INVALID_PARAMETER || stream_kind != 42) return 34;
     if (wani_terminal_query(3, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 91;
     if (wani_terminal_query(0, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 93;
+    wani_terminal_screen screen = {.buffer = {17, 23}, .reserved = 99};
+    if (wani_terminal_query(0, WANI_TERMINAL_SCREEN, &screen) != WANI_STATUS_INVALID_PARAMETER ||
+        screen.buffer.columns != 17 || screen.reserved != 99) return 97;
     if (wani_terminal_read(WANI_TERMINAL_UTF16, data, 2, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 94;
     if (wani_terminal_read(WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK,
         data, sizeof(wani_terminal_event) - 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 95;

@@ -1,7 +1,33 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <consoleapi.h>
+#include <wincon.h>
 static unsigned char block[65536];
+
+static int check_screen(HANDLE output, HANDLE error)
+{
+    CONSOLE_SCREEN_BUFFER_INFO screen;
+    if (!GetConsoleScreenBufferInfo(output, &screen) || screen.dwSize.X != 80 || screen.dwSize.Y != 25 ||
+        screen.dwCursorPosition.X != 11 || screen.dwCursorPosition.Y != 4 ||
+        screen.wAttributes != (FOREGROUND_GREEN | BACKGROUND_BLUE) ||
+        screen.srWindow.Right - screen.srWindow.Left + 1 != 80 ||
+        screen.srWindow.Bottom - screen.srWindow.Top + 1 != 25) return 124;
+    CONSOLE_SCREEN_BUFFER_INFOEX extended = {0};
+    extended.dwSize.X = 99;
+    if (GetConsoleScreenBufferInfoEx(error, &extended) || GetLastError() != ERROR_INVALID_PARAMETER ||
+        extended.dwSize.X != 99) return 125;
+    extended.cbSize = sizeof(extended);
+    if (!GetConsoleScreenBufferInfoEx(error, &extended) || extended.cbSize != sizeof(extended) ||
+        extended.dwSize.X != screen.dwSize.X || extended.dwSize.Y != screen.dwSize.Y ||
+        extended.dwCursorPosition.X != 11 || extended.dwCursorPosition.Y != 4 ||
+        extended.wAttributes != screen.wAttributes || extended.ColorTable[0] == extended.ColorTable[15]) return 126;
+    CONSOLE_CURSOR_INFO cursor;
+    if (!GetConsoleCursorInfo(error, &cursor) || cursor.dwSize != 37 || cursor.bVisible) return 127;
+    const COORD largest = GetLargestConsoleWindowSize(output);
+    if (largest.X <= 0 || largest.Y <= 0) return 128;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) return 20;
@@ -17,6 +43,8 @@ int main(int argc, char** argv)
         if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
         const UINT code_page = GetConsoleOutputCP();
         if (!code_page) return 49;
+        const int screen_error = check_screen(output, error);
+        if (screen_error) return screen_error;
         const WCHAR wide[] = L"WANI-W-\x03a9-\x4e2d\r\n";
         if (!WriteConsoleW(output, wide, ARRAYSIZE(wide) - 1, &count, NULL) || count != ARRAYSIZE(wide) - 1) return 50;
         const char narrow[] = "WANI-A\r\n";
@@ -62,6 +90,12 @@ int main(int argc, char** argv)
         count = 99;
         if (WriteConsoleW(output, L"X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 54;
         if (WriteConsoleA(error, "X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 55;
+        CONSOLE_SCREEN_BUFFER_INFO screen = {0};
+        screen.dwSize.X = 91;
+        if (GetConsoleScreenBufferInfo(output, &screen) || GetLastError() != ERROR_INVALID_HANDLE ||
+            screen.dwSize.X != 91) return 129;
+        const COORD largest = GetLargestConsoleWindowSize(output);
+        if (largest.X || largest.Y || GetLastError() != ERROR_INVALID_HANDLE) return 130;
         return 0;
     }
     if (argv[1][0] == 'c' && argv[1][1] == 'o') {

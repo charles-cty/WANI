@@ -21,6 +21,9 @@ static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
 static_assert(sizeof(wani_terminal_event) == 20 && offsetof(wani_terminal_event, payload) == 4);
+static_assert(sizeof(wani_terminal_extent) == 4 && sizeof(wani_terminal_cursor) == 8);
+static_assert(sizeof(wani_terminal_screen) == 24 && sizeof(wani_terminal_screen_ex) == 92 &&
+    offsetof(wani_terminal_screen_ex, colors) == 28);
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -220,10 +223,19 @@ inline std::uint32_t stream_read_unit(std::uint32_t mode)
     }
 }
 
-inline bool valid_terminal_query(std::uint32_t stream, std::uint32_t kind)
+inline std::uint32_t terminal_query_size(std::uint32_t stream, std::uint32_t kind)
 {
-    return stream <= 2 && (kind == WANI_TERMINAL_MODE || kind == WANI_TERMINAL_CODE_PAGE ||
-        (stream == 0 && kind == WANI_TERMINAL_EVENT_COUNT));
+    if (stream > 2) return 0;
+    switch (kind) {
+    case WANI_TERMINAL_MODE:
+    case WANI_TERMINAL_CODE_PAGE: return sizeof(std::uint32_t);
+    case WANI_TERMINAL_EVENT_COUNT: return stream == 0 ? sizeof(std::uint32_t) : 0;
+    case WANI_TERMINAL_SCREEN: return stream ? sizeof(wani_terminal_screen) : 0;
+    case WANI_TERMINAL_SCREEN_EX: return stream ? sizeof(wani_terminal_screen_ex) : 0;
+    case WANI_TERMINAL_CURSOR: return stream ? sizeof(wani_terminal_cursor) : 0;
+    case WANI_TERMINAL_LARGEST_WINDOW: return stream ? sizeof(wani_terminal_extent) : 0;
+    default: return 0;
+    }
 }
 
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
@@ -288,7 +300,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::stream_kind:
         return request.handle <= 2 && request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::terminal_query:
-        return request.offset == 0 && request.length == 0 && valid_terminal_query(request.handle, request.flags);
+        return request.offset == 0 && request.length == 0 && terminal_query_size(request.handle, request.flags) != 0;
     case Operation::clock_zone:
         return request.handle == 0 && request.offset == 0 && request.length == 0 &&
             (request.flags == WANI_CLOCK_ZONE_DISPLAY ||

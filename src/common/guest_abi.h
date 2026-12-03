@@ -106,6 +106,10 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_TERMINAL_MODE 1u
 #define WANI_TERMINAL_CODE_PAGE 2u
 #define WANI_TERMINAL_EVENT_COUNT 3u
+#define WANI_TERMINAL_SCREEN 4u
+#define WANI_TERMINAL_SCREEN_EX 5u
+#define WANI_TERMINAL_CURSOR 6u
+#define WANI_TERMINAL_LARGEST_WINDOW 7u
 #define WANI_FILE_BASIC 1u
 #define WANI_FILE_IDENTITY 2u
 #define WANI_FILE_INDEX 3u
@@ -323,7 +327,23 @@ WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const vo
 WANI_IMPORT("stream_read") uint32_t wani_stream_read(void* buffer, uint32_t capacity, uint32_t* transferred);
 /* Stream 0 is stdin, 1 is stdout, and 2 is stderr. */
 WANI_IMPORT("stream_kind") uint32_t wani_stream_kind(uint32_t stream, uint32_t* kind);
-WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, uint32_t* result);
+typedef struct wani_terminal_extent {
+    int16_t columns, rows;
+} wani_terminal_extent;
+typedef struct wani_terminal_screen {
+    wani_terminal_extent buffer, cursor, max_window;
+    int16_t left, top, right, bottom;
+    uint16_t attributes, reserved;
+} wani_terminal_screen;
+typedef struct wani_terminal_screen_ex {
+    wani_terminal_screen screen;
+    uint16_t popup_attributes, fullscreen;
+    uint32_t colors[16];
+} wani_terminal_screen_ex;
+typedef struct wani_terminal_cursor {
+    uint32_t size_percent, visible;
+} wani_terminal_cursor;
+WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
 typedef struct wani_terminal_event {
     uint16_t type, reserved;
     uint32_t payload[4];

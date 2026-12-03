@@ -51,6 +51,9 @@ int launch_with_console_handles(wchar_t** args)
             nullptr, nullptr, &startup, &child), "Cannot start WANI with console handles");
         return child_exit(child, 3500);
     };
+    CONSOLE_CURSOR_INFO cursor{37, FALSE};
+    check(SetConsoleCursorPosition(output.get(), {11, 4}) && SetConsoleCursorInfo(output.get(), &cursor) &&
+        SetConsoleTextAttribute(output.get(), FOREGROUND_GREEN | BACKGROUND_BLUE), "Cannot set console test state");
     if (const auto code = launch(L" --stdin -- terminal")) return static_cast<int>(code);
     if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
     if (launch(L" --console-input --timeout-ms 1000 -- console-timeout") != 1) return 58;

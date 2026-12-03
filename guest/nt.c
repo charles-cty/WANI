@@ -2,6 +2,7 @@
 #include "wine-host.h"
 #include "consoleapi.h"
 #include "realtimeapiset.h"
+#include "wincon.h"
 #include "winioctl.h"
 #include <stdint.h>
 #include "common/guest_abi.h"
@@ -142,6 +143,58 @@ UINT WINAPI GetConsoleOutputCP(void)
     if (!standard_output.closed) status = (NTSTATUS)wani_terminal_query(1, WANI_TERMINAL_CODE_PAGE, &code_page);
     if (status && !standard_error.closed) status = (NTSTATUS)wani_terminal_query(2, WANI_TERMINAL_CODE_PAGE, &code_page);
     return set_ntstatus(status) ? code_page : 0;
+}
+
+static BOOL query_console_output(HANDLE handle, uint32_t kind, void* result)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus((NTSTATUS)wani_terminal_query(stream, kind, result));
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle, CONSOLE_SCREEN_BUFFER_INFO* info)
+{
+    if (!info) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    wani_terminal_screen screen;
+    if (!query_console_output(handle, WANI_TERMINAL_SCREEN, &screen)) return FALSE;
+    *info = (CONSOLE_SCREEN_BUFFER_INFO){
+        {screen.buffer.columns, screen.buffer.rows}, {screen.cursor.columns, screen.cursor.rows},
+        screen.attributes, {screen.left, screen.top, screen.right, screen.bottom},
+        {screen.max_window.columns, screen.max_window.rows}
+    };
+    return TRUE;
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfoEx(HANDLE handle, CONSOLE_SCREEN_BUFFER_INFOEX* info)
+{
+    if (!info) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    if (info->cbSize != sizeof(*info)) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    wani_terminal_screen_ex extended;
+    if (!query_console_output(handle, WANI_TERMINAL_SCREEN_EX, &extended)) return FALSE;
+    const wani_terminal_screen* screen = &extended.screen;
+    *info = (CONSOLE_SCREEN_BUFFER_INFOEX){
+        sizeof(*info), {screen->buffer.columns, screen->buffer.rows}, {screen->cursor.columns, screen->cursor.rows},
+        screen->attributes, {screen->left, screen->top, screen->right, screen->bottom},
+        {screen->max_window.columns, screen->max_window.rows}, extended.popup_attributes, extended.fullscreen, {0}
+    };
+    memcpy(info->ColorTable, extended.colors, sizeof(info->ColorTable));
+    return TRUE;
+}
+
+BOOL WINAPI GetConsoleCursorInfo(HANDLE handle, CONSOLE_CURSOR_INFO* info)
+{
+    if (!info) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    wani_terminal_cursor cursor;
+    if (!query_console_output(handle, WANI_TERMINAL_CURSOR, &cursor)) return FALSE;
+    *info = (CONSOLE_CURSOR_INFO){cursor.size_percent, cursor.visible};
+    return TRUE;
+}
+
+COORD WINAPI GetLargestConsoleWindowSize(HANDLE handle)
+{
+    wani_terminal_extent extent;
+    if (!query_console_output(handle, WANI_TERMINAL_LARGEST_WINDOW, &extent)) return (COORD){0, 0};
+    return (COORD){extent.columns, extent.rows};
 }
 
 static BOOL write_console(HANDLE handle, const void* buffer, DWORD length, DWORD* written,

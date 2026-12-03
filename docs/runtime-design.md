@@ -41,7 +41,7 @@ execution without returning.
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
-| `terminal_query` | Read the mode or code page of a granted terminal or count pending input events |
+| `terminal_query` | Read the mode, code page, input event count, or screen state of a granted terminal |
 | `terminal_read` | Read text or read or peek input events from a granted standard input terminal |
 | `terminal_write` | Write text to a granted standard output terminal under the shared stream budget |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
@@ -206,6 +206,19 @@ budget. Terminal reads and writes use encoding 1 for bytes in the terminal
 code page and 2 for UTF-16LE. Lengths, capacities, and transfer results count
 bytes. UTF-16 lengths and capacities are even. The transfer limit is 65,536
 bytes. The broker checks the input grant before issuing a native read.
+
+Selectors 4 through 7 query inherited console output handles. Selector 4
+returns a 24-byte screen record with the buffer extent, cursor position,
+maximum window extent for the buffer, viewport edges, and text attributes.
+Each coordinate and edge is a signed 16-bit value in character cells.
+The viewport edges describe an inclusive rectangle. The text attributes
+and reserved zero that follow are unsigned 16-bit fields. Selector 5
+extends that record with 16-bit popup attributes and a 16-bit fullscreen
+flag followed by sixteen 32-bit palette entries in Windows `COLORREF`
+format. Selector 6 returns two 32-bit values for cursor size in percent
+and visibility. Selector 7 returns the maximum window extent as two
+signed 16-bit coordinates. The worker validates the complete output
+record before dispatch. Errors preserve that record.
 
 For event input, set bit 2 (4) in the read mode. Set bit 3 (8) to peek
 without blocking or consuming records. The capacity and transfer result must
