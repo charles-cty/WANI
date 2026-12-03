@@ -485,6 +485,23 @@ FileResult File::zero_range(std::uint64_t begin, std::uint64_t end) const
     return {static_cast<std::uint32_t>(status)};
 }
 
+FileResult File::allocated_ranges(std::uint64_t offset, std::uint64_t length, void* buffer, std::uint32_t capacity) const
+{
+    static_assert(sizeof(FILE_ALLOCATED_RANGE_BUFFER) == sizeof(wani_file_range) &&
+        offsetof(FILE_ALLOCATED_RANGE_BUFFER, Length) == offsetof(wani_file_range, length));
+    FILE_ALLOCATED_RANGE_BUFFER query{};
+    query.FileOffset.QuadPart = static_cast<LONGLONG>(offset);
+    query.Length.QuadPart = static_cast<LONGLONG>(length);
+    IO_STATUS_BLOCK io{};
+    const auto status = static_cast<std::uint32_t>(NtFsControlFile(NativeAccess::get(object_),
+        nullptr, nullptr, nullptr, &io, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), buffer, capacity));
+    if (status && status != WANI_STATUS_BUFFER_OVERFLOW) return {status};
+    if (io.Information > capacity || io.Information % sizeof(wani_file_range) ||
+        (status == WANI_STATUS_BUFFER_OVERFLOW && !io.Information))
+        throw std::runtime_error("Invalid NT allocation range result size");
+    return {status, static_cast<std::uint32_t>(io.Information)};
+}
+
 FileResult File::flush() const
 {
     IO_STATUS_BLOCK io{};

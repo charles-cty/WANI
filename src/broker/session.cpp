@@ -104,6 +104,13 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             result = files.zero_range(request.handle, request.offset, end);
             break;
         }
+        case wani::Operation::file_allocated_ranges: {
+            std::uint64_t range_length;
+            memcpy(&range_length, payload.data(), sizeof(range_length));
+            result = files.allocated_ranges(request.handle, request.offset, range_length, payload.data(), request.flags);
+            payload_size = result.value;
+            break;
+        }
         case wani::Operation::flush: result = files.flush(request.handle); break;
         case wani::Operation::file_lock: {
             std::uint64_t range_length;

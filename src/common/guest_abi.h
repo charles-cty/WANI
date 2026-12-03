@@ -211,6 +211,12 @@ WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64
 WANI_IMPORT("file_make_sparse") uint32_t wani_file_make_sparse(uint32_t handle);
 /* Zero the half-open interval [begin, end) without extending the file. */
 WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
+typedef struct wani_file_range {
+    uint64_t offset, length;
+} wani_file_range;
+/* Return whole allocation ranges. A partial result reports BUFFER_OVERFLOW. */
+WANI_IMPORT("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_t handle, uint64_t offset,
+    uint64_t length, void* buffer, uint32_t capacity, uint32_t* bytes);
 WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);

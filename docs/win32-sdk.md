@@ -133,11 +133,23 @@ for these filesystem controls:
 
 Pass a null output buffer, zero output size, and a null overlapped pointer.
 See `FILE_SUPPORTS_SPARSE_FILES` in the volume flags before marking a file
-sparse. Clearing sparse mode and querying allocated ranges are unsupported.
+sparse. Clearing sparse mode is unsupported.
 
 `DeviceIoControl(FSCTL_GET_COMPRESSION)` returns the compression format as a
 `USHORT` on a granted file or directory handle. Pass no input and a null
 overlapped pointer.
+
+Use `DeviceIoControl(FSCTL_QUERY_ALLOCATED_RANGES)` on an ordinary file opened
+with read access. Pass a `FILE_ALLOCATED_RANGE_BUFFER` with the starting
+offset and length, an output buffer for records of the same type, and a null
+overlapped pointer. A complete query succeeds, including a query with zero
+reported bytes in a hole. If the output holds only some records, the call
+reports `ERROR_MORE_DATA` and the bytes of the complete records it returned.
+Continue at the end of the last range. A buffer that cannot hold the first
+record returns `ERROR_INSUFFICIENT_BUFFER` if the interval has allocated
+bytes. The SDK returns at most 64 KiB of records per call. Use the reported
+ranges with file reads and writes to copy allocated data to a sparse output,
+then set the output length to match the source.
 
 ## Rebuild and relink the library
 

@@ -260,6 +260,17 @@ FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_
     return file.zero_range(begin, end);
 }
 
+FileResult Files::allocated_ranges(std::uint32_t id, std::uint64_t offset, std::uint64_t length,
+    void* buffer, std::uint32_t capacity)
+{
+    if (!valid_allocation_query(offset, length, capacity)) return {WANI_STATUS_INVALID_PARAMETER};
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if (found->second.mode != WANI_OPEN_READ && found->second.mode != WANI_CREATE_READ_WRITE)
+        return {WANI_STATUS_ACCESS_DENIED};
+    return found->second.opened->file.allocated_ranges(offset, length, buffer, capacity);
+}
+
 FileResult Files::flush(std::uint32_t id)
 {
     const auto found = files_.find(id);

@@ -1772,7 +1772,8 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
-    if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION)
+    if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION &&
+        code != FSCTL_QUERY_ALLOCATED_RANGES)
         return io->Status = STATUS_INVALID_DEVICE_REQUEST;
     const unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -1787,6 +1788,24 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             memcpy(output, &storage.compression_format, sizeof(USHORT));
             io->Information = sizeof(USHORT);
         }
+        return io->Status = status;
+    }
+    if (code == FSCTL_QUERY_ALLOCATED_RANGES) {
+        _Static_assert(sizeof(FILE_ALLOCATED_RANGE_BUFFER) == sizeof(wani_file_range) &&
+            offsetof(FILE_ALLOCATED_RANGE_BUFFER, Length) == offsetof(wani_file_range, length),
+            "Allocation range record layout");
+        FILE_ALLOCATED_RANGE_BUFFER query;
+        if (!input || input_length < sizeof(query)) return io->Status = STATUS_INVALID_PARAMETER;
+        if (!output && output_length) return io->Status = STATUS_ACCESS_VIOLATION;
+        memcpy(&query, input, sizeof(query));
+        if (query.FileOffset.QuadPart < 0 || query.Length.QuadPart < 0 ||
+            query.Length.QuadPart > INT64_MAX - query.FileOffset.QuadPart)
+            return io->Status = STATUS_INVALID_PARAMETER;
+        uint32_t bytes;
+        const uint32_t capacity = min(output_length, WANI_MAX_TRANSFER_BYTES);
+        const NTSTATUS status = (NTSTATUS)wani_file_allocated_ranges(id, query.FileOffset.QuadPart,
+            query.Length.QuadPart, output, capacity, &bytes);
+        if (!status || status == STATUS_BUFFER_OVERFLOW) io->Information = bytes;
         return io->Status = status;
     }
     if (output_length) return io->Status = STATUS_INVALID_PARAMETER;

@@ -66,7 +66,7 @@
  WINBASEAPI BOOL        WINAPI GetProcessInformation(HANDLE,PROCESS_INFORMATION_CLASS,void*,DWORD);
 --- a/include/winioctl.h
 +++ b/include/winioctl.h
-@@ -600,4 +600,13 @@
+@@ -600,4 +600,18 @@
 +typedef struct _FILE_SET_SPARSE_BUFFER {
 +    BOOLEAN SetSparse;
 +} FILE_SET_SPARSE_BUFFER, *PFILE_SET_SPARSE_BUFFER;
@@ -75,6 +75,11 @@
 +    LARGE_INTEGER FileOffset;
 +    LARGE_INTEGER BeyondFinalZero;
 +} FILE_ZERO_DATA_INFORMATION, *PFILE_ZERO_DATA_INFORMATION;
++
++typedef struct _FILE_ALLOCATED_RANGE_BUFFER {
++    LARGE_INTEGER FileOffset;
++    LARGE_INTEGER Length;
++} FILE_ALLOCATED_RANGE_BUFFER, *PFILE_ALLOCATED_RANGE_BUFFER;
 +
  /*
   * structures for NtQueryVolumeInformationFile

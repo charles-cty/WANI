@@ -206,6 +206,75 @@ static int check_virtual_memory(void)
     return 0;
 }
 
+static int check_sparse_ranges(HANDLE source)
+{
+    const LONGLONG second = 1024 * 1024, eof = 2 * second;
+    LARGE_INTEGER position;
+    DWORD count;
+    position.QuadPart = second;
+    CHECK(SetFilePointerEx(source, position, NULL, FILE_BEGIN));
+    CHECK(WriteFile(source, "Z", 1, &count, NULL) && count == 1);
+    position.QuadPart = eof;
+    CHECK(SetFilePointerEx(source, position, NULL, FILE_BEGIN) && SetEndOfFile(source));
+
+    FILE_ALLOCATED_RANGE_BUFFER query = {0}, records[2];
+    query.Length.QuadPart = eof;
+    struct { FILE_ALLOCATED_RANGE_BUFFER record; unsigned char tail; } page = {0};
+    page.record.FileOffset.QuadPart = -1;
+    page.tail = 0x5a;
+    count = 99;
+    CHECK(!DeviceIoControl(source, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), &page,
+        sizeof(page.record) - 1, &count, NULL) && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        count == 99 && page.record.FileOffset.QuadPart == -1);
+    CHECK(!DeviceIoControl(source, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), &page,
+        sizeof(page.record) + 1, &count, NULL) && GetLastError() == ERROR_MORE_DATA &&
+        count == sizeof(page.record) && page.tail == 0x5a);
+    records[0] = page.record;
+    CHECK(records[0].FileOffset.QuadPart == 0 &&
+        records[0].Length.QuadPart >= 8 && records[0].Length.QuadPart < second / 2);
+
+    query.FileOffset = records[0].Length;
+    query.Length.QuadPart = eof - query.FileOffset.QuadPart;
+    CHECK(DeviceIoControl(source, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
+        &records[1], sizeof(records[1]), &count, NULL) && count == sizeof(records[1]));
+    const LONGLONG next = records[1].FileOffset.QuadPart, length = records[1].Length.QuadPart;
+    CHECK(next > second / 2 && next <= second && length > second - next && length <= eof - next);
+
+    query.FileOffset.QuadPart = second / 2;
+    query.Length.QuadPart = 1;
+    CHECK(DeviceIoControl(source, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
+        NULL, 0, &count, NULL) && count == 0);
+    position.QuadPart = 0;
+    CHECK(SetFilePointerEx(source, position, &position, FILE_CURRENT) && position.QuadPart == eof);
+
+    HANDLE copy = CreateFileW(L"output/sparse-copy.tmp", GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(copy != INVALID_HANDLE_VALUE);
+    CHECK(DeviceIoControl(copy, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &count, NULL));
+    CHECK(SetFilePointerEx(copy, position, NULL, FILE_BEGIN) && SetEndOfFile(copy));
+    char data[4096];
+    for (unsigned index = 0; index < 2; ++index) {
+        position = records[index].FileOffset;
+        CHECK(SetFilePointerEx(source, position, NULL, FILE_BEGIN) &&
+            SetFilePointerEx(copy, position, NULL, FILE_BEGIN));
+        LONGLONG remaining = records[index].Length.QuadPart;
+        while (remaining) {
+            const DWORD size = remaining < (LONGLONG)sizeof(data) ? (DWORD)remaining : (DWORD)sizeof(data);
+            CHECK(ReadFile(source, data, size, &count, NULL) && count == size);
+            CHECK(WriteFile(copy, data, size, &count, NULL) && count == size);
+            remaining -= size;
+        }
+    }
+    CHECK(DeviceIoControl(copy, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query),
+        NULL, 0, &count, NULL) && count == 0);
+    CHECK(GetFileSizeEx(copy, &position) && position.QuadPart == eof);
+    position.QuadPart = second;
+    CHECK(SetFilePointerEx(copy, position, NULL, FILE_BEGIN) && ReadFile(copy, data, 1, &count, NULL) &&
+        count == 1 && data[0] == 'Z');
+    CHECK(CloseHandle(copy));
+    return 0;
+}
+
 static int check_sparse_file(void)
 {
     HANDLE file = CreateFileW(L"output/sparse.tmp", GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL,
@@ -238,6 +307,8 @@ static int check_sparse_file(void)
     CHECK(ReadFile(file, data, sizeof(data), &count, NULL) && count == 8);
     const char expected[] = "A\0\0DEF\0\0";
     for (DWORD i = 0; i < count; ++i) CHECK(data[i] == expected[i]);
+    const int ranges_error = check_sparse_ranges(file);
+    if (ranges_error) return ranges_error;
 
 #ifdef __wasm__
     sparse.SetSparse = FALSE;

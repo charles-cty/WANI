@@ -203,6 +203,25 @@ static void zero_range_tests(const fs::path& root)
         files.zero_range(output.value, 6, 7).status == 0, "Zeroing skipped a quota charge or charged past EOF");
 }
 
+static void allocated_range_authority_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 3, 8);
+    const auto input = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    const auto metadata = files.reopen(input.value, WANI_OPEN_METADATA);
+    const auto output = files.open(WANI_OUTPUT_DIRECTORY, "write-only", WANI_CREATE_NEW);
+    require(input.status == 0 && metadata.status == 0 && output.status == 0, "Cannot open range query fixtures");
+    wani_file_range range{};
+    require(files.allocated_ranges(metadata.value, 0, 2, &range, sizeof(range)).status == WANI_STATUS_ACCESS_DENIED &&
+        files.allocated_ranges(output.value, 0, 2, &range, sizeof(range)).status == WANI_STATUS_ACCESS_DENIED,
+        "Allocated range query accepted a handle without data read access");
+    require(files.allocated_ranges(input.value, INT64_MAX, 1, &range, sizeof(range)).status == WANI_STATUS_INVALID_PARAMETER &&
+        files.allocated_ranges(input.value, 0, 2, &range, WANI_MAX_TRANSFER_BYTES + 1).status == WANI_STATUS_INVALID_PARAMETER,
+        "Allocated range query accepted a range or buffer over the limit");
+    const auto result = files.allocated_ranges(input.value, 1, 2, &range, sizeof(range));
+    require(result.status == 0 && result.value == sizeof(range) && range.offset <= 1 &&
+        range.offset + range.length >= 3, "Allocated range query failed on authorized input data");
+}
+
 static void rename_tests(const fs::path& root)
 {
     const auto output = root / "output";
@@ -248,6 +267,7 @@ int main()
         lock_tests(root);
         allocation_tests(root);
         zero_range_tests(root);
+        allocated_range_authority_tests(root);
         rename_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);

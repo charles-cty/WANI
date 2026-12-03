@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 36 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 37 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -50,6 +50,7 @@ execution without returning.
 | `file_allocate` | Change a writable file's storage allocation within the session quota |
 | `file_make_sparse` | Enable sparse allocation on a newly created writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
+| `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
 | `flush` | Flush a writable file |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
@@ -92,6 +93,7 @@ resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
 file_make_sparse(handle:i32) -> i32
 file_zero_range(handle:i32, begin:i64, end:i64) -> i32
+file_allocated_ranges(handle:i32, offset:i64, length:i64, buffer:i32, capacity:i32, bytes_out:i32) -> i32
 flush(handle:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -221,6 +223,17 @@ intervals at EOF and charges their length to the cumulative write budget
 before dispatch. A failed host call retains that charge because it can modify
 the file. Neither call changes EOF or the guest file position. Both require a
 new writable output file.
+
+`file_allocated_ranges` queries an interval given by its offset and length.
+Their sum must fit a nonnegative signed 64-bit value. The call requires an
+ordinary file handle with data read access. It returns the backing filesystem's
+allocation ranges as pairs of little-endian 64-bit byte offsets and lengths.
+The filesystem determines allocation boundaries. Each result fits a whole
+16-byte record. The capacity is at most 65,536 bytes per call. If the interval
+contains allocated bytes and a record cannot fit, the call returns
+`STATUS_BUFFER_TOO_SMALL`. If only some records fit, `STATUS_BUFFER_OVERFLOW`
+returns those records. Success can return zero bytes. Other errors preserve
+both outputs. The query preserves the file position.
 
 `file_lock` accepts an ordinary session handle with file read or write
 authority. Mode 1 requests a shared lock, mode 2 requests an exclusive lock,
