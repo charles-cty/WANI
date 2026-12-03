@@ -47,6 +47,7 @@ try {
                 if ([Convert]::ToHexString($output.ToArray()) -ne $expectedOutput) { throw "Incorrect $kind $mode stdout" }
                 if ($errors.GetAwaiter().GetResult() -cne $expectedErrors) { throw "Incorrect $kind $mode stderr" }
                 if (Test-Path -LiteralPath "$root\output\exit.tmp") { throw "Temporary file survived $kind $mode" }
+                if (Test-Path -LiteralPath "$root\output\redirect.tmp") { throw "Redirection file survived $kind $mode" }
             } finally { $output.Dispose(); $process.Dispose() }
         }
     }

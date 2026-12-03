@@ -51,10 +51,19 @@ consumes no input. Reads and writes remain subject to the session deadline.
 open standard stream handles. Unavailable or closed stream handles report
 `FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
 
+Use `SetStdHandle` to bind a guest handle to standard input, standard output,
+or standard error. `SetStdHandleEx` can also return the previous binding.
+Pass null to clear a slot. Changing a slot preserves the lifetime and access
+rights of both handles. For example, a writable guest file bound to standard
+output still uses the ordinary file-write budget. An invalid handle value can
+be stored in a slot. An operation on that handle returns an error when it
+checks the handle. Slots that still refer to a closed inherited stream
+return null from `GetStdHandle`.
+
 `GetStartupInfoW` and `GetStartupInfoA` return `STARTF_USESTDHANDLES` and the
-initial guest standard handles. The input field is null when the launcher
-granted no input. The record continues to describe startup after a guest
-closes a handle. Desktop and window title fields are null.
+guest's current standard-handle bindings. The input field starts null when
+the launcher granted no input. Closing a handle leaves its stored binding.
+Desktop and window title fields are null.
 
 `GetErrorMode` and `SetErrorMode` read and update the guest process error
 flags. The initial Win32 mode is zero. `SetErrorMode` returns the previous
@@ -79,6 +88,7 @@ carries application status separately from worker status at completion.
 The `arguments` suite checks empty strings, quotes, spaces, Unicode, exact
 argument-count and byte limits, overflow rejection, and raw startup environment
 transfer. `commandline` compares ordinary C/Win32 source built natively and for
-WANI, including the command-line query, startup environment, binary stdout,
-separate stderr, and exit code 37. `streams` checks binary stdin, EOF, the input
-grant, shared output quotas, closure, broken pipes, and blocked reads and writes.
+WANI, including the command-line query, startup environment, standard-handle
+replacement, binary stdout, separate stderr, and exit code 37. `streams` checks
+binary stdin, EOF, the input grant, unbinding and restoring standard input,
+shared output quotas, closure, broken pipes, and blocked reads and writes.

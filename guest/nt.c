@@ -6,6 +6,11 @@
 #include "common/guest_abi.h"
 
 /* Single-threaded guest state. IDs remain monotonic across slot reuse. */
+#define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
+#define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
+#define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
+#define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
+
 static TEB thread_environment;
 typedef struct GuestOpenFile {
     uint64_t position;
@@ -37,7 +42,10 @@ static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE;
 static GuestStream standard_input, standard_output, standard_error;
 static PEB process_environment;
 static WCHAR empty_environment[2];
-static RTL_USER_PROCESS_PARAMETERS process_parameters = {.Environment = empty_environment};
+static RTL_USER_PROCESS_PARAMETERS process_parameters = {
+    .hStdOutput = WANI_STDOUT_HANDLE, .hStdError = WANI_STDERR_HANDLE,
+    .dwFlags = STARTF_USESTDHANDLES, .Environment = empty_environment
+};
 /* An NT value of one is a Win32 error mode of zero. */
 static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
 static IO_COUNTERS process_io;
@@ -57,31 +65,70 @@ static const struct {
 };
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
 static size_t current_directory_length = 3;
-#define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
-#define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
-#define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
-#define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
 
-HANDLE WINAPI GetStdHandle(DWORD kind)
+static void initialize_standard_input(void)
 {
-    if (kind == STD_INPUT_HANDLE) {
-        uint32_t stream_kind;
-        if (standard_input.closed || wani_stream_kind(0, &stream_kind)) return NULL;
-        return WANI_STDIN_HANDLE;
+    static BOOL initialized;
+    if (initialized) return;
+    uint32_t kind;
+    standard_input.closed = wani_stream_kind(0, &kind) != 0;
+    if (!standard_input.closed) process_parameters.hStdInput = WANI_STDIN_HANDLE;
+    initialized = TRUE;
+}
+
+static HANDLE* standard_handle_slot(DWORD kind)
+{
+    switch (kind) {
+    case STD_INPUT_HANDLE:
+        initialize_standard_input();
+        return &process_parameters.hStdInput;
+    case STD_OUTPUT_HANDLE: return &process_parameters.hStdOutput;
+    case STD_ERROR_HANDLE: return &process_parameters.hStdError;
+    default: return NULL;
     }
-    if (kind == STD_OUTPUT_HANDLE) return standard_output.closed ? NULL : WANI_STDOUT_HANDLE;
-    if (kind == STD_ERROR_HANDLE) return standard_error.closed ? NULL : WANI_STDERR_HANDLE;
-    SetLastError(ERROR_INVALID_HANDLE);
-    return INVALID_HANDLE_VALUE;
+}
+
+static GuestStream* standard_stream(HANDLE handle)
+{
+    if (handle == WANI_STDIN_HANDLE) {
+        initialize_standard_input();
+        return &standard_input;
+    }
+    if (handle == WANI_STDOUT_HANDLE) return &standard_output;
+    if (handle == WANI_STDERR_HANDLE) return &standard_error;
+    return NULL;
 }
 
 static GuestStream* find_stream(HANDLE handle)
 {
-    if (handle == WANI_STDIN_HANDLE && GetStdHandle(STD_INPUT_HANDLE)) return &standard_input;
-    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) return &standard_output;
-    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) return &standard_error;
-    return NULL;
+    GuestStream* stream = standard_stream(handle);
+    return stream && !stream->closed ? stream : NULL;
 }
+
+HANDLE WINAPI GetStdHandle(DWORD kind)
+{
+    const HANDLE* slot = standard_handle_slot(kind);
+    if (!slot) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return INVALID_HANDLE_VALUE;
+    }
+    const GuestStream* stream = standard_stream(*slot);
+    return stream && stream->closed ? NULL : *slot;
+}
+
+BOOL WINAPI SetStdHandleEx(DWORD kind, HANDLE handle, HANDLE* previous)
+{
+    HANDLE* slot = standard_handle_slot(kind);
+    if (previous) *previous = slot ? *slot : NULL;
+    if (!slot) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    *slot = handle;
+    return TRUE;
+}
+
+BOOL WINAPI SetStdHandle(DWORD kind, HANDLE handle) { return SetStdHandleEx(kind, handle, NULL); }
 
 TEB* WINAPI NtCurrentTeb(void)
 {
@@ -103,17 +150,8 @@ _Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-e
 
 PEB* WINAPI RtlGetCurrentPeb(void)
 {
-    static BOOL startup_handles_initialized;
-    PEB* peb = NtCurrentTeb()->Peb;
-    if (!startup_handles_initialized) {
-        uint32_t kind;
-        process_parameters.hStdInput = wani_stream_kind(0, &kind) ? NULL : WANI_STDIN_HANDLE;
-        process_parameters.hStdOutput = WANI_STDOUT_HANDLE;
-        process_parameters.hStdError = WANI_STDERR_HANDLE;
-        process_parameters.dwFlags = STARTF_USESTDHANDLES;
-        startup_handles_initialized = TRUE;
-    }
-    return peb;
+    initialize_standard_input();
+    return NtCurrentTeb()->Peb;
 }
 
 NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
@@ -1417,8 +1455,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         const ULONG session = NtCurrentTeb()->Peb->SessionId;
         memcpy(result, &session, sizeof(session));
     } else {
-        ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
-            (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);
+        initialize_standard_input();
+        ULONG count = !standard_input.closed + !standard_output.closed + !standard_error.closed;
         for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
             if (handles[slot].id) ++count;
         memcpy(result, &count, sizeof(count));
@@ -2321,7 +2359,7 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
 {
     io->Information = 0;
     int stream = -1;
-    if (handle == WANI_STDIN_HANDLE && !standard_input.closed) stream = 0;
+    if (handle == WANI_STDIN_HANDLE && find_stream(handle)) stream = 0;
     if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) stream = 1;
     if (handle == WANI_STDERR_HANDLE && !standard_error.closed) stream = 2;
     if (stream < 0 && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2424,7 +2462,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
 {
     io->Information = 0;
     if (handle == WANI_STDIN_HANDLE) {
-        if (standard_input.closed) return io->Status = STATUS_INVALID_HANDLE;
+        if (!find_stream(handle)) return io->Status = STATUS_INVALID_HANDLE;
         if (writing) return io->Status = STATUS_ACCESS_DENIED;
         if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
         uint32_t count = 0;

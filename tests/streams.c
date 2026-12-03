@@ -25,7 +25,11 @@ int main(int argc, char** argv)
         DWORD expected = argv[1][0] == 'd' ? FILE_TYPE_DISK : FILE_TYPE_PIPE;
         if (GetFileType(input) != expected ||
             GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != expected) return 38;
+        HANDLE previous;
+        if (!SetStdHandleEx(STD_INPUT_HANDLE, NULL, &previous) || previous != input ||
+            GetStdHandle(STD_INPUT_HANDLE) || GetFileType(input) != expected) return 47;
         if (!ReadFile(input, block, 0, &count, NULL) || count) return 30;
+        if (!SetStdHandle(STD_INPUT_HANDLE, input)) return 48;
         if (WriteFile(input, "X", 1, &count, NULL) || GetLastError() != ERROR_ACCESS_DENIED) return 31;
         if (argv[1][0] == 'w' && (!WriteFile(output, "ready", 5, &count, NULL) || count != 5)) return 36;
         do {

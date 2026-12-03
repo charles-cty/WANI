@@ -136,6 +136,52 @@ static int check_startup_info(void)
     return 0;
 }
 
+static int check_standard_handle_replacement(void)
+{
+    HANDLE file = CreateFileW(L"output/redirect.tmp", GENERIC_READ | GENERIC_WRITE, 0, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 90;
+    const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    const HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
+    const HANDLE process = GetCurrentProcess();
+    DWORD before, after;
+    if (!GetProcessHandleCount(process, &before)) return 91;
+    HANDLE previous = INVALID_HANDLE_VALUE, input;
+    if (!SetStdHandleEx(STD_OUTPUT_HANDLE, file, &previous) || previous != output ||
+        !SetStdHandleEx(STD_INPUT_HANDLE, file, &input)) return 92;
+    if (GetStdHandle(STD_OUTPUT_HANDLE) != file || GetStdHandle(STD_INPUT_HANDLE) != file ||
+        GetStdHandle(STD_ERROR_HANDLE) != error || !GetProcessHandleCount(process, &after) ||
+        after != before) return 93;
+    STARTUPINFOW startup = {0};
+    GetStartupInfoW(&startup);
+    if (startup.hStdOutput != file || startup.hStdInput != file || startup.hStdError != error) return 94;
+
+    const unsigned char payload[] = {0, 255, 10};
+    DWORD count;
+    if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), payload, sizeof(payload), &count, NULL) ||
+        count != sizeof(payload)) return 95;
+    const LARGE_INTEGER zero = {0};
+    if (!SetFilePointerEx(file, zero, NULL, FILE_BEGIN)) return 96;
+    unsigned char result[sizeof(payload)];
+    if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), result, sizeof(result), &count, NULL) ||
+        count != sizeof(result)) return 97;
+    for (unsigned index = 0; index < sizeof(result); ++index)
+        if (result[index] != payload[index]) return 98;
+    if (!CloseHandle(file) || GetStdHandle(STD_OUTPUT_HANDLE) != file ||
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), payload, sizeof(payload), &count, NULL) ||
+        GetLastError() != ERROR_INVALID_HANDLE) return 99;
+
+    previous = INVALID_HANDLE_VALUE;
+    if (SetStdHandleEx(0, error, &previous) || GetLastError() != ERROR_INVALID_HANDLE || previous) return 100;
+    if (!SetStdHandle(STD_ERROR_HANDLE, NULL) || GetStdHandle(STD_ERROR_HANDLE)) return 101;
+    const HANDLE invalid = (HANDLE)(ULONG_PTR)0x70000000;
+    if (!SetStdHandle(STD_ERROR_HANDLE, invalid) || GetStdHandle(STD_ERROR_HANDLE) != invalid ||
+        GetFileType(invalid) != FILE_TYPE_UNKNOWN || GetLastError() != ERROR_INVALID_HANDLE) return 102;
+    if (!SetStdHandle(STD_INPUT_HANDLE, input) || !SetStdHandle(STD_OUTPUT_HANDLE, output) ||
+        !SetStdHandle(STD_ERROR_HANDLE, error)) return 103;
+    return 0;
+}
+
 static int check_ansi_environment(void)
 {
     const WCHAR key[] = L"WANI_TEST_ANSI";
@@ -223,6 +269,8 @@ int main(int argc, char** argv)
     if (ansi_command_line_error) return ansi_command_line_error;
     const int startup_error = check_startup_info();
     if (startup_error) return startup_error;
+    const int stream_error = check_standard_handle_replacement();
+    if (stream_error) return stream_error;
     const int environment_error = check_environment();
     if (environment_error) return environment_error;
     const int ansi_error = check_ansi_environment();

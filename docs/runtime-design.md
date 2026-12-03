@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 41 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 42 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -182,6 +182,11 @@ and count. The worker writes the count after the bytes when they overlap.
 On success it writes 1 for a disk file, 2 for a character device, or 3 for
 a pipe. Standard input requires the same grant and handle type as
 `stream_read`. Errors preserve the output.
+
+The Win32 standard-handle slots belong to the guest. The guest checks the
+input grant on first use and keeps the result for the session. Changing a
+slot can select a handle the guest already has. It leaves the broker's
+stream grants and budgets in effect.
 
 `file_query` and `volume_query` take an open session handle and a selector
 from `guest_abi.h`. Selectors are specific to each import. An unknown selector
