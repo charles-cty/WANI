@@ -41,6 +41,8 @@ The command preserves the application's 32-bit exit value. Runtime failures retu
 ## Guest interface
 
 Applications use a standard C `main` and the [Win32 SDK](docs/win32-sdk.md).
+The application build script uses Clang from Windows WASI SDK 34 by default.
+Pass `-ZigExecutable` to compile and link the application with `zig cc`.
 Win32 file, directory, and stream operations go through WINE and the guest NT
 adapter to the broker. Application paths use the `input/` and `output/` grant
 prefixes. The input grant permits reads, the output grant permits creation of

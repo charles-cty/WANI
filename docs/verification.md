@@ -20,7 +20,7 @@ use Windows-local paths.
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
 | Win32 application | `win32_application`: native and WASM builds of identical sources; EOF, positions, errors, Unicode, large I/O, policy denial, exact path boundaries |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
-| Guest SDK delivery | `guest_sdk`: build-output SDK compiles and runs a two-source application; unresolved APIs fail without replacing output |
+| Guest SDK delivery | `guest_sdk` compiles and runs applications with both standard `main` forms and checks that link and entry-point errors preserve the existing output |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
@@ -48,9 +48,21 @@ build directory:
 ctest.exe --test-dir .\build --output-on-failure --output-junit "$PWD\build\test-results.xml"
 ```
 
-Run `tests/sdk.ps1 -BuildDirectory <build> -WasiSdkDirectory <sdk>` to repeat
-SDK compilation, execution, and unresolved-API checks directly against build
-outputs. See [NT coverage](nt-coverage.md) for the supported API contract.
+From a Windows-local checkout, run the SDK checks with `zig cc` against an
+existing build.
+
+```powershell
+$sdkTestOptions = @{
+    BuildDirectory = '.\build'
+    WasiSdkDirectory = 'C:\Tools\wasi-sdk-34.0-x86_64-windows'
+    ZigExecutable = 'C:\Tools\Zig\zig.exe'
+}
+.\tests\sdk.ps1 @sdkTestOptions
+```
+
+The CTest `guest_sdk` suite runs the same checks with Clang and `wasm-ld` from
+Windows WASI SDK 34. See [NT coverage](nt-coverage.md) for the supported API
+contract.
 
 The [benchmark guide](benchmarks.md) describes native comparison measurements.
 Its retained samples measure the low-level WANI file guest.

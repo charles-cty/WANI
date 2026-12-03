@@ -1,17 +1,24 @@
-param([Parameter(Mandatory)][string]$BuildDirectory, [Parameter(Mandatory)][string]$WasiSdkDirectory)
+param(
+    [Parameter(Mandatory)][string]$BuildDirectory,
+    [Parameter(Mandatory)][string]$WasiSdkDirectory,
+    [string]$ZigExecutable
+)
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $source = Split-Path $PSScriptRoot -Parent
-$sdk = Join-Path $build "win32\sdk"
+$compile = "$source\scripts\compile-win32.ps1"
+$compileOptions = @{ WasiSdkDirectory = $WasiSdkDirectory; SdkDirectory = "$build\win32\sdk" }
+if ($ZigExecutable) { $compileOptions.ZigExecutable = $ZigExecutable }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-sdk-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory "$root\input", "$root\output", "$root\application" | Out-Null
     [IO.File]::WriteAllText("$root\application\main.c", @'
 #include <windows.h>
 extern const char* message(void);
-int main(void) {
+int main(int argc, char** argv) {
+    if (argc != 2 || argv[1][0] != 'x' || argv[1][1]) return 3;
     HANDLE file = CreateFileW(L"output\\sdk.bin", GENERIC_WRITE, FILE_SHARE_READ,
         0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
     if (file == INVALID_HANDLE_VALUE) return 1;
@@ -23,12 +30,14 @@ int main(void) {
 '@)
     [IO.File]::WriteAllText("$root\application\message.c", 'const char* message(void) { return "SDK"; }')
     $sources = @("$root\application\main.c", "$root\application\message.c")
-    & "$source\scripts\compile-win32.ps1" -SourceFiles $sources -OutputFile "$root\user.wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk
-    & "$build\wani.exe" run "$root\user.wasm" "$root\input" "$root\output"
+    & $compile -SourceFiles $sources -OutputFile "$root\user.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\user.wasm" "$root\input" "$root\output" -- x
     if ([IO.File]::ReadAllText("$root\output\sdk.bin") -cne 'SDK') { throw 'Build-output SDK output mismatch' }
     Remove-Item -LiteralPath "$root\output\sdk.bin"
     [IO.File]::WriteAllBytes("$root\input\input.bin", [byte[]](97,66,0,122,255))
-    & "$build\wani.exe" run "$build\win32\uppercase.wasm" "$root\input" "$root\output"
+    $uppercaseSource = "$source\examples\win32\uppercase.c"
+    & $compile -SourceFiles $uppercaseSource -OutputFile "$root\uppercase.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\uppercase.wasm" "$root\input" "$root\output"
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\output.bin")) -ne '4142005AFF') { throw 'Build-output Win32 example failed' }
     $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
     $start.UseShellExecute = $false
@@ -44,7 +53,7 @@ int main(void) {
         $copy = $process.StandardOutput.BaseStream.CopyToAsync($captured)
         $errors = $process.StandardError.ReadToEndAsync()
         if (!$process.WaitForExit(15000)) { $process.Kill($true); throw 'Build-output command-line application timed out' }
-        $copy.GetAwaiter().GetResult()
+        $null = $copy.GetAwaiter().GetResult()
         if ($process.ExitCode -ne 37 -or [Convert]::ToHexString($captured.ToArray()) -ne '00FF4F0A' -or $errors.GetAwaiter().GetResult() -cne 'stderr') {
             throw 'Build-output arguments, streams, or exit code differ'
         }
@@ -54,21 +63,30 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
     $before = (Get-FileHash -LiteralPath "$root\user.wasm").Hash
     $rejected = $false
     try {
-        & "$source\scripts\compile-win32.ps1" -SourceFiles "$root\application\unsupported.c" -OutputFile "$root\user.wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk
+        & $compile -SourceFiles "$root\application\unsupported.c" -OutputFile "$root\user.wasm" @compileOptions 2> "$root\link-errors.txt"
     } catch {
-        if ($_.Exception.Message -notmatch 'wasm-ld') { throw }
+        $diagnostic = Get-Content -LiteralPath "$root\link-errors.txt" -Raw
+        if ($diagnostic -notmatch 'undefined symbol:') { throw }
         $rejected = $true
     }
     if (!$rejected -or (Get-FileHash -LiteralPath "$root\user.wasm").Hash -ne $before) {
         throw 'Unresolved API was accepted or changed an existing module'
     }
-    $rejected = $false
-    try {
-        & "$source\scripts\compile-win32.ps1" -SourceFiles "$root\application\message.c" -OutputFile "$root\user.wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk
-    } catch {
-        if ($_.Exception.Message -notmatch 'exactly one standard C main') { throw }
-        $rejected = $true
+    $invalidEntries = @(
+        @{ Sources = @("$root\application\message.c"); Description = 'Missing main' },
+        @{ Sources = @($sources[0], $uppercaseSource); Description = 'Multiple main functions' }
+    )
+    foreach ($case in $invalidEntries) {
+        $rejected = $false
+        try {
+            & $compile -SourceFiles $case.Sources -OutputFile "$root\user.wasm" @compileOptions
+        } catch {
+            if ($_.Exception.Message -notmatch 'exactly one standard C main') { throw }
+            $rejected = $true
+        }
+        if (!$rejected -or (Get-FileHash -LiteralPath "$root\user.wasm").Hash -ne $before) {
+            throw "$($case.Description) was accepted or damaged output"
+        }
     }
-    if (!$rejected -or (Get-FileHash -LiteralPath "$root\user.wasm").Hash -ne $before) { throw 'Missing main was accepted or damaged output' }
     'Build-output SDK compilation and Win32 execution passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

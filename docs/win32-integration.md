@@ -36,16 +36,20 @@ The integrated build registers twelve CTest suites, including `win32_application
 
 Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
 
-The `tests/sdk.ps1` test compiles and runs a separate two-file Win32 application directly against build outputs. Unsupported APIs and missing main functions are rejected while preserving an existing output module. The Win32 example and command-line checks also run from the build directory. `unprivileged_runtime` runs the example under a medium-integrity restricted token.
+The `tests/sdk.ps1` test compiles and runs Win32 applications against the
+built SDK. It checks both standard C `main` forms. It also checks that an
+unresolved API or an invalid number of entry points leaves an existing output
+module intact. Pass `-ZigExecutable` to run the same checks with `zig cc`.
+The `unprivileged_runtime` test runs the uppercase example under a
+medium-integrity restricted token.
 
-The build now compiles the complete `kernelbase/file.c` translation
-unit, with WIDL-generated headers and a wasm32 platform preinclude. Function
-extraction has been removed. File metadata, seeking, resizing, flushing,
-explicit NT offsets, and append are checked against native Windows by
-`tests/file-operations.c` and `tests/nt-files.c`. See the
-[NT coverage contract](nt-coverage.md) for the twelve implemented APIs and their
-limits. Unreachable functions are removed at link time; unresolved dependencies
-of retained functions remain errors.
+The SDK builds the complete WINE file, volume, memory, process,
+synchronization, and bcryptprimitives translation units. The linker removes
+unreachable functions and reports unresolved dependencies of retained
+functions. `tests/file-operations.c` and `tests/nt-files.c` compare file
+metadata, seeking, resizing, flushing, explicit NT offsets, and append with
+native Windows. See the [NT coverage contract](nt-coverage.md) for the current
+entry points, supported parameter modes, and limits.
 
 Directory searches now run through WINE find APIs and brokered
 `NtQueryDirectoryFile`. The checked-in source patch adapts `FindClose` for WASM

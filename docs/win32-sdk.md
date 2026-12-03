@@ -1,11 +1,20 @@
 # Build and run Win32 C programs
 
-The guest SDK supports single-threaded integer C programs with `int main(void)` or `int main(int argc, char** argv)` and the Win32 APIs `CreateFileW`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetStdHandle`, `GetLastError`, and `SetLastError`. It uses WINE headers and complete WINE translation units. The compiler requires one standard C main function and rejects unresolved APIs. The current SDK has no general C runtime, C++ runtime, native DLL loader, or PE loader. See [command-line interfaces](commandline.md) for arguments, the environment, streams, and exit codes.
+The guest SDK builds single-threaded wasm32 C programs that use integer
+operations and define either `int main(void)` or `int main(int argc, char** argv)`.
+It supports a subset of Win32 for files, directories, volumes, standard streams,
+the current process, memory, clocks, and system random numbers. The
+[NT coverage guide](nt-coverage.md#coverage-audit) describes the supported
+operation modes and their limits. The SDK lacks a general C or C++ runtime
+and a native DLL or PE loader. See [command-line interfaces](commandline.md)
+for arguments, the environment, streams, and exit codes.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
 the NT adapter use the [internal guest ABI](runtime-design.md#internal-guest-abi).
 
-Use Windows WASI SDK 34, PowerShell 7.4 or later, and widl.exe on PATH. After building WANI, run from the source checkout:
+Use PowerShell 7.4 or later and Windows WASI SDK 34. After
+[building WANI and the Win32 SDK](../README.md#build-on-windows), run the
+following commands from a Windows-local source checkout.
 
 ```powershell
 .\scripts\compile-win32.ps1 -SourceFiles .\examples\win32\uppercase.c -OutputFile .\build\application.wasm -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows
@@ -15,7 +24,39 @@ New-Item -ItemType Directory input, output
 Get-Content .\output\output.bin
 ```
 
-`-SourceFiles` accepts one or more `.c` paths from PowerShell. Include `windows.h` in application code. The compiler selects the Win32 data model: 32-bit pointers and LONG, 16-bit WCHAR, and little-endian memory. It defines `WIN32_LEAN_AND_MEAN`. Unsupported declarations may appear in WINE headers; an available declaration alone does not imply an implemented function.
+`-SourceFiles` accepts one or more `.c` paths. Include `windows.h` in the
+application. The compiler selects the Win32 data model with 32-bit pointers
+and `LONG`, 16-bit `WCHAR`, and little-endian memory. It defines
+`WIN32_LEAN_AND_MEAN`.
+
+The script requires exactly one standard C `main` and rejects missing link
+dependencies. Some declarations in the WINE headers have no implementation
+in the SDK. Some functions link successfully and then reject unsupported
+operations at runtime.
+
+## Compile with Zig
+
+Pass a Windows-local path to `zig.exe`, or use `-ZigExecutable zig.exe` when
+Zig is on `PATH`. This workflow was tested with Zig 0.17.1. PowerShell uses
+`llvm-nm.exe` from Windows WASI SDK 34 to check the application entry point.
+The SDK build uses Windows WASI SDK 34 to build the WINE code and guest
+adapters. See [Rebuild and relink the library](#rebuild-and-relink-the-library).
+
+```powershell
+$compileOptions = @{
+    SourceFiles = '.\examples\win32\uppercase.c'
+    OutputFile = '.\build\application.wasm'
+    WasiSdkDirectory = 'C:\Tools\wasi-sdk-34.0-x86_64-windows'
+    ZigExecutable = 'C:\Tools\Zig\zig.exe'
+}
+.\scripts\compile-win32.ps1 @compileOptions
+```
+
+The script uses `zig cc` with the `wasm32-wasi` target. It links the
+application with `wani-win32.a`, exports `wani_main`, and sets a 64 KiB stack
+so a small application fits within the default guest memory limit. Zig
+supplies headers at compile time. The script links without the WASI runtime.
+Run the resulting `.wasm` with the same `wani.exe run` command as above.
 
 ## File contract
 
