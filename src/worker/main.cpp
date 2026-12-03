@@ -14,9 +14,11 @@ struct Channel {
 Channel channel;
 char diagnostic[1024];
 char argument_data[WANI_MAX_ARGUMENT_BYTES];
+char environment_data[WANI_MAX_ENVIRONMENT_BYTES];
 alignas(std::uint16_t) unsigned char text_source[WANI_MAX_TRANSFER_BYTES];
 alignas(std::uint16_t) unsigned char text_destination[WANI_MAX_TRANSFER_BYTES];
 std::uint32_t argument_count, argument_bytes;
+std::uint32_t environment_bytes;
 std::uint32_t application_exit;
 constexpr auto invalid_memory = "WANI: invalid guest memory";
 constexpr auto failed_channel = "WANI: broker connection failed";
@@ -86,6 +88,22 @@ m3ApiRawFunction(arguments_get)
     if (!range(_mem, buffer, capacity)) return invalid_memory;
     if (capacity < argument_bytes) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     memcpy(static_cast<unsigned char*>(_mem) + buffer, argument_data, argument_bytes);
+    m3ApiReturn(WANI_STATUS_SUCCESS);
+}
+
+m3ApiRawFunction(environment_get)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, buffer);
+    m3ApiGetArg(std::uint32_t, capacity);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, buffer, capacity) || !range(_mem, result, sizeof(std::uint32_t))) return invalid_memory;
+    if (capacity) {
+        if (capacity < environment_bytes) m3ApiReturn(WANI_STATUS_BUFFER_TOO_SMALL);
+        memcpy(static_cast<unsigned char*>(_mem) + buffer, environment_data, environment_bytes);
+    }
+    result_word(_mem, result, environment_bytes);
     m3ApiReturn(WANI_STATUS_SUCCESS);
 }
 
@@ -633,16 +651,24 @@ std::uint32_t execute()
         startup.version != wani::transport_version || !startup.module_bytes || startup.module_bytes > wani::max_module_bytes ||
         startup.memory_bytes < WANI_PAGE_BYTES || startup.memory_bytes > WANI_MAX_MEMORY_BYTES ||
         !startup.gas || startup.gas > INT64_MAX || !startup.argument_count || startup.argument_count > WANI_MAX_ARGUMENTS ||
-        !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES) return 10;
+        !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES ||
+        startup.environment_bytes == 1 || startup.environment_bytes > WANI_MAX_ENVIRONMENT_BYTES ||
+        startup.reserved) return 10;
     auto bytes = static_cast<unsigned char*>(calloc(startup.module_bytes, 1));
     if (!bytes) return 11;
-    if (!channel.connection.receive(bytes, startup.module_bytes)) { free(bytes); return 10; }
-    if (!channel.connection.receive(argument_data, startup.argument_bytes)) { free(bytes); return 10; }
+    if (!channel.connection.receive(bytes, startup.module_bytes) ||
+        !channel.connection.receive(argument_data, startup.argument_bytes) ||
+        !channel.connection.receive(environment_data, startup.environment_bytes)) { free(bytes); return 10; }
     argument_count = 0;
     argument_bytes = startup.argument_bytes;
     for (std::uint32_t index = 0; index < argument_bytes; ++index)
         if (!argument_data[index]) ++argument_count;
     if (argument_data[argument_bytes - 1] || argument_count != startup.argument_count) { free(bytes); return 10; }
+    environment_bytes = startup.environment_bytes;
+    if (environment_bytes && (environment_data[environment_bytes - 2] || environment_data[environment_bytes - 1])) {
+        free(bytes);
+        return 10;
+    }
     const auto environment = m3_NewEnvironment();
     if (!environment) { free(bytes); return 11; }
     const auto runtime = m3_NewRuntime(environment, 1024 * 1024, nullptr);
@@ -658,6 +684,7 @@ std::uint32_t execute()
         {"write", "i(iIiii)", write_file}, {"close", "i(i)", close_file},
         {"file_duplicate", "i(ii)", file_duplicate}, {"file_reopen", "i(iii)", file_reopen},
         {"arguments_size", "i(ii)", arguments_size}, {"arguments_get", "i(ii)", arguments_get},
+        {"environment_get", "i(iii)", environment_get},
         {"process_id", "i(i)", process_id}, {"process_exit", "v(i)", process_exit},
         {"process_times", "i(i)", process_times}, {"memory_usage", "i(i)", memory_usage},
         {"stream_write", "i(iiii)", stream_write},

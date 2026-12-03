@@ -12,11 +12,21 @@ try {
             $start.UseShellExecute = $false
             $start.RedirectStandardOutput = $true
             $start.RedirectStandardError = $true
+            $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
             if ($kind -eq 'wani') {
-                foreach ($argument in @('run', "$BuildDirectory\win32\commandline.wasm", "$root\input", "$root\output", '--')) { $start.ArgumentList.Add($argument) }
+                foreach ($argument in @('run', "$BuildDirectory\win32\commandline.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($argument) }
+                $start.Environment['WANI_TEST_UNGRANTED'] = 'launcher only'
+                if ($mode -eq 'return') {
+                    foreach ($argument in @('--env', "WANI_TEST_STARTUP=$unicode = value", '--env', 'WANI_TEST_EMPTY=')) {
+                        $start.ArgumentList.Add($argument)
+                    }
+                }
+                $start.ArgumentList.Add('--')
+            } elseif ($mode -eq 'return') {
+                $start.Environment['WANI_TEST_STARTUP'] = "$unicode = value"
+                $start.Environment['WANI_TEST_EMPTY'] = ''
             }
             if ($mode -eq 'return') {
-                $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
                 foreach ($argument in @('', 'two words', '--option', 'a"b\', $unicode)) { $start.ArgumentList.Add($argument) }
             } else {
                 $start.ArgumentList.Add($mode)

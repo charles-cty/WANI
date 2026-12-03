@@ -9,6 +9,7 @@
 #include "winternl.h"
 #include "winerror.h"
 #include "ntstatus.h"
+WCHAR* wani_command_line(void);
 static inline BOOL set_ntstatus(NTSTATUS status)
 {
     if (status) SetLastError(RtlNtStatusToDosError(status));

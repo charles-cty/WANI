@@ -9,7 +9,8 @@ try {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
-    foreach ($argument in @('run', "$BuildDirectory\arguments.wasm", "$root\input", "$root\output", '--', '', 'two words', 'a"b\', $unicode, '--gas')) {
+    foreach ($argument in @('run', "$BuildDirectory\arguments.wasm", "$root\input", "$root\output",
+        '--env', "WANI_FIRST=$unicode", '--env', 'WANI_EMPTY=', '--', '', 'two words', 'a"b\', $unicode, '--gas')) {
         $start.ArgumentList.Add($argument)
     }
     $process = [Diagnostics.Process]::Start($start)

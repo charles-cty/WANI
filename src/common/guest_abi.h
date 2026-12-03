@@ -12,6 +12,7 @@
 #define WANI_MAX_FILE_NAME_BYTES 65534u
 #define WANI_MAX_ARGUMENT_BYTES 65536u
 #define WANI_MAX_ARGUMENTS 1024u
+#define WANI_MAX_ENVIRONMENT_BYTES 32767u
 /* Broker-issued handles stay below the guest-local handle range. */
 #define WANI_LOCAL_HANDLE_BASE UINT32_C(0x80000000)
 #define WANI_INPUT_DIRECTORY 1u
@@ -95,6 +96,7 @@
 #define WANI_STATUS_INVALID_HANDLE UINT32_C(0xc0000008)
 #define WANI_STATUS_INVALID_PARAMETER UINT32_C(0xc000000d)
 #define WANI_STATUS_ACCESS_DENIED UINT32_C(0xc0000022)
+#define WANI_STATUS_BUFFER_TOO_SMALL UINT32_C(0xc0000023)
 #define WANI_STATUS_TOO_MANY_OPENED_FILES UINT32_C(0xc000011f)
 #define WANI_STATUS_QUOTA_EXCEEDED UINT32_C(0xc0000044)
 #define WANI_STATUS_NO_UNICODE_TRANSLATION UINT32_C(0xc0000717)
@@ -222,6 +224,8 @@ WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
  */
 WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint32_t* bytes);
 WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
+/* The launcher's UTF-8 environment block. Zero capacity queries its size. */
+WANI_IMPORT("environment_get") uint32_t wani_environment_get(char* buffer, uint32_t capacity, uint32_t* bytes);
 /* Opaque identifier of the current guest process. */
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
 /* End the current guest with a 32-bit application exit code. */

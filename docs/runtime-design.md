@@ -10,9 +10,9 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 33 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 34 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
-Startup uses `arguments_size` and `arguments_get`. The guest NT and Win32
+Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
 memory accounting, and text operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
@@ -31,6 +31,7 @@ execution without returning.
 | `file_reopen` | Reopen the same ordinary file for input reads or metadata with independent state |
 | `arguments_size` | Read the argument count and encoded block size |
 | `arguments_get` | Copy the NUL-separated UTF-8 argument block |
+| `environment_get` | Query or copy the UTF-8 environment block supplied by the launcher |
 | `process_id` | Read the identifier of the current guest process |
 | `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
@@ -70,6 +71,7 @@ file_duplicate(handle:i32, handle_out:i32) -> i32
 file_reopen(handle:i32, mode:i32, handle_out:i32) -> i32
 arguments_size(count_out:i32, bytes_out:i32) -> i32
 arguments_get(buffer:i32, capacity:i32) -> i32
+environment_get(buffer:i32, capacity:i32, bytes_out:i32) -> i32
 process_id(id_out:i32) -> i32
 process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
@@ -109,8 +111,15 @@ sharing flags for ordinary files. The broker opens the same file through its
 existing native handle and retains the original directory anchors. The call
 consumes one handle slot and leaves the result word unchanged on error.
 
-The argument and standard-stream limits and semantics are defined in the
-[command-line contract](commandline.md). Stream identifiers 1 and 2 select
+The argument, environment, and standard-stream limits and semantics are defined
+in the [command-line contract](commandline.md). `environment_get` returns a
+byte count of zero when there are no startup variables. A nonempty block
+contains UTF-8 `name=value` entries separated by NUL and ends with a second
+NUL. Pass zero capacity to query the byte count. A nonzero capacity smaller
+than the block returns `STATUS_BUFFER_TOO_SMALL` and preserves both outputs.
+A successful copy returns the exact byte count and preserves unused capacity.
+
+Stream identifiers 1 and 2 select
 stdout and stderr; they are separate from file handles and directory grants.
 
 `process_id` writes a nonzero 32-bit identifier and preserves the result on
@@ -339,7 +348,14 @@ Each component is opened relative to its parent handle through `NtCreateFile`, w
 
 ## Transport
 
-`src/common/protocol.hpp` defines fixed-width little-endian records. Startup carries module size, linear-memory limit, and instruction budget. Requests contain a magic number, transport version, sequence number, operation, guest handle, offset, and payload length. The broker rejects unknown operations, reserved bits, out-of-order requests, oversized payloads, and arithmetic overflow before dispatch.
+`src/common/protocol.hpp` defines fixed-width little-endian records. Startup
+carries the module size, linear-memory limit, instruction budget, argument
+count, and byte counts for the argument and environment blocks. The module
+and both blocks follow that record. Requests contain a magic number,
+transport version, sequence number, operation, guest handle, offset, and
+payload length. The broker rejects unknown operations, reserved bits,
+out-of-order requests, oversized payloads, and arithmetic overflow before
+dispatch.
 
 The transport must handle partial reads and writes, disconnected peers, and worker death. Guest metadata and write buffers are copied before broker dispatch. Reads copy validated response bytes back only after the reply is checked. Malformed guest memory traps the worker; ordinary file errors return status values.
 
@@ -367,8 +383,9 @@ The bundled `build/win32/uppercase.wasm` example reads `input.bin` and creates `
 | `--write-mib` | 64 | 4,096 |
 | `--timeout-ms` | 30,000 | 3,600,000 |
 | `--stdin` | Off | Allow redirected standard input |
+| `--env NAME=VALUE` | Empty environment | 32,767 UTF-8 bytes across all entries and terminators |
 
-Options require positive decimal values. Gas is an engine-specific weighted execution budget, not a raw WASM instruction count. Worker process memory also has a 512 MiB job limit. The broker preserves application exit codes without adding diagnostics. Engine failures produce a bounded error string returned by the trusted worker. Arguments and standard streams are described in the [command-line contract](commandline.md).
+Numeric options require positive decimal values. Gas is an engine-specific weighted execution budget, not a raw WASM instruction count. Worker process memory also has a 512 MiB job limit. The broker preserves application exit codes without adding diagnostics. Engine failures produce a bounded error string returned by the trusted worker. Arguments, environment grants, and standard streams are described in the [command-line contract](commandline.md).
 
 The Windows build has file-authority, worker-dependency, stack-cookie, unprivileged-runtime, end-to-end runtime, and process-lifecycle test targets. They cover binary transformation across multiple transfers, preservation of existing outputs, guest-handle lifetime, invalid guest memory, memory growth limits, unknown imports, malformed module headers/sections, instruction-budget exhaustion, wall-clock deadlines, abrupt worker and broker death, unrelated sessions, reparse points, and concurrent path replacement.
 

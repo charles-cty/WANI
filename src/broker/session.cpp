@@ -18,7 +18,7 @@ void check(bool condition, const char* message)
 }
 }
 int run(const std::filesystem::path& module, const std::filesystem::path& input, const std::filesystem::path& output,
-    const Limits& config, const Arguments& arguments)
+    const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
 {
     std::ifstream file(module, std::ios::binary | std::ios::ate);
     check(static_cast<bool>(file), "Cannot open WASM module");
@@ -31,10 +31,12 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     host::Worker worker(config.timeout_ms);
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
         static_cast<std::uint32_t>(bytes.size()), config.memory_bytes, config.gas,
-        arguments.count, static_cast<std::uint32_t>(arguments.bytes.size())};
+        arguments.count, static_cast<std::uint32_t>(arguments.bytes.size()),
+        static_cast<std::uint32_t>(environment.size()), 0};
     check(worker.send(&startup, sizeof(startup)) &&
         worker.send(bytes.data(), startup.module_bytes) &&
-        worker.send(arguments.bytes.data(), startup.argument_bytes), "Worker disconnected during startup");
+        worker.send(arguments.bytes.data(), startup.argument_bytes) &&
+        worker.send(environment.data(), startup.environment_bytes), "Worker disconnected during startup");
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
     std::uint32_t sequence = 0;
     std::uint64_t stream_budget = config.write_bytes;

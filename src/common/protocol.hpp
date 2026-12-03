@@ -7,7 +7,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 3;
+constexpr std::uint32_t transport_version = 4;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
@@ -56,6 +56,8 @@ struct Startup {
     std::uint64_t gas;
     std::uint32_t argument_count;
     std::uint32_t argument_bytes;
+    std::uint32_t environment_bytes;
+    std::uint32_t reserved;
 };
 inline bool request_has_payload(Operation operation)
 {
@@ -65,7 +67,7 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::file_rename || operation == Operation::finish;
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 32);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 40);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
+#include <winternl.h>
 static int equal(const char* left, const char* right)
 {
     while (*left && *left == *right) { ++left; ++right; }
@@ -22,9 +23,19 @@ static BOOL block_has(const WCHAR* block, const WCHAR* wanted)
 static int check_environment(void)
 {
 #ifdef __wasm__
-    WCHAR* initial = GetEnvironmentStringsW();
-    if (!initial || initial[0] || !FreeEnvironmentStringsW(initial)) return 49;
+    if (GetEnvironmentVariableW(L"WANI_TEST_UNGRANTED", NULL, 0) || GetLastError() != ERROR_ENVVAR_NOT_FOUND)
+        return 49;
 #endif
+    const WCHAR startup[] = L"\x03a9\xd83d\xde00 = value";
+    const DWORD startup_units = sizeof(startup) / sizeof(WCHAR);
+    WCHAR startup_value[32];
+    if (GetEnvironmentVariableW(L"wani_test_startup", startup_value, 32) != startup_units - 1 ||
+        GetEnvironmentVariableW(L"WANI_TEST_EMPTY", NULL, 0) != 1) return 40;
+    for (DWORD i = 0; i < startup_units; ++i)
+        if (startup_value[i] != startup[i]) return 41;
+    WCHAR* initial = GetEnvironmentStringsW();
+    if (!initial || !block_has(initial, L"WANI_TEST_STARTUP=\x03a9\xd83d\xde00 = value") ||
+        !block_has(initial, L"WANI_TEST_EMPTY=") || !FreeEnvironmentStringsW(initial)) return 42;
     const WCHAR name[] = L"WANI_TEST_\x00c4";
     const WCHAR lookup[] = L"wani_test_\x00e4";
     WCHAR value[8] = {'X', 'Y'};
@@ -61,6 +72,38 @@ static int check_environment(void)
     for (unsigned i = 0; i < sizeof(unknown) / sizeof(WCHAR); ++i)
         if (untouched[i] != unknown[i]) return 68;
     return 0;
+}
+
+static int check_nt_command_line(const WCHAR* line, SIZE_T units)
+{
+    typedef NTSTATUS (NTAPI *QueryFn)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
+#ifdef __wasm__
+    const PROCESSINFOCLASS kind = ProcessCommandLineInformation;
+    const QueryFn query = NtQueryInformationProcess;
+#else
+#pragma warning(suppress:4191)
+    const QueryFn query = (QueryFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    if (!query) return 16;
+    const PROCESSINFOCLASS kind = (PROCESSINFOCLASS)60;
+#endif
+    const NTSTATUS length_mismatch = (NTSTATUS)0xc0000004;
+    const HANDLE process = GetCurrentProcess();
+    const ULONG bytes = (ULONG)(units * sizeof(WCHAR));
+    const ULONG expected = sizeof(UNICODE_STRING) + bytes + sizeof(WCHAR);
+    ULONG returned = 0;
+    if (query(process, kind, NULL, 0, &returned) != length_mismatch || returned != expected) return 17;
+    const HANDLE heap = GetProcessHeap();
+    UNICODE_STRING* output = HeapAlloc(heap, 0, expected + sizeof(WCHAR));
+    if (!output) return 18;
+    output->Length = 1;
+    if (query(process, kind, output, expected - 1, &returned) != length_mismatch ||
+        returned != expected || output->Length != 1) return 19;
+    if (query(process, kind, output, expected + sizeof(WCHAR), &returned) || returned != expected ||
+        output->Length != bytes || output->MaximumLength != bytes + sizeof(WCHAR) ||
+        output->Buffer != (WCHAR*)(output + 1)) return 20;
+    for (SIZE_T i = 0; i <= units; ++i)
+        if (output->Buffer[i] != line[i]) return 21;
+    return HeapFree(heap, 0, output) ? 0 : 22;
 }
 
 static int check_ansi_environment(void)
@@ -106,6 +149,10 @@ static int check_ansi_environment(void)
 
 static int check_explicit_exit(const char* action)
 {
+#ifdef __wasm__
+    WCHAR* environment = GetEnvironmentStringsW();
+    if (!environment || environment[0] || !FreeEnvironmentStringsW(environment)) return 87;
+#endif
     HANDLE file = CreateFileW(L"output/exit.tmp", GENERIC_WRITE, 0, NULL,
         CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
     if (file == INVALID_HANDLE_VALUE) return 82;
@@ -124,6 +171,7 @@ int main(int argc, char** argv)
         !equal(argv[2], "two words") || !equal(argv[3], "--option") || !equal(argv[4], "a\"b\\")) return 10;
     argv[2][0] = 'T';
     const WCHAR* line = GetCommandLineW();
+    if (!line) return 23;
     const WCHAR* end = line;
     while (*end) ++end;
     const WCHAR suffix[] = L" \"\" \"two words\" --option \"a\\\"b\\\\\" \x03a9\xd83d\xde00";
@@ -132,6 +180,8 @@ int main(int argc, char** argv)
     for (SIZE_T index = 0; index < suffix_length; ++index)
         if ((end - suffix_length)[index] != suffix[index]) return 14;
     if (GetCommandLineW() != line) return 15;
+    const int command_line_error = check_nt_command_line(line, end - line);
+    if (command_line_error) return command_line_error;
     const int environment_error = check_environment();
     if (environment_error) return environment_error;
     const int ansi_error = check_ansi_environment();

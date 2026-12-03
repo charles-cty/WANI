@@ -1096,6 +1096,31 @@ NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
     wani_process_exit((uint32_t)status);
 }
 
+static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, ULONG* returned_length)
+{
+    const NTSTATUS access = check_current_process(process);
+    if (access) return access;
+
+    WCHAR* line = wani_command_line();
+    if (!line) return STATUS_NO_MEMORY;
+    const size_t max_units = UINT16_MAX / sizeof(WCHAR) - 1;
+    size_t units = 0;
+    while (units < max_units && line[units]) ++units;
+    if (line[units]) return STATUS_NAME_TOO_LONG;
+
+    const USHORT bytes = (USHORT)(units * sizeof(WCHAR));
+    const USHORT capacity = bytes + sizeof(WCHAR);
+    const ULONG required = sizeof(UNICODE_STRING) + capacity;
+    if (returned_length) *returned_length = required;
+    if (length < required) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!result) return STATUS_ACCESS_VIOLATION;
+
+    const UNICODE_STRING info = {bytes, capacity, (WCHAR*)((unsigned char*)result + sizeof(UNICODE_STRING))};
+    memcpy(info.Buffer, line, capacity);
+    memcpy(result, &info, sizeof(info));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* result,
     ULONG length, ULONG* returned_length)
 {
@@ -1104,6 +1129,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
+    case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
         break;

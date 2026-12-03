@@ -18,5 +18,6 @@ struct Arguments {
     std::uint32_t count = 0;
 };
 int run(const std::filesystem::path& module, const std::filesystem::path& input,
-    const std::filesystem::path& output, const Limits& config, const Arguments& arguments);
+    const std::filesystem::path& output, const Limits& config, const Arguments& arguments,
+    const std::vector<char>& environment);
 }

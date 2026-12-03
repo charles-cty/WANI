@@ -3,6 +3,7 @@
 #include "common/guest_abi.h"
 #include <windows.h>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -24,17 +25,40 @@ std::uint64_t positive_integer(std::wstring_view text, std::uint64_t maximum)
     if (!value || value > maximum) throw std::invalid_argument("Option value is outside its range");
     return value;
 }
+void append_utf8(std::vector<char>& bytes, const wchar_t* value, std::size_t limit, const char* overflow)
+{
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, nullptr, 0, nullptr, nullptr);
+    check(size > 0, "Guest startup data contains invalid UTF-16");
+    check(static_cast<std::size_t>(size) <= limit - bytes.size(), overflow);
+    const auto offset = bytes.size();
+    bytes.resize(offset + size);
+    check(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, bytes.data() + offset, size, nullptr, nullptr) == size,
+        "Cannot encode guest startup data");
+}
 void append(wani::Arguments& arguments, const wchar_t* value)
 {
     check(arguments.count < WANI_MAX_ARGUMENTS, "Too many guest arguments");
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, nullptr, 0, nullptr, nullptr);
-    check(size > 0, "Guest argument contains invalid UTF-16");
-    check(static_cast<std::size_t>(size) <= WANI_MAX_ARGUMENT_BYTES - arguments.bytes.size(), "Guest arguments exceed byte limit");
-    const auto offset = arguments.bytes.size();
-    arguments.bytes.resize(offset + size);
-    check(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, arguments.bytes.data() + offset, size, nullptr, nullptr) == size,
-        "Cannot encode guest argument");
+    append_utf8(arguments.bytes, value, WANI_MAX_ARGUMENT_BYTES, "Guest arguments exceed byte limit");
     ++arguments.count;
+}
+
+std::vector<char> encode_environment(const std::vector<const wchar_t*>& entries)
+{
+    const auto compare = [](std::wstring_view left, std::wstring_view right) {
+        return CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
+            right.data(), static_cast<int>(right.size()), TRUE) == CSTR_LESS_THAN;
+    };
+    std::set<std::wstring_view, decltype(compare)> names(compare);
+    std::vector<char> bytes;
+    for (const auto* entry : entries) {
+        const std::wstring_view value(entry);
+        const auto separator = value.find(L'=');
+        check(separator != 0 && separator != std::wstring_view::npos, "Expected --env NAME=VALUE");
+        check(names.insert(value.substr(0, separator)).second, "Duplicate guest environment variable");
+        append_utf8(bytes, entry, WANI_MAX_ENVIRONMENT_BYTES - 1, "Guest environment exceeds byte limit");
+    }
+    if (!bytes.empty()) bytes.push_back('\0');
+    return bytes;
 }
 }
 
@@ -46,12 +70,13 @@ int wmain(int argc, wchar_t** argv)
     }
     if (argc < 5 || std::wstring_view(argv[1]) != L"run") {
         std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
-            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin\n";
+            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --env NAME=VALUE\n";
         return 2;
     }
     try {
         wani::Limits limits;
         wani::Arguments arguments;
+        std::vector<const wchar_t*> environment;
         append(arguments, argv[2]);
         for (int index = 5; index < argc;) {
             const std::wstring_view name = argv[index++];
@@ -64,15 +89,16 @@ int wmain(int argc, wchar_t** argv)
                 continue;
             }
             check(index < argc, "Missing option value");
-            const std::wstring_view value = argv[index++];
+            const wchar_t* value = argv[index++];
             if (name == L"--gas") limits.gas = positive_integer(value, INT64_MAX);
             else if (name == L"--memory-mib") limits.memory_bytes = static_cast<std::uint32_t>(positive_integer(value, 256)) * 1024 * 1024;
             else if (name == L"--handles") limits.handles = static_cast<std::uint32_t>(positive_integer(value, 4096));
             else if (name == L"--write-mib") limits.write_bytes = positive_integer(value, 4096) * 1024 * 1024;
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));
+            else if (name == L"--env") environment.push_back(value);
             else throw std::invalid_argument("Unknown option");
         }
-        return wani::run(argv[2], argv[3], argv[4], limits, arguments);
+        return wani::run(argv[2], argv[3], argv[4], limits, arguments, encode_environment(environment));
     }
     catch (const std::exception& error) {
         std::cerr << "wani: " << error.what() << '\n';

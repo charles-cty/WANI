@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "common/guest_abi.h"
 #include "wine-host.h"
+#include "winnls.h"
 
 /* Clang's wasm C entry symbols distinguish the two standard main forms. */
 extern int __main_argc_argv(int, char**) __attribute__((weak));
@@ -72,27 +73,63 @@ static WCHAR* append_argument(WCHAR* out, const unsigned char** text)
     return out;
 }
 
-LPWSTR WINAPI GetCommandLineW(void)
+WCHAR* wani_command_line(void)
 {
-    static BOOL initialized;
-    static unsigned char original_arguments[WANI_MAX_ARGUMENT_BYTES];
-    static WCHAR command_line[2 * WANI_MAX_ARGUMENT_BYTES + WANI_MAX_ARGUMENTS];
-    if (initialized) return command_line;
+    static WCHAR* command_line;
+    if (command_line) return command_line;
 
     uint32_t count, bytes;
     if (wani_arguments_size(&count, &bytes) || count > WANI_MAX_ARGUMENTS ||
-        bytes > sizeof(original_arguments) || wani_arguments_get((char*)original_arguments, bytes))
-        __builtin_trap();
+        bytes > WANI_MAX_ARGUMENT_BYTES) __builtin_trap();
 
-    const unsigned char* input = original_arguments;
-    WCHAR* out = command_line;
+    HANDLE heap = GetProcessHeap();
+    unsigned char* original = RtlAllocateHeap(heap, 0, bytes);
+    if (!original) return NULL;
+    /* Quoting doubles at most every input byte and adds at most one unit
+     * per argument after using its original NUL for the separator. */
+    WCHAR* buffer = RtlAllocateHeap(heap, 0, (2 * bytes + count) * sizeof(WCHAR));
+    if (!buffer) {
+        RtlFreeHeap(heap, 0, original);
+        return NULL;
+    }
+    if (wani_arguments_get((char*)original, bytes)) __builtin_trap();
+
+    const unsigned char* input = original;
+    WCHAR* out = buffer;
     for (uint32_t index = 0; index < count; ++index) {
         if (index) *out++ = ' ';
         out = append_argument(out, &input);
     }
     *out = 0;
-    initialized = TRUE;
+    RtlFreeHeap(heap, 0, original);
+    command_line = buffer;
     return command_line;
+}
+
+LPWSTR WINAPI GetCommandLineW(void)
+{
+    WCHAR* line = wani_command_line();
+    if (!line) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return line;
+}
+
+static void load_environment(void)
+{
+    uint32_t bytes;
+    if (wani_environment_get(NULL, 0, &bytes)) __builtin_trap();
+    if (!bytes) return;
+
+    HANDLE heap = GetProcessHeap();
+    char* input = RtlAllocateHeap(heap, 0, bytes);
+    uint32_t received;
+    if (!input || wani_environment_get(input, bytes, &received) || received != bytes) __builtin_trap();
+
+    const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, bytes, NULL, 0);
+    WCHAR* block = units ? RtlAllocateHeap(heap, 0, units * sizeof(WCHAR)) : NULL;
+    if (!block || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, bytes, block, units) != units)
+        __builtin_trap();
+    RtlFreeHeap(heap, 0, input);
+    RtlSetCurrentEnvironment(block, NULL);
 }
 
 uint32_t wani_main(void)
@@ -110,6 +147,7 @@ uint32_t wani_main(void)
     }
     if (offset != size) __builtin_trap();
     argument_values[count] = 0;
+    load_environment();
     if (__main_argc_argv) return (uint32_t)__main_argc_argv((int)count, argument_values);
     if (__main_void) return (uint32_t)__main_void();
     __builtin_trap();

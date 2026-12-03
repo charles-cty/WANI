@@ -10,9 +10,20 @@ SDK startup uses the internal `arguments_size` and `arguments_get` imports to re
 guest arguments using Windows quoting rules. The program argument is the module
 path. The string preserves argument values, including empty arguments and
 literal quotes. It can use different quoting from the launcher's command line.
+The guest allocates the string on its first command-line query. If allocation
+fails, `GetCommandLineW` returns null with `ERROR_NOT_ENOUGH_MEMORY`.
 
-The guest process environment starts empty. Use `SetEnvironmentVariableW`
-and `GetEnvironmentVariableW` to update and query UTF-16 values. Names are
+Pass `--env NAME=VALUE` before `--` to set a guest startup variable. Repeat the
+option for each variable. For example, `--env 'REPORT_MODE=summary' --env 'LABEL='`
+sets one nonempty value and one empty value. The first equals sign separates
+the name and value. Names must be nonempty and unique under case-insensitive
+comparison. Quotes used by the calling shell preserve spaces in the value.
+The startup block is limited to 32,767 UTF-8 bytes including terminators.
+Only explicit grants enter the guest. With zero grants the initial environment
+is empty.
+
+Use `SetEnvironmentVariableW` and `GetEnvironmentVariableW` to update and
+query UTF-16 values. Names are
 case-insensitive. An empty string stores an empty value, and a null value
 deletes the entry. `GetEnvironmentStringsW` returns a snapshot that can be
 released with `FreeEnvironmentStringsW`. `SetEnvironmentStringsW` replaces
@@ -48,4 +59,9 @@ including handles marked for deletion on close. Engine and transport
 failures produce runtime diagnostics. The session transport
 carries application status separately from worker status at completion.
 
-The `arguments` suite checks empty strings, quotes, spaces, Unicode, exact argument-count and byte limits, and overflow rejection. `commandline` compares ordinary C/Win32 source built natively and for WANI, including binary stdout, separate stderr, and exit code 37. `streams` checks binary stdin, EOF, the input grant, shared output quotas, closure, broken pipes, and blocked reads and writes.
+The `arguments` suite checks empty strings, quotes, spaces, Unicode, exact
+argument-count and byte limits, overflow rejection, and raw startup environment
+transfer. `commandline` compares ordinary C/Win32 source built natively and for
+WANI, including the command-line query, startup environment, binary stdout,
+separate stderr, and exit code 37. `streams` checks binary stdin, EOF, the input
+grant, shared output quotas, closure, broken pipes, and blocked reads and writes.

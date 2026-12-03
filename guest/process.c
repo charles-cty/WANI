@@ -289,8 +289,8 @@ size_t wcslen(const WCHAR* string)
     return length;
 }
 
-/* The guest starts with an empty process environment. Each change publishes
- * a complete block, so allocation failure preserves the previous block. */
+/* Each change publishes a complete environment block, so allocation failure
+ * preserves the previous block. */
 void WINAPI RtlAcquirePebLock(void) {}
 void WINAPI RtlReleasePebLock(void) {}
 
