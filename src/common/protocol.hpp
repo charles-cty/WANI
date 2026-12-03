@@ -12,8 +12,11 @@ constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
-    file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges
+    file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
+    clock_zone
 };
+static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
+    offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -200,6 +203,10 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::stream_kind:
         return request.handle <= 2 && request.flags == 0 && request.offset == 0 && request.length == 0;
+    case Operation::clock_zone:
+        return request.handle == 0 && request.offset == 0 && request.length == 0 &&
+            (request.flags == WANI_CLOCK_ZONE_DISPLAY ||
+             request.flags == (WANI_CLOCK_ZONE_DISPLAY | WANI_CLOCK_ZONE_DYNAMIC));
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

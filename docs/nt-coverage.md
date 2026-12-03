@@ -254,6 +254,13 @@ The clock adjustment query accepts the 12-byte standard layout and the
 `GetSystemTimeAdjustmentPrecise` uses the Windows signature. Declare it
 explicitly when compiling with the pinned Wine headers.
 
+`NtQuerySystemInformation` accepts `SystemCurrentTimeZoneInformation` and
+`SystemDynamicTimeZoneInformation`. These classes return the host's current
+rules and system names, which can be indirect resource strings. They accept
+larger buffers and report the record size on success or length mismatch.
+The corresponding `RtlQueryTimeZoneInformation` and
+`RtlQueryDynamicTimeZoneInformation` calls use these classes.
+
 ## WINE compilation
 
 The build copies the complete pinned `dlls/kernelbase/file.c`,
@@ -360,6 +367,7 @@ original implementations through the guest NT layer.
 | Read uptime excluding system sleep | `QueryUnbiasedInterruptTime` | Guest `RtlQueryUnbiasedInterruptTime` | `clock_read` in active uptime mode |
 | Delay execution | `Sleep` and `SleepEx` | `NtDelayExecution` | `clock_wait` |
 | Read clock adjustment parameters | `GetSystemTimeAdjustment` and `GetSystemTimeAdjustmentPrecise` | `NtQuerySystemInformation(SystemTimeAdjustmentInformation)` | `clock_adjustment` |
+| Read the current time zone and its active rule | `GetTimeZoneInformation` and `GetDynamicTimeZoneInformation` | System records through `NtQuerySystemInformation` classes 44 and 102, and localized names through the host's display query | `clock_zone` |
 | Manage guest heap allocations | `GetProcessHeap`, `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` | `RtlAllocateHeap`, `RtlReAllocateHeap`, `RtlSizeHeap`, and `RtlFreeHeap` | Guest linear memory |
 | Create and destroy private heaps | `HeapCreate` and `HeapDestroy` | `RtlCreateHeap` and `RtlDestroyHeap` | Guest linear memory |
 | Enumerate and inspect guest heaps | `GetProcessHeaps`, `HeapValidate`, and `HeapQueryInformation(HeapCompatibilityInformation)` | `RtlGetProcessHeaps`, `RtlValidateHeap`, and `RtlQueryHeapInformation` | Guest linear memory |
@@ -398,6 +406,6 @@ workflows that combine the families, using independent programs as test cases.
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
-| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustment queries, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, named time zones, and historical rules |
+| Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, local time using the current offset, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, current time zone records and names, and relative and absolute delays. A session deadline interrupts an indefinite delay | Precise active uptime, lookup of other named time zones, and historical rules |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, committed anonymous allocation, memory queries, and release. WASM tests check allocation at the session quota and reuse of released pages | Reserve-only allocation, decommit, page protection, mappings, C runtime coverage, and loader behavior |
 | Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

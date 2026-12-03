@@ -193,6 +193,60 @@ static NTSTATUS query_time_adjustment(void* buffer, ULONG length, ULONG* require
     return STATUS_SUCCESS;
 }
 
+_Static_assert(sizeof(TIME_ZONE_INFORMATION) == offsetof(wani_time_zone, key_name) &&
+    sizeof(RTL_TIME_ZONE_INFORMATION) == sizeof(TIME_ZONE_INFORMATION), "Standard time zone layout");
+_Static_assert(sizeof(DYNAMIC_TIME_ZONE_INFORMATION) == offsetof(wani_time_zone, active_rule) &&
+    sizeof(RTL_DYNAMIC_TIME_ZONE_INFORMATION) == sizeof(DYNAMIC_TIME_ZONE_INFORMATION) &&
+    offsetof(DYNAMIC_TIME_ZONE_INFORMATION, DynamicDaylightTimeDisabled) ==
+        offsetof(wani_time_zone, dynamic_daylight_disabled), "Dynamic time zone layout");
+
+static ULONG time_zone_size(uint32_t mode)
+{
+    return mode & WANI_CLOCK_ZONE_DYNAMIC ? sizeof(RTL_DYNAMIC_TIME_ZONE_INFORMATION) : sizeof(RTL_TIME_ZONE_INFORMATION);
+}
+
+static NTSTATUS read_time_zone(uint32_t mode, void* output, DWORD* active_rule)
+{
+    if (!output) return STATUS_ACCESS_VIOLATION;
+    wani_time_zone zone;
+    const NTSTATUS status = (NTSTATUS)wani_clock_zone(mode, &zone);
+    if (status) return status;
+    memcpy(output, &zone, time_zone_size(mode));
+    if (active_rule) *active_rule = zone.active_rule;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS query_time_zone(uint32_t mode, void* buffer, ULONG length, ULONG* required)
+{
+    const ULONG size = time_zone_size(mode);
+    if (required) *required = size;
+    if (length < size) return STATUS_INFO_LENGTH_MISMATCH;
+    return read_time_zone(mode, buffer, NULL);
+}
+
+NTSTATUS WINAPI RtlQueryTimeZoneInformation(RTL_TIME_ZONE_INFORMATION* info)
+{
+    return NtQuerySystemInformation(SystemCurrentTimeZoneInformation, info, sizeof(*info), NULL);
+}
+
+NTSTATUS WINAPI RtlQueryDynamicTimeZoneInformation(RTL_DYNAMIC_TIME_ZONE_INFORMATION* info)
+{
+    return NtQuerySystemInformation(SystemDynamicTimeZoneInformation, info, sizeof(*info), NULL);
+}
+
+DWORD WINAPI GetTimeZoneInformation(TIME_ZONE_INFORMATION* info)
+{
+    DWORD rule;
+    return set_ntstatus(read_time_zone(WANI_CLOCK_ZONE_DISPLAY, info, &rule)) ? rule : TIME_ZONE_ID_INVALID;
+}
+
+DWORD WINAPI GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION* info)
+{
+    DWORD rule;
+    return set_ntstatus(read_time_zone(WANI_CLOCK_ZONE_DISPLAY | WANI_CLOCK_ZONE_DYNAMIC, info, &rule))
+        ? rule : TIME_ZONE_ID_INVALID;
+}
+
 static NTSTATUS copy_system_information(void* buffer, ULONG length, ULONG* required, const void* record, ULONG size)
 {
     if (required) *required = size;
@@ -293,6 +347,8 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     case SystemLogicalProcessorInformation: return query_legacy_topology(buffer, length, required);
     case SystemNumaProcessorMap: return query_numa_map(buffer, length, required);
     case SystemTimeAdjustmentInformation: return query_time_adjustment(buffer, length, required);
+    case SystemCurrentTimeZoneInformation: return query_time_zone(0, buffer, length, required);
+    case SystemDynamicTimeZoneInformation: return query_time_zone(WANI_CLOCK_ZONE_DYNAMIC, buffer, length, required);
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (required) *required = size;

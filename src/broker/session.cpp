@@ -150,6 +150,15 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             if (request.handle == 0 && result.value == WANI_STREAM_CHARACTER)
                 result = {WANI_STATUS_INVALID_HANDLE};
             break;
+        case wani::Operation::clock_zone: {
+            wani_time_zone zone{};
+            result.status = host::display_time_zone((request.flags & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
+            if (!result.status) {
+                payload_size = sizeof(zone);
+                memcpy(payload.data(), &zone, payload_size);
+            }
+            break;
+        }
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");

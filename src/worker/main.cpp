@@ -55,6 +55,8 @@ bool exchange(wani::Request request, wani::Response& response)
         } else if (response.value || response.payload_bytes) return false;
     } else if (request.operation == wani::Operation::path_info) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
+    } else if (request.operation == wani::Operation::clock_zone) {
+        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_time_zone))) return false;
     } else if (request.operation == wani::Operation::file_query || request.operation == wani::Operation::volume_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
             return false;
@@ -207,6 +209,30 @@ m3ApiRawFunction(clock_convert)
     if (!range(_mem, result, sizeof(converted))) return invalid_memory;
     const auto status = wani::host::convert_clock(direction, ticks, converted);
     if (!status) memcpy(static_cast<unsigned char*>(_mem) + result, &converted, sizeof(converted));
+    m3ApiReturn(status);
+}
+
+m3ApiRawFunction(clock_zone)
+{
+    (void)runtime; (void)_ctx;
+    m3ApiReturnType(std::uint32_t);
+    m3ApiGetArg(std::uint32_t, mode);
+    m3ApiGetArg(std::uint32_t, result);
+    if (!range(_mem, result, sizeof(wani_time_zone))) return invalid_memory;
+    if (mode & ~(WANI_CLOCK_ZONE_DYNAMIC | WANI_CLOCK_ZONE_DISPLAY)) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    auto* output = static_cast<unsigned char*>(_mem) + result;
+    if (mode & WANI_CLOCK_ZONE_DISPLAY) {
+        wani::Request request{};
+        request.operation = wani::Operation::clock_zone;
+        request.flags = mode;
+        wani::Response response{};
+        if (!exchange(request, response)) return failed_channel;
+        if (!response.status) memcpy(output, channel.payload, sizeof(wani_time_zone));
+        m3ApiReturn(response.status);
+    }
+    wani_time_zone zone{};
+    const auto status = wani::host::read_system_time_zone((mode & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
+    if (!status) memcpy(output, &zone, sizeof(zone));
     m3ApiReturn(status);
 }
 
@@ -761,6 +787,7 @@ std::uint32_t execute()
         {"clock_read", "i(ii)", clock_read}, {"clock_wait", "i(iI)", clock_wait},
         {"clock_adjustment", "i(ii)", clock_adjustment},
         {"clock_convert", "i(iIi)", clock_convert},
+        {"clock_zone", "i(ii)", clock_zone},
         {"text_convert", "i(iiiiii)", text_convert}, {"text_compare", "i(iiiiii)", text_compare},
         {"file_set_basic", "i(ii)", file_set_basic},
         {"file_delete_pending", "i(ii)", file_delete_pending},

@@ -264,6 +264,11 @@ excluding time spent in system sleep.
 with millisecond precision.
 `GetLocalTime` returns local calendar fields. `FileTimeToLocalFileTime` and
 `LocalFileTimeToFileTime` use the host's current UTC offset.
+`GetTimeZoneInformation` reports the host's current standard and daylight
+rules, their localized names, and the active rule. The dynamic query
+`GetDynamicTimeZoneInformation` also reports the Windows time zone key and
+the dynamic daylight-disable flag. Year-specific queries and lookups of
+other zones are outside the current SDK contract.
 `Sleep` and `SleepEx` suspend guest execution for the requested time.
 `INFINITE` waits until the session deadline. The guest has no APC queue.
 

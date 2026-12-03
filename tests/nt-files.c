@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <realtimeapiset.h>
+#include <stddef.h>
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 #define TEST_INVALID_HANDLE ((NTSTATUS)0xc0000008)
@@ -134,6 +135,63 @@ static int check_process_error_mode(HANDLE file)
     CHECK(SetErrorMode(SEM_NOALIGNMENTFAULTEXCEPT) == mode);
     CHECK(SetErrorMode(0) == SEM_NOALIGNMENTFAULTEXCEPT && GetErrorMode() == SEM_NOALIGNMENTFAULTEXCEPT);
     CHECK(SetProcess(process, kind, &initial, sizeof(initial)) == 0 && GetErrorMode() == (initial ^ SEM_FAILCRITICALERRORS));
+    return 0;
+}
+
+static void clear_name_tail(WCHAR* name, SIZE_T units)
+{
+    SIZE_T i = 0;
+    while (i < units && name[i]) ++i;
+    for (; i < units; ++i) name[i] = 0;
+}
+
+static int check_time_zone(void)
+{
+    const SYSTEM_INFORMATION_CLASS current = (SYSTEM_INFORMATION_CLASS)44;
+    const SYSTEM_INFORMATION_CLASS dynamic = (SYSTEM_INFORMATION_CLASS)102;
+    TIME_ZONE_INFORMATION raw_current = {0}, win32_current = {0};
+    DYNAMIC_TIME_ZONE_INFORMATION win32_dynamic = {0};
+    struct {
+        DYNAMIC_TIME_ZONE_INFORMATION info;
+        ULONG sentinel;
+    } raw_dynamic = {.sentinel = 99};
+    ULONG returned = 0;
+    raw_dynamic.info.Bias = INT32_MAX;
+    CHECK(QuerySystem(dynamic, &raw_dynamic.info, sizeof(raw_dynamic.info) - 1, &returned) ==
+        TEST_LENGTH_MISMATCH && returned == sizeof(raw_dynamic.info) && raw_dynamic.info.Bias == INT32_MAX);
+    CHECK(QuerySystem(dynamic, &raw_dynamic, sizeof(raw_dynamic), &returned) == 0 &&
+        returned == sizeof(raw_dynamic.info) && raw_dynamic.sentinel == 99);
+    CHECK(QuerySystem(current, &raw_current, sizeof(raw_current), &returned) == 0 && returned == sizeof(raw_current));
+
+    const DWORD state = GetTimeZoneInformation(&win32_current);
+    const DWORD dynamic_state = GetDynamicTimeZoneInformation(&win32_dynamic);
+    CHECK(state <= TIME_ZONE_ID_DAYLIGHT && dynamic_state <= TIME_ZONE_ID_DAYLIGHT);
+    CHECK(win32_current.Bias == raw_current.Bias && win32_dynamic.Bias == raw_dynamic.info.Bias);
+    clear_name_tail(win32_dynamic.TimeZoneKeyName, ARRAYSIZE(win32_dynamic.TimeZoneKeyName));
+    clear_name_tail(raw_dynamic.info.TimeZoneKeyName, ARRAYSIZE(raw_dynamic.info.TimeZoneKeyName));
+    for (SIZE_T i = 0; i < ARRAYSIZE(win32_dynamic.TimeZoneKeyName); ++i)
+        CHECK(win32_dynamic.TimeZoneKeyName[i] == raw_dynamic.info.TimeZoneKeyName[i]);
+    clear_name_tail(raw_current.StandardName, ARRAYSIZE(raw_current.StandardName));
+    clear_name_tail(raw_current.DaylightName, ARRAYSIZE(raw_current.DaylightName));
+    clear_name_tail(raw_dynamic.info.StandardName, ARRAYSIZE(raw_dynamic.info.StandardName));
+    clear_name_tail(raw_dynamic.info.DaylightName, ARRAYSIZE(raw_dynamic.info.DaylightName));
+    clear_name_tail(win32_current.StandardName, ARRAYSIZE(win32_current.StandardName));
+    clear_name_tail(win32_current.DaylightName, ARRAYSIZE(win32_current.DaylightName));
+    clear_name_tail(win32_dynamic.StandardName, ARRAYSIZE(win32_dynamic.StandardName));
+    clear_name_tail(win32_dynamic.DaylightName, ARRAYSIZE(win32_dynamic.DaylightName));
+
+    HANDLE output = CreateFileW(L"output/clock-zone.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE);
+    const DWORD dynamic_size = offsetof(DYNAMIC_TIME_ZONE_INFORMATION, DynamicDaylightTimeDisabled) + sizeof(BOOLEAN);
+    DWORD count;
+    CHECK(WriteFile(output, &raw_current, sizeof(raw_current), &count, NULL) && count == sizeof(raw_current));
+    CHECK(WriteFile(output, &raw_dynamic.info, dynamic_size, &count, NULL) && count == dynamic_size);
+    CHECK(WriteFile(output, &win32_current, sizeof(win32_current), &count, NULL) && count == sizeof(win32_current));
+    CHECK(WriteFile(output, &win32_dynamic, dynamic_size, &count, NULL) && count == dynamic_size);
+    CHECK(WriteFile(output, &state, sizeof(state), &count, NULL) && count == sizeof(state));
+    CHECK(WriteFile(output, &dynamic_state, sizeof(dynamic_state), &count, NULL) && count == sizeof(dynamic_state));
+    CHECK(CloseHandle(output));
     return 0;
 }
 
@@ -476,6 +534,8 @@ int main(int argc, char** argv)
     if (conversion_error) return conversion_error;
     const int adjustment_error = check_clock_adjustment();
     if (adjustment_error) return adjustment_error;
+    const int zone_error = check_time_zone();
+    if (zone_error) return zone_error;
     const int delay_error = check_delay();
     if (delay_error) return delay_error;
     const int process_times_error = check_process_times();

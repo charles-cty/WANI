@@ -61,6 +61,8 @@
 #define WANI_CLOCK_ACTIVE_UPTIME 5u
 #define WANI_CLOCK_ADJUSTMENT_STANDARD 1u
 #define WANI_CLOCK_ADJUSTMENT_PRECISE 2u
+#define WANI_CLOCK_ZONE_DYNAMIC 1u
+#define WANI_CLOCK_ZONE_DISPLAY 2u
 #define WANI_CLOCK_WAIT_RELATIVE 1u
 #define WANI_CLOCK_WAIT_UNTIL_UTC 2u
 #define WANI_TIME_UTC_TO_LOCAL 1u
@@ -274,6 +276,23 @@ typedef struct wani_clock_adjustment {
     uint32_t disabled, reserved;
 } wani_clock_adjustment;
 WANI_IMPORT("clock_adjustment") uint32_t wani_get_clock_adjustment(uint32_t precision, wani_clock_adjustment* result);
+typedef struct wani_zone_transition {
+    uint16_t year, month, weekday, day, hour, minute, second, millisecond;
+} wani_zone_transition;
+typedef struct wani_time_zone {
+    int32_t bias_minutes;
+    uint16_t standard_name[32];
+    wani_zone_transition standard_date;
+    int32_t standard_bias_minutes;
+    uint16_t daylight_name[32];
+    wani_zone_transition daylight_date;
+    int32_t daylight_bias_minutes;
+    uint16_t key_name[128];
+    uint8_t dynamic_daylight_disabled, reserved[3];
+    uint32_t active_rule;
+} wani_time_zone;
+/* Mode zero reads current system rules. DISPLAY requests localized names and the active rule. */
+WANI_IMPORT("clock_zone") uint32_t wani_clock_zone(uint32_t mode, wani_time_zone* result);
 /* Convert 100 ns ticks using the host's current local UTC offset. */
 WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
 /* Count bytes. A zero capacity queries the full size. Conversion writes only

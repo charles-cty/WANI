@@ -10,7 +10,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 37 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the 38 `wani_v2` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -58,6 +58,7 @@ execution without returning.
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
 | `clock_convert` | Convert UTC ticks to or from local ticks using the host's current offset |
+| `clock_zone` | Read the host's current time zone rules and names |
 | `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
@@ -101,6 +102,7 @@ clock_read(clock:i32, reading_out:i32) -> i32
 clock_wait(mode:i32, ticks:i64) -> i32
 clock_adjustment(precision:i32, adjustment_out:i32) -> i32
 clock_convert(direction:i32, ticks:i64, converted_out:i32) -> i32
+clock_zone(mode:i32, zone_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
@@ -296,6 +298,17 @@ local ticks. Direction 2 converts local ticks to UTC. The worker uses the
 host's current UTC offset. Historical time zone rules are outside this
 operation. The result is one little-endian signed 64-bit value, preserved on
 failure.
+
+`clock_zone` writes a 436-byte little-endian record. It contains signed
+32-bit bias values in minutes, 32-unit UTF-16 standard and daylight names,
+and transition dates with eight 16-bit calendar fields each. With mode bit
+0 set, it also returns the 128-unit UTF-16 time zone key and the one-byte
+dynamic daylight-disable flag. Mode bit 1 requests localized display names
+and an active rule at byte offset 432. The rule is a 32-bit value with zero
+for no active switch rule, one for standard time, and two for daylight time.
+The worker reads system records through NT. The broker reads localized
+records through the host time-zone service. The reserved bytes and unused
+fields are zero. Errors preserve the output.
 
 Directions 1 and 2 of `text_convert` convert the host ANSI and OEM code
 pages to UTF-16LE. Directions 3 and 4 reverse those conversions. Directions

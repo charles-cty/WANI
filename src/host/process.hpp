@@ -2,8 +2,10 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include "common/guest_abi.h"
 
 namespace wani::host {
+std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result);
 // Owns the worker, its channels, resource limits, and deadline cancellation.
 class Worker {
 public:

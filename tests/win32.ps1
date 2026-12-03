@@ -42,6 +42,14 @@ try {
         $guestOutput = "$root\$case-wani\output"
         $nativeFiles = @(Get-ChildItem $nativeOutput -Recurse -File -Force)
         $guestFiles = @(Get-ChildItem $guestOutput -Recurse -File -Force)
+        if ($case -eq 'nt-files') {
+            if ((Get-FileHash -LiteralPath "$nativeOutput\clock-zone.bin").Hash -cne
+                (Get-FileHash -LiteralPath "$guestOutput\clock-zone.bin").Hash) {
+                throw 'Native and guest time zone records differ'
+            }
+            $nativeFiles = @($nativeFiles | Where-Object FullName -ne "$nativeOutput\clock-zone.bin")
+            $guestFiles = @($guestFiles | Where-Object FullName -ne "$guestOutput\clock-zone.bin")
+        }
         if ($case -eq 'file-operations') {
             foreach ($kind in @('native', 'wani')) {
                 $generated = @(Get-ChildItem -LiteralPath "$root\$case-$kind\output" -Filter 'gen*.tmp' -File)

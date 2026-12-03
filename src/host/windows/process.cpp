@@ -3,12 +3,14 @@
 #include "handle.hpp"
 #include "native_process.hpp"
 #include "nt_io.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <stdexcept>
 #include <thread>
 #include <atomic>
 #include <optional>
+#include <cstring>
 #include <bcrypt.h>
 
 extern "C" {
@@ -203,5 +205,31 @@ std::uint32_t Worker::wait() const
     DWORD status = 0;
     check(GetExitCodeProcess(process, &status) != 0, "Cannot read worker completion status");
     return status;
+}
+
+std::uint32_t display_time_zone(bool dynamic, wani_time_zone& result)
+{
+    static_assert(sizeof(TIME_ZONE_INFORMATION) == offsetof(wani_time_zone, key_name));
+    static_assert(sizeof(DYNAMIC_TIME_ZONE_INFORMATION) == offsetof(wani_time_zone, active_rule) &&
+        offsetof(DYNAMIC_TIME_ZONE_INFORMATION, DynamicDaylightTimeDisabled) ==
+            offsetof(wani_time_zone, dynamic_daylight_disabled));
+    if (dynamic) {
+        DYNAMIC_TIME_ZONE_INFORMATION info{};
+        result.active_rule = GetDynamicTimeZoneInformation(&info);
+        std::memcpy(&result, &info, offsetof(wani_time_zone, reserved));
+    } else {
+        TIME_ZONE_INFORMATION info{};
+        result.active_rule = GetTimeZoneInformation(&info);
+        std::memcpy(&result, &info, sizeof(info));
+    }
+    // The native display APIs may write only through each name's terminator.
+    const auto clear_tail = [](auto& name) {
+        const auto end = name + sizeof(name) / sizeof(name[0]);
+        std::fill(std::find(name, end, 0), end, std::uint16_t{0});
+    };
+    clear_tail(result.standard_name);
+    clear_tail(result.daylight_name);
+    clear_tail(result.key_name);
+    return result.active_rule == TIME_ZONE_ID_INVALID ? 0xc0000001u /* STATUS_UNSUCCESSFUL */ : WANI_STATUS_SUCCESS;
 }
 }

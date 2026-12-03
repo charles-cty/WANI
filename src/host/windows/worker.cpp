@@ -171,6 +171,16 @@ std::uint32_t read_clock_adjustment(std::uint32_t precision, wani_clock_adjustme
     return WANI_STATUS_INVALID_PARAMETER;
 }
 
+std::uint32_t read_system_time_zone(bool dynamic, wani_time_zone& result)
+{
+    constexpr auto current_zone = static_cast<SYSTEM_INFORMATION_CLASS>(44);
+    constexpr auto dynamic_zone = static_cast<SYSTEM_INFORMATION_CLASS>(102);
+    const ULONG bytes = dynamic ? offsetof(wani_time_zone, active_rule) : offsetof(wani_time_zone, key_name);
+    const auto status = NtQuerySystemInformation(dynamic ? dynamic_zone : current_zone, &result, bytes, nullptr);
+    memset(result.reserved, 0, sizeof(result.reserved));
+    return static_cast<std::uint32_t>(status);
+}
+
 std::uint32_t convert_clock(std::uint32_t direction, std::int64_t ticks, std::int64_t& result)
 {
     LARGE_INTEGER source{}, converted{};
