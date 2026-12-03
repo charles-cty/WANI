@@ -323,20 +323,25 @@ Processor topology queries from `GetLogicalProcessorInformation`,
 describe one guest CPU in processor group 0. `GetNumaHighestNodeNumber` and
 `GetNumaNodeProcessorMaskEx` describe NUMA node 0 with processor mask 1.
 
-## Committed virtual memory
+## Virtual memory
 
-Use `VirtualAlloc` with a null address, `PAGE_READWRITE`, and `MEM_COMMIT`
-or `MEM_RESERVE | MEM_COMMIT` to allocate zeroed guest pages. The allocation
-uses 64 KiB granularity and shares the session's linear-memory quota with the
-heaps. `VirtualAllocEx` accepts `GetCurrentProcess()`. `VirtualAlloc2` also
+Use `VirtualAlloc` with `MEM_RESERVE` to reserve a region in the guest address
+space. A null address selects a free region. Pass `PAGE_NOACCESS` or
+`PAGE_READWRITE` for the reservation. Commit all or part of the region with
+`MEM_COMMIT` and `PAGE_READWRITE`, or reserve and commit in one call.
+Allocations use 64 KiB granularity and share the session's linear-memory
+quota with the heaps. `VirtualAllocEx` accepts `GetCurrentProcess()`. `VirtualAlloc2` also
 accepts a null process handle. Pass a null extended-parameter array and a
 zero count.
 
-`VirtualQuery` and `VirtualQueryEx` report live and released pages managed by
-the virtual allocator. To release a region, pass its original base and a zero
-size to `VirtualFree` or `VirtualFreeEx` with `MEM_RELEASE`. Release makes
-the pages available to later virtual allocations. The linear-memory size
-and quota usage stay the same. Stop using pointers into the released region.
-Reserve-only allocation, decommit, protection changes, and mapped views
-are unsupported.
+`VirtualQuery` and `VirtualQueryEx` report reserved, committed, and released
+pages. Use `MEM_DECOMMIT` with `VirtualFree` or `VirtualFreeEx` to return a
+range to the reserved state. Commit it again to get zeroed pages. To release
+the whole reservation, pass its original base, zero size, and `MEM_RELEASE`.
+Release makes the pages available to later virtual allocations.
+
+Reservations use backed memory within the session quota. Decommit and
+release keep the backing. The virtual memory API tracks page state, and
+applications must only use pointers to committed pages. The engine does
+not enforce page-level access protection. Mapped views are unsupported.
 [NT virtual memory contract](nt-coverage.md#guest-virtual-memory)

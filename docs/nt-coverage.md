@@ -223,17 +223,20 @@ process pseudohandle. Addresses and sizes use 64 KiB guest pages.
 
 | API | Supported mode |
 | --- | --- |
-| `NtAllocateVirtualMemory` | Allocate zeroed `PAGE_READWRITE` memory with an unspecified base, zero `ZeroBits`, and `MEM_COMMIT` or `MEM_RESERVE \| MEM_COMMIT`. With a specified address, `MEM_COMMIT` accepts ranges wholly contained in one live allocation and preserves their contents. |
+| `NtAllocateVirtualMemory` | Use zero `ZeroBits`. Reserve with `MEM_RESERVE` and `PAGE_NOACCESS` or `PAGE_READWRITE`. Commit with `PAGE_READWRITE`. A null base with `MEM_COMMIT` also reserves the allocation. An explicit base with `MEM_COMMIT` alone must name a range within a single live reservation. Newly committed pages are zeroed. Already committed pages keep their contents. |
 | `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
-| `NtFreeVirtualMemory` | Use `MEM_RELEASE` with the exact allocation base and a zero input size. The call returns the released size. |
-| `NtQueryVirtualMemory` | `MemoryBasicInformation` for a live or released allocation page. The returned range starts at the queried page and continues through the remaining pages with the same allocation or free state. |
+| `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. The call returns the affected size. |
+| `NtQueryVirtualMemory` | `MemoryBasicInformation` for a reserved, committed, or free page managed by the allocator. The returned range starts at the queried page and continues through the remaining pages with the same allocation and state. |
 
-Release makes the pages available to later virtual allocations. The pages
-stay backed and count toward the session quota. The allocator clears reused
-pages before returning them. The engine still allows ordinary WASM memory
-access to released pages. Queries cover pages managed by these APIs. Module,
-heap, and unbacked addresses are outside the query contract. Reserve-only
-allocations, decommit, page protection, and mappings are unsupported.
+Explicit reservations round down to a 64 KiB page boundary and reject
+overlap with existing reservations, the module, or heap pages. Reservations
+use backed linear memory and count toward the session quota. Decommit keeps
+the address reservation. Release makes the pages available to later virtual
+allocations. Both keep the linear-memory size. The WASM engine can still
+access these pages through ordinary loads and stores, so applications must
+only use pointers to live committed pages. Module, heap, and unbacked addresses
+are outside the query contract. Page protection changes and mappings remain
+unsupported.
 
 ## Clocks
 
@@ -337,7 +340,7 @@ original implementations through the guest NT layer.
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
-| Allocate, query, or release committed guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
+| Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
@@ -381,8 +384,9 @@ wide and narrow file paths, size and metadata, seeks relative to the beginning/c
 negative seeks, short reads, EOF, overwrites inside newly created files,
 truncation, extension, flush, and stale handles. The host compares resulting
 files against both native output and independently specified bytes. The same
-test checks virtual memory alignment, range boundaries, query results, and
-release. The WASM run also checks the quota and reuse of cleared pages.
+test checks virtual memory alignment, range boundaries, reservation and
+commit states, decommit, and release. The WASM run also checks the quota and
+fixed-address reservations beyond the current backing.
 The directory suite compares the encoded names returned by Wine's narrow
 enumeration functions with native Windows in both ANSI and OEM modes.
 It compares the filesystem name, flags, and maximum name length returned on
@@ -409,5 +413,5 @@ workflows that combine the families, using independent programs as test cases.
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, committed anonymous allocation, memory queries, and release. WASM tests check allocation at the session quota and reuse of released pages | Reserve-only allocation, decommit, page protection, mappings, C runtime coverage, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |
 | Other host objects | Native and WASM tests cover guest handle attributes, current process identity, exit status, CPU time, process error modes, and changes to the process handle count | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |

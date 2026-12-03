@@ -2,22 +2,28 @@
 #include "wine-host.h"
 #include "common/guest_abi.h"
 
-/* Track pages issued by the virtual memory API. Other linear memory belongs
- * to the module or heap. An allocation tags each page with its base page + 1. */
+/* The engine backs all linear-memory pages. These records describe the
+ * reservation and commit state exposed by the guest virtual memory API. */
 #define VM_PAGE_FREE UINT16_MAX
-static uint16_t page_owner[WANI_MAX_MEMORY_BYTES / WANI_PAGE_BYTES];
-_Static_assert(ARRAYSIZE(page_owner) < VM_PAGE_FREE, "Virtual allocation tag range");
+typedef struct VirtualPage {
+    uint16_t owner;
+    uint8_t allocation_protect;
+    BOOLEAN committed;
+} VirtualPage;
+/* An allocation tags each page with its base page + 1. Zero is unmanaged. */
+static VirtualPage page_table[WANI_MAX_MEMORY_BYTES / WANI_PAGE_BYTES];
+_Static_assert(ARRAYSIZE(page_table) < VM_PAGE_FREE, "Virtual allocation tag range");
 
 static SIZE_T region_end(SIZE_T page, uint16_t owner)
 {
-    while (page < ARRAYSIZE(page_owner) && page_owner[page] == owner) ++page;
+    while (page < ARRAYSIZE(page_table) && page_table[page].owner == owner) ++page;
     return page;
 }
 
 static SIZE_T free_run(SIZE_T backed, SIZE_T count)
 {
     for (SIZE_T page = 0; page < backed;) {
-        if (page_owner[page] != VM_PAGE_FREE) {
+        if (page_table[page].owner != VM_PAGE_FREE) {
             ++page;
             continue;
         }
@@ -28,40 +34,64 @@ static SIZE_T free_run(SIZE_T backed, SIZE_T count)
     return backed;
 }
 
+static SIZE_T page_count(SIZE_T address, SIZE_T size)
+{
+    const uint64_t bytes = (uint64_t)(address % WANI_PAGE_BYTES) + size;
+    return (SIZE_T)((bytes + WANI_PAGE_BYTES - 1) / WANI_PAGE_BYTES);
+}
+
+static NTSTATUS reserve_pages(SIZE_T first, SIZE_T count, ULONG protect, BOOL committed)
+{
+    const SIZE_T backed = __builtin_wasm_memory_size(0);
+    const SIZE_T end = first + count;
+    const SIZE_T reused_end = min(backed, end);
+    for (SIZE_T page = first; page < reused_end; ++page)
+        if (page_table[page].owner != VM_PAGE_FREE) return STATUS_CONFLICTING_ADDRESSES;
+    if (end > backed && __builtin_wasm_memory_grow(0, end - backed) == (SIZE_T)-1)
+        return STATUS_NO_MEMORY;
+
+    for (SIZE_T page = backed; page < first; ++page) page_table[page].owner = VM_PAGE_FREE;
+    if (committed && first < reused_end)
+        memset((void*)(uintptr_t)(first * WANI_PAGE_BYTES), 0, (reused_end - first) * WANI_PAGE_BYTES);
+    const VirtualPage entry = {(uint16_t)(first + 1), (uint8_t)protect, committed};
+    for (SIZE_T page = first; page < end; ++page) page_table[page] = entry;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS commit_pages(SIZE_T first, SIZE_T count)
+{
+    const uint16_t owner = page_table[first].owner;
+    const SIZE_T end = first + count;
+    if (!owner || owner == VM_PAGE_FREE || end > region_end(first, owner)) return STATUS_CONFLICTING_ADDRESSES;
+    for (SIZE_T page = first; page < end; ++page) {
+        if (page_table[page].committed) continue;
+        memset((void*)(uintptr_t)(page * WANI_PAGE_BYTES), 0, WANI_PAGE_BYTES);
+        page_table[page].committed = TRUE;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE process, void** base, ULONG_PTR zero_bits,
     SIZE_T* size, ULONG type, ULONG protect)
 {
     if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
     if (!base || !size || !*size) return STATUS_INVALID_PARAMETER;
-    if (zero_bits || (type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT))) return STATUS_NOT_SUPPORTED;
-    if (protect != PAGE_READWRITE) return STATUS_INVALID_PAGE_PROTECTION;
+    if (zero_bits || (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT)))
+        return STATUS_NOT_SUPPORTED;
+    if (protect != PAGE_READWRITE && !(type == MEM_RESERVE && protect == PAGE_NOACCESS))
+        return STATUS_INVALID_PAGE_PROTECTION;
 
     const SIZE_T address = (uintptr_t)*base;
     const SIZE_T first = address / WANI_PAGE_BYTES;
-    const SIZE_T offset = address % WANI_PAGE_BYTES;
-    const uint64_t bytes = (uint64_t)offset + *size;
-    const SIZE_T pages = (SIZE_T)((bytes + WANI_PAGE_BYTES - 1) / WANI_PAGE_BYTES);
-    if (first >= ARRAYSIZE(page_owner) || pages > ARRAYSIZE(page_owner) - first)
+    const SIZE_T pages = page_count(address, *size);
+    if (first >= ARRAYSIZE(page_table) || pages > ARRAYSIZE(page_table) - first)
         return address ? STATUS_CONFLICTING_ADDRESSES : STATUS_NO_MEMORY;
 
-    SIZE_T page = first;
-    if (address) {
-        const uint16_t owner = page_owner[page];
-        if (type != MEM_COMMIT || !owner || owner == VM_PAGE_FREE || pages > region_end(page, owner) - page)
-            return STATUS_CONFLICTING_ADDRESSES;
-    } else {
-        const SIZE_T backed = __builtin_wasm_memory_size(0);
-        page = free_run(backed, pages);
-        const SIZE_T end = page + pages;
-        if (end > ARRAYSIZE(page_owner) ||
-            (end > backed && __builtin_wasm_memory_grow(0, end - backed) == (SIZE_T)-1))
-            return STATUS_NO_MEMORY;
-        if (page < backed) {
-            const SIZE_T reused = min(backed, end) - page;
-            memset((void*)(uintptr_t)(page * WANI_PAGE_BYTES), 0, reused * WANI_PAGE_BYTES);
-        }
-        for (SIZE_T i = page; i < end; ++i) page_owner[i] = (uint16_t)(page + 1);
-    }
+    const SIZE_T page = address ? first : free_run(__builtin_wasm_memory_size(0), pages);
+    if (pages > ARRAYSIZE(page_table) - page) return STATUS_NO_MEMORY;
+    const NTSTATUS status = address && type == MEM_COMMIT
+        ? commit_pages(page, pages) : reserve_pages(page, pages, protect, (type & MEM_COMMIT) != 0);
+    if (status) return status;
     *base = (void*)(uintptr_t)(page * WANI_PAGE_BYTES);
     *size = pages * WANI_PAGE_BYTES;
     return STATUS_SUCCESS;
@@ -78,17 +108,24 @@ NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE process, void** base, SIZE_T* size, U
 {
     if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
     if (!base || !size || !*base) return STATUS_INVALID_PARAMETER;
-    if (type != MEM_RELEASE) return STATUS_NOT_SUPPORTED;
-    if (*size) return STATUS_INVALID_PARAMETER;
+    if (type != MEM_RELEASE && type != MEM_DECOMMIT) return STATUS_NOT_SUPPORTED;
+    if (type == MEM_RELEASE && *size) return STATUS_INVALID_PARAMETER;
 
     const SIZE_T address = (uintptr_t)*base;
     const SIZE_T page = address / WANI_PAGE_BYTES;
-    const uint16_t owner = page < ARRAYSIZE(page_owner) ? page_owner[page] : 0;
+    const uint16_t owner = page < ARRAYSIZE(page_table) ? page_table[page].owner : 0;
     if (!owner || owner == VM_PAGE_FREE) return STATUS_MEMORY_NOT_ALLOCATED;
-    if (owner != page + 1 || address % WANI_PAGE_BYTES) return STATUS_FREE_VM_NOT_AT_BASE;
-    const SIZE_T end = region_end(page, owner);
-    for (SIZE_T i = page; i < end; ++i) page_owner[i] = VM_PAGE_FREE;
-    *size = (end - page) * WANI_PAGE_BYTES;
+    if ((!*size && owner != page + 1) || (type == MEM_RELEASE && address % WANI_PAGE_BYTES))
+        return STATUS_FREE_VM_NOT_AT_BASE;
+    const SIZE_T remaining = region_end(page, owner) - page;
+    const SIZE_T pages = *size ? page_count(address, *size) : remaining;
+    if (pages > remaining) return STATUS_UNABLE_TO_FREE_VM;
+    for (SIZE_T i = page; i < page + pages; ++i) {
+        if (type == MEM_RELEASE) page_table[i] = (VirtualPage){.owner = VM_PAGE_FREE};
+        else page_table[i].committed = FALSE;
+    }
+    *base = (void*)(uintptr_t)(page * WANI_PAGE_BYTES);
+    *size = pages * WANI_PAGE_BYTES;
     return STATUS_SUCCESS;
 }
 
@@ -100,20 +137,25 @@ NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, const void* address, MEMORY
     if (length < sizeof(MEMORY_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (!buffer) return STATUS_ACCESS_VIOLATION;
     const SIZE_T page = (uintptr_t)address / WANI_PAGE_BYTES;
-    const uint16_t owner = page < ARRAYSIZE(page_owner) ? page_owner[page] : 0;
+    const uint16_t owner = page < ARRAYSIZE(page_table) ? page_table[page].owner : 0;
     if (!owner) return STATUS_MEMORY_NOT_ALLOCATED;
+    const VirtualPage first = page_table[page];
     MEMORY_BASIC_INFORMATION info = {0};
     if (owner == VM_PAGE_FREE) {
         info.State = MEM_FREE;
         info.Protect = PAGE_NOACCESS;
     } else {
         info.AllocationBase = (void*)(uintptr_t)((owner - 1) * WANI_PAGE_BYTES);
-        info.State = MEM_COMMIT;
-        info.AllocationProtect = info.Protect = PAGE_READWRITE;
+        info.State = first.committed ? MEM_COMMIT : MEM_RESERVE;
+        info.AllocationProtect = first.allocation_protect;
+        info.Protect = first.committed ? PAGE_READWRITE : 0;
         info.Type = MEM_PRIVATE;
     }
+    SIZE_T end = page + 1;
+    while (end < ARRAYSIZE(page_table) && page_table[end].owner == owner &&
+        page_table[end].committed == first.committed) ++end;
     info.BaseAddress = (void*)(uintptr_t)(page * WANI_PAGE_BYTES);
-    info.RegionSize = (region_end(page, owner) - page) * WANI_PAGE_BYTES;
+    info.RegionSize = (end - page) * WANI_PAGE_BYTES;
     memcpy(buffer, &info, sizeof(info));
     if (returned) *returned = sizeof(info);
     return STATUS_SUCCESS;

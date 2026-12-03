@@ -79,8 +79,8 @@ removal at the final close, with delete access checked on the supplied handle.
 [WANI handle operations](runtime-design.md#internal-guest-abi)
 
 Drawbridge also provides native virtual memory, threads, waitable objects, child
-processes, and object serialization. WANI's guest handles committed virtual
-allocations in its own linear memory through WASM instructions. The guest
+processes, and object serialization. WANI's guest manages reservations and
+commit state in its own backed linear memory. The guest
 uses a single execution thread and queries the current worker's process
 accounting. The Drawbridge authors report that an earlier design used 19 calls
 by expressing synchronization through pipes. They expanded the interface to
