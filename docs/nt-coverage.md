@@ -194,8 +194,8 @@ same grant, path, and handle checks as for DOS paths.
 Use a null thread ID and unnamed object attributes. Supported access is a
 nonzero combination of `PROCESS_QUERY_LIMITED_INFORMATION`,
 `PROCESS_QUERY_INFORMATION`, `PROCESS_SET_INFORMATION`, `PROCESS_TERMINATE`,
-and `SYNCHRONIZE`. The guest rejects other IDs and access bits. Query access
-also grants limited query access. Process handles support close, same-access
+`PROCESS_VM_OPERATION`, and `SYNCHRONIZE`. The guest rejects other IDs and
+access bits. Query access also grants limited query access. Process handles support close, same-access
 duplication, and handle flags. Each open and duplicate uses a guest handle slot.
 
 `NtQueryInformationProcess` accepts the current process pseudohandle or a
@@ -258,14 +258,22 @@ a null process handle.
 ## Guest virtual memory
 
 These APIs operate on anonymous memory in the current guest. Pass the current
-process pseudohandle. Addresses and sizes use 64 KiB guest pages.
+process pseudohandle or a guest process handle with `PROCESS_VM_OPERATION`
+for allocation and release, or `PROCESS_QUERY_LIMITED_INFORMATION` for queries.
+Addresses and sizes use 64 KiB guest pages.
 
 | API | Supported mode |
 | --- | --- |
 | `NtAllocateVirtualMemory` | Use zero `ZeroBits`. Reserve with `MEM_RESERVE` and `PAGE_NOACCESS` or `PAGE_READWRITE`. Commit with `PAGE_READWRITE`. A null base with `MEM_COMMIT` also reserves the allocation. An explicit base with `MEM_COMMIT` alone must name a range within a single live reservation. Newly committed pages are zeroed. Already committed pages keep their contents. |
 | `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
 | `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. The call returns the affected size. |
-| `NtQueryVirtualMemory` | `MemoryBasicInformation` for a reserved, committed, or free page managed by the allocator. The returned range starts at the queried page and continues through the remaining pages with the same allocation and state. |
+| `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
+
+`MemoryRegionInformation` accepts a buffer through the end of `RegionSize`.
+It writes any remaining fields that fit in full and returns the bytes written.
+The partition ID, node preference, and region flags are zero for guest
+allocations. Addresses outside a live virtual allocation return
+`STATUS_INVALID_ADDRESS` for this class.
 
 Explicit reservations round down to a 64 KiB page boundary and reject
 overlap with existing reservations, the module, or heap pages. Reservations
@@ -384,6 +392,7 @@ original implementations through the guest NT layer.
 | Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
+| Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |

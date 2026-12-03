@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <fileapi.h>
+#include <memoryapi.h>
+#include <winternl.h>
 #include <winioctl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -244,6 +246,54 @@ static int check_virtual_memory(void)
     return 0;
 }
 
+static int check_virtual_memory_handles(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const SIZE_T page = system.dwPageSize;
+    const DWORD id = GetCurrentProcessId();
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    HANDLE operation = OpenProcess(PROCESS_VM_OPERATION, FALSE, id);
+    CHECK(query && operation);
+    CHECK(!VirtualAllocEx(query, NULL, page, MEM_RESERVE, PAGE_NOACCESS) && GetLastError() == ERROR_ACCESS_DENIED);
+    unsigned char* base = VirtualAllocEx(operation, NULL, 3 * page, MEM_RESERVE, PAGE_NOACCESS);
+    CHECK(base);
+    CHECK(VirtualAllocEx(operation, base + page, page, MEM_COMMIT, PAGE_READWRITE) == base + page);
+    CHECK(VirtualAllocEx(operation, base + 2 * page, page, MEM_COMMIT, PAGE_READWRITE) == base + 2 * page);
+
+    MEMORY_BASIC_INFORMATION basic;
+    CHECK(!VirtualQueryEx(operation, base, &basic, sizeof(basic)) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(VirtualQueryEx(query, base + page, &basic, sizeof(basic)) == sizeof(basic) &&
+        basic.AllocationBase == base && basic.State == MEM_COMMIT && basic.RegionSize == 2 * page);
+    CHECK(!VirtualFreeEx(query, base, 0, MEM_RELEASE) && GetLastError() == ERROR_ACCESS_DENIED);
+
+    WIN32_MEMORY_REGION_INFORMATION region = {.CommitSize = 123};
+    SIZE_T returned = 99;
+    const SIZE_T prefix = offsetof(WIN32_MEMORY_REGION_INFORMATION, CommitSize);
+    CHECK(!QueryVirtualMemoryInformation(query, base + page, MemoryRegionInfo, &region, sizeof(region) - 1, &returned) &&
+        GetLastError() == ERROR_BAD_LENGTH && returned == 99 && region.CommitSize == 123);
+#ifdef __wasm__
+    CHECK(NtQueryVirtualMemory(query, base + page, MemoryRegionInformation, &region, prefix + 1, &returned) == 0);
+#else
+    typedef NTSTATUS (NTAPI *QueryMemoryFn)(HANDLE, const void*, int, void*, SIZE_T, SIZE_T*);
+#pragma warning(suppress:4191)
+    const QueryMemoryFn query_memory = (QueryMemoryFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryVirtualMemory");
+    CHECK(query_memory && query_memory(query, base + page, 3, &region, prefix + 1, &returned) == 0);
+#endif
+    CHECK(returned == prefix && region.CommitSize == 123 && region.RegionSize == 3 * page);
+    CHECK(QueryVirtualMemoryInformation(query, base + 1, MemoryRegionInfo, &region, sizeof(region), &returned) &&
+        returned == sizeof(region) && region.AllocationBase == base && region.AllocationProtect == PAGE_NOACCESS &&
+        region.RegionSize == 3 * page && region.CommitSize == 2 * page && region.Private);
+    CHECK(VirtualFreeEx(operation, base + page, page, MEM_DECOMMIT));
+    CHECK(QueryVirtualMemoryInformation(query, base + 2 * page + 1, MemoryRegionInfo, &region, sizeof(region), &returned) &&
+        region.AllocationBase == base && region.RegionSize == 3 * page && region.CommitSize == page);
+    CHECK(VirtualFreeEx(operation, base, 0, MEM_RELEASE));
+    CHECK(!QueryVirtualMemoryInformation(query, base, MemoryRegionInfo, &region, sizeof(region), &returned) &&
+        GetLastError() == ERROR_UNEXP_NET_ERR && region.CommitSize == page);
+    CHECK(CloseHandle(query) && CloseHandle(operation));
+    return 0;
+}
+
 static int check_sparse_ranges(HANDLE source)
 {
     const LONGLONG second = 1024 * 1024, eof = 2 * second;
@@ -381,6 +431,8 @@ int main(int argc, char** argv)
     if (heap_error) return heap_error;
     const int virtual_error = check_virtual_memory();
     if (virtual_error) return virtual_error;
+    const int virtual_handles_error = check_virtual_memory_handles();
+    if (virtual_handles_error) return virtual_handles_error;
     const int sparse_error = check_sparse_file();
     if (sparse_error) return sparse_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

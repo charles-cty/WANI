@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "common/guest_abi.h"
+#include "memoryapi.h"
 
 /* The engine backs all linear-memory pages. These records describe the
  * reservation and commit state exposed by the guest virtual memory API. */
@@ -74,7 +75,8 @@ static NTSTATUS commit_pages(SIZE_T first, SIZE_T count)
 NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE process, void** base, ULONG_PTR zero_bits,
     SIZE_T* size, ULONG type, ULONG protect)
 {
-    if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
     if (!base || !size || !*size) return STATUS_INVALID_PARAMETER;
     if (zero_bits || (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT)))
         return STATUS_NOT_SUPPORTED;
@@ -106,7 +108,8 @@ NTSTATUS WINAPI NtAllocateVirtualMemoryEx(HANDLE process, void** base, SIZE_T* s
 
 NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE process, void** base, SIZE_T* size, ULONG type)
 {
-    if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
     if (!base || !size || !*base) return STATUS_INVALID_PARAMETER;
     if (type != MEM_RELEASE && type != MEM_DECOMMIT) return STATUS_NOT_SUPPORTED;
     if (type == MEM_RELEASE && *size) return STATUS_INVALID_PARAMETER;
@@ -129,10 +132,42 @@ NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE process, void** base, SIZE_T* size, U
     return STATUS_SUCCESS;
 }
 
+_Static_assert(offsetof(WIN32_MEMORY_REGION_INFORMATION, CommitSize) + sizeof(SIZE_T) ==
+    offsetof(MEMORY_REGION_INFORMATION, PartitionId),
+    "Win32 memory region record is a prefix of the NT record");
+
+static NTSTATUS query_memory_region(const void* address, void* buffer, SIZE_T length, SIZE_T* returned)
+{
+    const SIZE_T prefix = offsetof(MEMORY_REGION_INFORMATION, CommitSize);
+    if (length < prefix) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    const SIZE_T page = (uintptr_t)address / WANI_PAGE_BYTES;
+    const uint16_t owner = page < ARRAYSIZE(page_table) ? page_table[page].owner : 0;
+    if (!owner || owner == VM_PAGE_FREE) return STATUS_INVALID_ADDRESS;
+
+    const SIZE_T first = owner - 1;
+    const SIZE_T end = region_end(first, owner);
+    SIZE_T committed = 0;
+    for (SIZE_T index = first; index < end; ++index) committed += page_table[index].committed != 0;
+    const MEMORY_REGION_INFORMATION info = {
+        .AllocationBase = (void*)(uintptr_t)(first * WANI_PAGE_BYTES),
+        .AllocationProtect = page_table[first].allocation_protect,
+        .RegionSize = (end - first) * WANI_PAGE_BYTES,
+        .CommitSize = committed * WANI_PAGE_BYTES
+    };
+    SIZE_T written = min(length, sizeof(info));
+    written -= (written - prefix) % sizeof(SIZE_T);
+    memcpy(buffer, &info, written);
+    if (returned) *returned = written;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, const void* address, MEMORY_INFORMATION_CLASS kind,
     void* buffer, SIZE_T length, SIZE_T* returned)
 {
-    if (process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    if (access) return access;
+    if (kind == MemoryRegionInformation) return query_memory_region(address, buffer, length, returned);
     if (kind != MemoryBasicInformation) return STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(MEMORY_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (!buffer) return STATUS_ACCESS_VIOLATION;

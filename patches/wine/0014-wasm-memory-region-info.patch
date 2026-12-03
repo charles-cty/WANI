@@ -1,0 +1,19 @@
+diff --git a/wine-memory.c b/wine-memory.c
+--- a/wine-memory.c
++++ b/wine-memory.c
+@@ -1653,4 +1653,15 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryVirtualMemoryInformation( HANDLE process, cons
+     {
+         case MemoryRegionInfo:
++#ifdef __wasm__
++        {
++            WIN32_MEMORY_REGION_INFORMATION *region = info;
++            if (size < sizeof(*region)) return set_ntstatus( STATUS_INFO_LENGTH_MISMATCH );
++            if (!set_ntstatus( NtQueryVirtualMemory( process, addr, MemoryRegionInformation, info, size, ret_size ) ))
++                return FALSE;
++            region->Private = TRUE;
++            return TRUE;
++        }
++#else
+             return set_ntstatus( NtQueryVirtualMemory( process, addr, MemoryRegionInformation, info, size, ret_size ));
++#endif
+         default:

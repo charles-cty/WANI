@@ -618,6 +618,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case (uint32_t)STATUS_CONFLICTING_ADDRESSES:
     case (uint32_t)STATUS_FREE_VM_NOT_AT_BASE:
     case (uint32_t)STATUS_MEMORY_NOT_ALLOCATED: return ERROR_INVALID_ADDRESS;
+    case (uint32_t)STATUS_INVALID_ADDRESS: return ERROR_UNEXP_NET_ERR;
     case (uint32_t)STATUS_UNABLE_TO_FREE_VM:
     case (uint32_t)STATUS_INVALID_PAGE_PROTECTION: return ERROR_INVALID_PARAMETER;
     case 0xc0000103: return ERROR_DIRECTORY;
@@ -1253,14 +1254,14 @@ NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_A
     if (client->UniqueThread || client->UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
         return STATUS_INVALID_CID;
     const ACCESS_MASK allowed = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
-        PROCESS_SET_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
+        PROCESS_SET_INFORMATION | PROCESS_TERMINATE | PROCESS_VM_OPERATION | SYNCHRONIZE;
     if (!access || (access & ~allowed)) return STATUS_ACCESS_DENIED;
     if (access & PROCESS_QUERY_INFORMATION) access |= PROCESS_QUERY_LIMITED_INFORMATION;
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
     return open_local_handle(free_handle_slot(), local_process, flags, access, result);
 }
 
-static NTSTATUS check_current_process(HANDLE process, ACCESS_MASK required)
+NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required)
 {
     if (process == NtCurrentProcess()) return STATUS_SUCCESS;
     const unsigned slot = find_handle(process);
@@ -1274,14 +1275,14 @@ static NTSTATUS check_current_process(HANDLE process, ACCESS_MASK required)
 
 NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
 {
-    const NTSTATUS access = check_current_process(process, PROCESS_TERMINATE);
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_TERMINATE);
     if (access) return access;
     wani_process_exit((uint32_t)status);
 }
 
 static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, ULONG* returned_length)
 {
-    const NTSTATUS access = check_current_process(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
 
     WCHAR* line = wani_command_line();
@@ -1323,7 +1324,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
-    const NTSTATUS access = check_current_process(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
     if (!result) return STATUS_ACCESS_VIOLATION;
 
@@ -1384,7 +1385,7 @@ NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, v
 {
     if (kind != ProcessDefaultHardErrorMode) return STATUS_INVALID_INFO_CLASS;
     if (length != sizeof(process_error_mode)) return STATUS_INFO_LENGTH_MISMATCH;
-    const NTSTATUS access = check_current_process(process, PROCESS_SET_INFORMATION);
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_SET_INFORMATION);
     if (access) return access;
     if (!value) return STATUS_ACCESS_VIOLATION;
     memcpy(&process_error_mode, value, sizeof(process_error_mode));

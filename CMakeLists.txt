@@ -124,6 +124,7 @@ if(WASI_SDK_DIR)
             patches/wine/0008-wasm-drive-type.patch patches/wine/0009-wasm-volume-path.patch
             patches/wine/0010-wasm-final-file-name.patch patches/wine/0011-wasm-file-storage-info.patch
             patches/wine/0012-wasm-batch-metadata.patch patches/wine/0013-wasm-file-allocation.patch
+            patches/wine/0014-wasm-memory-region-info.patch
             "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
             "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
@@ -141,6 +142,7 @@ if(WASI_SDK_DIR)
         add_executable(win32-tests-native tests/win32.c)
         add_executable(commandline-native tests/commandline.c)
         add_executable(file-operations-native tests/file-operations.c)
+        target_link_libraries(file-operations-native PRIVATE mincore)
         add_executable(nt-files-native tests/nt-files.c)
         target_link_libraries(nt-files-native PRIVATE mincore bcrypt advapi32)
         add_executable(directory-native tests/directory.c)
