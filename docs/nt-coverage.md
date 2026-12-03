@@ -169,12 +169,21 @@ architecture, and 64 KiB linear-memory pages. The address range describes the
 session's linear-memory quota. The memory fields describe the quota, backed
 pages, and the remaining quota. Other performance and VM counters are zero.
 
+`NtQuerySystemInformation` also accepts `SystemLogicalProcessorInformation`
+and `SystemNumaProcessorMap`. `NtQuerySystemInformationEx` accepts
+`SystemLogicalProcessorInformationEx` and `SystemCpuSetInformation`.
+They describe one guest processor in group 0 and NUMA node 0. The topology
+includes one core and one processor package. The extended query supports
+these relationships and `RelationAll`. A short topology buffer reports the
+required size. The CPU set query accepts the current process pseudohandle or
+a null process handle.
+
 ## Clocks
 
 The guest also implements `NtQuerySystemTime`, `NtQueryPerformanceCounter`,
 `NtGetTickCount`, `NtDelayExecution`, and `NtQuerySystemInformation` for
 `SystemTimeAdjustmentInformation`. Across these families the guest
-implements twenty-eight NT APIs. The worker gets UTC time, uptime,
+implements twenty-nine NT APIs. The worker gets UTC time, uptime,
 and the monotonic counter from Windows through NTDLL. The counter reports
 its tick rate and accepts a null frequency output. `NtGetTickCount` returns
 the low 32 bits of uptime in whole milliseconds.
@@ -259,6 +268,7 @@ original implementations through the guest NT layer.
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
+| Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle(FileDispositionInfo)` | `NtSetInformationFile(FileDispositionInformation)` | `open` with delete access and `file_delete_pending` |

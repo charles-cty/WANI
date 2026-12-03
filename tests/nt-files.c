@@ -188,6 +188,55 @@ static int check_file_locks(HANDLE input)
     return 0;
 }
 
+#ifdef __wasm__
+static int check_processor_topology(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    CHECK(system.dwNumberOfProcessors == 1 && system.dwActiveProcessorMask == 1);
+
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION legacy[3];
+    DWORD length = 0;
+    CHECK(!GetLogicalProcessorInformation(NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
+    CHECK(length == sizeof(legacy) && GetLogicalProcessorInformation(legacy, &length));
+    CHECK(legacy[0].Relationship == RelationProcessorCore && legacy[0].ProcessorMask == 1);
+    CHECK(legacy[1].Relationship == RelationNumaNode && legacy[1].NumaNode.NodeNumber == 0);
+
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX data[4];
+    length = 0;
+    CHECK(!GetLogicalProcessorInformationEx(RelationAll, NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
+    const DWORD required = length;
+    CHECK(required && required <= sizeof(data));
+    data[0].Size = 99;
+    --length;
+    CHECK(!GetLogicalProcessorInformationEx(RelationAll, data, &length) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER && length == required && data[0].Size == 99);
+    CHECK(GetLogicalProcessorInformationEx(RelationAll, data, &length) && length == required);
+    DWORD seen = 0;
+    for (DWORD offset = 0; offset < length;) {
+        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* record = (void*)((unsigned char*)data + offset);
+        CHECK(record->Size && record->Size <= length - offset && record->Relationship <= RelationGroup);
+        seen |= 1u << record->Relationship;
+        if (record->Relationship == RelationGroup)
+            CHECK(record->Group.ActiveGroupCount == 1 && record->Group.GroupInfo[0].ActiveProcessorMask == 1);
+        offset += record->Size;
+    }
+    CHECK(seen == ((1u << RelationProcessorCore) | (1u << RelationNumaNode) |
+        (1u << RelationProcessorPackage) | (1u << RelationGroup)));
+
+    ULONG node = 99;
+    GROUP_AFFINITY affinity = {0};
+    CHECK(GetNumaHighestNodeNumber(&node) && node == 0);
+    CHECK(GetNumaNodeProcessorMaskEx(0, &affinity) && affinity.Mask == 1 && affinity.Group == 0);
+    CHECK(!GetNumaNodeProcessorMaskEx(1, &affinity) && GetLastError() == ERROR_INVALID_PARAMETER && affinity.Mask == 1);
+    SYSTEM_CPU_SET_INFORMATION cpu;
+    CHECK(GetSystemCpuSetInformation(&cpu, sizeof(cpu), &length, GetCurrentProcess(), 0));
+    CHECK(length == sizeof(cpu) && cpu.Size == sizeof(cpu) && cpu.Type == CpuSetInformation &&
+        cpu.CpuSet.Group == 0 && cpu.CpuSet.LogicalProcessorIndex == 0 && cpu.CpuSet.NumaNodeIndex == node);
+    return 0;
+}
+#endif
+
 static int check_process_times(void)
 {
     const HANDLE process = GetCurrentProcess();
@@ -404,6 +453,10 @@ int main(int argc, char** argv)
     if (delay_error) return delay_error;
     const int process_times_error = check_process_times();
     if (process_times_error) return process_times_error;
+#ifdef __wasm__
+    const int topology_error = check_processor_topology();
+    if (topology_error) return topology_error;
+#endif
     LARGE_INTEGER realtime, first, last, rate, frequency;
     FILETIME ordinary, precise;
     CHECK(QueryClock(&realtime) == 0);

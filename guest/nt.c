@@ -173,6 +173,96 @@ static NTSTATUS query_time_adjustment(void* buffer, ULONG length, ULONG* require
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS copy_system_information(void* buffer, ULONG length, ULONG* required, const void* record, ULONG size)
+{
+    if (required) *required = size;
+    if (length < size) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    memcpy(buffer, record, size);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS query_legacy_topology(void* buffer, ULONG length, ULONG* required)
+{
+    static const SYSTEM_LOGICAL_PROCESSOR_INFORMATION records[] = {
+        {.ProcessorMask = 1, .Relationship = RelationProcessorCore},
+        {.ProcessorMask = 1, .Relationship = RelationNumaNode},
+        {.ProcessorMask = 1, .Relationship = RelationProcessorPackage}
+    };
+    return copy_system_information(buffer, length, required, records, sizeof(records));
+}
+
+static NTSTATUS query_numa_map(void* buffer, ULONG length, ULONG* required)
+{
+    static const SYSTEM_NUMA_INFORMATION map = {.ActiveProcessorsGroupAffinity = {{.Mask = 1}}};
+    const ULONG full_size = offsetof(SYSTEM_NUMA_INFORMATION, ActiveProcessorsGroupAffinity) + sizeof(GROUP_AFFINITY);
+    return copy_system_information(buffer, length, required, &map, length >= full_size ? full_size : sizeof(ULONG));
+}
+
+static NTSTATUS query_topology(LOGICAL_PROCESSOR_RELATIONSHIP kind, void* buffer, ULONG length, ULONG* required)
+{
+    static const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records[] = {
+        {
+            .Relationship = RelationProcessorCore,
+            .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) + sizeof(PROCESSOR_RELATIONSHIP),
+            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = 1}}}
+        },
+        {
+            .Relationship = RelationNumaNode,
+            .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode) + sizeof(NUMA_NODE_RELATIONSHIP),
+            .NumaNode = {.GroupCount = 1, .GroupMask = {.Mask = 1}}
+        },
+        {
+            .Relationship = RelationProcessorPackage,
+            .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) + sizeof(PROCESSOR_RELATIONSHIP),
+            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = 1}}}
+        },
+        {
+            .Relationship = RelationGroup,
+            .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Group) + sizeof(GROUP_RELATIONSHIP),
+            .Group = {.MaximumGroupCount = 1, .ActiveGroupCount = 1,
+                .GroupInfo = {{.MaximumProcessorCount = 1, .ActiveProcessorCount = 1, .ActiveProcessorMask = 1}}}
+        }
+    };
+
+    ULONG size = 0;
+    for (size_t i = 0; i < ARRAYSIZE(records); ++i)
+        if (kind == RelationAll || kind == records[i].Relationship) size += records[i].Size;
+    if (required) *required = size;
+    if (!size) return STATUS_UNSUCCESSFUL;
+    if (length < size) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    unsigned char* cursor = buffer;
+    for (size_t i = 0; i < ARRAYSIZE(records); ++i) {
+        if (kind != RelationAll && kind != records[i].Relationship) continue;
+        memcpy(cursor, &records[i], records[i].Size);
+        cursor += records[i].Size;
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS kind, void* query, ULONG query_length,
+    void* buffer, ULONG length, ULONG* required)
+{
+    if (kind == SystemLogicalProcessorInformationEx) {
+        LOGICAL_PROCESSOR_RELATIONSHIP relationship;
+        if (!query || query_length < sizeof(relationship)) return STATUS_INVALID_PARAMETER;
+        memcpy(&relationship, query, sizeof(relationship));
+        return query_topology(relationship, buffer, length, required);
+    }
+    if (kind == SystemCpuSetInformation) {
+        HANDLE process;
+        if (!query || query_length < sizeof(process)) return STATUS_INVALID_PARAMETER;
+        memcpy(&process, query, sizeof(process));
+        if (process && process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+        const SYSTEM_CPU_SET_INFORMATION cpu = {.Size = sizeof(cpu), .Type = CpuSetInformation,
+            .CpuSet = {.Id = 0x100}};
+        const NTSTATUS status = copy_system_information(buffer, length, required, &cpu, sizeof(cpu));
+        return status == STATUS_INFO_LENGTH_MISMATCH ? STATUS_BUFFER_TOO_SMALL : status;
+    }
+    return STATUS_INVALID_INFO_CLASS;
+}
+
 NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* buffer, ULONG length, ULONG* required)
 {
     ULONG size;
@@ -180,6 +270,8 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     case SystemBasicInformation: size = sizeof(SYSTEM_BASIC_INFORMATION); break;
     case SystemCpuInformation: size = sizeof(SYSTEM_CPU_INFORMATION); break;
     case SystemPerformanceInformation: size = sizeof(SYSTEM_PERFORMANCE_INFORMATION); break;
+    case SystemLogicalProcessorInformation: return query_legacy_topology(buffer, length, required);
+    case SystemNumaProcessorMap: return query_numa_map(buffer, length, required);
     case SystemTimeAdjustmentInformation: return query_time_adjustment(buffer, length, required);
     default: return STATUS_INVALID_INFO_CLASS;
     }
@@ -376,6 +468,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0: return ERROR_SUCCESS;
     case 0x80000006: return ERROR_NO_MORE_FILES;
     case 0x80000005: return ERROR_MORE_DATA;
+    case (uint32_t)STATUS_UNSUCCESSFUL: return ERROR_GEN_FAILURE;
     case 0xc000000f: return ERROR_FILE_NOT_FOUND;
     case 0xc0000017: return ERROR_NOT_ENOUGH_MEMORY;
     case 0xc0000103: return ERROR_DIRECTORY;

@@ -259,3 +259,8 @@ for WASM. `GlobalMemoryStatusEx` reports the session's linear-memory quota
 and how much remains. Backed pages continue to count toward the quota when
 the heap releases a block. Wine can cache a memory status reading for up to
 one second.
+
+Processor topology queries from `GetLogicalProcessorInformation`,
+`GetLogicalProcessorInformationEx`, and `GetSystemCpuSetInformation`
+describe one guest CPU in processor group 0. `GetNumaHighestNodeNumber` and
+`GetNumaNodeProcessorMaskEx` describe NUMA node 0 with processor mask 1.
