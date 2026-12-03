@@ -21,6 +21,7 @@ static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
 static_assert(sizeof(wani_file_info) == 56);
+static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
 static_assert(sizeof(wani_volume_info) == 528 && offsetof(wani_volume_info, label) == 16);
 static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_info, name) == 12);
@@ -162,7 +163,13 @@ inline bool valid_allocation_query(std::uint64_t offset, std::uint64_t length, s
 }
 inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
 {
-    if (operation == Operation::file_query) {
+    if (operation == Operation::path_info) {
+        switch (kind) {
+        case WANI_PATH_BASIC: return sizeof(wani_file_info);
+        case WANI_FILE_STAT: return sizeof(wani_file_stat);
+        case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
+        }
+    } else if (operation == Operation::file_query) {
         switch (kind) {
         case WANI_FILE_BASIC: return sizeof(wani_file_info);
         case WANI_FILE_IDENTITY: return sizeof(wani_file_identity);
@@ -171,6 +178,8 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_COMPRESSION: return sizeof(wani_file_storage);
         case WANI_FILE_SUMMARY:
         case WANI_FILE_SUMMARY_WITH_VOLUME: return sizeof(wani_file_summary);
+        case WANI_FILE_STAT: return sizeof(wani_file_stat);
+        case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
         }
     } else if (operation == Operation::volume_query) {
         switch (kind) {
@@ -195,7 +204,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_reopen:
         return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
     case Operation::path_info:
-        return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES;
+        return request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES &&
+            metadata_size(request.operation, request.flags) != 0;
     case Operation::file_name:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_FILE_NAME_BYTES &&
             !(request.length & 1);

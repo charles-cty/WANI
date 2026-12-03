@@ -268,13 +268,34 @@ FileResult File::information(wani_file_info& info) const
     return {};
 }
 
-FileResult File::path_information(std::string_view path, wani_file_info& info) const
+std::uint32_t File::open_metadata(std::string_view path, File& result) const
 {
-    if (path.size() > WANI_MAX_PATH_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
-    File file;
-    const auto status = open_path(path, WANI_OPEN_METADATA, file, true);
-    if (status) return {status};
-    return file.information(info);
+    if (path.size() > WANI_MAX_PATH_BYTES) return WANI_STATUS_INVALID_PARAMETER;
+    return open_path(path, WANI_OPEN_METADATA, result, true);
+}
+
+FileResult File::stat(wani_file_stat& result) const
+{
+    wani_file_stat info{};
+    IO_STATUS_BLOCK io{};
+    // The bounded record matches the pointer-free FileStatBasicInformation result.
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info,
+        sizeof(info), static_cast<FILE_INFORMATION_CLASS>(77)); // FileStatBasicInformation
+    if (!status) {
+        info.reserved = 0;
+        result = info;
+    }
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::case_sensitivity(std::uint32_t& result) const
+{
+    ULONG flags{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &flags,
+        sizeof(flags), static_cast<FILE_INFORMATION_CLASS>(71)); // FileCaseSensitiveInformation
+    if (!status) result = (flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR) ? WANI_FILE_CASE_SENSITIVE_DIRECTORY : 0;
+    return {static_cast<std::uint32_t>(status)};
 }
 
 FileResult File::identity(wani_file_identity& result) const

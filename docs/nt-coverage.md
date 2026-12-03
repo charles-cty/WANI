@@ -1,9 +1,14 @@
 # Guest NT API coverage
 
-The guest implements 37 NT APIs, including 18 file and directory APIs. File and
+The guest implements 38 NT APIs, including 19 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
-excludes functions that only return an unsupported-operation error.
+includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
+stubs.
+
+The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
+`Nt*` names. The guest implements 38 of those names (7.7%). This count covers
+entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
 | --- | --- |
@@ -15,13 +20,14 @@ excludes functions that only return an unsupported-operation error.
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
 | `NtDuplicateObject` | Duplicate a file or directory handle within the current guest process with the same access |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, and default data stream classes |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, and case sensitivity classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Same flush with zero flags and an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, mark a writable output as sparse, or zero a range in a writable output |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory under either grant |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF for a file or directory under either grant |
+| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, and `FileCaseSensitiveInformation` for a file or directory under either grant |
 | `NtQueryDirectoryFile` | Synchronous enumeration with six record classes, including 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
@@ -68,9 +74,18 @@ select the duplicate's inherit and close-protection flags with
 `OBJ_INHERIT` and `OBJ_PROTECT_CLOSE`. Add `DUPLICATE_SAME_ATTRIBUTES`
 to copy the source flags. Each handle can close independently.
 
-Path attribute queries accept both grant roots, ordinary files, and directories.
-A trailing separator requires a directory. The queries do not consume a guest
-handle or change the rights granted by an open call.
+Path metadata queries accept both grant roots, ordinary files, and directories.
+A trailing separator requires a directory. The broker opens and closes a
+temporary metadata handle within the grant. The query consumes no session handle.
+
+The stat classes report sizes, timestamps, file IDs, and attributes. The basic
+stat class also includes volume identity and device information. In
+`FileStatInformation`, `EffectiveAccess` reports the access of the guest handle
+or `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for a by-name query. Case sensitivity
+reports the backing directory's attribute. All three classes require a buffer
+at least as large as the result record. On success, `IO_STATUS_BLOCK.Information`
+is the exact size written. The host filesystem must support the corresponding
+NT query on the opened object.
 
 Synchronous, read-only opens with `FILE_OPEN_FOR_BACKUP_INTENT` can open an
 existing directory. A generic-read open with read sharing or all three share
@@ -348,6 +363,8 @@ original implementations through the guest NT layer.
 | Move a new output file to an unused path in the output grant | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
+| Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat or case sensitivity selector |
+| Query case sensitivity by handle | `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` | `NtQueryInformationFile(FileCaseSensitiveInformation)` | `file_query` with the case sensitivity selector |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_query` with the alignment or compression selector |
 | Query sector sizes and alignment | `GetFileInformationByHandleEx(FileStorageInfo)` | `NtQueryVolumeInformationFile(FileFsSectorSizeInformation)` | `volume_query` with the sectors selector |
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
@@ -390,7 +407,10 @@ fixed-address reservations beyond the current backing.
 The directory suite compares the encoded names returned by Wine's narrow
 enumeration functions with native Windows in both ANSI and OEM modes.
 It compares the filesystem name, flags, and maximum name length returned on
-open file and directory handles, and checks native NT short-buffer behavior.
+open file and directory handles. It also compares file IDs, directory case
+flags, and short-buffer results for the stat and case sensitivity queries. A
+guest policy test checks that by-name lookup rejects a junction to a location
+outside the grant and preserves the output buffer.
 
 `tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
 functions in the WASM run. It checks direct opens, attribute queries, explicit
@@ -410,7 +430,7 @@ workflows that combine the families, using independent programs as test cases.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, metadata-only opens, exclusive creation, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, sparse marking and copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, clearing sparse mode, directory rename, and removal by path |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths, LX stat records, and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, startup and live standard handles, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory | Console input |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |

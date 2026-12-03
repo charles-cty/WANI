@@ -13,9 +13,10 @@ those updates and the fixed-size queries. The consolidation reduced the count
 to 31 at `c17e0b0`. The current ABI has **40 imports**. File, directory, and
 volume operations account for 21 of the 40 imports (52.5%). Standard streams
 account for three more. An environment import retrieves the startup values
-that the launcher grants. Drawbridge's stream family accounts for 12 of its 36
-calls (33%) and includes network and memory-mapping operations. The WANI
-broker has 27 guest-requested operations plus session completion.
+that the launcher grants. The 2011 Drawbridge ABI had 36 calls, four fewer
+than the current WANI ABI. Its 12 stream calls (33%) also cover networking
+and mappings. The WANI broker has 27 guest-requested operations plus session
+completion.
 [Current ABI](runtime-design.md#internal-guest-abi) ·
 [Current broker protocol](../src/common/protocol.hpp#L12)
 
@@ -100,6 +101,9 @@ little information about implementation and review cost.
 
 The consolidation keeps `path_info` for grant-relative lookup without a guest
 handle and `file_name` for variable-length normalized names and partial results.
+The same stat and case sensitivity selectors serve both `path_info` and
+`file_query`. The broker resolves the path under a grant or uses the already
+open session handle, then returns the same bounded record.
 Duplication shares open state and allocates another ID. Reopen creates
 independent state under read or metadata rules. Deletion and renaming require
 delete access. Resize charges the write budget on extension. Standard streams

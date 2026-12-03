@@ -11,6 +11,8 @@
 #define QueryDirectory NtQueryDirectoryFile
 #define QueryDirectoryEx NtQueryDirectoryFileEx
 #define QueryFile NtQueryInformationFile
+#define QueryByName NtQueryInformationByName
+#define GetInfoByName GetFileInformationByName
 #define QueryVolume NtQueryVolumeInformationFile
 #define OpenDirectory NtOpenFile
 #define MakePath RtlDosPathNameToNtPathName_U
@@ -25,6 +27,8 @@ NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, P
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,BOOLEAN,PUNICODE_STRING,BOOLEAN);
 typedef NTSTATUS (NTAPI *QueryExFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,ULONG,PUNICODE_STRING);
 typedef NTSTATUS (NTAPI *MetadataFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
+typedef NTSTATUS (NTAPI *MetadataByNameFn)(POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
+typedef BOOL (WINAPI *GetInfoByNameFn)(LPCWSTR,FILE_INFO_BY_NAME_CLASS,LPVOID,DWORD);
 typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG);
 typedef BOOLEAN (NTAPI *PathFn)(PCWSTR,PUNICODE_STRING,PWSTR*,PVOID);
 typedef void (NTAPI *FreeFn)(PUNICODE_STRING);
@@ -33,6 +37,8 @@ typedef NTSTATUS (NTAPI *QueryLinkFn)(HANDLE,PUNICODE_STRING,PULONG);
 static QueryFn QueryDirectory;
 static QueryExFn QueryDirectoryEx;
 static MetadataFn QueryFile, QueryVolume;
+static MetadataByNameFn QueryByName;
+static GetInfoByNameFn GetInfoByName;
 static OpenFn OpenDirectory;
 static PathFn MakePath;
 static FreeFn FreePath;
@@ -98,6 +104,65 @@ static int check_metadata_buffers(HANDLE file)
     const NTSTATUS status = QueryVolume(file, &io, result, 25, 1);
     CHECK(status == (full_size > 25 ? TEST_BUFFER_OVERFLOW : 0));
     CHECK(io.Information == (full_size > 25 ? 25 : full_size));
+    return 0;
+}
+
+static int check_file_stat(HANDLE file)
+{
+    const WCHAR path[] = L"input/file001.txt";
+    FILE_STAT_BASIC_INFORMATION by_handle, by_name;
+    IO_STATUS_BLOCK io;
+    CHECK(QueryFile(file, &io, &by_handle, sizeof(by_handle), 77 /* FileStatBasicInformation */) == 0);
+    CHECK(io.Information == sizeof(by_handle) && by_handle.EndOfFile.QuadPart == 1);
+    by_name.FileId.QuadPart = -1;
+    CHECK(!GetInfoByName(path, FileStatBasicByNameInfo, &by_name, sizeof(by_name) - 1));
+    CHECK(GetLastError() == ERROR_BAD_LENGTH && by_name.FileId.QuadPart == -1);
+    CHECK(GetInfoByName(path, FileStatBasicByNameInfo, &by_name, sizeof(by_name)));
+    CHECK(by_name.EndOfFile.QuadPart == by_handle.EndOfFile.QuadPart &&
+        by_name.AllocationSize.QuadPart == by_handle.AllocationSize.QuadPart &&
+        by_name.FileId.QuadPart == by_handle.FileId.QuadPart &&
+        by_name.VolumeSerialNumber.QuadPart == by_handle.VolumeSerialNumber.QuadPart);
+    for (size_t i = 0; i < sizeof(by_name.FileId128.Identifier); ++i)
+        CHECK(by_name.FileId128.Identifier[i] == by_handle.FileId128.Identifier[i]);
+    emit(&by_name.VolumeSerialNumber, sizeof(by_name.VolumeSerialNumber));
+    emit(&by_name.FileId128, sizeof(by_name.FileId128));
+
+    FILE_STAT_INFORMATION stat;
+    CHECK(GetInfoByName(path, FileStatByNameInfo, &stat, sizeof(stat)));
+    CHECK(stat.FileId.QuadPart == by_name.FileId.QuadPart && stat.NumberOfLinks == by_name.NumberOfLinks);
+#ifdef __wasm__
+    CHECK(stat.EffectiveAccess == (FILE_READ_ATTRIBUTES | SYNCHRONIZE));
+#endif
+    CHECK(QueryFile(file, &io, &stat, sizeof(stat), 68 /* FileStatInformation */) == 0);
+    CHECK(io.Information == sizeof(stat) && stat.FileId.QuadPart == by_name.FileId.QuadPart);
+#ifdef __wasm__
+    CHECK(stat.EffectiveAccess == FILE_GENERIC_READ);
+#endif
+
+    UNICODE_STRING name;
+    CHECK(MakePath(path, &name, NULL, NULL));
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    by_name.FileId.QuadPart = -1;
+    CHECK(QueryByName(&attributes, &io, &by_name, sizeof(by_name) - 1, 77) == TEST_LENGTH_MISMATCH);
+    CHECK(by_name.FileId.QuadPart == -1);
+    CHECK(QueryByName(&attributes, &io, &by_name, sizeof(by_name), 77) == 0);
+    FreePath(&name);
+    CHECK(io.Information == sizeof(by_name) && by_name.FileId.QuadPart == by_handle.FileId.QuadPart);
+    CHECK(!GetInfoByName(L"input/absent.txt", FileStatBasicByNameInfo, &by_name, sizeof(by_name)));
+    CHECK(GetLastError() == ERROR_FILE_NOT_FOUND && by_name.FileId.QuadPart == by_handle.FileId.QuadPart);
+
+    const HANDLE directory = CreateFileW(L"input", GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    CHECK(directory != INVALID_HANDLE_VALUE);
+    FILE_CASE_SENSITIVE_INFO named_case, handle_case;
+    named_case.Flags = UINT32_MAX;
+    CHECK(!GetInfoByName(L"input", FileCaseSensitiveByNameInfo, &named_case, sizeof(named_case) - 1));
+    CHECK(GetLastError() == ERROR_BAD_LENGTH && named_case.Flags == UINT32_MAX);
+    CHECK(GetInfoByName(L"input", FileCaseSensitiveByNameInfo, &named_case, sizeof(named_case)));
+    CHECK(GetFileInformationByHandleEx(directory, FileCaseSensitiveInfo, &handle_case, sizeof(handle_case)));
+    CHECK(named_case.Flags == handle_case.Flags && CloseHandle(directory));
+    word(named_case.Flags);
     return 0;
 }
 
@@ -518,14 +583,16 @@ int main(void)
     QueryDirectory = (QueryFn)GetProcAddress(module, "NtQueryDirectoryFile");
     QueryDirectoryEx = (QueryExFn)GetProcAddress(module, "NtQueryDirectoryFileEx");
     QueryFile = (MetadataFn)GetProcAddress(module, "NtQueryInformationFile");
+    QueryByName = (MetadataByNameFn)GetProcAddress(module, "NtQueryInformationByName");
+    GetInfoByName = (GetInfoByNameFn)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "GetFileInformationByName");
     QueryVolume = (MetadataFn)GetProcAddress(module, "NtQueryVolumeInformationFile");
     OpenDirectory = (OpenFn)GetProcAddress(module, "NtOpenFile");
     MakePath = (PathFn)GetProcAddress(module, "RtlDosPathNameToNtPathName_U");
     FreePath = (FreeFn)GetProcAddress(module, "RtlFreeUnicodeString");
     OpenLink = (OpenLinkFn)GetProcAddress(module, "NtOpenSymbolicLinkObject");
     QueryLink = (QueryLinkFn)GetProcAddress(module, "NtQuerySymbolicLinkObject");
-    CHECK(QueryDirectory && QueryDirectoryEx && QueryFile && QueryVolume && OpenDirectory && MakePath && FreePath &&
-        OpenLink && QueryLink);
+    CHECK(QueryDirectory && QueryDirectoryEx && QueryFile && QueryByName && GetInfoByName && QueryVolume &&
+        OpenDirectory && MakePath && FreePath && OpenLink && QueryLink);
 #endif
     const int extended_error = check_extended_query();
     if (extended_error) return extended_error;
@@ -536,6 +603,8 @@ int main(void)
     HANDLE file = CreateFileW(L"input/file001.txt", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
+    const int stat_error = check_file_stat(file);
+    if (stat_error) return stat_error;
     const int metadata_error = check_metadata_buffers(file);
     if (metadata_error) return metadata_error;
     int stream_error = check_stream_metadata(file, FALSE);

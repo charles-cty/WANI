@@ -74,6 +74,10 @@ int main(void)
     CHECK(FindFirstFileW(L"output/junction/*", &data) == INVALID_HANDLE_VALUE);
     CHECK(GetFileAttributesW(L"input/junction") == INVALID_FILE_ATTRIBUTES);
     CHECK(GetFileAttributesW(L"output/junction/secret") == INVALID_FILE_ATTRIBUTES);
+    FILE_STAT_BASIC_INFORMATION stat;
+    stat.FileId.QuadPart = -1;
+    CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatBasicByNameInfo, &stat, sizeof(stat)));
+    CHECK(stat.FileId.QuadPart == -1);
     CHECK(!CreateDirectoryW(L"input/denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!CreateDirectoryW(L"output/junction/denied", NULL));
     CHECK(!CreateDirectoryW(L"output/../external/denied", NULL));

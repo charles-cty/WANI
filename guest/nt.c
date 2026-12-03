@@ -1477,8 +1477,9 @@ NTSTATUS WINAPI NtOpenFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES
         sharing, FILE_OPEN, options, NULL, 0);
 }
 
-static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* info)
+static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_t kind, void* info)
 {
+    if (!attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer) return STATUS_ACCESS_VIOLATION;
     if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
     GuestPath resolved;
@@ -1488,7 +1489,7 @@ static NTSTATUS query_path(const OBJECT_ATTRIBUTES* attributes, wani_file_info* 
     uint32_t length;
     status = utf8_path(&resolved.relative, path, &length);
     if (status) return status;
-    return (NTSTATUS)wani_get_path_info(resolved.grant, path, length, info);
+    return (NTSTATUS)wani_get_path_info(resolved.grant | (kind << WANI_PATH_QUERY_SHIFT), path, length, info);
 }
 
 static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
@@ -1505,7 +1506,7 @@ static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
 NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_BASIC_INFORMATION* basic)
 {
     wani_file_info info;
-    NTSTATUS status = query_path(attributes, &info);
+    NTSTATUS status = query_path_metadata(attributes, WANI_PATH_BASIC, &info);
     if (status) return status;
     *basic = basic_information(&info);
     return STATUS_SUCCESS;
@@ -1601,12 +1602,90 @@ static FILE_NETWORK_OPEN_INFORMATION network_open_information(const wani_file_in
 NTSTATUS WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_NETWORK_OPEN_INFORMATION* full)
 {
     wani_file_info info;
-    const NTSTATUS status = query_path(attributes, &info);
+    const NTSTATUS status = query_path_metadata(attributes, WANI_PATH_BASIC, &info);
     if (!status) {
         const FILE_NETWORK_OPEN_INFORMATION result = network_open_information(&info);
         memcpy(full, &result, sizeof(result));
     }
     return status;
+}
+
+_Static_assert(sizeof(FILE_STAT_BASIC_INFORMATION) == sizeof(wani_file_stat) &&
+    offsetof(FILE_STAT_BASIC_INFORMATION, VolumeSerialNumber) == offsetof(wani_file_stat, volume_serial),
+    "File stat record layout");
+_Static_assert(offsetof(FILE_STAT_INFORMATION, EffectiveAccess) == offsetof(wani_file_stat, device_type),
+    "File stat prefix layout");
+
+static ULONG extended_file_information(FILE_INFORMATION_CLASS kind, uint32_t* query)
+{
+    switch (kind) {
+    case FileStatInformation:
+        *query = WANI_FILE_STAT;
+        return sizeof(FILE_STAT_INFORMATION);
+    case FileStatBasicInformation:
+        *query = WANI_FILE_STAT;
+        return sizeof(FILE_STAT_BASIC_INFORMATION);
+    case FileCaseSensitiveInformation:
+        *query = WANI_FILE_CASE_SENSITIVITY;
+        return sizeof(ULONG);
+    default: return 0;
+    }
+}
+
+static void copy_extended_file_information(FILE_INFORMATION_CLASS kind, void* result,
+    const wani_file_stat* stat, ULONG access, ULONG size)
+{
+    if (kind == FileStatInformation) {
+        FILE_STAT_INFORMATION info;
+        memcpy(&info, stat, offsetof(FILE_STAT_INFORMATION, EffectiveAccess));
+        info.EffectiveAccess = access;
+        memcpy(result, &info, sizeof(info));
+    } else if (kind == FileCaseSensitiveInformation) {
+        ULONG flags;
+        memcpy(&flags, stat, sizeof(flags));
+        flags = (flags & WANI_FILE_CASE_SENSITIVE_DIRECTORY) ? FILE_CS_FLAG_CASE_SENSITIVE_DIR : 0;
+        memcpy(result, &flags, sizeof(flags));
+    } else memcpy(result, stat, size);
+}
+
+NTSTATUS WINAPI NtQueryInformationByName(OBJECT_ATTRIBUTES* attributes, IO_STATUS_BLOCK* io, void* result,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    io->Information = 0;
+    uint32_t query;
+    const ULONG size = extended_file_information(kind, &query);
+    if (!size) return io->Status = STATUS_INVALID_INFO_CLASS;
+    if (length < size) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (!result) return io->Status = STATUS_ACCESS_VIOLATION;
+    wani_file_stat stat;
+    const NTSTATUS status = query_path_metadata(attributes, query, &stat);
+    if (!status) {
+        copy_extended_file_information(kind, result, &stat, FILE_READ_ATTRIBUTES | SYNCHRONIZE, size);
+        io->Information = size;
+    }
+    return io->Status = status;
+}
+
+BOOL WINAPI GetFileInformationByName(const WCHAR* path, FILE_INFO_BY_NAME_CLASS kind, void* result, DWORD length)
+{
+    FILE_INFORMATION_CLASS information;
+    switch (kind) {
+    case FileStatByNameInfo: information = FileStatInformation; break;
+    case FileStatBasicByNameInfo: information = FileStatBasicInformation; break;
+    case FileCaseSensitiveByNameInfo: information = FileCaseSensitiveInformation; break;
+    case FileStatLxByNameInfo: return set_ntstatus(STATUS_NOT_SUPPORTED);
+    default: return set_ntstatus(STATUS_INVALID_PARAMETER);
+    }
+    UNICODE_STRING name;
+    NTSTATUS status = RtlDosPathNameToNtPathName_U_WithStatus(path, &name, NULL, NULL);
+    if (status) return set_ntstatus(status);
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IO_STATUS_BLOCK io;
+    status = NtQueryInformationByName(&attributes, &io, result, length, information);
+    RtlFreeUnicodeString(&name);
+    return set_ntstatus(status);
 }
 
 static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info, const GuestOpenFile* file)
@@ -1687,6 +1766,19 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    uint32_t query;
+    const ULONG extended = extended_file_information(kind, &query);
+    if (extended) {
+        if (length < extended) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+        wani_file_stat stat;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, query, &stat);
+        if (!status) {
+            copy_extended_file_information(kind, buffer, &stat, handles[slot].file->access, extended);
+            io->Information = extended;
+        }
+        return io->Status = status;
+    }
     ULONG required;
     switch (kind) {
     case FilePositionInformation: required = sizeof(FILE_POSITION_INFORMATION); break;

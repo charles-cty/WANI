@@ -40,7 +40,7 @@ execution without returning.
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
-| `path_info` | Query basic file metadata for a relative path under either grant |
+| `path_info` | Query a fixed-size metadata record for a relative path under either grant |
 | `file_query` | Query fixed-size metadata for an open file or directory |
 | `volume_query` | Query fixed-size metadata for the volume of an open file or directory |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
@@ -86,7 +86,7 @@ stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
-path_info(directory:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
+path_info(options:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
 file_query(handle:i32, kind:i32, result_out:i32) -> i32
 volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
@@ -179,12 +179,17 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_COMPRESSION` (5) | `wani_file_storage` with stored size, compression format, and unit, chunk, and cluster shifts | 24 |
 | `WANI_FILE_SUMMARY` (6) | `wani_file_summary` with basic metadata, index, and alignment | 80 |
 | `WANI_FILE_SUMMARY_WITH_VOLUME` (7) | Same summary with the 32-bit volume serial number when available | 80 |
+| `WANI_FILE_STAT` (8) | `wani_file_stat` with sizes, timestamps, attributes, link count, file IDs, and volume and device information | 104 |
+| `WANI_FILE_CASE_SENSITIVITY` (9) | A 32-bit flags word with bit 0 set for a case-sensitive directory | 4 |
 
 Unused storage fields are zero. Summary queries require the index, basic
 metadata, and alignment to succeed. The serial field is zero when omitted or
 when the optional volume query fails. The guest uses the summary for
 `FileAllInformation` and includes the volume serial for
 `GetFileInformationByHandle`, with one broker round trip for each call.
+The stat record has a zero reserved field. It carries metadata from one
+native query and contains no host access mask. The guest supplies its own
+access mask when it constructs `FileStatInformation`.
 
 | Volume selector | Result | Bytes |
 | --- | --- | ---: |
@@ -205,11 +210,15 @@ attributes. Wine uses this result when `GetVolumeInformationByHandleW` asks
 for both groups, so it can preserve the first group's outputs if the second
 group fails or has a short buffer.
 
-`path_info` accepts the same grant IDs and UTF-8 path components as `open`.
-An empty path selects the grant root. A trailing slash or backslash requires a
-directory. The broker opens the object with metadata access, queries it, and
-closes it within the request. No session handle is issued. The worker validates
-both buffers and copies the path before writing a successful `wani_file_info`.
+`path_info` uses bits 0 through 15 of `options` for the grant ID. Bits 16
+through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_STAT` (8), or
+`WANI_FILE_CASE_SENSITIVITY` (9). Basic returns `wani_file_info`. The other
+two selectors return the same records as `file_query`. The UTF-8 paths use
+the same components as `open`. An empty path selects the grant root. A trailing
+slash or backslash requires a directory. The broker opens the object with
+metadata access, queries it, and closes it within the request. The query
+consumes no session handle. The worker validates both buffers and copies
+the path before writing the result. A failed query preserves the destination.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
 refund it. Both resize and flush require output-file write authority.

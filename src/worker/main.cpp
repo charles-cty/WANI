@@ -53,15 +53,14 @@ bool exchange(wani::Request request, wani::Response& response)
                 fits != (response.status == WANI_STATUS_SUCCESS) ||
                 response.payload_bytes != (fits ? response.value : request.length)) return false;
         } else if (response.value || response.payload_bytes) return false;
-    } else if (request.operation == wani::Operation::path_info) {
-        if (response.payload_bytes != (response.status ? 0 : sizeof(wani_file_info))) return false;
     } else if (request.operation == wani::Operation::clock_zone) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_time_zone))) return false;
     } else if (request.operation == wani::Operation::clock_calendar) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_calendar_time))) return false;
     } else if (request.operation == wani::Operation::clock_zone_lookup) {
         if (response.payload_bytes != (response.status ? 0 : wani::zone_lookup_result_bytes(request.flags))) return false;
-    } else if (request.operation == wani::Operation::file_query || request.operation == wani::Operation::volume_query) {
+    } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::file_query ||
+        request.operation == wani::Operation::volume_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags)))
             return false;
     } else if (response.payload_bytes != 0) return false;
@@ -470,21 +469,25 @@ m3ApiRawFunction(path_info)
 {
     (void)runtime; (void)_ctx;
     m3ApiReturnType(std::uint32_t);
-    m3ApiGetArg(std::uint32_t, directory);
+    m3ApiGetArg(std::uint32_t, options);
     m3ApiGetArg(std::uint32_t, path);
     m3ApiGetArg(std::uint32_t, length);
     m3ApiGetArg(std::uint32_t, result);
-    if (!range(_mem, path, length) || !range(_mem, result, sizeof(wani_file_info))) return invalid_memory;
+    const auto kind = options >> WANI_PATH_QUERY_SHIFT;
+    const auto size = wani::metadata_size(wani::Operation::path_info, kind);
+    if (!size) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
+    if (!range(_mem, path, length) || !range(_mem, result, size)) return invalid_memory;
     if (length > WANI_MAX_PATH_BYTES) m3ApiReturn(WANI_STATUS_INVALID_PARAMETER);
     memcpy(channel.payload, static_cast<unsigned char*>(_mem) + path, length);
     wani::Request request{};
     request.operation = wani::Operation::path_info;
-    request.handle = directory;
+    request.handle = options & WANI_PATH_GRANT_MASK;
+    request.flags = kind;
     request.length = length;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (!response.status)
-        memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, sizeof(wani_file_info));
+        memcpy(static_cast<unsigned char*>(_mem) + result, channel.payload, size);
     m3ApiReturn(response.status);
 }
 
