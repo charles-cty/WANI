@@ -63,9 +63,15 @@ errors are returned to the application without a dialog.
 
 The two output streams share a cumulative budget equal to `--write-mib`, separate from the file-write budget. Individual broker requests remain limited to 65,536 bytes. Guest file I/O still uses the existing capability and streaming implementation.
 
+Use `OpenProcess` with `GetCurrentProcessId()` to obtain a real guest handle.
+Choose query, set-information, or terminate access for the operation. The
+handle is local to the guest and supports `CloseHandle` and `DuplicateHandle`.
+`ProcessIdToSessionId` reports session zero for the current guest.
+
 The launcher returns all 32 bits of the application exit code. Return from
 `main`, call `ExitProcess`, or call `TerminateProcess` with
-`GetCurrentProcess()`. Session completion releases remaining file handles,
+`GetCurrentProcess()` or a guest handle with `PROCESS_TERMINATE`. Session
+completion releases remaining file handles,
 including handles marked for deletion on close. Engine and transport
 failures produce runtime diagnostics. The session transport
 carries application status separately from worker status at completion.

@@ -201,6 +201,47 @@ static int check_process_error_mode(HANDLE file)
     return 0;
 }
 
+static int check_process_handles(void)
+{
+    const HANDLE current = GetCurrentProcess();
+    const DWORD id = GetCurrentProcessId();
+    CHECK(!OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0) && GetLastError() == ERROR_INVALID_PARAMETER);
+    DWORD count, flags;
+    CHECK(GetProcessHandleCount(current, &count));
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, TRUE, id);
+    CHECK(query && query != current && GetProcessId(query) == id);
+    CHECK(GetHandleInformation(query, &flags) && (flags & HANDLE_FLAG_INHERIT));
+    DWORD live;
+    CHECK(GetProcessHandleCount(current, &live) && live == count + 1);
+    DWORD session, direct;
+    ULONG returned;
+    CHECK(ProcessIdToSessionId(id, &session));
+    CHECK(QueryProcess(query, (PROCESSINFOCLASS)24, &direct, sizeof(direct), &returned) == 0);
+    CHECK(returned == sizeof(direct) && session == direct);
+
+    HANDLE copy;
+    CHECK(DuplicateHandle(current, query, current, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(CloseHandle(query) && GetProcessId(copy) == id);
+    CHECK(!TerminateProcess(copy, 99) && GetLastError() == ERROR_ACCESS_DENIED);
+    const PROCESSINFOCLASS error_mode = (PROCESSINFOCLASS)12;
+    ULONG mode;
+    CHECK(QueryProcess(copy, error_mode, &mode, sizeof(mode), NULL) == 0);
+    CHECK(SetProcess(copy, error_mode, &mode, sizeof(mode)) == (NTSTATUS)0xc0000022);
+    HANDLE setter = OpenProcess(PROCESS_SET_INFORMATION, FALSE, id);
+    CHECK(setter && SetProcess(setter, error_mode, &mode, sizeof(mode)) == 0 && CloseHandle(setter));
+    HANDLE sync = OpenProcess(SYNCHRONIZE, FALSE, id);
+    CHECK(sync && !GetProcessId(sync) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(sync) && CloseHandle(copy));
+    CHECK(!GetProcessId(copy) && GetLastError() == ERROR_INVALID_HANDLE);
+    DWORD after;
+    CHECK(GetProcessHandleCount(current, &after) && after == count);
+#ifdef __wasm__
+    CHECK(!OpenProcess(PROCESS_VM_READ, FALSE, id) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, id ^ 1u) && GetLastError() == ERROR_INVALID_PARAMETER);
+#endif
+    return 0;
+}
+
 static void clear_name_tail(WCHAR* name, SIZE_T units)
 {
     SIZE_T i = 0;
@@ -788,6 +829,8 @@ int main(int argc, char** argv)
     if (locks_error) return locks_error;
     const int process_information_error = check_process_information(input);
     if (process_information_error) return process_information_error;
+    const int process_handles_error = check_process_handles();
+    if (process_handles_error) return process_handles_error;
     const int error_mode_error = check_process_error_mode(input);
     if (error_mode_error) return error_mode_error;
     const int handle_flags_error = check_handle_flags(input);

@@ -191,12 +191,18 @@ static int check_explicit_exit(const char* action)
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "before", 6, &count, NULL) || count != 6) return 84;
     const DWORD code = 0xf1234567u;
     if (equal(action, "exit")) ExitProcess(code);
+    if (equal(action, "terminate-handle")) {
+        const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, GetCurrentProcessId());
+        if (!process) return 88;
+        return TerminateProcess(process, code) ? 85 : 86;
+    }
     return TerminateProcess(GetCurrentProcess(), code) ? 85 : 86;
 }
 
 int main(int argc, char** argv)
 {
-    if (argc == 2 && (equal(argv[1], "exit") || equal(argv[1], "terminate"))) return check_explicit_exit(argv[1]);
+    if (argc == 2 && (equal(argv[1], "exit") || equal(argv[1], "terminate") || equal(argv[1], "terminate-handle")))
+        return check_explicit_exit(argv[1]);
     if (argc == 3 && equal(argv[1], "long")) return check_ansi_command_line(GetCommandLineW());
     if (argc != 6 || !argv[0][0] || argv[argc] || !equal(argv[1], "") ||
         !equal(argv[2], "two words") || !equal(argv[3], "--option") || !equal(argv[4], "a\"b\\")) return 10;

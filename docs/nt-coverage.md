@@ -1,13 +1,13 @@
 # Guest NT API coverage
 
-The guest implements 40 NT APIs, including 21 file and directory APIs. File and
+The guest implements 41 NT APIs, including 21 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
 includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
 stubs.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 40 of those names (8.1%). This count covers
+`Nt*` names. The guest implements 41 of those names (8.3%). This count covers
 entry points. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -190,12 +190,21 @@ same grant, path, and handle checks as for DOS paths.
 
 ## Current process
 
-`NtQueryInformationProcess` accepts the current process pseudohandle.
+`NtOpenProcess` opens a guest-local handle to the current guest process ID.
+Use a null thread ID and unnamed object attributes. Supported access is a
+nonzero combination of `PROCESS_QUERY_LIMITED_INFORMATION`,
+`PROCESS_QUERY_INFORMATION`, `PROCESS_SET_INFORMATION`, `PROCESS_TERMINATE`,
+and `SYNCHRONIZE`. The guest rejects other IDs and access bits. Query access
+also grants limited query access. Process handles support close, same-access
+duplication, and handle flags. Each open and duplicate uses a guest handle slot.
+
+`NtQueryInformationProcess` accepts the current process pseudohandle or a
+guest process handle with query access.
 `ProcessBasicInformation` returns the guest PEB, a pending exit status,
 one logical processor in the guest affinity mask, normal base priority 8,
 the current process ID, and zero for the parent ID.
-`ProcessHandleCount` counts open file, directory, and DOS device handles and available
-standard streams. Each duplicate counts separately. `ProcessTimes` returns
+`ProcessHandleCount` counts open file, directory, DOS device, and process
+handles, plus available standard streams. Each duplicate counts separately. `ProcessTimes` returns
 the worker's creation time and cumulative kernel and user CPU time, with
 zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
 `VM_COUNTERS_EX`. Its size and working-set fields report backed guest linear
@@ -204,25 +213,28 @@ These classes require their exact structure length.
 
 `ProcessPriorityClass` reports normal priority and a clear foreground flag.
 `ProcessWow64Information` returns a zero guest pointer. The guest executes
-as WebAssembly and has no WOW64 process environment block. Each query
-requires its exact output size and accepts the current process pseudohandle.
+as WebAssembly and has no WOW64 process environment block.
+`ProcessSessionInformation` returns the guest session ID, zero. Each query
+requires its exact output size.
 
 `ProcessCommandLineInformation` returns a `UNICODE_STRING` followed by the
-original guest command line and its NUL terminator. Use the current process
-pseudohandle. A short buffer returns `STATUS_INFO_LENGTH_MISMATCH` and the
+original guest command line and its NUL terminator. A short buffer returns
+`STATUS_INFO_LENGTH_MISMATCH` and the
 required byte count. The call accepts a larger buffer and reports the bytes
 it used. A command line longer than 32,766 UTF-16 units exceeds this class's
 string limit.
 
 `NtQueryInformationProcess` and `NtSetInformationProcess` accept
-`ProcessDefaultHardErrorMode` for the current process pseudohandle with an
-exact four-byte buffer. The NT value inverts the low bit of the Win32 mode.
+`ProcessDefaultHardErrorMode` with an exact four-byte buffer. Updates through
+a guest process handle require `PROCESS_SET_INFORMATION`. The NT value inverts
+the low bit of the Win32 mode.
 The Wine Win32 entry points translate that bit and preserve the alignment
 flag on subsequent `SetErrorMode` calls. A direct NT write replaces all
 four bytes.
 
 `NtTerminateProcess` ends the current guest when given its process
-pseudohandle. The full 32-bit status becomes the application exit code.
+pseudohandle or a guest process handle with `PROCESS_TERMINATE`. The full
+32-bit status becomes the application exit code.
 The broker releases open file handles as part of session completion.
 
 ## Guest system and memory
@@ -366,12 +378,14 @@ original implementations through the guest NT layer.
 | Select ordinary file I/O flags | `CreateFileW/A`, `CreateFile2`, and `ReOpenFile` with write-through, sequential-scan, or random-access flags | `NtCreateFile` with the corresponding I/O options | Existing `open` and `file_reopen` with I/O flags |
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
+| Open the current guest process | `OpenProcess` with the value from `GetCurrentProcessId` | `NtOpenProcess` validates the ID and requested access | Guest handle state |
+| Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
-| Exit the current process | `ExitProcess` and `TerminateProcess(GetCurrentProcess(), code)` | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
+| Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class and the supported flags | `open` with delete access and `file_delete_pending` |
 | Move a new output file to an unused path in the output grant | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |

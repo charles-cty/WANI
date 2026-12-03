@@ -23,9 +23,11 @@ typedef struct GuestHandle {
     uint32_t id;
     GuestOpenFile* file;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
-    /* A local handle is the DOS directory (zero) or one of its drive links. */
-    USHORT dos_link;
+    /* Local kinds are the DOS directory, its numbered drive links, and the guest process. */
+    USHORT local_kind;
+    ACCESS_MASK process_access;
 } GuestHandle;
+enum { local_dos_directory = 0, local_process = UINT16_MAX };
 typedef struct GuestStream {
     BOOL closed;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
@@ -621,6 +623,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000103: return ERROR_DIRECTORY;
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
+    case (uint32_t)STATUS_INVALID_CID: return ERROR_INVALID_PARAMETER;
     case (uint32_t)STATUS_OBJECT_TYPE_MISMATCH: return ERROR_INVALID_HANDLE;
     case (uint32_t)STATUS_HANDLE_NOT_CLOSABLE: return ERROR_INVALID_HANDLE;
     case 0xc000000d: return ERROR_INVALID_PARAMETER;
@@ -1099,12 +1102,13 @@ static unsigned find_file_handle(HANDLE handle)
     return HandleToULong(handle) < WANI_LOCAL_HANDLE_BASE ? find_handle(handle) : ARRAYSIZE(handles);
 }
 
-static NTSTATUS open_local_handle(unsigned slot, USHORT dos_link, OBJECT_HANDLE_FLAG_INFORMATION flags, HANDLE* result)
+static NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG_INFORMATION flags,
+    ACCESS_MASK process_access, HANDLE* result)
 {
     if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_PSEUDOHANDLE_BASE)
         return STATUS_TOO_MANY_OPENED_FILES;
     const uint32_t id = next_local_handle++;
-    handles[slot] = (GuestHandle){id, NULL, flags, dos_link};
+    handles[slot] = (GuestHandle){id, NULL, flags, kind, process_access};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
 }
@@ -1126,7 +1130,7 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
-    return open_local_handle(free_handle_slot(), 0, flags, result);
+    return open_local_handle(free_handle_slot(), local_dos_directory, flags, 0, result);
 }
 
 NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
@@ -1144,7 +1148,7 @@ NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, con
     if (attributes->RootDirectory) {
         const unsigned root = find_handle(attributes->RootDirectory);
         if (root == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-        if (handles[root].file || handles[root].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
+        if (handles[root].file || handles[root].local_kind != local_dos_directory) return STATUS_OBJECT_TYPE_MISMATCH;
     } else {
         const UNICODE_STRING* directory = &dos_alias;
         if (!name_starts_with(&name, directory, insensitive)) {
@@ -1159,7 +1163,7 @@ NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, con
     for (unsigned i = 0; i < ARRAYSIZE(guest_drives); ++i) {
         const UNICODE_STRING link = RTL_CONSTANT_STRING(guest_drives[i].name);
         if (name.Length == link.Length && name_starts_with(&name, &link, insensitive))
-            return open_local_handle(free_handle_slot(), (USHORT)(i + 1), flags, result);
+            return open_local_handle(free_handle_slot(), (USHORT)(i + 1), flags, 0, result);
     }
     return STATUS_OBJECT_NAME_NOT_FOUND;
 }
@@ -1171,9 +1175,10 @@ NTSTATUS WINAPI NtQuerySymbolicLinkObject(HANDLE handle, UNICODE_STRING* target,
         if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
         return STATUS_INVALID_HANDLE;
     }
-    if (!handles[slot].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
+    const USHORT kind = handles[slot].local_kind;
+    if (kind == local_dos_directory || kind == local_process) return STATUS_OBJECT_TYPE_MISMATCH;
     if (!target) return STATUS_ACCESS_VIOLATION;
-    const UNICODE_STRING* device = &guest_drives[handles[slot].dos_link - 1].device;
+    const UNICODE_STRING* device = &guest_drives[kind - 1].device;
     if (returned) *returned = device->MaximumLength;
     if (target->MaximumLength < device->MaximumLength) return STATUS_BUFFER_TOO_SMALL;
     if (!target->Buffer) return STATUS_ACCESS_VIOLATION;
@@ -1190,7 +1195,7 @@ NTSTATUS WINAPI NtQueryDirectoryObject(HANDLE handle, DIRECTORY_BASIC_INFORMATIO
         if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
         return STATUS_INVALID_HANDLE;
     }
-    if (handles[slot].file || handles[slot].dos_link) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (handles[slot].file || handles[slot].local_kind != local_dos_directory) return STATUS_OBJECT_TYPE_MISMATCH;
     if (!context || (!buffer && length)) return STATUS_ACCESS_VIOLATION;
 
     static const WCHAR type[] = L"SymbolicLink";
@@ -1237,23 +1242,46 @@ UINT WINAPI GetLogicalDriveStringsA(UINT capacity, char* buffer)
     return length;
 }
 
-static NTSTATUS check_current_process(HANDLE process)
+NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    const CLIENT_ID* client)
+{
+    if (!result || !attributes || !client) return STATUS_ACCESS_VIOLATION;
+    if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
+    if (attributes->ObjectName || attributes->RootDirectory || attributes->SecurityDescriptor ||
+        attributes->SecurityQualityOfService || (attributes->Attributes & ~OBJ_INHERIT))
+        return STATUS_NOT_SUPPORTED;
+    if (client->UniqueThread || client->UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
+        return STATUS_INVALID_CID;
+    const ACCESS_MASK allowed = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
+        PROCESS_SET_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE;
+    if (!access || (access & ~allowed)) return STATUS_ACCESS_DENIED;
+    if (access & PROCESS_QUERY_INFORMATION) access |= PROCESS_QUERY_LIMITED_INFORMATION;
+    const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
+    return open_local_handle(free_handle_slot(), local_process, flags, access, result);
+}
+
+static NTSTATUS check_current_process(HANDLE process, ACCESS_MASK required)
 {
     if (process == NtCurrentProcess()) return STATUS_SUCCESS;
-    if (find_stream(process) || find_handle(process) < ARRAYSIZE(handles)) return STATUS_OBJECT_TYPE_MISMATCH;
+    const unsigned slot = find_handle(process);
+    if (slot < ARRAYSIZE(handles)) {
+        if (handles[slot].local_kind != local_process) return STATUS_OBJECT_TYPE_MISMATCH;
+        return (handles[slot].process_access & required) == required ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    }
+    if (find_stream(process)) return STATUS_OBJECT_TYPE_MISMATCH;
     return STATUS_INVALID_HANDLE;
 }
 
 NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
 {
-    const NTSTATUS access = check_current_process(process);
+    const NTSTATUS access = check_current_process(process, PROCESS_TERMINATE);
     if (access) return access;
     wani_process_exit((uint32_t)status);
 }
 
 static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, ULONG* returned_length)
 {
-    const NTSTATUS access = check_current_process(process);
+    const NTSTATUS access = check_current_process(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
 
     WCHAR* line = wani_command_line();
@@ -1287,6 +1315,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
     case ProcessPriorityClass: required = sizeof(PROCESS_PRIORITY_CLASS); break;
     case ProcessWow64Information: required = sizeof(ULONG_PTR); break;
+    case ProcessSessionInformation: required = sizeof(ULONG); break;
     case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
@@ -1294,7 +1323,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
-    const NTSTATUS access = check_current_process(process);
+    const NTSTATUS access = check_current_process(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
     if (!result) return STATUS_ACCESS_VIOLATION;
 
@@ -1337,6 +1366,9 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     } else if (kind == ProcessWow64Information) {
         const ULONG_PTR wow64 = 0;
         memcpy(result, &wow64, sizeof(wow64));
+    } else if (kind == ProcessSessionInformation) {
+        const ULONG session = NtCurrentTeb()->Peb->SessionId;
+        memcpy(result, &session, sizeof(session));
     } else {
         ULONG count = (GetStdHandle(STD_INPUT_HANDLE) != NULL) +
             (GetStdHandle(STD_OUTPUT_HANDLE) != NULL) + (GetStdHandle(STD_ERROR_HANDLE) != NULL);
@@ -1352,7 +1384,7 @@ NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, v
 {
     if (kind != ProcessDefaultHardErrorMode) return STATUS_INVALID_INFO_CLASS;
     if (length != sizeof(process_error_mode)) return STATUS_INFO_LENGTH_MISMATCH;
-    const NTSTATUS access = check_current_process(process);
+    const NTSTATUS access = check_current_process(process, PROCESS_SET_INFORMATION);
     if (access) return access;
     if (!value) return STATUS_ACCESS_VIOLATION;
     memcpy(&process_error_mode, value, sizeof(process_error_mode));
@@ -1455,7 +1487,8 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
         (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
     if (options & DUPLICATE_SAME_ATTRIBUTES) flags = handles[source_slot].flags;
     GuestOpenFile* file = handles[source_slot].file;
-    if (!file) return open_local_handle(target_slot, handles[source_slot].dos_link, flags, result);
+    if (!file) return open_local_handle(target_slot, handles[source_slot].local_kind, flags,
+        handles[source_slot].process_access, result);
 
     uint32_t id;
     const NTSTATUS status = (NTSTATUS)wani_file_duplicate(handles[source_slot].id, &id);

@@ -5,7 +5,7 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-commandline-' + [guid]::NewG
 New-Item -ItemType Directory "$root\input", "$root\output" | Out-Null
 try {
     foreach ($kind in @('native', 'wani')) {
-        foreach ($mode in @('return', 'exit', 'terminate', 'long')) {
+        foreach ($mode in @('return', 'exit', 'terminate', 'terminate-handle', 'long')) {
             $executable = if ($kind -eq 'native') { "$BuildDirectory\win32\commandline-native.exe" } else { "$BuildDirectory\wani.exe" }
             $start = [Diagnostics.ProcessStartInfo]::new($executable)
             $start.WorkingDirectory = $root
