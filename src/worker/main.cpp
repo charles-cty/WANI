@@ -10,6 +10,9 @@
 #include <ntstatus.h>
 #include <string_view>
 
+extern "C" __declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
+extern "C" __declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
+
 namespace {
 struct Channel {
     wani::host::Channel connection;
@@ -17,6 +20,7 @@ struct Channel {
     unsigned char payload[WANI_MAX_TRANSFER_BYTES];
 };
 Channel channel;
+SRWLOCK broker_lock = SRWLOCK_INIT;
 unsigned char diagnostic[1024];
 char argument_data[WANI_MAX_ARGUMENT_BYTES];
 char environment_data[WANI_MAX_ENVIRONMENT_BYTES];
@@ -86,6 +90,22 @@ bool exchange(wani::Request request, wani::Response& response)
 }
 
 using wani::host::GuestVm;
+
+class BrokerCall {
+public:
+    BrokerCall() { RtlAcquireSRWLockExclusive(&broker_lock); }
+    ~BrokerCall() { RtlReleaseSRWLockExclusive(&broker_lock); }
+    BrokerCall(const BrokerCall&) = delete;
+    BrokerCall& operator=(const BrokerCall&) = delete;
+};
+
+// Keep the shared payload and text buffers owned until the result is copied out.
+template<auto call>
+const char* broker_import(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result)
+{
+    const BrokerCall locked;
+    return call(vm, arguments, result);
+}
 
 const char* complete(std::uint32_t& result, std::uint32_t status)
 {
@@ -1042,12 +1062,12 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         WaniImport import;
     };
     static constexpr Entry imports[]{
-        {"open", {"iipiip", open_file}},
-        {"read", {"iiIpip", read_file}},
-        {"write", {"iiIpip", write_file}},
-        {"close", {"ii", close_file}},
-        {"file_duplicate", {"iip", file_duplicate}},
-        {"file_reopen", {"iiip", file_reopen}},
+        {"open", {"iipiip", broker_import<open_file>}},
+        {"read", {"iiIpip", broker_import<read_file>}},
+        {"write", {"iiIpip", broker_import<write_file>}},
+        {"close", {"ii", broker_import<close_file>}},
+        {"file_duplicate", {"iip", broker_import<file_duplicate>}},
+        {"file_reopen", {"iiip", broker_import<file_reopen>}},
         {"arguments_size", {"ipp", arguments_size}},
         {"arguments_get", {"ipi", arguments_get}},
         {"environment_get", {"ipip", environment_get}},
@@ -1064,40 +1084,40 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_readable", {"ipp", vm_readable}},
         {"address_wait", {"ipIiIp", address_wait}},
         {"address_wake", {"ipip", address_wake}},
-        {"random_bytes", {"ipi", random_bytes}},
-        {"stream_write", {"iipip", stream_write}},
-        {"path_info", {"iipip", path_info}},
-        {"path_info_at", {"iiipip", path_info_at}},
-        {"file_name", {"iipip", file_name}},
-        {"resize", {"iiI", resize_file}},
-        {"flush", {"ii", flush_file}},
-        {"file_flush_cache", {"iii", file_flush_cache}},
-        {"file_allocate", {"iiI", file_allocate}},
-        {"file_make_sparse", {"ii", file_make_sparse}},
-        {"file_clear_sparse", {"ii", file_clear_sparse}},
-        {"file_zero_range", {"iiII", file_zero_range}},
-        {"file_allocated_ranges", {"iiIIpip", file_allocated_ranges}},
-        {"file_lock", {"iiIIi", file_lock}},
-        {"directory_query", {"iiipipip", directory_query}},
-        {"file_query", {"iiip", file_query}},
-        {"volume_query", {"iiip", volume_query}},
+        {"random_bytes", {"ipi", broker_import<random_bytes>}},
+        {"stream_write", {"iipip", broker_import<stream_write>}},
+        {"path_info", {"iipip", broker_import<path_info>}},
+        {"path_info_at", {"iiipip", broker_import<path_info_at>}},
+        {"file_name", {"iipip", broker_import<file_name>}},
+        {"resize", {"iiI", broker_import<resize_file>}},
+        {"flush", {"ii", broker_import<flush_file>}},
+        {"file_flush_cache", {"iii", broker_import<file_flush_cache>}},
+        {"file_allocate", {"iiI", broker_import<file_allocate>}},
+        {"file_make_sparse", {"ii", broker_import<file_make_sparse>}},
+        {"file_clear_sparse", {"ii", broker_import<file_clear_sparse>}},
+        {"file_zero_range", {"iiII", broker_import<file_zero_range>}},
+        {"file_allocated_ranges", {"iiIIpip", broker_import<file_allocated_ranges>}},
+        {"file_lock", {"iiIIi", broker_import<file_lock>}},
+        {"directory_query", {"iiipipip", broker_import<directory_query>}},
+        {"file_query", {"iiip", broker_import<file_query>}},
+        {"volume_query", {"iiip", broker_import<volume_query>}},
         {"clock_read", {"iip", clock_read}},
         {"clock_wait", {"iiI", clock_wait}},
         {"clock_adjustment", {"iip", clock_adjustment}},
         {"clock_convert", {"iiIp", clock_convert}},
-        {"clock_zone", {"iip", clock_zone}},
-        {"clock_zone_lookup", {"iiipp", clock_zone_lookup}},
-        {"clock_calendar", {"iippp", clock_calendar}},
-        {"text_convert", {"iipipip", text_convert}},
-        {"text_compare", {"iipipip", text_compare}},
-        {"file_set_basic", {"iip", file_set_basic}},
-        {"file_delete_pending", {"iii", file_delete_pending}},
-        {"file_rename", {"iipi", file_rename}},
-        {"stream_read", {"ipip", stream_read}},
-        {"stream_kind", {"iip", stream_kind}},
-        {"terminal_query", {"iiip", terminal_query}},
-        {"terminal_write", {"iiipip", terminal_write}},
-        {"terminal_read", {"iipip", terminal_read}},
+        {"clock_zone", {"iip", broker_import<clock_zone>}},
+        {"clock_zone_lookup", {"iiipp", broker_import<clock_zone_lookup>}},
+        {"clock_calendar", {"iippp", broker_import<clock_calendar>}},
+        {"text_convert", {"iipipip", broker_import<text_convert>}},
+        {"text_compare", {"iipipip", broker_import<text_compare>}},
+        {"file_set_basic", {"iip", broker_import<file_set_basic>}},
+        {"file_delete_pending", {"iii", broker_import<file_delete_pending>}},
+        {"file_rename", {"iipi", broker_import<file_rename>}},
+        {"stream_read", {"ipip", broker_import<stream_read>}},
+        {"stream_kind", {"iip", broker_import<stream_kind>}},
+        {"terminal_query", {"iiip", broker_import<terminal_query>}},
+        {"terminal_write", {"iiipip", broker_import<terminal_write>}},
+        {"terminal_read", {"iipip", broker_import<terminal_read>}},
     };
     const std::string_view requested(reinterpret_cast<const char*>(name), bytes);
     for (const auto& entry : imports)
