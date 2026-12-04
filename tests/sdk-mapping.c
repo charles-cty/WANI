@@ -1,6 +1,45 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <stdint.h>
+#include <winternl.h>
+#include <ntstatus.h>
+
+static int check_section_info(HANDLE file, HANDLE section)
+{
+    SECTION_BASIC_INFORMATION info = {.Attributes = 123};
+    SIZE_T returned = 456;
+    if (NtQuerySection(section, SectionBasicInformation, &info, sizeof(info) - 1, &returned) !=
+            STATUS_INFO_LENGTH_MISMATCH || returned != 456 || info.Attributes != 123) return 21;
+    if (NtQuerySection(section, SectionBasicInformation, &info, sizeof(info), &returned) ||
+        returned != sizeof(info) || info.BaseAddress || info.Attributes != SEC_FILE ||
+        info.Size.QuadPart != 65539) return 22;
+
+    LARGE_INTEGER size = {.QuadPart = 17};
+    HANDLE prefix;
+    if (NtCreateSection(&prefix, SECTION_MAP_READ, NULL, &size, PAGE_READONLY, SEC_COMMIT, file)) return 23;
+    if (NtQuerySection(prefix, SectionBasicInformation, &info, sizeof(info), NULL) != STATUS_ACCESS_DENIED ||
+        info.Size.QuadPart != 65539 || !CloseHandle(prefix)) return 24;
+    return 0;
+}
+
+static int check_anonymous_flush(void)
+{
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4099, NULL);
+    if (!section) return 25;
+    SECTION_BASIC_INFORMATION info;
+    if (NtQuerySection(section, SectionBasicInformation, &info, sizeof(info), NULL) ||
+        info.BaseAddress || info.Attributes != SEC_COMMIT || info.Size.QuadPart != 8192) return 26;
+    unsigned char* view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+    if (!view || !CloseHandle(section)) return 27;
+    view[4095] = 67;
+    const void* address = view + 4095;
+    SIZE_T bytes = 1;
+    IO_STATUS_BLOCK io = {.Information = 123};
+    if (NtFlushVirtualMemory(GetCurrentProcess(), &address, &bytes, &io) != STATUS_NOT_MAPPED_DATA ||
+        io.Status != STATUS_NOT_MAPPED_DATA || io.Information || address != view || bytes != 1) return 28;
+    if (!FlushViewOfFile(view + 4095, 0) || view[4095] != 67 || !UnmapViewOfFile(view)) return 29;
+    return 0;
+}
 
 static HANDLE open_input(DWORD access)
 {
@@ -31,7 +70,10 @@ int main(int argc, char** argv)
         GetLastError() != ERROR_ACCESS_DENIED || !CloseHandle(metadata)) return 8;
 
     HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
-    if (!section || !CloseHandle(file)) return 9;
+    if (!section) return 9;
+    const int section_error = check_section_info(file, section);
+    if (section_error) return section_error;
+    if (!CloseHandle(file)) return 9;
     if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) ||
         GetLastError() != ERROR_INVALID_HANDLE) return 10;
     if (MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0) ||
@@ -43,6 +85,10 @@ int main(int argc, char** argv)
     if ((uintptr_t)full != address) return 13;
     volatile const unsigned char* suffix = MapViewOfFile(section, FILE_MAP_READ, 0, 65536, 3);
     if (!suffix || !CloseHandle(section)) return 19;
+    if (!FlushViewOfFile((const void*)(suffix + 1), 0) ||
+        !FlushViewOfFile((const void*)(suffix + 4095), 1)) return 30;
+    if (FlushViewOfFile((const void*)(suffix + 4095), 2) || GetLastError() != ERROR_INVALID_ADDRESS) return 31;
+    if (FlushViewOfFile((const void*)(suffix + 1), (SIZE_T)-1) || GetLastError() != ERROR_INVALID_PARAMETER) return 32;
     if (full[0] != 37 || full[65535] != 71 || full[65536] != 113 || full[65538] != 157 ||
         suffix[0] != 113 || suffix[2] != 157) return 14;
     MEMORY_BASIC_INFORMATION info;
@@ -59,5 +105,6 @@ int main(int argc, char** argv)
     void* replacement = VirtualAlloc((void*)address, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if ((uintptr_t)replacement != address || *(volatile unsigned char*)replacement ||
         !VirtualFree(replacement, 0, MEM_RELEASE)) return 18;
-    return 0;
+    if (FlushViewOfFile(replacement, 0) || GetLastError() != ERROR_INVALID_ADDRESS) return 33;
+    return check_anonymous_flush();
 }

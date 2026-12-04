@@ -12,9 +12,9 @@ imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
 to 31 at `c17e0b0`.
 
-The current `wani_v3` ABI has **69 function imports** and one optional shared
-memory import. The C++ worker binds 61 functions, including seven for virtual
-memory, four for sections, and two for address-based waits and wakes. The
+The current `wani_v3` ABI has **71 function imports** and one optional shared
+memory import. The C++ worker binds 63 functions, including seven for virtual
+memory, six for sections and views, and two for address-based waits and wakes. The
 Rust thread module binds eight functions. The WANI broker protocol has 31
 operations plus session completion. The 2011 Drawbridge ABI had 36 calls.
 Its 12 stream calls cover files, networking, and mappings.

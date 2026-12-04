@@ -18,6 +18,7 @@ __declspec(dllimport) NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID*, PSIZ
 __declspec(dllimport) NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE, HANDLE, PVOID*, PLARGE_INTEGER, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE, PVOID, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtFlushVirtualMemory(HANDLE, PVOID*, PSIZE_T, PIO_STATUS_BLOCK);
 __declspec(dllimport) NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 __declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
@@ -115,6 +116,7 @@ struct GuestVm::Section {
     std::uint32_t id;
     std::uint32_t views;
     ACCESS_MASK access;
+    bool file_backed;
 };
 
 struct GuestVm::Waiter {
@@ -362,11 +364,11 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
         free(storage);
         return status;
     }
-    add_section(storage, handle, bytes, access, id);
+    add_section(storage, handle, bytes, access, false, id);
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, std::uint32_t& id)
+NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
 {
     if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
@@ -375,7 +377,8 @@ NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, st
     if (!can_add_section(charge)) return STATUS_QUOTA_EXCEEDED;
     auto* storage = static_cast<Section*>(calloc(1, sizeof(Section)));
     if (!storage) return STATUS_NO_MEMORY;
-    add_section(storage, handle, bytes, SECTION_MAP_READ, id);
+    // The native handle has map-read access. Query uses the stored metadata.
+    add_section(storage, handle, bytes, SECTION_MAP_READ | (access & SECTION_QUERY), true, id);
     return STATUS_SUCCESS;
 }
 
@@ -384,13 +387,14 @@ bool GuestVm::can_add_section(std::uint64_t bytes) const
     return bytes <= budget_ - section_bytes_ && next_section_id_ < WANI_THREAD_HANDLE_BASE - WANI_SECTION_HANDLE_BASE;
 }
 
-void GuestVm::add_section(Section* storage, HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
+void GuestVm::add_section(Section* storage, HANDLE handle, std::uint64_t bytes, ACCESS_MASK access,
+    bool file_backed, std::uint32_t& id)
 {
     constexpr auto mask = host_page_bytes - 1;
     const auto charge = (bytes + mask) & ~mask;
     id = WANI_SECTION_HANDLE_BASE + next_section_id_++;
     sections_ = ::new (storage) Section{sections_, handle, static_cast<std::size_t>(bytes),
-        static_cast<std::size_t>(charge), id, 0, access};
+        static_cast<std::size_t>(charge), id, 0, access, file_backed};
     section_bytes_ += charge;
 }
 
@@ -442,6 +446,29 @@ NTSTATUS GuestVm::close_section(std::uint32_t id)
     section->handle = nullptr;
     release_section(section);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::query_section(std::uint32_t id, wani_section_info& info)
+{
+    VmLock locked(lock_);
+    const auto* section = find_section(id);
+    if (!section) return STATUS_INVALID_HANDLE;
+    if (!(section->access & SECTION_QUERY)) return STATUS_ACCESS_DENIED;
+    info = {section->bytes, section->file_backed, 0};
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::flush_view(std::uintptr_t address, std::size_t bytes)
+{
+    if (bytes > UINTPTR_MAX - address) return STATUS_INVALID_PARAMETER;
+    VmLock locked(lock_);
+    const auto* region = containing(address);
+    if (!region || region->kind != Region::section_view || !region->section || !region->covers(address, bytes))
+        return STATUS_NOT_MAPPED_VIEW;
+    if (!region->section->file_backed) return STATUS_NOT_MAPPED_DATA;
+    auto* base = reinterpret_cast<void*>(address);
+    IO_STATUS_BLOCK io{};
+    return NtFlushVirtualMemory(current_process(), &base, &bytes, &io);
 }
 
 NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear)

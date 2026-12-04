@@ -372,7 +372,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
     if (!grant.worker_handle || !grant.bytes || grant.bytes > WANI_MAX_MEMORY_BYTES ||
         (bytes && grant.bytes != bytes)) return failed_channel;
     const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
-    status = vm.adopt_read_only_section(handle, grant.bytes, id);
+    status = vm.adopt_read_only_section(handle, grant.bytes, access, id);
     if (status < 0 && NtClose(handle) < 0) return failed_channel;
     return nullptr;
 }
@@ -427,6 +427,22 @@ const char* section_unmap(GuestVm& vm, const std::uint64_t* arguments, std::uint
 const char* section_close(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     return complete(status, vm.close_section(static_cast<std::uint32_t>(arguments[0])));
+}
+
+const char* section_query(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    static_assert(sizeof(wani_section_info) == 16);
+    const auto output = arguments[1];
+    wani_section_info info;
+    if (!vm.can_access(output, sizeof(info), true)) return invalid_memory;
+    const auto result = vm.query_section(static_cast<std::uint32_t>(arguments[0]), info);
+    if (!result && vm.write(output, &info, sizeof(info)) < 0) return invalid_memory;
+    return complete(status, result);
+}
+
+const char* view_flush(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.flush_view(arguments[0], arguments[1]));
 }
 
 const char* address_wait(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
@@ -1197,6 +1213,8 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"section_map", {"iipIi", section_map}},
         {"section_unmap", {"ip", section_unmap}},
         {"section_close", {"ii", section_close}},
+        {"section_query", {"iip", section_query}},
+        {"view_flush", {"ipp", view_flush}},
         {"address_wait", {"ipIiIp", address_wait}},
         {"address_wake", {"ipip", address_wake}},
         {"random_bytes", {"ipi", broker_import<random_bytes>}},

@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements 55 NT APIs and provides a guest-local compatibility
+The guest implements 57 NT APIs and provides a guest-local compatibility
 implementation of `NtFlushInstructionCache`. The count includes 22 file and
 directory APIs. File and directory calls operate under the input and output
 directory grants. NT handles are guest-local IDs. Native file handles stay
@@ -9,8 +9,8 @@ includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 56 of those names (11.3%), including the
-instruction-cache compatibility entry. The other 438 names are outside the
+`Nt*` names. The guest supports 58 of those names (11.7%), including the
+instruction-cache compatibility entry. The other 436 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -373,7 +373,9 @@ ordinary WASM loads and stores.
 | API | Supported mode |
 | --- | --- |
 | `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or by an open file with read access. File-backed sections require `PAGE_READONLY`. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtQuerySection` | `SectionBasicInformation` reports a null base, `SEC_COMMIT` and a page-rounded size for anonymous sections, or `SEC_FILE` and the exact size for file-backed sections. Requires `SECTION_QUERY`. `SectionImageInformation` reports `STATUS_SECTION_NOT_IMAGE` after checking the buffer size and handle rights. |
 | `NtMapViewOfSection`, `NtMapViewOfSectionEx` | Map a view in the current guest. Offsets use 64 KiB alignment. A zero view size maps through the end of the section. The `Ex` form takes zero flags, a null extended-parameter array, and zero count. |
+| `NtFlushVirtualMemory` | Flush a range in a live file view of the current guest. A zero size selects the remainder of the view. Anonymous views return `STATUS_NOT_MAPPED_DATA`. |
 | `NtUnmapViewOfSection`, `NtUnmapViewOfSectionEx` | Release a guest view. The `Ex` form takes zero flags. |
 
 Multiple views share backing pages. A view stays valid after `NtClose`
@@ -504,6 +506,7 @@ original implementations through the guest NT layer.
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
 | Copy current-process memory | `ReadProcessMemory` and `WriteProcessMemory` | `NtReadVirtualMemory` and `NtWriteVirtualMemory` with guest process rights | `vm_copy` |
 | Request instruction-cache synchronization | `FlushInstructionCache` | `NtFlushInstructionCache` validates the guest process handle | Guest-local success for the AOT runtime |
+| Flush a mapped view | `FlushViewOfFile` | `NtFlushVirtualMemory` checks the view range and reports anonymous views to Wine as `STATUS_NOT_MAPPED_DATA` | `view_flush` |
 | Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Read the current guest processor number | `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` | `NtGetCurrentProcessorNumber` and `NtGetCurrentProcessorNumberEx` report processor 0 in group 0 | Guest-local topology |

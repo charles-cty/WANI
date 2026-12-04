@@ -364,6 +364,13 @@ WANI_IMPORT("section_create") uint32_t wani_section_create(uint64_t bytes, uint3
 WANI_IMPORT("section_map") uint32_t wani_section_map(uint32_t id, wani_vm_range* range, uint64_t offset, uint32_t protect);
 WANI_IMPORT("section_unmap") uint32_t wani_section_unmap(uintptr_t address);
 WANI_IMPORT("section_close") uint32_t wani_section_close(uint32_t id);
+typedef struct wani_section_info {
+    uint64_t bytes;
+    uint32_t file_backed, reserved;
+} wani_section_info;
+WANI_IMPORT("section_query") uint32_t wani_section_query(uint32_t id, wani_section_info* info);
+/* Flush a range within one view. Zero bytes requests the remainder of the view. */
+WANI_IMPORT("view_flush") uint32_t wani_view_flush(const void* address, uintptr_t bytes);
 
 #define WANI_WAIT_WOKEN 0u
 #define WANI_WAIT_MISMATCH 1u

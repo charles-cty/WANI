@@ -68,6 +68,12 @@ nonzero section size selects a prefix within the file. Use the normal
 broker file operations to write or extend files. The section and its
 views can outlive the guest file handle.
 
+`FlushViewOfFile` accepts a range within a single live view. A zero size
+selects the remainder of the view. A flush succeeds on an anonymous view
+and keeps its shared contents. A read-only file view uses the host's mapped
+view flush. The view remains available for flushes after its section handle
+closes.
+
 The broker limits file section grants over the session to the
 `--handles` count and the `--memory-mib` total, rounded up per section
 to the host page size. Closing a section does not return the grant

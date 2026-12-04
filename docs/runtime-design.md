@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 69 `wani_v3` function imports.
-The C++ worker binds 61 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 71 `wani_v3` function imports.
+The C++ worker binds 63 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -99,6 +99,8 @@ encoded as an unsigned 32-bit value.
 | `section_create` | Create an anonymous section or request a read-only section backed by an open file |
 | `section_map`, `section_unmap` | Map and release a view in the guest address space |
 | `section_close` | Release a guest section handle |
+| `section_query` | Query the backing type and byte length of a live section with query access |
+| `view_flush` | Flush a byte range within one mapped file view |
 | `flush` | Flush a writable file |
 | `file_flush_cache` | Flush data or data and metadata for a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
@@ -176,6 +178,8 @@ section_create(bytes:i64, protect:i32, access:i32, file:i32, id_out:i32) -> i32
 section_map(id:i32, range:i32, offset:i64, protect:i32) -> i32
 section_unmap(address:i32) -> i32
 section_close(id:i32) -> i32
+section_query(id:i32, info_out:i32) -> i32
+view_flush(address:i32, bytes:i32) -> i32
 flush(handle:i32) -> i32
 file_flush_cache(handle:i32, mode:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
@@ -191,10 +195,20 @@ text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capac
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
-The `vm_readable` and `vm_copy` lengths and the `thread_spawn` argument also
-use the guest pointer width. VM and section range records hold a little-endian 64-bit
-address and size in both guest widths. For `section_create`, file ID zero
-selects anonymous backing.
+The `vm_readable`, `vm_copy`, and `view_flush` lengths and the `thread_spawn`
+argument also use the guest pointer width. VM and section range records hold
+a little-endian 64-bit address and size in both guest widths. For
+`section_create`, file ID zero selects anonymous backing.
+
+`section_query` writes a 64-bit byte length, a 32-bit file-backed flag, and a
+32-bit zero in a fixed 16-byte record. Anonymous lengths are page-rounded.
+File-backed lengths are exact. A denied query or stale handle preserves the
+result.
+
+`view_flush` validates containment and flushes the file view under the VM lock.
+Zero bytes selects the remainder of the view. For an anonymous view, the
+worker returns `STATUS_NOT_MAPPED_DATA`. An unmapped address, a private
+allocation, or a range beyond the view returns `STATUS_NOT_MAPPED_VIEW`.
 
 `file_duplicate` consumes one handle slot and issues a new ID. Both IDs
 share the underlying open file or directory, including the directory cursor.

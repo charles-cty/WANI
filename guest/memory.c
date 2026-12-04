@@ -113,6 +113,33 @@ NTSTATUS WINAPI NtCreateSectionEx(HANDLE* section, ACCESS_MASK access, const OBJ
     return NtCreateSection(section, access, attributes, size, protect, type, file);
 }
 
+NTSTATUS WINAPI NtQuerySection(HANDLE section, SECTION_INFORMATION_CLASS kind, void* buffer,
+    SIZE_T length, SIZE_T* returned)
+{
+    SIZE_T required;
+    switch (kind) {
+    case SectionBasicInformation: required = sizeof(SECTION_BASIC_INFORMATION); break;
+    case SectionImageInformation: required = sizeof(SECTION_IMAGE_INFORMATION); break;
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    if (length < required) return STATUS_INFO_LENGTH_MISMATCH;
+    if ((uintptr_t)section <= WANI_SECTION_HANDLE_BASE || (uintptr_t)section >= WANI_THREAD_HANDLE_BASE)
+        return STATUS_INVALID_HANDLE;
+
+    wani_section_info info;
+    const NTSTATUS status = (NTSTATUS)wani_section_query(HandleToULong(section), &info);
+    if (status) return status;
+    if (kind == SectionImageInformation) return STATUS_SECTION_NOT_IMAGE;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    SECTION_BASIC_INFORMATION basic;
+    memset(&basic, 0, sizeof(basic));
+    basic.Attributes = info.file_backed ? SEC_FILE : SEC_COMMIT;
+    basic.Size.QuadPart = info.bytes;
+    memcpy(buffer, &basic, sizeof(basic));
+    if (returned) *returned = required;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtMapViewOfSectionEx(HANDLE section, HANDLE process, void** base, const LARGE_INTEGER* offset,
     SIZE_T* size, ULONG flags, ULONG protect, MEM_EXTENDED_PARAMETER* parameters, ULONG count)
 {
@@ -149,6 +176,19 @@ NTSTATUS WINAPI NtUnmapViewOfSectionEx(HANDLE process, void* address, ULONG flag
 NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE process, void* address)
 {
     return NtUnmapViewOfSectionEx(process, address, 0);
+}
+
+NTSTATUS WINAPI NtFlushVirtualMemory(HANDLE process, const void** address, SIZE_T* size, IO_STATUS_BLOCK* io)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
+    if (!address || !size) return STATUS_ACCESS_VIOLATION;
+    const uintptr_t original = (uintptr_t)*address;
+    if (*size > UINTPTR_MAX - original) return STATUS_INVALID_PARAMETER;
+    const NTSTATUS status = (NTSTATUS)wani_view_flush(*address, *size);
+    *address = (const void*)(original & ~(uintptr_t)(WANI_VM_PAGE_BYTES - 1));
+    if (io) *io = (IO_STATUS_BLOCK){.Status = status};
+    return status;
 }
 
 DWORD WINAPI DiscardVirtualMemory(void* base, SIZE_T size)
