@@ -17,6 +17,7 @@
 #define WANI_MAX_ENVIRONMENT_BYTES 32767u
 /* Broker-issued handles stay below the guest-local handle range. */
 #define WANI_LOCAL_HANDLE_BASE UINT32_C(0x80000000)
+#define WANI_SECTION_HANDLE_BASE UINT32_C(0xa0000000)
 #define WANI_THREAD_HANDLE_BASE UINT32_C(0xc0000000)
 #define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
 #define WANI_INPUT_DIRECTORY 1u
@@ -355,6 +356,10 @@ WANI_IMPORT("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_
 WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
 WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
 WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
+WANI_IMPORT("section_create") uint32_t wani_section_create(uint64_t bytes, uint32_t protect, uint32_t access, uint32_t* id);
+WANI_IMPORT("section_map") uint32_t wani_section_map(uint32_t id, wani_vm_range* range, uint64_t offset, uint32_t protect);
+WANI_IMPORT("section_unmap") uint32_t wani_section_unmap(uintptr_t address);
+WANI_IMPORT("section_close") uint32_t wani_section_close(uint32_t id);
 
 #define WANI_WAIT_WOKEN 0u
 #define WANI_WAIT_MISMATCH 1u

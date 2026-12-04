@@ -49,6 +49,10 @@ restore the placeholder before another guest allocation can use the range.
 Decommit retains the reservation. A new private commit after decommit has
 zeroed contents. Section views obey the section's access and share its backing.
 Guest memory APIs report the guest VM manager's records.
+Anonymous section backing has a separate limit equal to the session's
+guest memory budget. The backing consumes this limit until its last
+view and handle close. Each mapped view also consumes the guest
+commitment budget while it is mapped.
 
 The loader reserves a contiguous window for the module's linear-memory growth.
 `memory.size` reports the current size of that window in Wasm pages, including

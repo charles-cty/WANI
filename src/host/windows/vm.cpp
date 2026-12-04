@@ -12,6 +12,8 @@ extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtFreeVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+    PLARGE_INTEGER, ULONG, ULONG, HANDLE);
 __declspec(dllimport) NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG, PULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE, HANDLE, PVOID*, PLARGE_INTEGER, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
@@ -96,12 +98,22 @@ struct GuestVm::Region {
     std::size_t bytes;
     std::size_t charge;
     Kind kind;
+    Section* section = nullptr;
 
     bool contains(std::uintptr_t address) const { return address >= base && address - base < bytes; }
     bool covers(std::uintptr_t address, std::size_t size) const
     {
         return contains(address) && size <= bytes - (address - base);
     }
+};
+
+struct GuestVm::Section {
+    Section* next;
+    HANDLE handle;
+    std::size_t bytes;
+    std::uint32_t id;
+    std::uint32_t views;
+    ACCESS_MASK access;
 };
 
 struct GuestVm::Waiter {
@@ -146,6 +158,12 @@ GuestVm::~GuestVm()
             : free_range(region->base, 0, MEM_RELEASE);
         if (status < 0) __fastfail(7);
         free(region);
+    }
+    while (sections_) {
+        auto* section = sections_;
+        sections_ = section->next;
+        if (section->handle && NtClose(section->handle) < 0) __fastfail(7);
+        free(section);
     }
     if (initialized_ && width_ == GuestAddressWidth::wasm32 && free_range(wasm32_limit, 0, MEM_RELEASE) < 0)
         __fastfail(7);
@@ -290,8 +308,14 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
 
 NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection)
 {
-    if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
     VmLock locked(lock_);
+    return map_locked(address, bytes, section, offset, protection, nullptr);
+}
+
+NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
+    ULONG protection, Section* owner)
+{
+    if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
     if (bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
     auto status = place(address, bytes, region);
@@ -306,9 +330,87 @@ NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section
         return status;
     }
     region->kind = Region::section_view;
+    region->section = owner;
     region->charge = bytes;
     charge_ += bytes;
     address = region->base;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id)
+{
+    constexpr auto mask = host_page_bytes - 1;
+    constexpr auto allowed_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
+    if (!bytes || bytes > INT64_MAX - mask) return STATUS_INVALID_PARAMETER;
+    if (protect != PAGE_READONLY && protect != PAGE_READWRITE) return STATUS_INVALID_PAGE_PROTECTION;
+    if (access & ~allowed_access) return STATUS_ACCESS_DENIED;
+    bytes = (bytes + mask) & ~mask;
+    VmLock locked(lock_);
+    if (bytes > budget_ - section_bytes_ || next_section_id_ >= WANI_THREAD_HANDLE_BASE - WANI_SECTION_HANDLE_BASE)
+        return STATUS_QUOTA_EXCEEDED;
+    auto* storage = calloc(1, sizeof(Section));
+    if (!storage) return STATUS_NO_MEMORY;
+    LARGE_INTEGER size{};
+    size.QuadPart = bytes;
+    HANDLE handle = nullptr;
+    const auto status = NtCreateSection(&handle, access, nullptr, &size, protect, SEC_COMMIT, nullptr);
+    if (status < 0) {
+        free(storage);
+        return status;
+    }
+    id = WANI_SECTION_HANDLE_BASE + next_section_id_++;
+    sections_ = ::new (storage) Section{sections_, handle, static_cast<std::size_t>(bytes), id, 0, access};
+    section_bytes_ += bytes;
+    return STATUS_SUCCESS;
+}
+
+GuestVm::Section* GuestVm::find_section(std::uint32_t id) const
+{
+    for (auto* section = sections_; section; section = section->next)
+        if (section->id == id && section->handle) return section;
+    return nullptr;
+}
+
+void GuestVm::release_section(Section* section)
+{
+    if (!section || section->handle || section->views) return;
+    auto** link = &sections_;
+    while (*link != section) link = &(*link)->next;
+    *link = section->next;
+    section_bytes_ -= section->bytes;
+    free(section);
+}
+
+NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes,
+    std::uint64_t offset, ULONG protect)
+{
+    VmLock locked(lock_);
+    auto* section = find_section(id);
+    if (!section) return STATUS_INVALID_HANDLE;
+    if (protect != PAGE_READONLY && protect != PAGE_READWRITE) return STATUS_INVALID_PAGE_PROTECTION;
+    const auto access = protect == PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
+    if (!(section->access & access)) return STATUS_ACCESS_DENIED;
+    if (offset % host_allocation_granularity || address % host_allocation_granularity) return STATUS_MAPPED_ALIGNMENT;
+    if (offset >= section->bytes || bytes > section->bytes - offset) return STATUS_INVALID_VIEW_SIZE;
+    constexpr auto mask = host_page_bytes - 1;
+    const auto view_bytes = bytes ? (bytes + mask) & ~mask : section->bytes - offset;
+    const auto status = map_locked(address, view_bytes, section->handle, offset, protect, section);
+    if (status >= 0) {
+        bytes = view_bytes;
+        ++section->views;
+    }
+    return status;
+}
+
+NTSTATUS GuestVm::close_section(std::uint32_t id)
+{
+    VmLock locked(lock_);
+    auto* section = find_section(id);
+    if (!section) return STATUS_INVALID_HANDLE;
+    const auto status = NtClose(section->handle);
+    if (status < 0) return status;
+    section->handle = nullptr;
+    release_section(section);
     return STATUS_SUCCESS;
 }
 
@@ -392,6 +494,11 @@ NTSTATUS GuestVm::restore(Region* region)
         ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), MEM_PRESERVE_PLACEHOLDER)
         : free_range(region->base, region->bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
     if (status < 0) return status;
+    if (auto* section = region->section) {
+        --section->views;
+        release_section(section);
+        region->section = nullptr;
+    }
     charge_ -= region->charge;
     region->charge = 0;
     region->kind = Region::placeholder;

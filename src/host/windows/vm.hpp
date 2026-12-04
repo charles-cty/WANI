@@ -31,6 +31,9 @@ public:
     // Sizes use host pages. Reservation bases and section offsets use the allocation granularity.
     NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear = false);
     NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
+    NTSTATUS create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id);
+    NTSTATUS map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes, std::uint64_t offset, ULONG protect);
+    NTSTATUS close_section(std::uint32_t id);
     NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear = false);
     NTSTATUS decommit(std::uintptr_t address, std::size_t bytes);
     NTSTATUS protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous);
@@ -54,6 +57,7 @@ public:
 
 private:
     struct Region;
+    struct Section;
     struct Waiter;
     struct WaitQueue {
         Waiter* first = nullptr;
@@ -65,6 +69,10 @@ private:
     std::uint32_t wake_locked(std::uintptr_t address, std::uint32_t count);
     Region* containing(std::uintptr_t address) const;
     NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
+    NTSTATUS map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
+        ULONG protection, Section* owner);
+    Section* find_section(std::uint32_t id) const;
+    void release_section(Section* section);
     NTSTATUS split(Region* region, std::uintptr_t boundary);
     NTSTATUS restore(Region* region);
     bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
@@ -72,10 +80,13 @@ private:
 
     SRWLOCK lock_ = SRWLOCK_INIT;
     Region* regions_ = nullptr;
+    Section* sections_ = nullptr;
     WaitQueue wait_queues_[64];
     const GuestAddressWidth width_;
     const std::size_t budget_;
     std::size_t charge_ = 0;
+    std::size_t section_bytes_ = 0;
+    std::uint32_t next_section_id_ = 1;
     bool initialized_ = false;
 };
 }

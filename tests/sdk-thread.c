@@ -10,6 +10,7 @@ static CRITICAL_SECTION section;
 static DWORD total;
 static DWORD slot;
 static HANDLE output;
+static volatile LONG* section_value;
 
 static BOOL exercise_shared_state(void)
 {
@@ -72,6 +73,7 @@ static DWORD WINAPI run(void* argument)
     if (TlsGetValue(slot) != (void*)(uintptr_t)61) return 14;
     if (!exercise_shared_state()) return 10;
     if (!write_records('C')) return 22;
+    InterlockedIncrement(section_value);
     if (context->explicit_exit) ExitThread(47);
     return 53;
 }
@@ -113,6 +115,17 @@ int main(int argc, char** argv)
     output = CreateFileW(L"output\\threads.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, NULL);
     if (output == INVALID_HANDLE_VALUE) return 23;
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 65536 + 4096, NULL);
+    if (!mapping) return 28;
+    volatile LONG* primary = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 65536, 0);
+    section_value = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 65536, sizeof(*section_value));
+    if (!primary || !section_value || primary == section_value || *primary || *section_value) return 29;
+    if (MapViewOfFile(mapping, FILE_MAP_READ, 0, 4096, 0) || GetLastError() != ERROR_MAPPED_ALIGNMENT)
+        return 30;
+    if (!CloseHandle(mapping) || MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) ||
+        GetLastError() != ERROR_INVALID_HANDLE) return 31;
+    *primary = 100;
+    if (*section_value != 100) return 32;
     for (unsigned iteration = 0; iteration < 36; ++iteration) {
         ready = 0;
         release_worker = 0;
@@ -143,6 +156,9 @@ int main(int argc, char** argv)
     }
     DeleteCriticalSection(&section);
     if (!CloseHandle(output)) return 25;
+    if (*primary != 136 || !UnmapViewOfFile((void*)section_value) || !UnmapViewOfFile((void*)primary)) return 33;
+    void* replacement = VirtualAlloc((void*)primary, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (replacement != primary || *(volatile LONG*)replacement || !VirtualFree(replacement, 0, MEM_RELEASE)) return 34;
     if (total != 36 * 400) return 12;
     if (!TlsFree(slot) || TlsAlloc() != slot || TlsGetValue(slot) || GetLastError()) return 18;
     for (unsigned index = 0; index < 65; ++index) if (!TlsFree(slots[index])) return 19;

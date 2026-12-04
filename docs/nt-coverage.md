@@ -185,7 +185,7 @@ alone to clear the settable attributes.
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Deletion by path, directory rename, overwrite of existing output
-files, file mapping, asynchronous I/O, process creation, registry access, and
+files, ordinary file mapping, asynchronous I/O, process creation, registry access, and
 named synchronization objects are outside this implementation.
 
 ## Handle attributes
@@ -564,6 +564,6 @@ workflows that combine the families, using independent programs as test cases.
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests cover protection, the session quota, reuse of released pages, and anonymous section views | File-backed and executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | wasm32 and wasm64 SDK tests cover thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Alertable waits, suspended thread creation, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

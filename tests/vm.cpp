@@ -188,6 +188,30 @@ void concurrent_quota()
         "Two competing commits did not serialize against the quota");
 }
 
+void section_handle_quota()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 2 * page);
+    expect(vm.initialize(), 0, "Initialize section handle test");
+    std::uint32_t section = 0, excess = 0;
+    expect(vm.create_section(2 * page, PAGE_READWRITE, SECTION_MAP_READ | SECTION_MAP_WRITE, section), 0,
+        "Create a section at the backing limit");
+    expect(vm.create_section(1, PAGE_READONLY, SECTION_MAP_READ, excess), STATUS_QUOTA_EXCEEDED,
+        "Enforce the backing limit without views");
+    std::uintptr_t base = 0;
+    std::size_t bytes = 0;
+    expect(vm.map_section(section, base, bytes, 0, PAGE_READWRITE), 0, "Map the complete section");
+    require(bytes == 2 * page, "Wrong size for a complete section view");
+    expect(vm.close_section(section), 0, "Close section handle before unmapping");
+    expect(vm.close_section(section), STATUS_INVALID_HANDLE, "Reject duplicate section close");
+    expect(vm.create_section(page, PAGE_READONLY, SECTION_MAP_READ, excess), STATUS_QUOTA_EXCEEDED,
+        "Retain backing quota while a closed section has a live view");
+    expect(vm.unmap(base), 0, "Unmap closed section's last view");
+    expect(vm.create_section(page, PAGE_READONLY, SECTION_MAP_READ, excess), 0, "Reuse released backing quota");
+    require(excess != section, "Section handle ID was reused");
+    expect(vm.map_section(excess, base, bytes, 0, PAGE_READWRITE), STATUS_ACCESS_DENIED, "Reject writable view");
+    expect(vm.close_section(excess), 0, "Close read-only section");
+}
+
 void address_waits()
 {
     using namespace std::chrono_literals;
@@ -252,6 +276,7 @@ int main()
             "Unexpected Windows memory granularity");
         private_ranges();
         high_section_views();
+        section_handle_quota();
         concurrent_quota();
         address_waits();
         return 0;

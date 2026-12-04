@@ -895,6 +895,11 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case (uint32_t)STATUS_INVALID_ADDRESS: return ERROR_UNEXP_NET_ERR;
     case (uint32_t)STATUS_UNABLE_TO_FREE_VM:
     case (uint32_t)STATUS_INVALID_PAGE_PROTECTION: return ERROR_INVALID_PARAMETER;
+    case (uint32_t)STATUS_INVALID_VIEW_SIZE: return ERROR_INVALID_PARAMETER;
+    case (uint32_t)STATUS_MAPPED_ALIGNMENT: return ERROR_MAPPED_ALIGNMENT;
+    case (uint32_t)STATUS_NOT_MAPPED_VIEW: return ERROR_INVALID_ADDRESS;
+    case (uint32_t)STATUS_SECTION_PROTECTION: return ERROR_ACCESS_DENIED;
+    case (uint32_t)STATUS_QUOTA_EXCEEDED: return ERROR_NOT_ENOUGH_QUOTA;
     case 0xc0000103: return ERROR_DIRECTORY;
     case 0xc00000ba: return ERROR_ACCESS_DENIED;
     case 0xc0000008: return ERROR_INVALID_HANDLE;
@@ -925,7 +930,6 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     case 0xc0000035: return ERROR_ALREADY_EXISTS;
     case 0xc000003a: return ERROR_PATH_NOT_FOUND;
     case 0xc0000043: return ERROR_SHARING_VIOLATION;
-    case 0xc0000044: return ERROR_NOT_ENOUGH_QUOTA;
     case (uint32_t)STATUS_NOT_FOUND: return ERROR_NOT_FOUND;
     case (uint32_t)STATUS_FILE_LOCK_CONFLICT:
     case (uint32_t)STATUS_LOCK_NOT_GRANTED: return ERROR_LOCK_VIOLATION;
@@ -1421,7 +1425,7 @@ static unsigned find_file_handle(HANDLE handle)
 static NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG_INFORMATION flags,
     ACCESS_MASK process_access, HANDLE* result)
 {
-    if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_THREAD_HANDLE_BASE)
+    if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_SECTION_HANDLE_BASE)
         return STATUS_TOO_MANY_OPENED_FILES;
     const uint32_t id = next_local_handle++;
     handles[slot] = (GuestHandle){id, NULL, flags, kind, process_access};
@@ -1914,6 +1918,9 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
 {
     const uint32_t thread = wani_thread_handle_id(handle);
     if (thread) return (NTSTATUS)wani_thread_close(thread);
+    const uintptr_t value = (uintptr_t)handle;
+    if (value > WANI_SECTION_HANDLE_BASE && value < WANI_THREAD_HANDLE_BASE)
+        return (NTSTATUS)wani_section_close((uint32_t)value);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     GuestStream* stream = find_stream(handle);
     if (stream) {

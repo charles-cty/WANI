@@ -57,6 +57,67 @@ void WINAPI WakeByAddressAll(void* address)
     RtlWakeAddressAll(address);
 }
 
+NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    const LARGE_INTEGER* size, ULONG protect, ULONG type, HANDLE file)
+{
+    if (!section || !size || size->QuadPart <= 0) return STATUS_INVALID_PARAMETER;
+    *section = NULL;
+    if (file || type != SEC_COMMIT) return STATUS_NOT_SUPPORTED;
+    if (attributes && (attributes->Length != sizeof(*attributes) || attributes->ObjectName ||
+        attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+        (attributes->Attributes & ~OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
+
+    uint32_t id;
+    const NTSTATUS status = (NTSTATUS)wani_section_create(size->QuadPart, protect, access, &id);
+    if (!status) *section = (HANDLE)(uintptr_t)id;
+    return status;
+}
+
+NTSTATUS WINAPI NtCreateSectionEx(HANDLE* section, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    const LARGE_INTEGER* size, ULONG protect, ULONG type, HANDLE file, MEM_EXTENDED_PARAMETER* parameters, ULONG count)
+{
+    if (parameters || count) return STATUS_NOT_SUPPORTED;
+    return NtCreateSection(section, access, attributes, size, protect, type, file);
+}
+
+NTSTATUS WINAPI NtMapViewOfSectionEx(HANDLE section, HANDLE process, void** base, const LARGE_INTEGER* offset,
+    SIZE_T* size, ULONG flags, ULONG protect, MEM_EXTENDED_PARAMETER* parameters, ULONG count)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
+    if (!base || !size || (offset && offset->QuadPart < 0)) return STATUS_INVALID_PARAMETER;
+    if (flags || parameters || count) return STATUS_NOT_SUPPORTED;
+    if ((uintptr_t)section <= WANI_SECTION_HANDLE_BASE || (uintptr_t)section >= WANI_THREAD_HANDLE_BASE)
+        return STATUS_INVALID_HANDLE;
+    wani_vm_range range = {(uintptr_t)*base, *size};
+    const NTSTATUS status = (NTSTATUS)wani_section_map(HandleToULong(section), &range, offset ? offset->QuadPart : 0, protect);
+    if (!status) {
+        *base = (void*)(uintptr_t)range.address;
+        *size = (SIZE_T)range.bytes;
+    }
+    return status;
+}
+
+NTSTATUS WINAPI NtMapViewOfSection(HANDLE section, HANDLE process, void** base, ULONG_PTR zero_bits,
+    SIZE_T commit, const LARGE_INTEGER* offset, SIZE_T* size, SECTION_INHERIT inherit, ULONG flags, ULONG protect)
+{
+    if (zero_bits || commit || (inherit != ViewShare && inherit != ViewUnmap)) return STATUS_NOT_SUPPORTED;
+    return NtMapViewOfSectionEx(section, process, base, offset, size, flags, protect, NULL, 0);
+}
+
+NTSTATUS WINAPI NtUnmapViewOfSectionEx(HANDLE process, void* address, ULONG flags)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
+    if (flags) return STATUS_NOT_SUPPORTED;
+    return (NTSTATUS)wani_section_unmap((uintptr_t)address);
+}
+
+NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE process, void* address)
+{
+    return NtUnmapViewOfSectionEx(process, address, 0);
+}
+
 DWORD wani_discard_virtual_memory(void* base, SIZE_T size)
 {
     const wani_vm_range range = {(uintptr_t)base, size};

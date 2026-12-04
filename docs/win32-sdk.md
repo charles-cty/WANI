@@ -53,6 +53,15 @@ the start routine or calling `ExitThread`. Closing the handle leaves the
 thread running. The worker waits for outstanding threads when main returns.
 `ExitProcess` ends the session with the supplied code from any thread.
 
+## Shared mappings
+
+Create an unnamed page-file section with `CreateFileMappingW` by passing
+`INVALID_HANDLE_VALUE`, null security attributes, a nonzero size, and
+`PAGE_READONLY` or `PAGE_READWRITE`. Map read-only or read-write views with
+`MapViewOfFile`. Use 64 KiB aligned offsets. A zero view size maps through
+the end of the section. Views share the backing pages and stay valid after
+the section handle closes. `UnmapViewOfFile` releases a view.
+
 ## Compile with Zig
 
 Pass a Windows-local path to `zig.exe`, or use `-ZigExecutable zig.exe` when

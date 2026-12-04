@@ -334,6 +334,50 @@ const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
+const char* section_create(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto output = arguments[3];
+    if (!vm.can_access(output, sizeof(std::uint32_t), true)) return invalid_memory;
+    std::uint32_t id;
+    const auto result = vm.create_section(arguments[0], static_cast<ULONG>(arguments[1]),
+        static_cast<ACCESS_MASK>(arguments[2]), id);
+    if (result < 0) return complete(status, result);
+    if (!write_word(vm, output, id)) {
+        vm.close_section(id);
+        return invalid_memory;
+    }
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* section_map(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto record = arguments[1];
+    wani_vm_range range;
+    if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0)
+        return invalid_memory;
+    std::uintptr_t address = range.address;
+    std::size_t bytes = range.bytes;
+    const auto result = vm.map_section(static_cast<std::uint32_t>(arguments[0]), address, bytes,
+        arguments[2], static_cast<ULONG>(arguments[3]));
+    if (result < 0) return complete(status, result);
+    range = {address, bytes};
+    if (vm.write(record, &range, sizeof(range)) < 0) {
+        vm.unmap(address);
+        return invalid_memory;
+    }
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* section_unmap(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.unmap(arguments[0]));
+}
+
+const char* section_close(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.close_section(static_cast<std::uint32_t>(arguments[0])));
+}
+
 const char* address_wait(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto output = arguments[4];
@@ -1097,6 +1141,10 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},
+        {"section_create", {"iIiip", section_create}},
+        {"section_map", {"iipIi", section_map}},
+        {"section_unmap", {"ip", section_unmap}},
+        {"section_close", {"ii", section_close}},
         {"address_wait", {"ipIiIp", address_wait}},
         {"address_wake", {"ipip", address_wake}},
         {"random_bytes", {"ipi", broker_import<random_bytes>}},
