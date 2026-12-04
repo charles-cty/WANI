@@ -5,6 +5,7 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <atomic>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -186,6 +187,60 @@ void concurrent_quota()
     require((first == 0 && second == STATUS_QUOTA_EXCEEDED) || (second == 0 && first == STATUS_QUOTA_EXCEEDED),
         "Two competing commits did not serialize against the quota");
 }
+
+void address_waits()
+{
+    using namespace std::chrono_literals;
+    GuestVm vm(GuestAddressWidth::wasm64, page);
+    expect(vm.initialize(), 0, "Initialize address waits");
+    std::uintptr_t base = 0x300000000ull;
+    expect(vm.reserve(base, page, PAGE_READWRITE, true), 0, "Map a high address");
+    constexpr std::uint64_t value = 0x9000000070000000ull;
+    expect(vm.write(base, &value, sizeof(value)), 0, "Set the wait word");
+    std::uint32_t outcome = UINT32_MAX;
+    expect(vm.wait(base, 0x70000000, 8, 0, outcome), 0, "Compare a 64-bit word");
+    require(outcome == WANI_WAIT_MISMATCH, "The comparison ignored the high bits");
+    expect(vm.wait(base, value, 8, 0, outcome), 0, "Poll a matching word");
+    require(outcome == WANI_WAIT_TIMED_OUT, "Polling a matching word must time out");
+    expect(vm.wait(base + 1, 0, 4, 0, outcome), STATUS_INVALID_PARAMETER, "Reject an unaligned word");
+    expect(vm.wait(base, 0, 3, 0, outcome), STATUS_INVALID_PARAMETER, "Reject an invalid word size");
+
+    constexpr auto other_address = 8;
+    NTSTATUS statuses[4]{};
+    std::uint32_t outcomes[4]{};
+    std::thread waiters[4];
+    for (unsigned index = 0; index < 4; ++index) {
+        waiters[index] = std::thread([&, index] {
+            const bool other = index == 3;
+            statuses[index] = vm.wait(other ? base + other_address : base, other ? 0 : value,
+                8, 3'000'000'000, outcomes[index]);
+        });
+    }
+    auto wake_until = [&](std::uintptr_t address, std::uint32_t count) {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        std::uint32_t woken = 0;
+        while (woken < count && std::chrono::steady_clock::now() < deadline) {
+            woken += vm.wake(address, count - woken);
+            if (woken < count) std::this_thread::sleep_for(1ms);
+        }
+        return woken;
+    };
+    const auto zero = vm.wake(base, 0);
+    const auto first = wake_until(base, 2);
+    const auto second = wake_until(base, 1);
+    const auto other = wake_until(base + other_address, 1);
+    for (auto& thread : waiters) thread.join();
+    require(zero == 0 && first == 2 && second == 1 && other == 1, "Incorrect counted wake or address selection");
+    for (unsigned index = 0; index < 4; ++index) {
+        expect(statuses[index], 0, "Wait for notification");
+        require(outcomes[index] == WANI_WAIT_WOKEN, "A selected waiter did not receive its notification");
+    }
+    require(vm.wake(base, UINT32_MAX) == 0, "The wait queue retained completed waiters");
+    expect(vm.wait(base, value, 8, 1'000'000, outcome), 0, "Wait without a notification");
+    require(outcome == WANI_WAIT_TIMED_OUT && vm.wake(base, 1) == 0, "A timed-out waiter remained queued");
+    expect(vm.decommit(base, page), 0, "Decommit the wait word");
+    expect(vm.wait(base, value, 8, 0, outcome), STATUS_ACCESS_VIOLATION, "Reject an inaccessible wait word");
+}
 }
 
 int main()
@@ -198,6 +253,7 @@ int main()
         private_ranges();
         high_section_views();
         concurrent_quota();
+        address_waits();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

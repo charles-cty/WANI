@@ -6,6 +6,57 @@
 _Static_assert(sizeof(wani_vm_range) == 16 && sizeof(wani_vm_region) == 56 &&
     offsetof(wani_vm_region, allocation_protect) == 40, "VM import record layout");
 
+NTSTATUS WINAPI RtlWaitOnAddress(const void* address, const void* compare, SIZE_T bytes, const LARGE_INTEGER* timeout)
+{
+    if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) return STATUS_INVALID_PARAMETER;
+    const NTSTATUS readable = (NTSTATUS)wani_vm_readable(compare, bytes);
+    if (readable) return readable;
+    uint64_t expected = 0;
+    memcpy(&expected, compare, bytes);
+
+    int64_t timeout_ns = -1;
+    if (timeout) {
+        const int64_t ticks = timeout->QuadPart;
+        uint64_t remaining;
+        if (ticks > 0) {
+            wani_clock_reading now;
+            const NTSTATUS status = (NTSTATUS)wani_clock_read(WANI_CLOCK_REALTIME, &now);
+            if (status) return status;
+            remaining = ticks > now.ticks ? (uint64_t)ticks - (uint64_t)now.ticks : 0;
+        } else {
+            remaining = 0 - (uint64_t)ticks;
+        }
+        timeout_ns = remaining > INT64_MAX / 100 ? INT64_MAX : remaining * 100;
+    }
+
+    uint32_t outcome;
+    const NTSTATUS status = (NTSTATUS)wani_address_wait(address, expected, (uint32_t)bytes, timeout_ns, &outcome);
+    if (status) return status;
+    return outcome == WANI_WAIT_TIMED_OUT ? STATUS_TIMEOUT : STATUS_SUCCESS;
+}
+
+void WINAPI RtlWakeAddressSingle(const void* address)
+{
+    uint32_t woken;
+    wani_address_wake(address, 1, &woken);
+}
+
+void WINAPI RtlWakeAddressAll(const void* address)
+{
+    uint32_t woken;
+    wani_address_wake(address, UINT32_MAX, &woken);
+}
+
+void WINAPI WakeByAddressSingle(void* address)
+{
+    RtlWakeAddressSingle(address);
+}
+
+void WINAPI WakeByAddressAll(void* address)
+{
+    RtlWakeAddressAll(address);
+}
+
 DWORD wani_discard_virtual_memory(void* base, SIZE_T size)
 {
     const wani_vm_range range = {(uintptr_t)base, size};

@@ -299,6 +299,27 @@ const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
+const char* address_wait(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto output = arguments[4];
+    if (!vm.can_access(output, sizeof(std::uint32_t), true)) return invalid_memory;
+    std::uint32_t outcome;
+    const auto result = vm.wait(arguments[0], arguments[1], static_cast<std::uint32_t>(arguments[2]),
+        static_cast<std::int64_t>(arguments[3]), outcome);
+    if (result) return complete(status, result);
+    if (!write_word(vm, output, outcome)) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* address_wake(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto output = arguments[2];
+    if (!vm.can_access(output, sizeof(std::uint32_t), true)) return invalid_memory;
+    const auto woken = vm.wake(arguments[0], static_cast<std::uint32_t>(arguments[1]));
+    if (!write_word(vm, output, woken)) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
 const char* random_bytes(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto buffer = arguments[0];
@@ -1041,6 +1062,8 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},
+        {"address_wait", {"ipIiIp", address_wait}},
+        {"address_wake", {"ipip", address_wake}},
         {"random_bytes", {"ipi", random_bytes}},
         {"stream_write", {"iipip", stream_write}},
         {"path_info", {"iipip", path_info}},

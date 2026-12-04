@@ -19,6 +19,9 @@ __declspec(dllimport) NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE, PVOID, ULONG
 __declspec(dllimport) NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 __declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
+__declspec(dllimport) NTSTATUS NTAPI RtlSleepConditionVariableSRW(PCONDITION_VARIABLE, PSRWLOCK, const LARGE_INTEGER*, ULONG);
+__declspec(dllimport) void NTAPI RtlWakeConditionVariable(PCONDITION_VARIABLE);
+__declspec(dllimport) BOOLEAN NTAPI RtlQueryUnbiasedInterruptTime(PULONGLONG);
 }
 
 namespace wani::host {
@@ -70,6 +73,20 @@ std::size_t committed_bytes(std::uintptr_t address, std::size_t bytes)
     }
     return committed;
 }
+
+bool matches_word(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes)
+{
+    // Naturally aligned loads are atomic on x64. Use acquire loads to pair
+    // with release stores from guest code.
+    switch (bytes) {
+    case 1: return ReadAcquire8(reinterpret_cast<const volatile CHAR*>(address)) == static_cast<CHAR>(expected);
+    case 2: return ReadAcquire16(reinterpret_cast<const volatile SHORT*>(address)) == static_cast<SHORT>(expected);
+    case 4: return ReadAcquire(reinterpret_cast<const volatile LONG*>(address)) == static_cast<LONG>(expected);
+    case 8: return ReadAcquire64(reinterpret_cast<const volatile LONG64*>(address)) == static_cast<LONG64>(expected);
+    default: __fastfail(7);
+    }
+    __assume(0);
+}
 }
 
 struct GuestVm::Region {
@@ -86,6 +103,36 @@ struct GuestVm::Region {
         return contains(address) && size <= bytes - (address - base);
     }
 };
+
+struct GuestVm::Waiter {
+    const std::uintptr_t address;
+    CONDITION_VARIABLE ready = CONDITION_VARIABLE_INIT;
+    Waiter* previous = nullptr;
+    Waiter* next = nullptr;
+    bool woken = false;
+};
+
+void GuestVm::WaitQueue::push(Waiter& waiter)
+{
+    waiter.previous = last;
+    if (last) last->next = &waiter;
+    else first = &waiter;
+    last = &waiter;
+}
+
+void GuestVm::WaitQueue::remove(Waiter& waiter)
+{
+    if (waiter.previous) waiter.previous->next = waiter.next;
+    else first = waiter.next;
+    if (waiter.next) waiter.next->previous = waiter.previous;
+    else last = waiter.previous;
+}
+
+GuestVm::WaitQueue& GuestVm::wait_queue(std::uintptr_t address)
+{
+    constexpr auto buckets = sizeof(wait_queues_) / sizeof(wait_queues_[0]);
+    return wait_queues_[(address ^ (address >> 6) ^ (address >> 12)) % buckets];
+}
 
 GuestVm::GuestVm(GuestAddressWidth width, std::size_t budget) noexcept : width_(width), budget_(budget) {}
 
@@ -470,5 +517,77 @@ NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::siz
     if (!accessible(destination, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
     memset(reinterpret_cast<void*>(destination), value, bytes);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::wait(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes,
+    std::int64_t timeout_ns, std::uint32_t& outcome)
+{
+    if ((bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) || address % bytes)
+        return STATUS_INVALID_PARAMETER;
+
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
+    if (!matches_word(address, expected, bytes)) {
+        outcome = WANI_WAIT_MISMATCH;
+        return STATUS_SUCCESS;
+    }
+    if (!timeout_ns) {
+        outcome = WANI_WAIT_TIMED_OUT;
+        return STATUS_SUCCESS;
+    }
+
+    Waiter waiter{address};
+    auto& queue = wait_queue(address);
+    queue.push(waiter);
+    NTSTATUS status;
+    LARGE_INTEGER interval{};
+    ULONGLONG deadline = 0;
+    if (timeout_ns > 0) {
+        RtlQueryUnbiasedInterruptTime(&deadline);
+        deadline += (static_cast<ULONGLONG>(timeout_ns) + 99) / 100;
+    }
+    do {
+        if (deadline) {
+            ULONGLONG now = 0;
+            RtlQueryUnbiasedInterruptTime(&now);
+            if (now >= deadline) {
+                status = STATUS_TIMEOUT;
+                break;
+            }
+            interval.QuadPart = -static_cast<LONGLONG>(deadline - now);
+        }
+        // The NT wait atomically releases the lock and reacquires it before
+        // returning. Wake can select this waiter as soon as the lock is free.
+        status = RtlSleepConditionVariableSRW(&waiter.ready, &lock_, deadline ? &interval : nullptr, 0);
+    } while (status == STATUS_SUCCESS && !waiter.woken);
+
+    if (waiter.woken) {
+        outcome = WANI_WAIT_WOKEN;
+        return STATUS_SUCCESS;
+    }
+    queue.remove(waiter);
+    if (status != STATUS_TIMEOUT) return status;
+    outcome = WANI_WAIT_TIMED_OUT;
+    return STATUS_SUCCESS;
+}
+
+std::uint32_t GuestVm::wake(std::uintptr_t address, std::uint32_t count)
+{
+    if (!count) return 0;
+    VmLock locked(lock_);
+    auto& queue = wait_queue(address);
+    std::uint32_t woken = 0;
+    for (auto* waiter = queue.first; waiter && woken < count;) {
+        auto* next = waiter->next;
+        if (waiter->address == address) {
+            queue.remove(*waiter);
+            waiter->woken = true;
+            RtlWakeConditionVariable(&waiter->ready);
+            ++woken;
+        }
+        waiter = next;
+    }
+    return woken;
 }
 }

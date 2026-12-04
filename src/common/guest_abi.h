@@ -354,6 +354,18 @@ WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint3
 WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
 WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
 
+#define WANI_WAIT_WOKEN 0u
+#define WANI_WAIT_MISMATCH 1u
+#define WANI_WAIT_TIMED_OUT 2u
+/* Compare the low bytes of expected with a naturally aligned 1-, 2-, 4- or
+ * 8-byte word. A negative timeout waits indefinitely. Zero polls.
+ * The comparison and enrollment are atomic with respect to wake. */
+WANI_IMPORT("address_wait") uint32_t wani_address_wait(const volatile void* address,
+    uint64_t expected, uint32_t bytes, int64_t timeout_ns, uint32_t* outcome);
+/* Wake up to count waiters on this exact address in this process.
+ * UINT32_MAX wakes all. The result is the number selected for wakeup. */
+WANI_IMPORT("address_wake") uint32_t wani_address_wake(const void* address, uint32_t count, uint32_t* woken);
+
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */

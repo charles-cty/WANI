@@ -195,6 +195,22 @@ as it does after `wani_main` returns.
 session's commitment quota. The second is the number of bytes charged to
 guest mappings. The worker reads both from the VM manager.
 
+`address_wait` compares a naturally aligned 1-, 2-, 4-, or 8-byte guest word
+with the low bytes of an expected value and enrolls the caller if they match.
+The outcome distinguishes wake, mismatch, and timeout. The timeout is a
+relative duration in nanoseconds. Zero polls and a negative value waits
+indefinitely. `address_wake` selects up to the requested number of enrolled
+waiters at the same virtual address and returns the number selected. Each
+wake applies only to enrolled waiters. After a wake, the caller checks its
+condition again before proceeding.
+
+Windows x64 validates the guest mapping while it holds the VM lock. The
+wait atomically releases the lock and blocks on a waiter-local NTDLL
+condition variable. The worker completes both imports locally. Linux and BSD
+backends can use a host-owned wait word per waiter with a futex or the
+corresponding BSD primitive. The guest ABI uses the same count and outcome
+rules on each host.
+
 `process_times` writes three signed 64-bit fields in 100 ns units. The
 first is the creation time since 1601-01-01 UTC. The other two are cumulative
 kernel and user CPU durations. The worker reads its own process accounting,

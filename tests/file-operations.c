@@ -330,6 +330,19 @@ static int check_virtual_memory_advice(void)
     return 0;
 }
 
+static int check_address_waits(void)
+{
+    volatile LONG64 word = 0x1234567800000000;
+    LONG64 expected = 0;
+    CHECK(WaitOnAddress(&word, &expected, sizeof(word), 0));
+    expected = word;
+    CHECK(!WaitOnAddress(&word, &expected, sizeof(word), 1) && GetLastError() == ERROR_TIMEOUT);
+    CHECK(!WaitOnAddress(&word, &expected, 3, 0) && GetLastError() == ERROR_INVALID_PARAMETER);
+    WakeByAddressSingle((void*)&word);
+    WakeByAddressAll((void*)&word);
+    return 0;
+}
+
 static int check_sparse_ranges(HANDLE source)
 {
     const LONGLONG second = 1024 * 1024, eof = 2 * second;
@@ -474,6 +487,8 @@ int main(int argc, char** argv)
     if (heap_error) return heap_error;
     const int virtual_error = check_virtual_memory();
     if (virtual_error) return virtual_error;
+    const int wait_error = check_address_waits();
+    if (wait_error) return wait_error;
     const int virtual_handles_error = check_virtual_memory_handles();
     if (virtual_handles_error) return virtual_handles_error;
     const int virtual_advice_error = check_virtual_memory_advice();

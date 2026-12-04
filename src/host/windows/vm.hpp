@@ -47,8 +47,20 @@ public:
     NTSTATUS copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes);
     NTSTATUS fill(std::uintptr_t destination, unsigned char value, std::size_t bytes);
 
+    NTSTATUS wait(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes,
+        std::int64_t timeout_ns, std::uint32_t& outcome);
+    std::uint32_t wake(std::uintptr_t address, std::uint32_t count);
+
 private:
     struct Region;
+    struct Waiter;
+    struct WaitQueue {
+        Waiter* first = nullptr;
+        Waiter* last = nullptr;
+        void push(Waiter& waiter);
+        void remove(Waiter& waiter);
+    };
+    WaitQueue& wait_queue(std::uintptr_t address);
     Region* containing(std::uintptr_t address) const;
     NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
     NTSTATUS split(Region* region, std::uintptr_t boundary);
@@ -58,6 +70,7 @@ private:
 
     SRWLOCK lock_ = SRWLOCK_INIT;
     Region* regions_ = nullptr;
+    WaitQueue wait_queues_[64];
     const GuestAddressWidth width_;
     const std::size_t budget_;
     std::size_t charge_ = 0;

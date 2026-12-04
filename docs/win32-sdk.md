@@ -493,3 +493,8 @@ committed allocation. The kernel can discard its contents while keeping
 commit state and protection. `VirtualAlloc` with `MEM_RESET` also accepts
 reserved pages within the allocation and preserves their state.
 [NT virtual memory contract](nt-coverage.md#guest-virtual-memory)
+
+`WaitOnAddress` compares a naturally aligned 1-, 2-, 4-, or 8-byte word.
+It succeeds immediately if the values differ, and reports `ERROR_TIMEOUT`
+when the wait expires. `WakeByAddressSingle` and `WakeByAddressAll` signal
+waiters in the guest process.

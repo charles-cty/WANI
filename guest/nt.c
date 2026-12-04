@@ -845,6 +845,7 @@ ULONG WINAPI RtlNtStatusToDosError(NTSTATUS status)
     if (((uint32_t)status & UINT32_C(0xffff0000)) == WANI_STATUS_WIN32) return (uint32_t)status & UINT16_MAX;
     switch ((uint32_t)status) {
     case 0: return ERROR_SUCCESS;
+    case (uint32_t)STATUS_TIMEOUT: return ERROR_TIMEOUT;
     case 0x80000006: return ERROR_NO_MORE_FILES;
     case 0x80000005: return ERROR_MORE_DATA;
     case (uint32_t)STATUS_UNSUCCESSFUL: return ERROR_GEN_FAILURE;
