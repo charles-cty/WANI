@@ -67,12 +67,26 @@ try {
                     !($copy.Attributes -band [IO.FileAttributes]::Hidden)) {
                     throw "File copy results differ from the source in the $kind run"
                 }
+                $folder = "$root\$case-$kind"
+                if ((Get-FileHash -LiteralPath "$folder\output\progress.bin").Hash -ne
+                    (Get-FileHash -LiteralPath $source.FullName).Hash -or
+                    (Get-FileHash -LiteralPath "$folder\output\narrow.bin").Hash -ne
+                    (Get-FileHash -LiteralPath "$folder\input\input.bin").Hash -or
+                    !(Test-Path -LiteralPath "$folder\output\stopped.bin" -PathType Leaf) -or
+                    (Test-Path -LiteralPath "$folder\output\canceled.bin")) {
+                    throw "File copy progress or cancellation differs in the $kind run"
+                }
+                if ($kind -eq 'wani' -and (Get-Item -LiteralPath "$folder\output\stopped.bin" -Force).Length -ne 0) {
+                    throw 'The guest wrote data after the initial progress callback stopped the copy'
+                }
             }
             $nativeFiles = @($nativeFiles | Where-Object {
-                $_.FullName -ne "$nativeOutput\tree\child\copy.bin" -and $_.Name -notlike 'gen*.tmp'
+                $_.FullName -ne "$nativeOutput\tree\child\copy.bin" -and
+                $_.Name -notin 'progress.bin', 'narrow.bin', 'stopped.bin' -and $_.Name -notlike 'gen*.tmp'
             })
             $guestFiles = @($guestFiles | Where-Object {
-                $_.FullName -ne "$guestOutput\tree\child\copy.bin" -and $_.Name -notlike 'gen*.tmp'
+                $_.FullName -ne "$guestOutput\tree\child\copy.bin" -and
+                $_.Name -notin 'progress.bin', 'narrow.bin', 'stopped.bin' -and $_.Name -notlike 'gen*.tmp'
             })
         }
         if ($nativeFiles.Count -ne 1 -or $guestFiles.Count -ne 1) { throw 'Unexpected output count' }

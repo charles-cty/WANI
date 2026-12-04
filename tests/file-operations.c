@@ -8,6 +8,89 @@
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
+typedef struct CopyTrace {
+    DWORD start, chunks, finish;
+    ULONGLONG bytes;
+    DWORD action;
+    BOOL invalid;
+    BOOL* cancel;
+} CopyTrace;
+
+static DWORD WINAPI copy_progress(LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER stream_size,
+    LARGE_INTEGER stream_done, DWORD stream, DWORD reason, HANDLE source, HANDLE target, void* context)
+{
+    CopyTrace* trace = context;
+    if (total.QuadPart != 131077 || stream != 1 || stream_size.QuadPart != total.QuadPart ||
+        stream_done.QuadPart != done.QuadPart || !source || !target) trace->invalid = TRUE;
+    if (reason == CALLBACK_STREAM_SWITCH) {
+        if (trace->start++ || done.QuadPart) trace->invalid = TRUE;
+    } else if (reason == CALLBACK_CHUNK_FINISHED) {
+        ++trace->chunks;
+        if ((ULONGLONG)done.QuadPart <= trace->bytes || done.QuadPart > total.QuadPart) trace->invalid = TRUE;
+        trace->bytes = done.QuadPart;
+        if (trace->cancel) *trace->cancel = TRUE;
+    } else trace->invalid = TRUE;
+    return trace->action;
+}
+
+static COPYFILE2_MESSAGE_ACTION WINAPI copy2_progress(const COPYFILE2_MESSAGE* message, void* context)
+{
+    CopyTrace* trace = context;
+    switch (message->Type) {
+    case COPYFILE2_CALLBACK_STREAM_STARTED:
+        if (trace->start++ || message->Info.StreamStarted.uliTotalFileSize.QuadPart != 131077)
+            trace->invalid = TRUE;
+        break;
+    case COPYFILE2_CALLBACK_CHUNK_FINISHED:
+        ++trace->chunks;
+        trace->bytes = message->Info.ChunkFinished.uliTotalBytesTransferred.QuadPart;
+        break;
+    case COPYFILE2_CALLBACK_STREAM_FINISHED:
+        if (trace->finish++ || message->Info.StreamFinished.uliTotalBytesTransferred.QuadPart != 131077)
+            trace->invalid = TRUE;
+        break;
+    default: break;
+    }
+    return COPYFILE2_PROGRESS_CONTINUE;
+}
+
+static int check_copy_progress(void)
+{
+    const char source[] = "input/large.bin";
+    const char canceled[] = "output/canceled.bin";
+    CopyTrace trace = {.action = PROGRESS_CANCEL};
+    CHECK(!CopyFileExA(source, canceled, copy_progress, &trace, NULL, COPY_FILE_FAIL_IF_EXISTS));
+    CHECK(GetLastError() == ERROR_REQUEST_ABORTED && trace.start == 1 && !trace.chunks && !trace.invalid);
+    CHECK(GetFileAttributesA(canceled) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+
+#ifdef __wasm__
+    BOOL cancel_during_copy = FALSE;
+    trace = (CopyTrace){.cancel = &cancel_during_copy};
+    CHECK(!CopyFileExA(source, canceled, copy_progress, &trace, &cancel_during_copy, COPY_FILE_FAIL_IF_EXISTS));
+    CHECK(GetLastError() == ERROR_REQUEST_ABORTED && trace.start == 1 && trace.chunks == 1 &&
+        trace.bytes == 65536 && !trace.invalid);
+    CHECK(GetFileAttributesA(canceled) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+#endif
+
+    BOOL cancel = TRUE;
+    COPYFILE2_EXTENDED_PARAMETERS params = {sizeof(params), COPY_FILE_FAIL_IF_EXISTS, &cancel, NULL, NULL};
+    CHECK(CopyFile2(L"input/large.bin", L"output/canceled.bin", &params) == HRESULT_FROM_WIN32(ERROR_REQUEST_ABORTED));
+    CHECK(GetFileAttributesA(canceled) == INVALID_FILE_ATTRIBUTES);
+
+    trace = (CopyTrace){.action = PROGRESS_STOP};
+    CHECK(!CopyFileExA(source, "output/stopped.bin", copy_progress, &trace, NULL, COPY_FILE_FAIL_IF_EXISTS));
+    CHECK(GetLastError() == ERROR_REQUEST_ABORTED && trace.start == 1 && !trace.chunks && !trace.invalid);
+
+    trace = (CopyTrace){0};
+    cancel = FALSE;
+    params.pProgressRoutine = copy2_progress;
+    params.pvCallbackContext = &trace;
+    CHECK(CopyFile2(L"input/large.bin", L"output/progress.bin", &params) == S_OK);
+    CHECK(trace.start == 1 && trace.chunks && trace.finish == 1 && trace.bytes == 131077 && !trace.invalid);
+    CHECK(CopyFileA("input/input.bin", "output/narrow.bin", TRUE));
+    return 0;
+}
+
 static int check_reopen_file(void)
 {
     HANDLE source = CreateFileW(L"input\\input.bin", GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -867,5 +950,5 @@ int main(int argc, char** argv)
     CHECK(!CopyFileExW(L"input/input.bin", L"output/unsupported.bin", NULL, NULL, NULL, COPY_FILE_RESTARTABLE) &&
         GetLastError() == ERROR_NOT_SUPPORTED);
 #endif
-    return 0;
+    return check_copy_progress();
 }

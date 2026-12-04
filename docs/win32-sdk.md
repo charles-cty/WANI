@@ -152,12 +152,18 @@ and `FILE_FLAG_RANDOM_ACCESS` on creation, open, and reopen. The broker passes
 these flags to the host open. A request with `FILE_FLAG_OPEN_REPARSE_POINT`
 still rejects reparse points under the directory grants.
 
-`CopyFileW`, `CopyFileExW`, and `CopyFile2` copy an ordinary input file to
+`CopyFileW/A`, `CopyFileExW/A`, and `CopyFile2` copy an ordinary input file to
 an absent output path. They copy the file data, basic timestamps, and the
-supported attributes. `CopyFileExW` and `CopyFile2` accept zero flags or
-`COPY_FILE_FAIL_IF_EXISTS` and return an error for progress or cancellation
-arguments. An existing output is rejected. A failed copy can leave partial
-output from earlier successful transfers.
+supported attributes. The narrow paths use the selected ANSI or OEM code page.
+`CopyFileExW/A` and `CopyFile2` accept zero flags or `COPY_FILE_FAIL_IF_EXISTS`
+and can report synchronous progress for the default stream. Progress is
+reported at stream boundaries or at whole transfers of up to 64 KiB.
+A callback can continue, suppress later callbacks, stop and retain the output,
+or cancel and mark the new output for deletion. `CopyFile2` also accepts pause
+as a stop with `ERROR_REQUEST_PAUSED`. The optional cancellation flag is
+checked before opening the output and after transfers. Cancellation reports
+`ERROR_REQUEST_ABORTED` when cleanup succeeds. An existing output is rejected.
+An I/O failure can leave partial output from earlier successful transfers.
 
 For revocable deletion, add `DELETE` to the desired access when creating a
 new output file. Use `SetFileInformationByHandle(FileDispositionInfo)` to
