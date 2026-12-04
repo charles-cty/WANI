@@ -22,6 +22,8 @@ try {
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
+        @{ Target = 'wasm32'; Define = ''; Threads = $true; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = ''; Threads = $true; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
@@ -39,11 +41,14 @@ try {
     )) {
         $module = Join-Path $root 'guest.wasm'
         $atomics = $case.Define -like 'WANI_TEST_ATOMIC*'
-        $source = if ($atomics) { 'aot-atomic.S' } elseif ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
+        $source = if ($case.ContainsKey('Threads')) { 'aot-thread.c' } elseif ($atomics) { 'aot-atomic.S' } elseif ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
         $clangArgs = @("--target=$($case.Target)", '-O2', '-ffreestanding', '-nostdlib', '-mbulk-memory',
             '-Wl,--no-entry', '-Wl,--export-memory', '-Wl,--global-base=65536', '-Wl,--no-stack-first',
             '-Wl,--export=wani_main', '-o', $module, (Join-Path $PSScriptRoot $source))
         if ($case.Define) { $clangArgs += "-D$($case.Define)" }
+        if ($case.ContainsKey('Threads')) {
+            $clangArgs += "-I$PSScriptRoot/../src", '-Wl,--export=__stack_pointer', '-Wl,--export=wani_thread_start'
+        }
         $shared = $case.ContainsKey('Shared') -or ($atomics -and $case.Define -notlike '*_UNSHARED')
         if ($atomics -or $shared) { $clangArgs += '-matomics' }
         if ($shared) {

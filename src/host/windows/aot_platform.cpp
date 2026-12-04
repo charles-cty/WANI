@@ -37,6 +37,8 @@ __declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlAcquireSRWLockShared(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockShared(PSRWLOCK);
+__declspec(dllimport) NTSTATUS NTAPI NtCreateThreadEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE,
+    PVOID, PVOID, ULONG, SIZE_T, SIZE_T, SIZE_T, PVOID);
 }
 
 namespace {
@@ -105,6 +107,48 @@ extern "C" NTSTATUS wani_vm_commit(wani::host::GuestVm* vm, std::uintptr_t addre
     return vm->commit(address, bytes, PAGE_READWRITE, true);
 }
 
+extern "C" NTSTATUS wani_thread_stack(wani::host::GuestVm* vm, std::size_t bytes,
+    std::uintptr_t* base, std::uintptr_t* top)
+{
+    constexpr auto guard = wani::host::host_page_bytes;
+    std::uintptr_t address = 0;
+    const auto reserved = vm->reserve(address, bytes + guard, PAGE_READWRITE, false);
+    if (reserved < 0) return reserved;
+    const auto committed = vm->commit(address + guard, bytes, PAGE_READWRITE);
+    if (committed < 0) {
+        if (vm->release(address) < 0) wani_engine_abort();
+        return committed;
+    }
+    *base = address;
+    *top = address + guard + bytes;
+    return STATUS_SUCCESS;
+}
+
+extern "C" void wani_thread_stack_release(wani::host::GuestVm* vm, std::uintptr_t address)
+{
+    if (vm->release(address) < 0) wani_engine_abort();
+}
+
+extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* context, std::uintptr_t* result)
+{
+    HANDLE thread = nullptr;
+    const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE, nullptr, current_process(),
+        reinterpret_cast<void*>(entry), context, 0, 0, 0, 0, nullptr);
+    if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(thread);
+    return status;
+}
+
+extern "C" void wani_thread_wait(std::uintptr_t handle)
+{
+    if (NtWaitForSingleObject(reinterpret_cast<HANDLE>(handle), FALSE, nullptr) != STATUS_SUCCESS)
+        wani_engine_abort();
+}
+
+extern "C" void wani_thread_close(std::uintptr_t handle)
+{
+    if (NtClose(reinterpret_cast<HANDLE>(handle)) < 0) wani_engine_abort();
+}
+
 extern "C" void wani_vm_release(wani::host::GuestVm* vm, std::uintptr_t address)
 {
     if (vm->release(address, true) < 0) wani_engine_abort();
@@ -133,6 +177,11 @@ extern "C" NTSTATUS wani_vm_fill(wani::host::GuestVm* vm, std::uintptr_t destina
 extern "C" bool wani_vm_can_read(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
 {
     return vm->can_access(address, bytes, false);
+}
+
+extern "C" bool wani_vm_can_write(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
+{
+    return vm->can_access(address, bytes, true);
 }
 
 extern "C" NTSTATUS wani_vm_wait(wani::host::GuestVm* vm, std::uintptr_t address, std::uint64_t expected,

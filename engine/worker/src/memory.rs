@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn wani_vm_copy(vm: *mut c_void, destination: usize, source: usize, bytes: usize) -> i32;
     fn wani_vm_fill(vm: *mut c_void, destination: usize, value: u8, bytes: usize) -> i32;
     fn wani_vm_can_read(vm: *mut c_void, address: usize, bytes: usize) -> bool;
+    fn wani_vm_can_write(vm: *mut c_void, address: usize, bytes: usize) -> bool;
     fn wani_vm_wait(
         vm: *mut c_void,
         address: usize,
@@ -45,8 +46,15 @@ impl AddressSpace {
         })
     }
 
-    fn vm(&self) -> *mut c_void {
+    pub(crate) fn vm(&self) -> *mut c_void {
         core::ptr::with_exposed_provenance_mut(self.vm)
+    }
+
+    pub(crate) fn check_writable(&self, address: usize, bytes: usize) -> Result<()> {
+        if !unsafe { wani_vm_can_write(self.vm(), address, bytes) } {
+            return Err(Trap::MemoryOutOfBounds.into());
+        }
+        Ok(())
     }
 }
 

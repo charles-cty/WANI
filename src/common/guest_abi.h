@@ -366,6 +366,13 @@ WANI_IMPORT("address_wait") uint32_t wani_address_wait(const volatile void* addr
  * UINT32_MAX wakes all. The result is the number selected for wakeup. */
 WANI_IMPORT("address_wake") uint32_t wani_address_wake(const void* address, uint32_t count, uint32_t* woken);
 
+/* A shared-memory module supplies a thread entry with a 32-bit function
+ * selector followed by an argument in the module's pointer width. */
+WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintptr_t argument,
+    uint32_t* thread_id);
+WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
+WANI_IMPORT("thread_id") uint32_t wani_thread_id(void);
+
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */

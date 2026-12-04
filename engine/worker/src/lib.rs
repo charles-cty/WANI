@@ -8,11 +8,15 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::{CStr, c_char, c_void};
 use core::fmt::{self, Write};
 use core::{panic::PanicInfo, ptr, slice};
-use wasmtime::{Engine, FuncType, Linker, Module, Store, StoreLimitsBuilder, Trap, Val, ValType};
+use wasmtime::{
+    Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder, Trap, Val,
+    ValType,
+};
 
 #[path = "../../config.rs"]
 mod config;
 mod memory;
+mod threads;
 
 unsafe extern "C" {
     fn wani_engine_alloc(bytes: usize) -> *mut u8;
@@ -81,6 +85,8 @@ type ImportLookup = unsafe extern "C" fn(*const u8, usize) -> *const Import;
 struct Session {
     limits: wasmtime::StoreLimits,
     exit_code: Option<u32>,
+    thread_id: u32,
+    threads: Option<Arc<threads::ThreadGroup>>,
 }
 
 fn link_imports(
@@ -88,12 +94,12 @@ fn link_imports(
     engine: &Engine,
     module: &Module,
     address_bits: u32,
-    vm: *mut c_void,
+    space: memory::AddressSpace,
     find_import: Option<ImportLookup>,
 ) -> wasmtime::Result<Linker<Session>> {
     let mut linker = Linker::<Session>::new(engine);
     let mut names = BTreeSet::new();
-    let vm = vm.expose_provenance();
+    let vm = space.vm().expose_provenance();
     for import in module.imports() {
         let name = import.name();
         wasmtime::ensure!(
@@ -104,7 +110,10 @@ fn link_imports(
         if !names.insert(name) {
             continue;
         }
-        if let wasmtime::ExternType::Memory(ty) = import.ty() {
+        if threads::link(&mut linker, name, address_bits, space)? {
+            continue;
+        }
+        if let ExternType::Memory(ty) = import.ty() {
             wasmtime::ensure!(
                 name == "memory" && ty.is_shared() && ty.is_64() == (address_bits == 64),
                 "invalid WANI shared memory import"
@@ -159,6 +168,32 @@ fn link_imports(
     Ok(linker)
 }
 
+fn new_store(
+    engine: &Engine,
+    space: memory::AddressSpace,
+    thread_id: u32,
+    fuel: u64,
+) -> wasmtime::Result<Store<Session>> {
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(space.logical_limit)
+        .table_elements(65_536)
+        .instances(1)
+        .memories(1)
+        .build();
+    let mut store = Store::try_new(
+        engine,
+        Session {
+            limits,
+            exit_code: None,
+            thread_id,
+            threads: None,
+        },
+    )?;
+    store.limiter(|session| &mut session.limits);
+    store.set_fuel(fuel)?;
+    Ok(store)
+}
+
 fn execute(
     artifact: &[u8],
     fuel: u64,
@@ -181,27 +216,56 @@ fn execute(
         memory.is_some_and(|memory| memory.is_64() == (address_bits == 64)),
         "unexpected guest address width"
     );
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(space.logical_limit)
-        .table_elements(65_536)
-        .instances(1)
-        .memories(1)
-        .build();
-    let mut store = Store::new(
-        &engine,
-        Session {
-            limits,
-            exit_code: None,
-        },
-    );
-    store.limiter(|session| &mut session.limits);
-    store.set_fuel(fuel)?;
-    let linker = link_imports(&store, &engine, &module, address_bits, vm, find_import)?;
+    let mut store = new_store(&engine, space, 1, fuel)?;
+    let linker = link_imports(&store, &engine, &module, address_bits, space, find_import)?;
+    let pre = linker.instantiate_pre(&module)?;
+    let spawns_threads = module
+        .imports()
+        .any(|import| import.module() == "wani_v3" && import.name() == "thread_spawn");
+    if spawns_threads {
+        let has_shared_import = module.imports().any(|import| {
+            import.module() == "wani_v3"
+                && import.name() == "memory"
+                && matches!(import.ty(), ExternType::Memory(ty) if ty.is_shared())
+        });
+        wasmtime::ensure!(
+            has_shared_import,
+            "WANI thread creation requires imported shared memory"
+        );
+    }
     let result = (|| {
-        let instance = linker.instantiate(&mut store, &module)?;
+        let instance = pre.instantiate(&mut store)?;
         let main = instance.get_typed_func::<(), i32>(&mut store, "wani_main")?;
+        if spawns_threads {
+            let stack = instance
+                .get_global(&mut store, "__stack_pointer")
+                .ok_or_else(|| wasmtime::format_err!("module did not export __stack_pointer"))?;
+            let stack_type = stack.ty(&store);
+            let stack_width = match stack_type.content() {
+                ValType::I32 => 32,
+                ValType::I64 => 64,
+                _ => 0,
+            };
+            wasmtime::ensure!(
+                stack_type.mutability() == Mutability::Var && stack_width == address_bits,
+                "invalid WANI thread stack pointer"
+            );
+            if address_bits == 32 {
+                instance.get_typed_func::<(u32, u32), u32>(&mut store, "wani_thread_start")?;
+            } else {
+                instance.get_typed_func::<(u32, u64), u32>(&mut store, "wani_thread_start")?;
+            }
+            store.data_mut().threads = Some(Arc::new(threads::ThreadGroup::new(
+                pre,
+                space,
+                address_bits,
+            )));
+        }
         main.call(&mut store, ()).map(|code| code as u32)
     })();
+    if let Some(group) = store.data_mut().threads.take() {
+        group.finish()?;
+    }
     match store.data().exit_code {
         Some(code) => Ok(code),
         None => result,

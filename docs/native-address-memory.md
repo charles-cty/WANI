@@ -76,6 +76,20 @@ A module may import shared memory as `wani_v3.memory` and export it as
 Each instance bound to that memory uses the same virtual address and
 observes the same current size.
 
+Modules that import `thread_spawn` use a mutable `__stack_pointer` of the
+guest address width and export `wani_thread_start(i32, ptr) -> i32`.
+The worker uses `InstancePre` to create a store and instance for each
+secondary thread. The module's start function runs per instance. SDK tools
+must initialize shared static data only once. LLD shared-memory linking does
+this with passive data segments and an atomic initialization guard.
+The AOT compiler rejects active data segments in modules that can spawn.
+
+The worker commits a 64 KiB guest stack per secondary thread with an
+uncommitted page below it. Up to 32 secondary threads can be outstanding.
+Spawn transfers half of the caller's remaining fuel to the new store. Join
+returns unused fuel to the joining store and releases the thread ID.
+Session shutdown waits for outstanding threads under the broker deadline.
+
 ## Faults
 
 The VEH attributes an exception using the active guest thread state, the

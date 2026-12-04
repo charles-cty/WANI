@@ -3,7 +3,7 @@ use std::error::Error;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use wasmtime::Engine;
-use wasmtime::wasmparser::{ExternalKind, Parser, Payload, TypeRef};
+use wasmtime::wasmparser::{DataKind, ExternalKind, Parser, Payload, TypeRef};
 
 #[path = "../config.rs"]
 mod config;
@@ -13,11 +13,14 @@ const MAX_MODULE_BYTES: usize = 16 * 1024 * 1024;
 fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
     let mut memory = None;
     let mut exported = false;
+    let mut spawns_threads = false;
+    let mut has_active_data = false;
     for payload in Parser::new(0).parse_all(module) {
         match payload? {
             Payload::ImportSection(imports) => {
                 for import in imports.into_imports() {
                     let import = import?;
+                    spawns_threads |= import.module == "wani_v3" && import.name == "thread_spawn";
                     if let TypeRef::Memory(ty) = import.ty {
                         if import.module != "wani_v3" || import.name != "memory" || !ty.shared {
                             return Err(
@@ -40,8 +43,16 @@ fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
                         && export.index == 0;
                 }
             }
+            Payload::DataSection(segments) if spawns_threads => {
+                for segment in segments {
+                    has_active_data |= matches!(segment?.kind, DataKind::Active { .. });
+                }
+            }
             _ => {}
         }
+    }
+    if spawns_threads && has_active_data {
+        return Err("threaded WANI modules require one-time initialization of shared data".into());
     }
     match memory {
         Some(memory) if exported => Ok(if memory.memory64 { 64 } else { 32 }),
