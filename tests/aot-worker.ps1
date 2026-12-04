@@ -23,6 +23,8 @@ try {
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },

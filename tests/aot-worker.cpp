@@ -10,6 +10,7 @@ struct Run {
     std::uint64_t fuel;
     std::uint32_t address_bits;
     std::uint32_t protection;
+    std::uint32_t wake;
 };
 struct Result {
     std::uint32_t exit_code;
@@ -24,7 +25,28 @@ struct Result {
 #include "host/windows/vm.hpp"
 #include <cstdlib>
 
+extern "C" {
+__declspec(dllimport) NTSTATUS NTAPI NtCreateThreadEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE,
+    PVOID, PVOID, ULONG, SIZE_T, SIZE_T, SIZE_T, PVOID);
+}
+
 namespace {
+struct Notify {
+    wani::host::GuestVm& vm;
+    std::uintptr_t address;
+    volatile LONG stop = 0;
+};
+
+DWORD WINAPI notify_waiter(void* context)
+{
+    const auto& notify = *static_cast<const Notify*>(context);
+    while (!ReadAcquire(&notify.stop)) {
+        if (notify.vm.wake(notify.address, 1)) break;
+        wani::host::wait_clock(WANI_CLOCK_WAIT_RELATIVE, 10000);
+    }
+    return 0;
+}
+
 void run_guest(const Run& run, const unsigned char* artifact, Result& result)
 {
     using wani::host::GuestAddressWidth;
@@ -37,8 +59,17 @@ void run_guest(const Run& run, const unsigned char* artifact, Result& result)
     *reinterpret_cast<volatile unsigned char*>(address) = 37;
     ULONG old = 0;
     if (vm.protect(address, bytes, run.protection, old) < 0) wani::host::exit_worker(6);
+    Notify notify{vm, address};
+    HANDLE thread = nullptr;
+    if (run.wake && NtCreateThreadEx(&thread, SYNCHRONIZE, nullptr, reinterpret_cast<HANDLE>(-1),
+        reinterpret_cast<void*>(notify_waiter), &notify, 0, 0, 0, 0, nullptr) < 0) wani::host::exit_worker(7);
     result.success = wani_aot_run(artifact, run.artifact_bytes, run.fuel, run.memory_bytes,
         run.address_bits, &vm, nullptr, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
+    if (thread) {
+        InterlockedExchange(&notify.stop, 1);
+        if (NtWaitForSingleObject(thread, FALSE, nullptr) < 0) wani::host::exit_worker(8);
+        NtClose(thread);
+    }
 }
 }
 
@@ -92,7 +123,7 @@ int wmain(int argc, wchar_t** argv)
         const auto address_bits = target == L"wasm32" ? 32u : 64u;
         if (guest.address_bits != (expected == L"wrong-width" ? 32u : address_bits)) return 1;
         const Run run{static_cast<std::uint32_t>(guest.artifact.size()), 4 * 1024 * 1024, 5000000,
-            address_bits, protection};
+            address_bits, protection, expected == L"atomic-wake"};
         Result result{};
         wani::host::Worker worker(5000);
         const bool received = worker.send(&run, sizeof(run)) && worker.send(guest.artifact.data(), run.artifact_bytes) &&
@@ -122,7 +153,7 @@ int wmain(int argc, wchar_t** argv)
             diagnostic.find("all fuel consumed") != std::string_view::npos) return 0;
         if (expected == L"wrong-width" && !result.success &&
             diagnostic.find("unexpected guest address width") != std::string_view::npos) return 0;
-        if (expected == L"37" && result.success && result.exit_code == 37) return 0;
+        if ((expected == L"37" || expected == L"atomic-wake") && result.success && result.exit_code == 37) return 0;
         std::cerr << "Unexpected AOT result " << result.exit_code << ' ' << diagnostic << '\n';
         return 1;
     } catch (const std::exception& error) {

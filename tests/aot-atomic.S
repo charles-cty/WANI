@@ -37,6 +37,14 @@ wani_main:
     i32.eqz
     i32.const 37
     i32.mul
+#elif defined(WANI_TEST_ATOMIC_WAKE)
+    ADDRESS
+    i32.const 37
+    i64.const 2000000000
+    memory.atomic.wait32 0
+    i32.eqz
+    i32.const 37
+    i32.mul
 #else
     ADDRESS
     i32.const 5
