@@ -3180,9 +3180,9 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
     return STATUS_SUCCESS;
 }
 
-NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
+static NTSTATUS query_directory(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
     void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
-    FILE_INFORMATION_CLASS kind, BOOLEAN single, UNICODE_STRING* mask, BOOLEAN restart)
+    FILE_INFORMATION_CLASS kind, ULONG options, UNICODE_STRING* mask)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
@@ -3191,9 +3191,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     if (!handles[slot].file->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     if (!wani_directory_class_supported(kind)) return io->Status = STATUS_INVALID_INFO_CLASS;
-    uint32_t options = (uint32_t)kind << 8;
-    if (single) options |= WANI_DIRECTORY_SINGLE;
-    if (restart) options |= WANI_DIRECTORY_RESTART;
+    options |= (uint32_t)kind << 8;
     if (mask) options |= WANI_DIRECTORY_MASK;
     uint32_t transferred = 0;
     NTSTATUS status = (NTSTATUS)wani_directory_query(handles[slot].id, options,
@@ -3202,18 +3200,30 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     return io->Status = status;
 }
 
+NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
+    void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
+    FILE_INFORMATION_CLASS kind, BOOLEAN single, UNICODE_STRING* mask, BOOLEAN restart)
+{
+    ULONG options = 0;
+    if (single) options |= WANI_DIRECTORY_SINGLE;
+    if (restart) options |= WANI_DIRECTORY_RESTART;
+    return query_directory(handle, event, apc, context, io, buffer, length, kind, options, mask);
+}
+
 NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
     void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
     FILE_INFORMATION_CLASS kind, ULONG flags, UNICODE_STRING* mask)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const ULONG restart_scan = 0x01, return_single_entry = 0x02;
-    if (flags & ~(restart_scan | return_single_entry)) {
+    const ULONG restart_scan = 0x01, return_single_entry = 0x02, no_cursor_update = 0x10;
+    if (flags & ~(restart_scan | return_single_entry | no_cursor_update)) {
         io->Information = 0;
         return io->Status = STATUS_NOT_SUPPORTED;
     }
-    return NtQueryDirectoryFile(handle, event, apc, context, io, buffer, length, kind,
-        (flags & return_single_entry) != 0, mask, (flags & restart_scan) != 0);
+    ULONG options = 0;
+    if (flags & restart_scan) options |= WANI_DIRECTORY_RESTART;
+    if (flags & return_single_entry) options |= WANI_DIRECTORY_SINGLE;
+    if (flags & no_cursor_update) options |= WANI_DIRECTORY_PEEK;
+    return query_directory(handle, event, apc, context, io, buffer, length, kind, options, mask);
 }
 
 _Static_assert(offsetof(FILE_DIRECTORY_INFORMATION, FileName) == 64, "NT directory wire layout");

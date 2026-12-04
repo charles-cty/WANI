@@ -947,7 +947,7 @@ const char* directory_query(GuestVm& vm, const std::uint64_t* arguments, std::ui
     if (!vm.can_access(mask, mask_bytes, false) || !vm.can_access(buffer, capacity, true) || !vm.can_access(result, 4, true))
         return invalid_memory;
     if (mask_bytes > 510 || (mask_bytes & 1) || capacity > WANI_MAX_TRANSFER_BYTES ||
-        (options & ~0xff07u) || (!(options & WANI_DIRECTORY_MASK) && mask_bytes))
+        (options & ~(0xff00u | WANI_DIRECTORY_FLAGS)) || (!(options & WANI_DIRECTORY_MASK) && mask_bytes))
         return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     if (vm.read(mask, channel.payload, mask_bytes) < 0) return invalid_memory;
     wani::Request request{};

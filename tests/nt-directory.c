@@ -657,12 +657,23 @@ static int check_extended_query(void)
     HANDLE copy;
     const HANDLE process = GetCurrentProcess();
     CHECK(DuplicateHandle(process, handle, process, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    WCHAR peek_pattern[] = L"plain";
+    UNICODE_STRING peek_mask = {sizeof(peek_pattern) - sizeof(WCHAR), sizeof(peek_pattern), peek_pattern};
+    const ULONG single_without_cursor_update = 0x12;
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(QueryDirectoryEx(copy, NULL, NULL, NULL, &io, next, sizeof(next), 12,
+            single_without_cursor_update, &peek_mask) == 0);
+        CHECK(next[0] == 0 && next[2] == peek_mask.Length && io.Information == 12 + next[2]);
+        const unsigned char* expected = (const unsigned char*)peek_pattern;
+        for (ULONG j = 0; j < next[2]; ++j) CHECK(next_name[j] == expected[j]);
+    }
 #ifdef __wasm__
-    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, first, sizeof(first), 12, 4, NULL) == (NTSTATUS)0xc00000bb);
+    CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, 4, NULL) == (NTSTATUS)0xc00000bb);
     CHECK(!io.Information);
 #endif
     CHECK(QueryDirectory(copy, NULL, NULL, NULL, &io, next, sizeof(next), 12, TRUE, NULL, FALSE) == 0);
     CHECK(next[0] == 0 && next[2] == first[2] && io.Information == first_bytes);
+    CHECK(next_name[12] != first_name[12]); /* file00?.txt differs at UTF-16 code unit 6. */
     emit(next_name, next[2]);
     CHECK(QueryDirectoryEx(handle, NULL, NULL, NULL, &io, next, sizeof(next), 12, 1, NULL) == 0);
     CHECK(next[0] >= first_bytes && next[0] < io.Information && next[2] == first[2]);

@@ -105,7 +105,7 @@ encoded as an unsigned 32-bit value.
 | `flush` | Flush a writable file |
 | `file_flush_cache` | Flush data or data and metadata for a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
-| `directory_query` | Query a granted directory cursor using a bounded UTF-16 mask and NT directory records |
+| `directory_query` | Read NT records from a granted directory using a bounded UTF-16 mask, with optional cursor updates |
 | `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
@@ -497,13 +497,14 @@ unchanged. The broker checks the entire request before applying the update
 to the writable output handle.
 
 Open mode 3 opens existing directories under either grant; an empty path opens
-the grant root with a new independent cursor. Directory queries use NT record
-classes 1, 2, 3, 12, 37, and 60, a mask of at most 510 UTF-16 bytes, and at most 65,536
-output bytes. Options encode the record class in bits 8–15 and single-entry,
-restart, and mask-presence flags in bits 0–2. Returned records contain no host
-pointers. Success and buffer-overflow results copy the returned bytes; other
-dispatched errors preserve the buffer and write a zero count. See
-[directory enumeration](directory-enumeration.md) for detailed cursor semantics.
+the grant root with a new independent cursor. Directory queries accept a mask
+of at most 510 UTF-16 bytes and at most 65,536 output bytes. Options encode
+the NT record class in bits 8–15 and use bits 0–3 for single-entry, restart,
+mask presence, and querying without updating the cursor. Returned records
+contain no host pointers. Success and buffer-overflow results copy the
+returned bytes. Other dispatched errors preserve the buffer and write a zero
+count. See [directory enumeration](directory-enumeration.md) for the twelve
+supported record classes and cursor semantics.
 
 `clock_read` writes two little-endian signed 64-bit fields, ticks and ticks
 per second. Modes 1 and 2 read standard and precise UTC respectively, at

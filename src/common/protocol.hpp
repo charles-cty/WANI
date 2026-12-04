@@ -273,7 +273,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
             !(request.length & 1);
     case Operation::directory_query:
         return request.offset <= WANI_MAX_TRANSFER_BYTES && request.length <= 510 &&
-            !(request.length & 1) && !(request.flags & ~0xff07u) &&
+            !(request.length & 1) && !(request.flags & ~(0xff00u | WANI_DIRECTORY_FLAGS)) &&
             ((request.flags & WANI_DIRECTORY_MASK) || !request.length);
     case Operation::read:
     case Operation::write:

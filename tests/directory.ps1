@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$BuildDirectory)
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-directory-' + [guid]::NewGuid().ToString('N'))
-function Run([string]$Name, [bool]$Guest) {
+function Run([string]$Name, [bool]$Guest, [int]$AddressBits = 32) {
     $executable = if ($Guest) { "$BuildDirectory\wani.exe" } else { "$BuildDirectory\win32\$Name-native.exe" }
     $start = [Diagnostics.ProcessStartInfo]::new($executable)
     $start.WorkingDirectory = $root
@@ -10,7 +10,7 @@ function Run([string]$Name, [bool]$Guest) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     if ($Guest) {
-        foreach ($arg in @('run', "$BuildDirectory\win32\$Name.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($arg) }
+        foreach ($arg in @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($arg) }
         if ($Name -eq 'directory-policy') {
             $start.ArgumentList.Add('--memory-mib'); $start.ArgumentList.Add('1')
             $start.ArgumentList.Add('--handles'); $start.ArgumentList.Add('4096')
@@ -24,7 +24,7 @@ function Run([string]$Name, [bool]$Guest) {
         if (!$process.WaitForExit(20000)) { $process.Kill($true); throw "$Name timed out" }
         $null = $copy.GetAwaiter().GetResult()
         $message = $errors.GetAwaiter().GetResult()
-        if ($process.ExitCode) { throw "$Name guest=$Guest failed: exit=$($process.ExitCode) $message" }
+        if ($process.ExitCode) { throw "$Name guest=$Guest address_bits=$AddressBits failed: exit=$($process.ExitCode) $message" }
         return ,$bytes.ToArray()
     } finally { $bytes.Dispose(); $process.Dispose() }
 }
@@ -59,9 +59,11 @@ try {
     $null = Run 'directory' $true
     [IO.File]::WriteAllText("$root\input\nested\$([char]0x4e2d).txt", 'encoded name')
     $nativeTrace = Run 'nt-directory' $false
-    $guestTrace = Run 'nt-directory' $true
-    if ([Convert]::ToHexString($nativeTrace) -cne [Convert]::ToHexString($guestTrace)) {
-        throw 'Native and guest file metadata or NT directory results differ'
+    foreach ($addressBits in 32, 64) {
+        $guestTrace = Run 'nt-directory' $true $addressBits
+        if ([Convert]::ToHexString($nativeTrace) -cne [Convert]::ToHexString($guestTrace)) {
+            throw "Native and wasm$addressBits file metadata or NT directory results differ"
+        }
     }
     $native = Records (Run 'scan' $false)
     $guest = Records (Run 'scan' $true)

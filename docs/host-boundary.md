@@ -71,8 +71,8 @@ lifetime, so NT-only startup needs no global destructor registration.
 NTSTATUS remains the operation-result vocabulary. File metadata retains NT time
 units and attribute meanings. Directory queries retain twelve supported NT
 information classes, UTF-16 masks and names, and fixed-width linked records.
-Windows can fill the transport buffer through `NtQueryDirectoryFile` directly;
-another host must produce the same selected record formats.
+Windows fills the transport buffer directly through the native directory query.
+Another host must produce the same selected record formats.
 File identity uses an opaque volume and file pair. A host with a different
 filesystem can supply the pair from its own object identifiers.
 
@@ -83,9 +83,9 @@ reduces their guest forms. Unsupported calls return explicit errors.
 
 Read and write operations use explicit nonnegative offsets and complete
 synchronously. File positions and NT offset sentinels remain in the guest
-adapter. Directory state belongs to each opened directory object. Captured masks,
-restart, continuation, end-of-search statuses, and buffer boundaries follow the
-[directory contract](directory-enumeration.md).
+adapter. Directory state belongs to each opened directory object. Captured
+masks, restart, continuation, queries without cursor updates, end-of-search
+statuses, and buffer boundaries follow the [directory contract](directory-enumeration.md).
 
 ## Host differences
 

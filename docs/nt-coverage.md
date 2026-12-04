@@ -35,7 +35,7 @@ supported set. The tables describe the supported modes and workflows.
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF by grant path or relative to a directory listing handle |
 | `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` by grant path or relative to a directory listing handle |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
-| `NtQueryDirectoryFileEx` | Same cursor and classes, with optional restart and single-entry flags |
+| `NtQueryDirectoryFileEx` | Synchronous queries with the same twelve record classes and optional restart, single-entry, and no-cursor-update flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
 
 Open calls accept case-insensitive absolute guest paths on I:
@@ -608,6 +608,9 @@ open file and directory handles. It also compares file IDs, directory case
 flags, and short-buffer results for the stat and case sensitivity queries. A
 guest policy test checks that by-name lookup rejects a junction to a location
 outside the grant and preserves the output buffer.
+The direct NT directory test runs on native Windows, wasm32, and wasm64. It
+checks that queries with `SL_NO_CURSOR_UPDATE` preserve the captured mask and
+cursor position shared by duplicate handles.
 
 `tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
 functions in the WASM run. It checks direct opens, attribute queries, explicit
@@ -623,10 +626,14 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
+The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 72
+function imports. One PAL operation can serve several NT entry points or
+parameter modes, so the remaining NT export count gives no estimate of the
+number of PAL operations needed.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
+| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration with and without cursor updates, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat, LX stat, and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |

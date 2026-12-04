@@ -85,6 +85,7 @@ Future work includes broader WINE and NT coverage, deterministic record/replay, 
 
 Original WANI code is Apache-2.0. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.
 
-Directory discovery is supported through WINE find APIs and `NtQueryDirectoryFile`.
+Directory discovery is supported through WINE find APIs, `NtQueryDirectoryFile`,
+and `NtQueryDirectoryFileEx`.
 The [directory guide](docs/directory-enumeration.md) describes supported records,
 wildcards, cursor behavior, isolation, and the `scan.wasm` example.

@@ -68,6 +68,8 @@
 #define WANI_DIRECTORY_SINGLE 1u
 #define WANI_DIRECTORY_RESTART 2u
 #define WANI_DIRECTORY_MASK 4u
+#define WANI_DIRECTORY_PEEK 8u
+#define WANI_DIRECTORY_FLAGS (WANI_DIRECTORY_SINGLE | WANI_DIRECTORY_RESTART | WANI_DIRECTORY_MASK | WANI_DIRECTORY_PEEK)
 
 /* Directory record selectors use FILE_INFORMATION_CLASS values. */
 static inline int wani_directory_class_supported(uint32_t kind)
@@ -310,8 +312,9 @@ WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
 WANI_IMPORT("file_flush_cache") uint32_t wani_file_flush_cache(uint32_t handle, uint32_t mode);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
-/* NT directory record classes 1, 2, 3, 12, 37, 60; UTF-16 mask, counted in bytes.
- * Flags occupy bits 0..2, record class bits 8..15. Mask presence is explicit.
+/* See wani_directory_class_supported for record classes. Mask length is in UTF-16 bytes.
+ * Flags occupy bits 0..3 and the record class occupies bits 8..15.
+ * Mask presence is explicit. PEEK leaves the persistent cursor unchanged.
  * Success and BUFFER_OVERFLOW copy returned bytes; count is always written.
  * An empty path with OPEN_DIRECTORY opens the grant root with a fresh cursor. */
 WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,

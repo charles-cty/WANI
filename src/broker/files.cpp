@@ -429,7 +429,7 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
     if (!wani_directory_class_supported(options >> 8))
         return {0xc0000003}; // STATUS_INVALID_INFO_CLASS
-    if (options & ~0xff07u || mask_bytes > 510 || (mask_bytes & 1) ||
+    if (options & ~(0xff00u | WANI_DIRECTORY_FLAGS) || mask_bytes > 510 || (mask_bytes & 1) ||
         (!(options & WANI_DIRECTORY_MASK) && mask_bytes) || capacity > WANI_MAX_TRANSFER_BYTES)
         return {WANI_STATUS_INVALID_PARAMETER};
     // Decode unaligned UTF-16 code units without creating a native string.

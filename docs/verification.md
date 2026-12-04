@@ -32,7 +32,7 @@ use Windows-local paths.
 | Windows delivery | Windows-local build and direct build-output execution |
 | Complete WINE file, volume, memory, process, sync, and bcryptprimitives translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed patches |
 | Expanded NT file operations | `win32_application` compares file metadata, seek, resize, flush, direct NT offsets and append with native Windows; `file_authority` checks resize rights and quota boundaries |
-| Directory enumeration | `directory`: native/WASM Win32 and direct NT comparisons, scanner oracle, Unicode, wildcard and buffer boundaries, restart, independent cursors, heap exhaustion/recovery, and reparse denial |
+| Directory enumeration | `directory`: native, wasm32, and wasm64 direct NT comparisons, including queries that preserve a shared cursor. Native and wasm32 Win32 tests check the scanner against a filesystem listing. Guest policy tests check heap exhaustion and recovery and reparse denial |
 
 Timing-based startup interruption supplements the atomic creation contract.
 The LPAC tests exercise specific Windows object access checks. A read grant

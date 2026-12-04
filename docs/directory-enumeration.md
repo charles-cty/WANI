@@ -59,19 +59,22 @@ use the Microsoft structure definitions. [File information classes](https://lear
 
 The host NT implementation supplies case-insensitive wildcard matching,
 including DOS wildcard characters, single-entry mode, restart, captured masks,
-and continuation. The first query captures the mask; later masks do not replace
-it, even with restart. Restart returns to the beginning of that captured
-search. A failed initial match and an exhausted cursor can have different
+and continuation. The first cursor-updating query captures the mask. Future
+cursor-updating queries keep that mask. Restart returns to the beginning of the
+captured search. A failed initial match and an exhausted cursor can have different
 statuses. Small buffers can produce an error, an initial partial record with
 `STATUS_BUFFER_OVERFLOW`, or a later successful zero-byte result. Callers must
 inspect status and byte count, and provide a larger buffer when required.
 
-`NtQueryDirectoryFileEx` supports flags `SL_RESTART_SCAN` (1) and
-`SL_RETURN_SINGLE_ENTRY` (2), alone or together. Calls to both NT entry points
-on the same handle share one cursor and captured mask. Other flags return
-`STATUS_NOT_SUPPORTED` before querying the cursor. Direct SDK callers can
-declare `NtQueryDirectoryFileEx` with the Windows signature, since the pinned
-Wine header does not declare it.
+`NtQueryDirectoryFileEx` supports `SL_RESTART_SCAN` (`0x01`),
+`SL_RETURN_SINGLE_ENTRY` (`0x02`), and `SL_NO_CURSOR_UPDATE` (`0x10`). The
+no-update flag leaves the shared cursor unchanged. For example, combine
+`SL_NO_CURSOR_UPDATE` with `SL_RETURN_SINGLE_ENTRY` and pass a mask to get the
+first match for that mask while preserving the current search. Ordinary
+queries share one cursor and captured mask across both NT entry points and
+across duplicate handles. Other flags return `STATUS_NOT_SUPPORTED` before
+querying the cursor. Direct SDK callers can declare `NtQueryDirectoryFileEx`
+with the Windows signature, since the pinned Wine header does not declare it.
 
 Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
 single components: separators, colon, NUL, and control characters are rejected.
@@ -86,9 +89,10 @@ path selects the grant root; other paths use the normal component policy.
 `WANI_CREATE_DIRECTORY` (5) creates one new output directory and opens a cursor
 on it. The relative path must be nonempty and its parent must exist.
 `wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
-transferred)` performs one query. The record class occupies options bits 8–15;
-bits 0, 1, and 2 specify single-entry, restart, and mask presence. This permits a
-null mask to differ from an explicitly empty mask.
+transferred)` performs one query. The record class occupies options bits 8–15.
+Bits 0, 1, 2, and 3 select single-entry, restart, mask presence, and a query
+that leaves the cursor unchanged. The mask flag distinguishes a null mask
+from an explicitly empty mask.
 
 The worker validates every guest range before dispatch, copies the mask, and
 checks returned byte counts. Success and `STATUS_BUFFER_OVERFLOW` copy the
@@ -126,12 +130,14 @@ terminator. The sample skips `.` and `..`, reports reparse metadata without
 following targets, and rejects files larger than 4 GiB. Its output is intended
 for byte-preserving redirection.
 
-The `directory` suite runs identical Win32 and direct NT programs natively and
-as WASM. It compares a 305-entry fixture with an independent filesystem listing,
-checks Unicode names, wildcard case and question marks, empty and nested
-directories, exact-name lookup, multiple live searches, pagination, restart,
-and buffer boundaries. Guest-only tests cover reparse traversal, invalid search
-handles, heap exhaustion, and recovery through freed allocations. Broker tests
-check grants, cursor independence, stale handles, malformed masks, and rename
+The `directory` suite runs the same direct NT test on native Windows, wasm32,
+and wasm64. It checks that repeated no-update queries on a duplicate handle
+preserve the existing enumeration. The native and wasm32 Win32 tests compare
+a 305-entry fixture with an independent filesystem listing and check Unicode
+names, wildcard case and question marks, empty and nested directories,
+exact-name lookup, multiple live searches, pagination, restart, and buffer
+boundaries. Guest-only tests cover reparse traversal, invalid search handles,
+heap exhaustion, and recovery through freed allocations. Broker tests check
+grants, cursor independence, stale handles, malformed masks, and rename
 exclusion. Runtime tests check overlapping query buffers and invalid guest
 memory.

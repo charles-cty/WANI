@@ -418,8 +418,9 @@ existing directories under either grant. `CreateFileW` can open a directory with
 `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and `FILE_FLAG_BACKUP_SEMANTICS`.
 `GetFileInformationByHandleEx` supports the full, ID-both, and ID-extended
 directory query classes and their restart variants on these handles.
-Wildcard matching and cursor semantics
-come from the host NT kernel. See [directory enumeration](directory-enumeration.md)
+Direct NT callers can use `NtQueryDirectoryFileEx` with `SL_NO_CURSOR_UPDATE`
+to query without advancing a directory cursor. The host NT kernel provides
+wildcard matching and cursor semantics. See [directory enumeration](directory-enumeration.md)
 for the scanner example, record classes, limits, and native comparison tests.
 The file semantics patch adapts Wine search cleanup for Wasm.
 

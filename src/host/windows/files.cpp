@@ -26,8 +26,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryVolumeInformationFile(HAN
     PVOID, ULONG, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS);
-extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
-    PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE,
+    PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
     PLARGE_INTEGER, ULONG, ULONG, HANDLE);
 
@@ -672,12 +672,16 @@ FileResult File::query_directory(std::uint32_t options, const void* mask,
     UNICODE_STRING name{};
     name.Buffer = pattern.data();
     name.Length = name.MaximumLength = static_cast<USHORT>(mask_bytes);
+    constexpr ULONG restart = 0x01, single = 0x02, no_cursor_update = 0x10;
+    ULONG flags = 0;
+    if (options & WANI_DIRECTORY_RESTART) flags |= restart;
+    if (options & WANI_DIRECTORY_SINGLE) flags |= single;
+    if (options & WANI_DIRECTORY_PEEK) flags |= no_cursor_update;
     IO_STATUS_BLOCK io{};
     memset(buffer, 0, capacity); // Do not expose host padding in NT records.
-    const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFile(NativeAccess::get(object_),
-        nullptr, nullptr, nullptr, &io, buffer, capacity, static_cast<FILE_INFORMATION_CLASS>(kind),
-        (options & WANI_DIRECTORY_SINGLE) != 0, options & WANI_DIRECTORY_MASK ? &name : nullptr,
-        (options & WANI_DIRECTORY_RESTART) != 0));
+    const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFileEx(NativeAccess::get(object_),
+        nullptr, nullptr, nullptr, &io, buffer, capacity, static_cast<FILE_INFORMATION_CLASS>(kind), flags,
+        options & WANI_DIRECTORY_MASK ? &name : nullptr));
     const auto bytes = status == 0 || status == 0x80000005 ? static_cast<std::uint32_t>(io.Information) : 0;
     if (bytes > capacity) throw std::runtime_error("Invalid NT directory result size");
     return {status, bytes};
