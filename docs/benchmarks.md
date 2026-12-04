@@ -3,8 +3,9 @@
 The benchmark compares `abi-benchmark.wasm` with a native build of the same
 `benchmarks/abi-uppercase.c` source. The native executable calls the
 file-authority implementation directly. The WASM benchmark calls the internal
-WANI ABI to measure the cost of the interpreter, worker startup, and broker
-channel. Both use 16 KiB transfers and the same path policy and NT file operations.
+WANI ABI to measure the combined cost of guest execution, runtime startup,
+and the broker channel. Both use 16 KiB transfers and the same path policy
+and NT file operations.
 
 Run from a source checkout after the normal Windows build, from an initialized Visual Studio PowerShell:
 
@@ -22,7 +23,9 @@ The measurement executable starts the target in a job and queries peak job commi
 
 ## Recorded result
 
-Measured on 2026-11-12 on the validated Windows Server 2025 x64 build 26100 host, using MSVC 19.44 Release builds. Values are medians of seven runs. This host-specific sample is a baseline.
+Measured on 2026-11-12 on the validated Windows Server 2025 x64 build 26100
+host, using MSVC 19.44 Release builds. Values are medians of seven runs.
+This baseline uses the earlier interpreter runtime.
 
 | Input | Native time | WANI time | Native peak commit | WANI peak commit |
 | --- | ---: | ---: | ---: | ---: |

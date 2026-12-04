@@ -1,8 +1,8 @@
 # Runtime contract
 
-WANI runs a wasm32 module in an NT-only worker. The `wani` command is the
-per-session broker. It owns directory grants and file handles, and services
-guest filesystem operations through the versioned WANI imports.
+WANI runs wasm32 and wasm64 modules in an NT-only worker. The `wani` command
+is the per-session broker. It owns directory grants and file handles and
+services guest filesystem operations through the versioned WANI imports.
 
 The broker launches each worker with a fresh less-privileged AppContainer
 (LPAC) identity and zero capabilities. It verifies the token before it resumes
@@ -25,16 +25,22 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the `wani_v3` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 68 `wani_v3` function imports.
+The C++ worker binds 60 and the Rust thread module binds eight. A module can
+also import shared memory as `wani_v3.memory` and export it as `memory`.
+Modules that import `thread_spawn` require this shared memory. See
+[native address memory](native-address-memory.md) for the module and thread
+startup requirements.
+
 Rebuild modules that use the earlier import module with the current SDK.
-Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
-adapters use the other imports for file, directory, stream, clock, process,
-memory accounting, entropy, and text operations.
+Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The
+guest NT and Win32 adapters use the other imports for file, directory, stream,
+clock, process, virtual memory, thread, synchronization, entropy, and text
+operations.
 Direct-ABI tests and benchmarks also use these imports. Applications use
 the [Win32 SDK](win32-sdk.md), whose startup exports `wani_main() -> i32` and
-returns the result of the application's `main`. Imports that return use
-NTSTATUS encoded as an unsigned 32-bit value. `process_exit` ends guest
-execution without returning.
+returns the result of the application's `main`. Status results use NTSTATUS
+encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
@@ -52,6 +58,22 @@ execution without returning.
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
 | `process_cycles` | Read cumulative CPU cycles and the host cycle counter at the sample for the current guest process |
 | `memory_usage` | Read the session's linear-memory quota and backed bytes |
+| `vm_allocate` | Reserve or commit pages in the guest address space |
+| `vm_free` | Decommit pages or release a reservation |
+| `vm_protect` | Change page protection and report the previous protection |
+| `vm_reset` | Reset or discard pages while preserving their allocation |
+| `vm_query` | Query page state, protection, and allocation bounds |
+| `vm_readable` | Check whether the complete guest range is readable |
+| `address_wait` | Compare a guest word and wait for a wake or timeout if it matches |
+| `address_wake` | Wake up to the specified number of waiters at one guest address |
+| `thread_spawn` | Start a secondary thread at a guest function with one argument |
+| `thread_id` | Return the current guest thread ID |
+| `thread_stack_bounds` | Write the secondary thread's reservation base, stack limit, and stack top as 64-bit values. Write zeroes for the main thread |
+| `thread_wait` | Wait for a thread to exit, with an optional timeout in NT ticks |
+| `thread_exit_code` | Read a thread's exit code or `STILL_ACTIVE` |
+| `thread_join` | Wait for a thread, read its exit code, and close its handle |
+| `thread_close` | Close a guest thread handle. A running thread continues until it exits |
+| `thread_exit` | End the calling thread with the supplied exit code |
 | `random_bytes` | Fill a validated guest buffer with bytes from the host's system random number generator |
 | `stream_write` | Write bytes to broker-owned stdout or stderr |
 | `stream_read` | Read bytes sequentially from standard input granted by the launcher |
@@ -92,7 +114,9 @@ execution without returning.
 
 Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Broker-issued handles and guest-local object handles use disjoint numeric ranges. Each range advances monotonically within a session. Exhaustion is an operation error.
 
-The WASM signatures and argument order are:
+The following signatures use wasm32 pointers. For wasm64, pointer arguments
+use `i64`. Handles, function selectors, and fixed-width counts keep their
+listed types.
 
 ```text
 open(directory:i32, path:i32, path_bytes:i32, mode:i32, handle_out:i32) -> i32
@@ -109,6 +133,22 @@ process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
 process_cycles(cycles_out:i32) -> i32
 memory_usage(usage_out:i32) -> i32
+vm_allocate(range:i32, type:i32, protect:i32) -> i32
+vm_free(range:i32, type:i32) -> i32
+vm_protect(range:i32, protect:i32, previous_out:i32) -> i32
+vm_reset(range:i32, discard:i32) -> i32
+vm_query(address:i32, region_out:i32) -> i32
+vm_readable(address:i32, bytes:i32) -> i32
+address_wait(address:i32, expected:i64, bytes:i32, timeout_ns:i64, outcome_out:i32) -> i32
+address_wake(address:i32, count:i32, woken_out:i32) -> i32
+thread_spawn(function:i32, argument:i32, thread_id_out:i32) -> i32
+thread_id() -> i32
+thread_stack_bounds(bounds_out:i32) -> void
+thread_wait(thread_id:i32, has_timeout:i32, ticks:i64) -> i32
+thread_exit_code(thread_id:i32, exit_code_out:i32) -> i32
+thread_join(thread_id:i32, exit_code_out:i32) -> i32
+thread_close(thread_id:i32) -> i32
+thread_exit(exit_code:i32) -> void
 random_bytes(buffer:i32, length:i32) -> i32
 stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
@@ -149,9 +189,10 @@ text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capac
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
-For the section imports, wasm64 uses `i64` for `id_out`, `range`, and
-`address`. The range record holds a little-endian 64-bit address and size
-in both guest widths. File ID zero selects anonymous backing.
+The `vm_readable` length and `thread_spawn` argument also use the guest
+pointer width. VM and section range records hold a little-endian 64-bit
+address and size in both guest widths. For `section_create`, file ID zero
+selects anonymous backing.
 
 `file_duplicate` consumes one handle slot and issues a new ID. Both IDs
 share the underlying open file or directory, including the directory cursor.

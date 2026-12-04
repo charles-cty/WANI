@@ -10,14 +10,14 @@ operations plus an internal session completion operation.
 The 29 additions included 11 read-only metadata imports and two metadata update
 imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`. The current ABI has **48 imports**. File, directory, and
-volume operations account for 24 of the 48 imports (50%). Standard streams
-account for six more, including terminal queries and text I/O. An environment
-import retrieves the startup values that the launcher grants. The 2011
-Drawbridge ABI had 36 calls, twelve fewer than the current WANI ABI. Its 12
-stream calls (33%) also cover networking
-and mappings. The WANI broker has 29 guest-requested operations plus session
-completion.
+to 31 at `c17e0b0`.
+
+The current `wani_v3` ABI has **68 function imports** and one optional shared
+memory import. The C++ worker binds 60 functions, including six for virtual
+memory, four for sections, and two for address-based waits and wakes. The
+Rust thread module binds eight functions. The WANI broker protocol has 31
+operations plus session completion. The 2011 Drawbridge ABI had 36 calls.
+Its 12 stream calls cover files, networking, and mappings.
 [Current ABI](runtime-design.md#internal-guest-abi) ·
 [Current broker protocol](../src/common/protocol.hpp#L12)
 
@@ -82,9 +82,9 @@ removal at the final close, with delete access checked on the supplied handle.
 [WANI handle operations](runtime-design.md#internal-guest-abi)
 
 Drawbridge also provides native virtual memory, threads, waitable objects, child
-processes, and object serialization. WANI's guest manages reservations and
-commit state in its own backed linear memory. The guest
-uses a single execution thread and queries the current worker's process
+processes, and object serialization. WANI's worker manages native reservations,
+page commitment, and section views in one guest address space. Guest threads
+share that address space, and the guest can query the current worker's process
 accounting. The Drawbridge authors report that an earlier design used 19 calls
 by expressing synchronization through pipes. They expanded the interface to
 make the LibOS easier to implement and reason about. Entry count alone gives

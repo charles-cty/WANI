@@ -3,7 +3,7 @@
 The guest SDK builds wasm32 and wasm64 C programs that use integer
 operations and define either `int main(void)` or `int main(int argc, char** argv)`.
 It supports a subset of Win32 for files, directories, volumes, standard streams,
-the current process, memory, clocks, and system random numbers. The
+the current process, memory, threads, clocks, and system random numbers. The
 [NT coverage guide](nt-coverage.md#coverage-audit) describes the supported
 operation modes and their limits. The SDK lacks a general C or C++ runtime
 and a native DLL or PE loader. See [command-line interfaces](commandline.md)
@@ -456,8 +456,8 @@ and `QueryProcessCycleTime`
 accept the pseudohandle from `GetCurrentProcess()` or a guest process handle
 with query access. The handle count includes open files, directories, DOS
 device objects, process handles, and available standard streams.
-Process CPU time and accumulated cycles include the worker's startup and
-interpreter work.
+Process CPU time and accumulated cycles include worker startup and guest
+execution.
 
 `GetProcessIoCounters` reports the guest's file and standard-stream read and
 write counts and transferred bytes. One read or write counts once even when
@@ -475,9 +475,9 @@ heap's storage to the guest allocator and invalidates its outstanding allocation
 Use `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` with the heap that
 owns the allocation. Allocation supports `HEAP_ZERO_MEMORY`. Reallocation
 also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and preserves the original
-allocation on failure. `HEAP_NO_SERIALIZE` is accepted in the single-threaded
-guest. Heap arenas share the guest commitment quota with the module and
-virtual allocations.
+allocation on failure. The allocator accepts `HEAP_NO_SERIALIZE` and always
+takes the guest heap lock. Heap arenas share the guest commitment quota with
+the module and virtual allocations.
 
 `GetProcessHeaps` lists the default heap and live private heaps. It returns
 the total count and fills as many entries as fit in the array. `HeapValidate` checks

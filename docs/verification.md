@@ -18,6 +18,7 @@ use Windows-local paths.
 | Internal guest ABI | `wani_v3`, width-specific guest pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
 | File capabilities | `file_authority`: rights, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, rejected-query cursor preservation, and range-lock quota and lifetime |
 | Read-only file mappings | `file_authority`: extent, page quota and native section rights. `guest_sdk` and `wasm64_guest_sdk`: fixed addresses, partial tail pages, alias lifetime, protection, placeholder reuse, and broker grant limits |
+| Guest threads and synchronization | `guest_sdk` and `wasm64_guest_sdk`: thread lifecycle, timed waits, TEB and TLS isolation, critical sections, concurrent heap use and writes through duplicate file handles, and process exit from a secondary thread. `aot_worker`: Wasm atomic wait and notify across threads |
 | Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, wall-clock timeout during execution and indefinite sleep |
 | Resource accounting | Handle count, cumulative writes and file extent checked in `file_authority`; worker has one-process and 512 MiB job limits |
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
@@ -38,11 +39,11 @@ The LPAC tests exercise specific Windows object access checks. A read grant
 also permits an existing hard link in that directory. The broker treats the
 granted names as the authority boundary.
 
-The `wani run` SDK path supports single-threaded wasm32 and wasm64 on the
-validated Windows x64 build. The AOT tests use freestanding guests and
-explicitly mapped addresses. Full WINE integration, existing PE applications,
-threads, GUI, dynamic translation, replay, and process cloning require
-separate work.
+The `wani run` SDK path supports wasm32 and wasm64 on the validated Windows x64
+build, including threads with shared memory. The AOT tests also run
+freestanding guests at explicitly mapped addresses. Full WINE integration,
+existing PE applications, GUI, dynamic translation, replay, and process
+cloning require separate work.
 
 ## Run the checks
 

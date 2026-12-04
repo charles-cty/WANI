@@ -102,15 +102,14 @@ reserved bits, capacities, mask length, and sequence numbers.
 
 The complete `kernelbase/file.c` is compiled with the checked-in directory
 search patch. The patch checks critical-section allocation failure and replaces
-`FindClose`'s native SEH guard with guest heap-ownership validation on wasm32.
+`FindClose`'s native SEH guard with guest heap-ownership validation on wasm32
+and wasm64.
 It preserves the function bodies and makes the platform change reviewable.
 
-The guest heap uses a free list over WASM memory pages, splits and coalesces
-blocks, and reuses freed blocks. Growth remains subject to the worker's linear
-memory limit. Path conversion now allocates owned UTF-16 buffers, so concurrent
-searches cannot overwrite each other's paths. Critical sections implement
-recursion for the supported single-threaded execution model. These helpers do
-not add threading or general native exception support.
+The guest heap uses a locked free list over pages committed by the VM manager.
+It splits and coalesces blocks and reuses freed blocks within the session
+memory limit. Path conversion allocates a UTF-16 buffer for each call.
+Recursive critical sections serialize access to each search cursor.
 
 ## Scanner and tests
 

@@ -32,7 +32,13 @@ The delivery gates are verified by the tests and SDK build-output checks describ
 
 ## Verification
 
-The integrated build registers twelve CTest suites, including `win32_application`. That suite builds the same application and API test sources as MSVC executables and WASM guests. It compares output names and bytes and tests synchronous EOF, explicit offsets and completion records, position advancement, zero-length reads, denied reads and writes, invalid handles, existing-output errors, Unicode supplementary filenames, and multi-request writes. See the [verification guide](verification.md) for the test commands.
+The integrated build registers `win32_application` and `wasm64_win32_application`.
+These suites run the same application and API test sources as MSVC executables
+and WASM guests. They compare output names and bytes and test synchronous EOF,
+explicit offsets and completion records, position advancement, zero-length
+reads, denied reads and writes, invalid handles, existing-output errors,
+Unicode supplementary filenames, and multi-request writes. See the
+[verification guide](verification.md) for the test commands.
 
 Additional checks cover unsupported operations, exact 4096-byte path acceptance and 4097-byte rejection, multi-request reads, independent handle positions, stale handles after reopening, and malformed surrogates. The build validates the pinned unmodified WINE checkout.
 
@@ -51,7 +57,7 @@ metadata, seeking, resizing, flushing, explicit NT offsets, and append with
 native Windows. See the [NT coverage contract](nt-coverage.md) for the current
 entry points, supported parameter modes, and limits.
 
-Directory searches now run through WINE find APIs and brokered
+Directory searches run through WINE find APIs and brokered
 `NtQueryDirectoryFile`. The checked-in source patch adapts `FindClose` for WASM
 and checks critical-section allocation failure. The `directory` suite adds
 native comparisons, buffer and cursor boundaries, Unicode/wildcard coverage,

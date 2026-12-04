@@ -1,14 +1,15 @@
 # Guest NT API coverage
 
-The guest implements 46 NT APIs, including 22 file and directory APIs. File and
+The guest implements 53 NT APIs, including 22 file and directory APIs. File and
 directory calls operate under the input and output directory grants. NT handles
 are guest-local IDs. Native file handles stay in the broker. The API count
-includes `NtGetTickCount` and excludes `NtCurrentTeb` and unsupported-operation
-stubs.
+includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
+stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 46 of those names (9.3%). This count covers
-entry points. The tables describe the supported modes and workflows.
+`Nt*` names. The guest implements 53 of those names (10.7%). The other 441
+names are outside the implemented set. The tables describe the supported modes
+and workflows for the implemented entry points.
 
 | API | Implemented contract |
 | --- | --- |
@@ -16,12 +17,12 @@ entry points. The tables describe the supported modes and workflows.
 | `NtOpenFile` | Open existing files and directories by grant path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle in nonalertable mode |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
-| `NtClose` | Release a file or guest output-stream handle; stale handles remain invalid |
+| `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, or section handle |
 | `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, and case sensitivity classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
@@ -122,18 +123,19 @@ same grant and path checks to both cases.
 A successful nonempty explicit-offset transfer updates the synchronous handle's
 current position. Zero-byte transfers preserve it. Reads can return a short
 count. A subsequent read at EOF returns `STATUS_END_OF_FILE`.
-Negative offsets are rejected except for the documented
-position and append sentinels. Append is resolved within the single-threaded
-session. Output handles exclude external writers. For ordinary file transfers,
-the guest writes the completion status and byte count to `IO_STATUS_BLOCK`
-before returning. It ignores the completion context. Event and APC completion,
+Negative offsets are rejected except for the documented position and append
+sentinels. The guest serializes the end-of-file lookup and write for an append.
+Output handles exclude external writers. For ordinary file transfers, the guest
+writes the completion status and byte count to `IO_STATUS_BLOCK` before
+returning. It ignores the completion context. Event and APC completion,
 completion ports, and keyed I/O are unsupported.
 
 The guest treats synchronous file and directory handles as signaled because
 their operations complete before control returns to the caller. The wait uses
 guest handle state and completes regardless of the timeout or alertable flag.
-The guest returns `STATUS_INVALID_HANDLE` for closed handles and
-`STATUS_NOT_SUPPORTED` for other live handle types.
+For thread handles, a zero timeout polls, a null timeout waits indefinitely,
+and a nonzero timeout specifies an NT interval or deadline. An alertable
+thread wait returns `STATUS_NOT_SUPPORTED`.
 
 The supported filesystem controls also write their status and byte count
 before returning and accept an unused completion context. The caller must
@@ -321,12 +323,16 @@ these relationships and `RelationAll`. A short topology buffer reports the
 required size. The CPU set query accepts the current process pseudohandle or
 a null process handle.
 
+`NtGetCurrentProcessorNumber` returns processor 0.
+`NtGetCurrentProcessorNumberEx` also returns processor 0. Its optional
+`PROCESSOR_NUMBER` result reports processor 0 in group 0.
+
 ## Guest virtual memory
 
-These APIs operate on anonymous memory in the current guest. Pass the current
-process pseudohandle or a guest process handle with `PROCESS_VM_OPERATION`
-for allocation, release, and prefetch, or `PROCESS_QUERY_LIMITED_INFORMATION`
-for queries.
+These APIs operate in the current guest address space. Pass the current process
+pseudohandle or a guest process handle with `PROCESS_VM_OPERATION` for
+allocation, release, protection, and prefetch, or
+`PROCESS_QUERY_LIMITED_INFORMATION` for queries.
 Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 4 KiB host pages.
 
@@ -356,6 +362,19 @@ existing reservations, the module, or heap pages. Commit charges the session
 quota. Decommit keeps the address reservation and returns the backing to the
 quota. Release restores a placeholder. Windows page protections apply to
 ordinary WASM loads and stores.
+
+## Guest sections
+
+| API | Supported mode |
+| --- | --- |
+| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or by an open file with read access. File-backed sections require `PAGE_READONLY`. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtMapViewOfSection`, `NtMapViewOfSectionEx` | Map a view in the current guest. Offsets use 64 KiB alignment. A zero view size maps through the end of the section. The `Ex` form takes zero flags, a null extended-parameter array, and zero count. |
+| `NtUnmapViewOfSection`, `NtUnmapViewOfSectionEx` | Release a guest view. The `Ex` form takes zero flags. |
+
+Multiple views share backing pages. A view stays valid after `NtClose`
+releases its section handle. The broker grants file-backed sections to the
+worker with map-read access. See [shared mappings](win32-sdk.md#shared-mappings)
+for view protections and quotas.
 
 ## Clocks
 
@@ -567,5 +586,5 @@ workflows that combine the families, using independent programs as test cases.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests cover protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Writable file-backed and executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | wasm32 and wasm64 SDK tests cover thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Alertable waits, suspended thread creation, and named synchronization objects |
+| Thread and synchronization | wasm32 and wasm64 SDK tests cover Win32 thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Direct NT thread creation (`NtCreateThreadEx`), suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |
