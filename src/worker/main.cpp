@@ -515,6 +515,11 @@ const char* clock_wait(GuestVm&, const std::uint64_t* arguments, std::uint32_t& 
     return complete(result_status, wani::host::wait_clock(mode, ticks));
 }
 
+const char* thread_yield(GuestVm&, const std::uint64_t*, std::uint32_t& result_status)
+{
+    return complete(result_status, wani::host::yield_thread());
+}
+
 const char* clock_adjustment(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto precision = static_cast<std::uint32_t>(arguments[0]);
@@ -1215,6 +1220,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"process_exit", {"xi", process_exit}},
         {"process_times", {"ip", process_times}},
         {"process_cycles", {"ip", process_cycles}},
+        {"thread_yield", {"i", thread_yield}},
         {"memory_usage", {"ip", memory_usage}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},

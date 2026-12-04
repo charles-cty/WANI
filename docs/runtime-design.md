@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 72 `wani_v3` function imports.
-The C++ worker binds 64 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 73 `wani_v3` function imports.
+The C++ worker binds 65 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -70,6 +70,7 @@ encoded as an unsigned 32-bit value.
 | `address_wake` | Wake up to the specified number of waiters at one guest address |
 | `thread_spawn` | Start a secondary thread at a guest function with one argument |
 | `thread_id` | Return the current guest thread ID |
+| `thread_yield` | Ask the host scheduler to yield the calling worker thread's time slice |
 | `thread_stack_bounds` | Write the secondary thread's reservation base, stack limit, and stack top as 64-bit values. Write zeroes for the main thread |
 | `thread_wait` | Wait for a thread to exit, with an optional timeout in NT ticks |
 | `thread_exit_code` | Read a thread's exit code or `STILL_ACTIVE` |
@@ -149,6 +150,7 @@ address_wait(address:i32, expected:i64, bytes:i32, timeout_ns:i64, outcome_out:i
 address_wake(address:i32, count:i32, woken_out:i32) -> i32
 thread_spawn(function:i32, argument:i32, thread_id_out:i32) -> i32
 thread_id() -> i32
+thread_yield() -> i32
 thread_stack_bounds(bounds_out:i32) -> void
 thread_wait(thread_id:i32, has_timeout:i32, ticks:i64) -> i32
 thread_exit_code(thread_id:i32, exit_code_out:i32) -> i32
@@ -201,6 +203,9 @@ The `vm_readable`, `vm_copy`, and `view_flush` lengths and the `thread_spawn`
 argument also use the guest pointer width. VM and section range records hold
 a little-endian 64-bit address and size in both guest widths. For
 `section_create`, file ID zero selects anonymous backing.
+
+`thread_yield` issues a local scheduler request without broker traffic or a
+guest buffer. The result indicates whether the scheduler performed a yield.
 
 `vm_pin` takes `1` to pin and `0` to unpin. The worker validates the complete
 page-rounded range as committed and readable while holding the VM lock. It

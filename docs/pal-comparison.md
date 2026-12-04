@@ -12,8 +12,8 @@ imports. The two updates used the same host operation. `wani_v2` consolidates
 those updates and the fixed-size queries. The consolidation reduced the count
 to 31 at `c17e0b0`.
 
-The current `wani_v3` ABI has **72 function imports** and one optional shared
-memory import. The C++ worker binds 64 functions, including eight for virtual
+The current `wani_v3` ABI has **73 function imports** and one optional shared
+memory import. The C++ worker binds 65 functions, including eight for virtual
 memory, six for sections and views, and two for address-based waits and wakes. The
 Rust thread module binds eight functions. The WANI broker protocol has 31
 operations plus session completion. The 2011 Drawbridge ABI had 36 calls.
@@ -84,8 +84,10 @@ removal at the final close, with delete access checked on the supplied handle.
 Drawbridge also provides native virtual memory, threads, waitable objects, child
 processes, and object serialization. WANI's worker manages native reservations,
 page commitment, and section views in one guest address space. Guest threads
-share that address space, and the guest can query the current worker's process
-accounting. The Drawbridge authors report that an earlier design used 19 calls
+share that address space. WANI's `thread_yield` serves the same scheduling
+operation as `DkThreadYieldExecution` and runs locally in the worker. The guest
+can also query the current worker's process accounting. The Drawbridge authors
+report that an earlier design used 19 calls
 by expressing synchronization through pipes. They expanded the interface to
 make the LibOS easier to implement and reason about. Entry count alone gives
 little information about implementation and review cost.

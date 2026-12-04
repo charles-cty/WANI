@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements 59 NT APIs and provides guest-local compatibility
+The guest implements 61 NT APIs and provides guest-local compatibility
 implementations of `NtFlushInstructionCache` and `NtIsProcessInJob`. The count
 includes 22 file and directory APIs. File and directory calls operate under
 the input and output directory grants. NT handles are guest-local IDs. Native file handles stay
@@ -9,8 +9,8 @@ includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 61 of those names (12.3%), including the
-two compatibility entries. The other 433 names are outside the
+`Nt*` names. The guest supports 63 of those names (12.8%), including the
+two compatibility entries. The other 431 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -260,7 +260,7 @@ Use a null thread ID and unnamed object attributes. Supported access is a
 nonzero combination of `PROCESS_QUERY_LIMITED_INFORMATION`,
 `PROCESS_QUERY_INFORMATION`, `PROCESS_SET_INFORMATION`, `PROCESS_TERMINATE`,
 `PROCESS_VM_OPERATION`, `PROCESS_VM_READ`, `PROCESS_VM_WRITE`,
-`PROCESS_DUP_HANDLE`, and `SYNCHRONIZE`. The guest
+`PROCESS_DUP_HANDLE`, `PROCESS_CREATE_THREAD`, and `SYNCHRONIZE`. The guest
 rejects other IDs and access bits. Query access also grants limited query
 access. Process handles support close, duplication, and handle flags. The
 current process pseudohandle can be duplicated into a regular process handle.
@@ -330,6 +330,22 @@ remains private to the runtime. A non-null job handle returns
 pseudohandle or a guest process handle with `PROCESS_TERMINATE`. The full
 32-bit status becomes the application exit code.
 The broker releases open file handles as part of session completion.
+
+## Guest threads
+
+`NtCreateThreadEx` starts a routine with the Win32 thread entry signature
+`DWORD WINAPI routine(void*)` in the current guest through `thread_spawn`.
+Pass the process pseudohandle or an open guest process handle with
+`PROCESS_CREATE_THREAD`. Use `THREAD_ALL_ACCESS`, zero creation flags, zero
+`ZeroBits`, and zero commit and reserve sizes to select the default stack.
+Pass null or empty object attributes. An optional `PS_ATTRIBUTE_CLIENT_ID`
+output returns the guest process and thread IDs. The returned handle supports
+waits, exit-code queries, and close. Suspended starts, custom access masks,
+and other thread creation attributes are outside this contract.
+
+`NtYieldExecution` asks the host scheduler to yield the calling thread's
+remaining time slice. It returns `STATUS_SUCCESS` or
+`STATUS_NO_YIELD_PERFORMED` according to the scheduler's result.
 
 ## Guest system and memory
 
@@ -528,6 +544,8 @@ original implementations through the guest NT layer.
 | Inspect or update handle attributes | `GetHandleInformation` and `SetHandleInformation` | `NtQueryObject` and `NtSetInformationObject` with `ObjectHandleFlagInformation` | Guest handle state |
 | Query the current process | `GetCurrentProcessId`, `GetProcessId`, `GetExitCodeProcess`, and `GetProcessHandleCount` | `NtQueryInformationProcess` with `ProcessBasicInformation` or `ProcessHandleCount`, plus the guest TEB | `process_id` and guest handle state |
 | Open the current guest process | `OpenProcess` with the value from `GetCurrentProcessId` | `NtOpenProcess` validates the ID and requested access | Guest handle state |
+| Start a guest thread | `CreateThread`, `CreateRemoteThread`, and `CreateRemoteThreadEx` in the current guest process | `NtCreateThreadEx` with default stack, immediate start, and optional client ID | `thread_spawn` |
+| Yield the calling thread | `SwitchToThread` | `NtYieldExecution` reports the scheduler's result | `thread_yield` |
 | Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Read current process CPU cycles | `QueryProcessCycleTime` | `NtQueryInformationProcess` with `ProcessCycleTime` | `process_cycles` |
@@ -626,7 +644,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 72
+The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 73
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.
@@ -639,5 +657,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Cross-process memory transfers, partial transfers, writable file-backed and executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | wasm32 and wasm64 SDK tests cover Win32 thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Direct NT thread creation (`NtCreateThreadEx`), suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
+| Thread and synchronization | wasm32 and wasm64 SDK tests cover NT and Win32 thread creation, scheduler yields, process access checks, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

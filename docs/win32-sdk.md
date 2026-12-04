@@ -38,9 +38,12 @@ operations at runtime.
 ## Threads
 
 `CreateThread` accepts a start routine and an argument. Pass zero for stack
-size and creation flags, and null for security attributes. Each secondary
-thread receives a 64 KiB stack, an independent TEB and C thread-local
-storage. Threads share the process heap, address space and global data.
+size and creation flags, and null for security attributes. `CreateRemoteThread`
+and `CreateRemoteThreadEx` accept the same parameters with `GetCurrentProcess()`
+or a current-process handle with `PROCESS_CREATE_THREAD`. Pass a null
+attribute list to `CreateRemoteThreadEx`. Each secondary thread receives a
+64 KiB stack, an independent TEB, and C thread-local storage. Threads share
+the process heap, address space, and global data.
 Use `TlsAlloc`, `TlsGetValue`, `TlsSetValue`, and `TlsFree` for dynamic TLS
 slots. The process heap and critical sections serialize concurrent callers.
 Synchronous file operations serialize changes to guest handles and file
@@ -52,6 +55,8 @@ handle with `CloseHandle`. A thread supplies its exit code by returning from
 the start routine or calling `ExitThread`. Closing the handle leaves the
 thread running. The worker waits for outstanding threads when main returns.
 `ExitProcess` ends the session with the supplied code from any thread.
+`SwitchToThread` asks the host scheduler to yield the calling thread's time
+slice. It returns `TRUE` if the scheduler performed a yield.
 
 ## Shared mappings
 

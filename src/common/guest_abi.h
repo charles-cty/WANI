@@ -402,6 +402,8 @@ WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintpt
     uint32_t* thread_id);
 WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_id") uint32_t wani_thread_id(void);
+/* Yield the calling worker thread's time slice without blocking. */
+WANI_IMPORT("thread_yield") uint32_t wani_thread_yield(void);
 /* Secondary thread stack addresses. The main thread receives zeroes. */
 typedef struct {
     uint64_t reservation, limit, top;

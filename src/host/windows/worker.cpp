@@ -9,6 +9,7 @@ extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDelayExecution(BOOLEAN, const LARGE_INTEGER*);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtYieldExecution();
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
 extern "C" __declspec(dllimport) ULONGLONG NTAPI RtlGetInterruptTimePrecise(PULONGLONG);
 extern "C" __declspec(dllimport) BOOLEAN NTAPI RtlQueryUnbiasedInterruptTime(PULONGLONG);
@@ -107,6 +108,11 @@ std::uint32_t current_process_cycles(wani_process_cycles& cycles)
         &info, sizeof(info), nullptr);
     if (!status) cycles = {info.accumulated_cycles, info.current_cycle_count};
     return static_cast<std::uint32_t>(status);
+}
+
+std::uint32_t yield_thread()
+{
+    return static_cast<std::uint32_t>(NtYieldExecution());
 }
 
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)

@@ -89,6 +89,62 @@ static DWORD WINAPI exit_process(void* argument)
     return 1;
 }
 
+static DWORD WINAPI identify_thread(void* argument)
+{
+    DWORD* observed = argument;
+    __atomic_store_n(observed, GetCurrentThreadId(), __ATOMIC_RELEASE);
+    return 59;
+}
+
+static BOOL check_started_thread(HANDLE thread, DWORD id, const DWORD* observed)
+{
+    DWORD code;
+    return thread && id && id != GetCurrentThreadId() &&
+        WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 &&
+        __atomic_load_n(observed, __ATOMIC_ACQUIRE) == id &&
+        GetExitCodeThread(thread, &code) && code == 59 && CloseHandle(thread);
+}
+
+static int check_thread_entry_points(void)
+{
+    SetLastError(43);
+    const NTSTATUS yielded = NtYieldExecution();
+    if (yielded && yielded != (NTSTATUS)0x40000024) return 43;
+    SwitchToThread();
+    if (GetLastError() != 43) return 44;
+
+    const DWORD pid = GetCurrentProcessId();
+    HANDLE process = OpenProcess(PROCESS_CREATE_THREAD, FALSE, pid);
+    HANDLE query_only = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process || !query_only) return 36;
+
+    DWORD observed = 0;
+    DWORD id = 0;
+    HANDLE thread = CreateRemoteThread(process, NULL, 0, identify_thread, &observed, 0, &id);
+    if (!check_started_thread(thread, id, &observed)) return 37;
+    thread = CreateRemoteThreadEx(GetCurrentProcess(), NULL, 0, identify_thread, &observed, 0, NULL, &id);
+    if (!check_started_thread(thread, id, &observed)) return 38;
+
+    CLIENT_ID client = {0};
+    SIZE_T returned = 0;
+    PS_ATTRIBUTE_LIST list = {
+        .TotalLength = sizeof(list),
+        .Attributes = {{.Attribute = PS_ATTRIBUTE_CLIENT_ID, .Size = sizeof(client),
+            .ValuePtr = &client, .ReturnLength = &returned}},
+    };
+    PRTL_THREAD_START_ROUTINE entry = (PRTL_THREAD_START_ROUTINE)identify_thread;
+    thread = NULL;
+    if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, query_only, entry, &observed, 0, 0, 0, 0, &list) !=
+            (NTSTATUS)0xc0000022 || thread || returned) return 39;
+    if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, process, entry, &observed,
+            THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0, 0, 0, &list) != (NTSTATUS)0xc00000bb || thread || returned)
+        return 40;
+    if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, process, entry, &observed, 0, 0, 0, 0, &list) ||
+        returned != sizeof(client) || HandleToULong(client.UniqueProcess) != pid ||
+        !check_started_thread(thread, HandleToULong(client.UniqueThread), &observed)) return 41;
+    return CloseHandle(query_only) && CloseHandle(process) ? 0 : 42;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2) {
@@ -99,6 +155,8 @@ int main(int argc, char** argv)
         WaitForSingleObject(thread, INFINITE);
         return 21;
     }
+    const int entry_error = check_thread_entry_points();
+    if (entry_error) return entry_error;
     struct Context context = {GetCurrentThreadId(), NtCurrentTeb(), FALSE};
     if ((uintptr_t)&context < (uintptr_t)context.teb->Tib.StackLimit ||
         (uintptr_t)&context >= (uintptr_t)context.teb->Tib.StackBase) return 27;
