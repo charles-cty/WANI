@@ -86,6 +86,7 @@ struct Session {
     limits: wasmtime::StoreLimits,
     thread_exit_code: Option<u32>,
     thread_id: u32,
+    stack: Option<threads::StackBounds>,
     threads: Option<Arc<threads::ThreadGroup>>,
 }
 
@@ -183,6 +184,7 @@ fn new_store(
             limits,
             thread_exit_code: None,
             thread_id,
+            stack: None,
             threads: None,
         },
     )?;

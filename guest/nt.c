@@ -14,6 +14,7 @@
 
 static _Thread_local TEB thread_environment;
 static _Thread_local void* tls_modules[1];
+extern char __stack_low[], __stack_high[];
 typedef struct GuestOpenFile {
     uint64_t position;
     BOOL directory;
@@ -338,6 +339,11 @@ TEB* WINAPI NtCurrentTeb(void)
         thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)wani_thread_id();
         thread_environment.Peb = &process_environment;
         thread_environment.Tib.Self = &thread_environment.Tib;
+        wani_stack_bounds stack;
+        wani_thread_stack_bounds(&stack);
+        thread_environment.Tib.StackBase = stack.top ? (void*)(uintptr_t)stack.top : __stack_high;
+        thread_environment.Tib.StackLimit = stack.limit ? (void*)(uintptr_t)stack.limit : __stack_low;
+        thread_environment.DeallocationStack = stack.reservation ? (void*)(uintptr_t)stack.reservation : __stack_low;
         tls_modules[0] = __builtin_thread_pointer();
         thread_environment.ThreadLocalStoragePointer = tls_modules;
         thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;

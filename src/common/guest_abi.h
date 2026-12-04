@@ -374,6 +374,11 @@ WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintpt
     uint32_t* thread_id);
 WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_id") uint32_t wani_thread_id(void);
+/* Secondary thread stack addresses. The main thread receives zeroes. */
+typedef struct {
+    uint64_t reservation, limit, top;
+} wani_stack_bounds;
+WANI_IMPORT("thread_stack_bounds") void wani_thread_stack_bounds(wani_stack_bounds* bounds);
 /* NT timeout ticks. With has_timeout zero the wait is indefinite. */
 WANI_IMPORT("thread_wait") uint32_t wani_thread_wait(uint32_t thread_id, uint32_t has_timeout, int64_t ticks);
 WANI_IMPORT("thread_close") uint32_t wani_thread_close(uint32_t thread_id);

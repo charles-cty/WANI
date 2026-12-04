@@ -51,9 +51,15 @@ static DWORD WINAPI run(void* argument)
 {
     const struct Context* context = argument;
     TEB* teb = NtCurrentTeb();
+    MEMORY_BASIC_INFORMATION guard;
     if (GetCurrentThreadId() == context->parent || teb == context->teb ||
         teb->Peb != context->teb->Peb || teb->ClientId.UniqueThread != ULongToHandle(GetCurrentThreadId()) ||
         tls_value != 11 || GetLastError() != 0) return 1;
+    if (teb->Tib.Self != &teb->Tib || (uintptr_t)&guard < (uintptr_t)teb->Tib.StackLimit ||
+        (uintptr_t)&guard >= (uintptr_t)teb->Tib.StackBase ||
+        (uintptr_t)teb->Tib.StackBase - (uintptr_t)teb->Tib.StackLimit != 65536 ||
+        !VirtualQuery(teb->DeallocationStack, &guard, sizeof(guard)) || guard.State != MEM_RESERVE ||
+        (uintptr_t)guard.BaseAddress + guard.RegionSize != (uintptr_t)teb->Tib.StackLimit) return 26;
     if (TlsGetValue(slot) || GetLastError() || !TlsSetValue(slot, (void*)(uintptr_t)61)) return 13;
     tls_value = 29;
     SetLastError(31);
@@ -92,6 +98,8 @@ int main(int argc, char** argv)
         return 21;
     }
     struct Context context = {GetCurrentThreadId(), NtCurrentTeb(), FALSE};
+    if ((uintptr_t)&context < (uintptr_t)context.teb->Tib.StackLimit ||
+        (uintptr_t)&context >= (uintptr_t)context.teb->Tib.StackBase) return 27;
     tls_value = 13;
     SetLastError(17);
     InitializeCriticalSection(&section);

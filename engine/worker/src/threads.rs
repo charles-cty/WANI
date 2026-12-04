@@ -18,7 +18,13 @@ const UNSUCCESSFUL: u32 = 0xc0000001;
 const MAX_THREAD_ID: u32 = 0x3fff_ffef;
 
 unsafe extern "C" {
-    fn wani_thread_stack(vm: *mut c_void, bytes: usize, base: *mut usize, top: *mut usize) -> i32;
+    fn wani_thread_stack(
+        vm: *mut c_void,
+        bytes: usize,
+        base: *mut usize,
+        limit: *mut usize,
+        top: *mut usize,
+    ) -> i32;
     fn wani_thread_stack_release(vm: *mut c_void, base: usize);
     fn wani_thread_create(
         entry: unsafe extern "system" fn(*mut c_void) -> u32,
@@ -75,15 +81,21 @@ impl<T> Drop for Guard<'_, T> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct StackBounds {
+    base: usize,
+    limit: usize,
+    top: usize,
+}
+
 struct Stack {
     space: AddressSpace,
-    base: usize,
-    top: usize,
+    bounds: StackBounds,
 }
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        unsafe { wani_thread_stack_release(self.space.vm(), self.base) };
+        unsafe { wani_thread_stack_release(self.space.vm(), self.bounds.base) };
     }
 }
 
@@ -239,8 +251,11 @@ impl ThreadGroup {
             return Err(QUOTA_EXCEEDED);
         }
         let id = registry.next_id;
-        let mut base = 0;
-        let mut top = 0;
+        let mut bounds = StackBounds {
+            base: 0,
+            limit: 0,
+            top: 0,
+        };
         let tls_bytes = self
             .tls
             .as_ref()
@@ -249,13 +264,15 @@ impl ThreadGroup {
             wani_thread_stack(
                 self.space.vm(),
                 STACK_BYTES + tls_bytes,
-                &mut base,
-                &mut top,
+                &mut bounds.base,
+                &mut bounds.limit,
+                &mut bounds.top,
             )
         };
         if status < 0 {
             return Err(status as u32);
         }
+        bounds.top -= tls_bytes;
         let outcome = Arc::new(Lock::new(ThreadExit {
             code: STILL_ACTIVE,
             fuel: 0,
@@ -266,8 +283,7 @@ impl ThreadGroup {
             outcome: outcome.clone(),
             stack: Stack {
                 space: self.space,
-                base,
-                top: top - tls_bytes,
+                bounds,
             },
             id,
             function,
@@ -380,10 +396,11 @@ impl Task {
         )?;
         let instance = group.instance.instantiate(&mut store)?;
         store.data_mut().threads = Some(group.clone());
+        store.data_mut().stack = Some(self.stack.bounds);
         let stack = instance
             .get_global(&mut store, "__stack_pointer")
             .ok_or_else(|| wasmtime::format_err!("module did not export __stack_pointer"))?;
-        let top = self.stack.top;
+        let top = self.stack.bounds.top;
         let tls = group
             .tls
             .as_ref()
@@ -473,6 +490,23 @@ pub(crate) fn link(
         "thread_id" => {
             linker.func_wrap("wani_v3", name, |caller: Caller<'_, Session>| {
                 caller.data().thread_id
+            })?;
+            return Ok(true);
+        }
+        "thread_stack_bounds" => {
+            let ty = FuncType::new(linker.engine(), [pointer()], []);
+            linker.func_new("wani_v3", name, ty, move |caller, args, _| {
+                let mut bytes = [0; 24];
+                if let Some(bounds) = caller.data().stack {
+                    for (word, value) in
+                        bytes
+                            .chunks_exact_mut(8)
+                            .zip([bounds.base, bounds.limit, bounds.top])
+                    {
+                        word.copy_from_slice(&(value as u64).to_le_bytes());
+                    }
+                }
+                wasmtime::WaniAddressSpace::write(&space, address(&args[0]) as usize, &bytes)
             })?;
             return Ok(true);
         }

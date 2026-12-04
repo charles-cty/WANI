@@ -108,7 +108,7 @@ extern "C" NTSTATUS wani_vm_commit(wani::host::GuestVm* vm, std::uintptr_t addre
 }
 
 extern "C" NTSTATUS wani_thread_stack(wani::host::GuestVm* vm, std::size_t bytes,
-    std::uintptr_t* base, std::uintptr_t* top)
+    std::uintptr_t* base, std::uintptr_t* limit, std::uintptr_t* top)
 {
     constexpr auto guard = wani::host::host_page_bytes;
     const auto committed_bytes = (bytes + guard - 1) & ~(guard - 1);
@@ -121,6 +121,7 @@ extern "C" NTSTATUS wani_thread_stack(wani::host::GuestVm* vm, std::size_t bytes
         return committed;
     }
     *base = address;
+    *limit = address + guard;
     *top = address + guard + bytes;
     return STATUS_SUCCESS;
 }
