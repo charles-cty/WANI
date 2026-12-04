@@ -43,6 +43,8 @@ thread receives a 64 KiB stack, an independent TEB and C thread-local
 storage. Threads share the process heap, address space and global data.
 Use `TlsAlloc`, `TlsGetValue`, `TlsSetValue`, and `TlsFree` for dynamic TLS
 slots. The process heap and critical sections serialize concurrent callers.
+Synchronous file operations serialize changes to guest handles and file
+positions. Duplicated file handles share their file position.
 
 `WaitForSingleObject` supports polling, finite timeouts and indefinite waits
 on thread handles. Read completion with `GetExitCodeThread` and release the

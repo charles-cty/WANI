@@ -454,6 +454,8 @@ static const WCHAR* environment_entry(const WCHAR* block, const UNICODE_STRING* 
 
 NTSTATUS WINAPI RtlQueryEnvironmentVariable_U(WCHAR* environment, UNICODE_STRING* name, UNICODE_STRING* value)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     value->Length = 0;
     const WCHAR* entry = environment_entry(environment ? environment : current_parameters()->Environment, name);
     if (!entry) return STATUS_VARIABLE_NOT_FOUND;
@@ -472,6 +474,8 @@ NTSTATUS WINAPI RtlQueryEnvironmentVariable_U(WCHAR* environment, UNICODE_STRING
 
 NTSTATUS WINAPI RtlCreateEnvironment(BOOLEAN inherit, WCHAR** result)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     WCHAR* source = inherit ? current_parameters()->Environment : NULL;
     const size_t units = source && *source ? environment_end(source) - source + 1 : 2;
     WCHAR* block = RtlAllocateHeap(GetProcessHeap(), 0, units * sizeof(WCHAR));
@@ -490,6 +494,8 @@ NTSTATUS WINAPI RtlDestroyEnvironment(WCHAR* environment)
 
 void WINAPI RtlSetCurrentEnvironment(WCHAR* environment, WCHAR** previous)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     RTL_USER_PROCESS_PARAMETERS* params = current_parameters();
     WCHAR* old = params->Environment;
     params->Environment = environment;
@@ -499,6 +505,8 @@ void WINAPI RtlSetCurrentEnvironment(WCHAR* environment, WCHAR** previous)
 
 NTSTATUS WINAPI RtlSetEnvironmentVariable(WCHAR** environment, UNICODE_STRING* name, UNICODE_STRING* value)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     if (!name || !name->Buffer || !name->Length) return STATUS_INVALID_PARAMETER_1;
     if ((name->Length & 1) || (value && (value->Length & 1))) return STATUS_INVALID_PARAMETER;
     const size_t name_units = name->Length / sizeof(WCHAR);
@@ -538,6 +546,8 @@ NTSTATUS WINAPI RtlSetEnvironmentVariable(WCHAR** environment, UNICODE_STRING* n
 NTSTATUS WINAPI RtlExpandEnvironmentStrings_U(const WCHAR* environment, const UNICODE_STRING* source,
     UNICODE_STRING* destination, ULONG* required)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     if (!environment) environment = current_parameters()->Environment;
     const size_t units = source->Length / sizeof(WCHAR);
     const size_t capacity = destination->MaximumLength / sizeof(WCHAR);

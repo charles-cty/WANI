@@ -92,6 +92,11 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
     }
     & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
     & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output"
+    $records = [IO.File]::ReadAllText("$root\output\threads.bin")
+    if ($records.Length -ne 1152 -or [regex]::Matches($records, 'M').Count -ne 576 -or
+        [regex]::Matches($records, 'C').Count -ne 576) {
+        throw 'Concurrent writes through duplicated file handles lost records'
+    }
     & {
         $PSNativeCommandUseErrorActionPreference = $false
         & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- main

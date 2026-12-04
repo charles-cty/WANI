@@ -9,6 +9,7 @@ static LONG release_worker;
 static CRITICAL_SECTION section;
 static DWORD total;
 static DWORD slot;
+static HANDLE output;
 
 static BOOL exercise_shared_state(void)
 {
@@ -24,6 +25,18 @@ static BOOL exercise_shared_state(void)
         ++total;
         LeaveCriticalSection(&section);
         LeaveCriticalSection(&section);
+    }
+    return TRUE;
+}
+
+static BOOL write_records(char record)
+{
+    for (unsigned index = 0; index < 16; ++index) {
+        HANDLE duplicate;
+        if (!DuplicateHandle(GetCurrentProcess(), output, GetCurrentProcess(),
+            &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) return FALSE;
+        DWORD count;
+        if (!WriteFile(duplicate, &record, 1, &count, NULL) || count != 1 || !CloseHandle(duplicate)) return FALSE;
     }
     return TRUE;
 }
@@ -52,6 +65,7 @@ static DWORD WINAPI run(void* argument)
     if (tls_value != 29 || GetLastError() != 31) return 3;
     if (TlsGetValue(slot) != (void*)(uintptr_t)61) return 14;
     if (!exercise_shared_state()) return 10;
+    if (!write_records('C')) return 22;
     if (context->explicit_exit) ExitThread(47);
     return 53;
 }
@@ -88,6 +102,9 @@ int main(int argc, char** argv)
     }
     slot = slots[64];
     if (!TlsSetValue(slot, (void*)(uintptr_t)67)) return 16;
+    output = CreateFileW(L"output\\threads.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+    if (output == INVALID_HANDLE_VALUE) return 23;
     for (unsigned iteration = 0; iteration < 36; ++iteration) {
         ready = 0;
         release_worker = 0;
@@ -107,6 +124,7 @@ int main(int argc, char** argv)
         __atomic_store_n(&release_worker, 1, __ATOMIC_RELEASE);
         WakeByAddressSingle(&release_worker);
         if (!exercise_shared_state()) return 11;
+        if (!write_records('M')) return 24;
         if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
             WaitForSingleObject(thread, 0) != WAIT_OBJECT_0 ||
             !GetExitCodeThread(thread, &code) || code != (context.explicit_exit ? 47 : 53)) return 8;
@@ -116,6 +134,7 @@ int main(int argc, char** argv)
         SetLastError(17);
     }
     DeleteCriticalSection(&section);
+    if (!CloseHandle(output)) return 25;
     if (total != 36 * 400) return 12;
     if (!TlsFree(slot) || TlsAlloc() != slot || TlsGetValue(slot) || GetLastError()) return 18;
     for (unsigned index = 0; index < 65; ++index) if (!TlsFree(slots[index])) return 19;

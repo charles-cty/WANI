@@ -12,6 +12,7 @@
 #include "ntstatus.h"
 #include "common/guest_abi.h"
 WCHAR* wani_command_line(void);
+void wani_initialize_process(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 static inline uint32_t wani_thread_handle_id(HANDLE handle)
 {
@@ -29,6 +30,17 @@ void wani_mutex_unlock(WaniMutex* mutex);
 static inline void wani_mutex_release(WaniMutex** mutex)
 {
     wani_mutex_unlock(*mutex);
+}
+
+static inline void wani_critical_section_release(RTL_CRITICAL_SECTION** section)
+{
+    RtlLeaveCriticalSection(*section);
+}
+
+static inline void wani_peb_unlock(int* lock)
+{
+    (void)lock;
+    RtlReleasePebLock();
 }
 
 static inline BOOL set_ntstatus(NTSTATUS status)

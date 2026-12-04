@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include "common/guest_abi.h"
 
-/* Single-threaded guest state. IDs remain monotonic across slot reuse. */
+/* IDs remain monotonic across slot reuse. */
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
 #define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
@@ -41,6 +41,9 @@ typedef struct GuestStream {
 } GuestStream;
 static GuestHandle handles[4096];
 static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE;
+static RTL_CRITICAL_SECTION handles_lock = {.LockCount = -1};
+static RTL_CRITICAL_SECTION directory_lock = {.LockCount = -1};
+static WaniMutex standard_input_lock;
 static GuestStream standard_input, standard_output, standard_error;
 static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {
@@ -70,13 +73,27 @@ static const struct {
 static WCHAR current_directory[DOS_PATH_CAPACITY] = L"I:\\";
 static size_t current_directory_length = 3;
 
+static RTL_CRITICAL_SECTION* lock_handles(void)
+{
+    RtlEnterCriticalSection(&handles_lock);
+    return &handles_lock;
+}
+
+static RTL_CRITICAL_SECTION* lock_directory(void)
+{
+    RtlEnterCriticalSection(&directory_lock);
+    return &directory_lock;
+}
+
 static void initialize_standard_input(void)
 {
+    wani_mutex_lock(&standard_input_lock);
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &standard_input_lock;
     static BOOL initialized;
     if (initialized) return;
     uint32_t kind;
-    standard_input.closed = wani_stream_kind(0, &kind) != 0;
-    if (!standard_input.closed) process_parameters.hStdInput = WANI_STDIN_HANDLE;
+    const BOOL closed = wani_stream_kind(0, &kind) != 0;
+    __atomic_store_n(&standard_input.closed, closed, __ATOMIC_RELEASE);
     initialized = TRUE;
 }
 
@@ -106,13 +123,13 @@ static GuestStream* standard_stream(HANDLE handle)
 static GuestStream* find_stream(HANDLE handle)
 {
     GuestStream* stream = standard_stream(handle);
-    return stream && !stream->closed ? stream : NULL;
+    return stream && !__atomic_load_n(&stream->closed, __ATOMIC_ACQUIRE) ? stream : NULL;
 }
 
 static uint32_t output_stream(HANDLE handle)
 {
-    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) return 1;
-    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) return 2;
+    if (handle == WANI_STDOUT_HANDLE && find_stream(handle)) return 1;
+    if (handle == WANI_STDERR_HANDLE && find_stream(handle)) return 2;
     return 0;
 }
 
@@ -142,8 +159,8 @@ UINT WINAPI GetConsoleOutputCP(void)
 {
     uint32_t code_page;
     NTSTATUS status = STATUS_INVALID_HANDLE;
-    if (!standard_output.closed) status = (NTSTATUS)wani_terminal_query(1, WANI_TERMINAL_CODE_PAGE, &code_page);
-    if (status && !standard_error.closed) status = (NTSTATUS)wani_terminal_query(2, WANI_TERMINAL_CODE_PAGE, &code_page);
+    if (find_stream(WANI_STDOUT_HANDLE)) status = (NTSTATUS)wani_terminal_query(1, WANI_TERMINAL_CODE_PAGE, &code_page);
+    if (status && find_stream(WANI_STDERR_HANDLE)) status = (NTSTATUS)wani_terminal_query(2, WANI_TERMINAL_CODE_PAGE, &code_page);
     return set_ntstatus(status) ? code_page : 0;
 }
 
@@ -290,19 +307,23 @@ HANDLE WINAPI GetStdHandle(DWORD kind)
         SetLastError(ERROR_INVALID_HANDLE);
         return INVALID_HANDLE_VALUE;
     }
-    const GuestStream* stream = standard_stream(*slot);
-    return stream && stream->closed ? NULL : *slot;
+    const HANDLE handle = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    const GuestStream* stream = standard_stream(handle);
+    return stream && !find_stream(handle) ? NULL : handle;
 }
 
 BOOL WINAPI SetStdHandleEx(DWORD kind, HANDLE handle, HANDLE* previous)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     HANDLE* slot = standard_handle_slot(kind);
-    if (previous) *previous = slot ? *slot : NULL;
     if (!slot) {
+        if (previous) *previous = NULL;
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    *slot = handle;
+    const HANDLE old = __atomic_exchange_n(slot, handle, __ATOMIC_ACQ_REL);
+    if (previous) *previous = old;
     return TRUE;
 }
 
@@ -330,8 +351,14 @@ _Static_assert(offsetof(TEB, LastErrorValue) == 13 * sizeof(void*), "WINE last-e
 
 PEB* WINAPI RtlGetCurrentPeb(void)
 {
-    initialize_standard_input();
     return NtCurrentTeb()->Peb;
+}
+
+void wani_initialize_process(void)
+{
+    initialize_standard_input();
+    if (!__atomic_load_n(&standard_input.closed, __ATOMIC_ACQUIRE))
+        process_parameters.hStdInput = WANI_STDIN_HANDLE;
 }
 
 NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER* time)
@@ -918,6 +945,7 @@ static uint32_t drive_grant(WCHAR letter)
 
 static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_directory();
     if (!length || length >= DOS_PATH_CAPACITY) return 0;
     for (size_t index = 0; index < length; ++index)
         if (!source[index]) return 0;
@@ -1049,6 +1077,7 @@ BOOLEAN WINAPI RtlDosPathNameToNtPathName_U(const WCHAR* source, UNICODE_STRING*
 
 ULONG WINAPI RtlGetCurrentDirectory_U(ULONG capacity, WCHAR* buffer)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_directory();
     const ULONG required = (current_directory_length + 1) * sizeof(WCHAR);
     if (capacity < required) return required;
     memcpy(buffer, current_directory, required);
@@ -1074,6 +1103,7 @@ NTSTATUS WINAPI RtlSetCurrentDirectory_U(const UNICODE_STRING* directory)
     if (status) return status;
     status = NtClose(handle);
     if (status) return status;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_directory();
     memcpy(current_directory, path, (length + 1) * sizeof(WCHAR));
     current_directory_length = length;
     return STATUS_SUCCESS;
@@ -1220,6 +1250,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
@@ -1394,6 +1425,7 @@ static NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG
 
 NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const ACCESS_MASK directory_query = 0x0001;
     if (!result || !attributes || !attributes->ObjectName) return STATUS_ACCESS_VIOLATION;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
@@ -1414,6 +1446,7 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
 
 NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!result || !attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer)
         return STATUS_ACCESS_VIOLATION;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
@@ -1449,6 +1482,7 @@ NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, con
 
 NTSTATUS WINAPI NtQuerySymbolicLinkObject(HANDLE handle, UNICODE_STRING* target, ULONG* returned)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) {
         if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
@@ -1469,6 +1503,7 @@ NTSTATUS WINAPI NtQuerySymbolicLinkObject(HANDLE handle, UNICODE_STRING* target,
 NTSTATUS WINAPI NtQueryDirectoryObject(HANDLE handle, DIRECTORY_BASIC_INFORMATION* buffer, ULONG length,
     BOOLEAN single, BOOLEAN restart, ULONG* context, ULONG* returned)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) {
         if (find_stream(handle) || handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
@@ -1527,6 +1562,7 @@ static const ACCESS_MASK guest_process_rights = PROCESS_QUERY_INFORMATION | PROC
 NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const CLIENT_ID* client)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!result || !attributes || !client) return STATUS_ACCESS_VIOLATION;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
     if (attributes->ObjectName || attributes->RootDirectory || attributes->SecurityDescriptor ||
@@ -1543,6 +1579,7 @@ NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_A
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required)
 {
     if (process == NtCurrentProcess()) return STATUS_SUCCESS;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(process);
     if (slot < ARRAYSIZE(handles)) {
         if (handles[slot].local_kind != local_process) return STATUS_OBJECT_TYPE_MISMATCH;
@@ -1621,6 +1658,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         };
         memcpy(result, &info, sizeof(info));
     } else if (kind == ProcessIoCounters) {
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         memcpy(result, &process_io, sizeof(process_io));
     } else if (kind == ProcessAffinityMask) {
         memcpy(result, &guest_affinity, sizeof(guest_affinity));
@@ -1652,7 +1690,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         };
         memcpy(result, &info, required);
     } else if (kind == ProcessDefaultHardErrorMode) {
-        memcpy(result, &process_error_mode, sizeof(process_error_mode));
+        const ULONG mode = __atomic_load_n(&process_error_mode, __ATOMIC_RELAXED);
+        memcpy(result, &mode, sizeof(mode));
     } else if (kind == ProcessPriorityClass) {
         const PROCESS_PRIORITY_CLASS priority = {.PriorityClass = PROCESS_PRIOCLASS_NORMAL};
         memcpy(result, &priority, sizeof(priority));
@@ -1663,8 +1702,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         const ULONG session = NtCurrentTeb()->Peb->SessionId;
         memcpy(result, &session, sizeof(session));
     } else {
-        initialize_standard_input();
-        ULONG count = !standard_input.closed + !standard_output.closed + !standard_error.closed;
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+        ULONG count = !!find_stream(WANI_STDIN_HANDLE) + !!find_stream(WANI_STDOUT_HANDLE) + !!find_stream(WANI_STDERR_HANDLE);
         for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
             if (handles[slot].id) ++count;
         memcpy(result, &count, sizeof(count));
@@ -1695,7 +1734,9 @@ NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, v
     const NTSTATUS access = wani_check_process_access(process, PROCESS_SET_INFORMATION);
     if (access) return access;
     if (!value) return STATUS_ACCESS_VIOLATION;
-    memcpy(&process_error_mode, value, sizeof(process_error_mode));
+    ULONG mode;
+    memcpy(&mode, value, sizeof(mode));
+    __atomic_store_n(&process_error_mode, mode, __ATOMIC_RELAXED);
     return STATUS_SUCCESS;
 }
 
@@ -1709,6 +1750,7 @@ static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)
 
 NTSTATUS wani_query_file_object_name(HANDLE handle, void* result, ULONG length, ULONG* required, BOOL normalized)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
     if (!result && length) return STATUS_ACCESS_VIOLATION;
@@ -1746,6 +1788,7 @@ NTSTATUS wani_query_file_object_name(HANDLE handle, void* result, ULONG length, 
 NTSTATUS WINAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* result,
     ULONG length, ULONG* required)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (kind == ObjectNameInformation) return wani_query_file_object_name(handle, result, length, required, FALSE);
     if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
     const ULONG size = sizeof(OBJECT_HANDLE_FLAG_INFORMATION);
@@ -1765,6 +1808,7 @@ NTSTATUS WINAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void
 
 NTSTATUS WINAPI NtSetInformationObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* data, ULONG length)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
     if (length != sizeof(OBJECT_HANDLE_FLAG_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (handle == NtCurrentProcess()) return STATUS_ACCESS_DENIED;
@@ -1792,6 +1836,7 @@ static const void* handle_object(HANDLE handle)
 
 NTSTATUS WINAPI NtCompareObjects(HANDLE first, HANDLE second)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const void* first_object = handle_object(first);
     const void* second_object = handle_object(second);
     if (!first_object || !second_object) return STATUS_INVALID_HANDLE;
@@ -1828,6 +1873,7 @@ static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCE
 NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
     HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const BOOL close_source = (options & DUPLICATE_CLOSE_SOURCE) != 0;
     if ((attributes & ~(OBJ_INHERIT | OBJ_PROTECT_CLOSE)) ||
         (options & ~(DUPLICATE_SAME_ACCESS | DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_CLOSE_SOURCE)))
@@ -1862,10 +1908,11 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
 {
     const uint32_t thread = wani_thread_handle_id(handle);
     if (thread) return (NTSTATUS)wani_thread_close(thread);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     GuestStream* stream = find_stream(handle);
     if (stream) {
         if (stream->flags.ProtectFromClose) return STATUS_HANDLE_NOT_CLOSABLE;
-        stream->closed = TRUE;
+        __atomic_store_n(&stream->closed, TRUE, __ATOMIC_RELEASE);
         return STATUS_SUCCESS;
     }
     unsigned slot = find_handle(handle);
@@ -1897,6 +1944,7 @@ NTSTATUS WINAPI NtOpenFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES
 
 static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_t kind, void* info)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer) return STATUS_ACCESS_VIOLATION;
     if (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
@@ -2216,6 +2264,7 @@ static NTSTATUS query_file_all(unsigned slot, IO_STATUS_BLOCK* io, void* buffer,
 
 NTSTATUS wani_query_file_all(HANDLE handle, IO_STATUS_BLOCK* io, FILE_ALL_INFORMATION* buffer, ULONG* serial)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     const unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2225,6 +2274,7 @@ NTSTATUS wani_query_file_all(HANDLE handle, IO_STATUS_BLOCK* io, FILE_ALL_INFORM
 NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2406,6 +2456,7 @@ static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG lengt
 NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2459,6 +2510,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
 
 static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, NTSTATUS completion)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!result) return STATUS_ACCESS_VIOLATION;
     if (find_file_handle(handle) == ARRAYSIZE(handles) && !find_stream(handle)) {
         if (handle == NtCurrentProcess() || find_handle(handle) < ARRAYSIZE(handles))
@@ -2483,6 +2535,7 @@ NTSTATUS WINAPI NtCancelIoFileEx(HANDLE handle, IO_STATUS_BLOCK* request, IO_STA
 
 NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2492,6 +2545,7 @@ NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameters,
     ULONG parameter_length, IO_STATUS_BLOCK* io)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     if (parameters || parameter_length) return io->Status = STATUS_NOT_SUPPORTED;
@@ -2511,6 +2565,7 @@ NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameter
 NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, ULONG code, void* input, ULONG input_length, void* output, ULONG output_length)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     /* The controls below complete inline and do not use the caller's context. */
@@ -2611,11 +2666,12 @@ static NTSTATUS format_filesystem_info(const wani_filesystem_info* info, IO_STAT
 NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FS_INFORMATION_CLASS kind)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     int stream = -1;
     if (handle == WANI_STDIN_HANDLE && find_stream(handle)) stream = 0;
-    if (handle == WANI_STDOUT_HANDLE && !standard_output.closed) stream = 1;
-    if (handle == WANI_STDERR_HANDLE && !standard_error.closed) stream = 2;
+    if (handle == WANI_STDOUT_HANDLE && find_stream(handle)) stream = 1;
+    if (handle == WANI_STDERR_HANDLE && find_stream(handle)) stream = 2;
     if (stream < 0 && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (kind == FileFsSectorSizeInformation && stream < 0) {
         wani_volume_sectors sectors;
@@ -2693,6 +2749,7 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
 NTSTATUS wani_query_volume_attributes(HANDLE handle, void* volume, ULONG volume_length,
     void* filesystem, ULONG filesystem_length, NTSTATUS* filesystem_status)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     IO_STATUS_BLOCK io;
     if (volume_length < sizeof(FILE_FS_VOLUME_INFORMATION) ||
         filesystem_length < sizeof(FILE_FS_ATTRIBUTE_INFORMATION))
@@ -2726,7 +2783,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         return io->Status = status;
     }
     if (handle == WANI_STDOUT_HANDLE || handle == WANI_STDERR_HANDLE) {
-        if (handle == WANI_STDOUT_HANDLE ? standard_output.closed : standard_error.closed)
+        if (!find_stream(handle))
             return io->Status = STATUS_INVALID_HANDLE;
         if (!writing) return io->Status = STATUS_ACCESS_DENIED;
         if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
@@ -2742,6 +2799,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         } while (io->Information < length);
         return io->Status = status;
     }
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     /* Wine passes an OVERLAPPED context even for synchronous files without an event. */
@@ -2784,6 +2842,7 @@ NTSTATUS WINAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, voi
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
     if (length && (!status || status == STATUS_END_OF_FILE || io->Information)) {
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         ++process_io.ReadOperationCount;
         process_io.ReadTransferCount += io->Information;
     }
@@ -2794,6 +2853,7 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
     if (length && (!status || io->Information)) {
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         ++process_io.WriteOperationCount;
         process_io.WriteTransferCount += io->Information;
     }
@@ -2803,6 +2863,7 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
 static NTSTATUS file_lock(HANDLE handle, IO_STATUS_BLOCK* io, const LARGE_INTEGER* offset,
     const LARGE_INTEGER* length, const ULONG* key, uint32_t mode)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     NTSTATUS status = STATUS_NOT_SUPPORTED;
     if (mode && !key) {
         const unsigned slot = find_file_handle(handle);
@@ -2839,6 +2900,7 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
         if (alertable) return STATUS_NOT_SUPPORTED;
         return (NTSTATUS)wani_thread_wait(thread, timeout != NULL, timeout ? timeout->QuadPart : 0);
     }
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) {
         if (handle == NtCurrentProcess() || handle == NtCurrentThread() || find_stream(handle))
@@ -2856,6 +2918,7 @@ NTSTATUS WINAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
     FILE_INFORMATION_CLASS kind, BOOLEAN single, UNICODE_STRING* mask, BOOLEAN restart)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
@@ -2877,6 +2940,7 @@ NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE handle, HANDLE event, PIO_APC_ROUT
     void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
     FILE_INFORMATION_CLASS kind, ULONG flags, UNICODE_STRING* mask)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const ULONG restart_scan = 0x01, return_single_entry = 0x02;
     if (flags & ~(restart_scan | return_single_entry)) {
         io->Information = 0;

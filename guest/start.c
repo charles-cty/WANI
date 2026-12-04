@@ -75,6 +75,8 @@ static WCHAR* append_argument(WCHAR* out, const unsigned char** text)
 
 WCHAR* wani_command_line(void)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     static WCHAR* command_line;
     if (command_line) return command_line;
 
@@ -115,6 +117,8 @@ LPWSTR WINAPI GetCommandLineW(void)
 
 LPSTR WINAPI GetCommandLineA(void)
 {
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     static char* command_line;
     if (command_line) return command_line;
     const WCHAR* line = GetCommandLineW();
@@ -183,6 +187,7 @@ static void load_environment(void)
 
 uint32_t wani_main(void)
 {
+    wani_initialize_process();
     uint32_t count = 0, size = 0;
     if (wani_arguments_size(&count, &size) || count > WANI_MAX_ARGUMENTS || size > sizeof(argument_bytes))
         __builtin_trap();
