@@ -84,6 +84,7 @@ struct Session {
 }
 
 fn link_imports(
+    store: &Store<Session>,
     engine: &Engine,
     module: &Module,
     address_bits: u32,
@@ -101,6 +102,15 @@ fn link_imports(
             import.module()
         );
         if !names.insert(name) {
+            continue;
+        }
+        if let wasmtime::ExternType::Memory(ty) = import.ty() {
+            wasmtime::ensure!(
+                name == "memory" && ty.is_shared() && ty.is_64() == (address_bits == 64),
+                "invalid WANI shared memory import"
+            );
+            let memory = wasmtime::SharedMemory::new(engine, ty)?;
+            linker.define(store, "wani_v3", name, memory)?;
             continue;
         }
         let lookup = find_import.ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
@@ -177,7 +187,6 @@ fn execute(
         .instances(1)
         .memories(1)
         .build();
-    let linker = link_imports(&engine, &module, address_bits, vm, find_import)?;
     let mut store = Store::new(
         &engine,
         Session {
@@ -187,6 +196,7 @@ fn execute(
     );
     store.limiter(|session| &mut session.limits);
     store.set_fuel(fuel)?;
+    let linker = link_imports(&store, &engine, &module, address_bits, vm, find_import)?;
     let result = (|| {
         let instance = linker.instantiate(&mut store, &module)?;
         let main = instance.get_typed_func::<(), i32>(&mut store, "wani_main")?;

@@ -71,6 +71,11 @@ address wait queue and validate the entire word against guest mappings.
 Wasm atomic wait requires shared memory. Notify on readable non-shared
 memory returns zero.
 
+A module may import shared memory as `wani_v3.memory` and export it as
+`memory`. The worker creates one backing allocation for this import.
+Each instance bound to that memory uses the same virtual address and
+observes the same current size.
+
 ## Faults
 
 The VEH attributes an exception using the active guest thread state, the

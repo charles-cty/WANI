@@ -25,6 +25,10 @@ try {
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'env,memory'; Outcome = 'invalid-module' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; MemoryImport = 'wani_v3,memory'; Outcome = 'invalid-module' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_MISALIGNED'; Outcome = 'atomic-misaligned' },
@@ -43,6 +47,9 @@ try {
         if ($shared) {
             $clangArgs += '-Xlinker', '--extra-features=atomics,bulk-memory', '-Wl,--shared-memory',
                 '-Wl,--max-memory=4259840'
+        }
+        if ($case.ContainsKey('MemoryImport')) {
+            $clangArgs += '-Xlinker', "--import-memory=$($case.MemoryImport)"
         }
         & "$WasiSdkDirectory\bin\clang.exe" @clangArgs
         $width = if ($case.Outcome -eq 'wrong-width') { 'wasm64' } else { $case.Target }

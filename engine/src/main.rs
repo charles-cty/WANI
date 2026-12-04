@@ -3,7 +3,7 @@ use std::error::Error;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use wasmtime::Engine;
-use wasmtime::wasmparser::{ExternalKind, Parser, Payload};
+use wasmtime::wasmparser::{ExternalKind, Parser, Payload, TypeRef};
 
 #[path = "../config.rs"]
 mod config;
@@ -15,6 +15,20 @@ fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
     let mut exported = false;
     for payload in Parser::new(0).parse_all(module) {
         match payload? {
+            Payload::ImportSection(imports) => {
+                for import in imports.into_imports() {
+                    let import = import?;
+                    if let TypeRef::Memory(ty) = import.ty {
+                        if import.module != "wani_v3" || import.name != "memory" || !ty.shared {
+                            return Err(
+                                "the memory import must be shared and named `wani_v3.memory`"
+                                    .into(),
+                            );
+                        }
+                        memory = Some(ty);
+                    }
+                }
+            }
             Payload::MemorySection(memories) if memories.count() == 1 => {
                 memory = Some(memories.into_iter().next().unwrap()?);
             }
@@ -31,7 +45,7 @@ fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
     }
     match memory {
         Some(memory) if exported => Ok(if memory.memory64 { 64 } else { 32 }),
-        _ => Err("module must define and export its memory as `memory`".into()),
+        _ => Err("module must export its memory as `memory`".into()),
     }
 }
 
