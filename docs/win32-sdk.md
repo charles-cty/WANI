@@ -436,7 +436,8 @@ Use `HeapAlloc`, `HeapReAlloc`, `HeapSize`, and `HeapFree` with the heap that
 owns the allocation. Allocation supports `HEAP_ZERO_MEMORY`. Reallocation
 also accepts `HEAP_REALLOC_IN_PLACE_ONLY` and preserves the original
 allocation on failure. `HEAP_NO_SERIALIZE` is accepted in the single-threaded
-guest. All heaps share the guest linear-memory limit.
+guest. Heap arenas share the guest commitment quota with the module and
+virtual allocations.
 
 `GetProcessHeaps` lists the default heap and live private heaps. It returns
 the total count and fills as many entries as fit in the array. `HeapValidate` checks
@@ -444,12 +445,12 @@ the guest allocator's block records and can check ownership of one allocation.
 `HeapQueryInformation` accepts `HeapCompatibilityInformation` and reports
 the standard heap mode.
 
-`GetSystemInfo` reports one logical processor and 64 KiB pages and allocation
-granularity. The processor architecture is `PROCESSOR_ARCHITECTURE_UNKNOWN`
-for WASM. `GlobalMemoryStatusEx` reports the session's linear-memory quota
-and how much remains. Backed pages continue to count toward the quota when
-the heap releases a block. Wine can cache a memory status reading for up to
-one second.
+`GetSystemInfo` reports one logical processor, 4 KiB host pages, and 64 KiB
+allocation granularity. The processor architecture is
+`PROCESSOR_ARCHITECTURE_UNKNOWN` for WASM. `GlobalMemoryStatusEx` reports the
+session's commitment quota and remaining budget. A freed heap block remains
+committed in its arena. Wine can cache a memory status reading for up to one
+second.
 
 Processor topology queries from `GetLogicalProcessorInformation`,
 `GetLogicalProcessorInformationEx`, and `GetSystemCpuSetInformation`
@@ -462,8 +463,9 @@ Use `VirtualAlloc` with `MEM_RESERVE` to reserve a region in the guest address
 space. A null address selects a free region. Pass `PAGE_NOACCESS` or
 `PAGE_READWRITE` for the reservation. Commit all or part of the region with
 `MEM_COMMIT` and `PAGE_READWRITE`, or reserve and commit in one call.
-Allocations use 64 KiB granularity and share the session's linear-memory
-quota with the heaps. `VirtualAllocEx` and `VirtualFreeEx` accept
+Reservation bases use 64 KiB granularity. Commit, decommit, and protection
+operate on 4 KiB pages. `VirtualProtect` changes data page access.
+`VirtualAllocEx` and `VirtualFreeEx` accept
 `GetCurrentProcess()` or a guest process handle with `PROCESS_VM_OPERATION`.
 `VirtualAlloc2` accepts the same handles and a null process handle. Pass a
 null extended-parameter array and a zero count.
@@ -472,7 +474,8 @@ null extended-parameter array and a zero count.
 pages. Use `MEM_DECOMMIT` with `VirtualFree` or `VirtualFreeEx` to return a
 range to the reserved state. Commit it again to get zeroed pages. To release
 the whole reservation, pass its original base, zero size, and `MEM_RELEASE`.
-Release makes the pages available to later virtual allocations.
+Release restores the address reservation as a placeholder for later virtual
+allocations. Decommit and release return committed bytes to the quota.
 
 `VirtualQueryEx` and `QueryVirtualMemoryInformation` accept the current process
 pseudohandle or a guest handle with `PROCESS_QUERY_LIMITED_INFORMATION`.
@@ -483,14 +486,9 @@ bytes across all its pages. Pass a buffer at least as large as
 
 `PrefetchVirtualMemory` accepts a nonempty range list and flags 0 or 1.
 Use a current-process handle with `PROCESS_VM_OPERATION` or its pseudohandle.
-The operation is advisory. Guest linear memory already has backing.
+The worker validates the range list and treats prefetch as advisory.
 `DiscardVirtualMemory` accepts a nonempty, page-aligned subrange of one
-committed allocation. It zeroes the contents and retains the commit state
-and protection. `VirtualAlloc` with `MEM_RESET` also accepts reserved pages
-within the allocation and preserves their state.
-
-Reservations use backed memory within the session quota. Decommit and
-release keep the backing. The virtual memory API tracks page state, and
-applications must only use pointers to committed pages. The engine does
-not enforce page-level access protection. Mapped views are unsupported.
+committed allocation. The kernel can discard its contents while keeping
+commit state and protection. `VirtualAlloc` with `MEM_RESET` also accepts
+reserved pages within the allocation and preserves their state.
 [NT virtual memory contract](nt-coverage.md#guest-virtual-memory)

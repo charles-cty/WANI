@@ -108,7 +108,7 @@ int wmain(int argc, wchar_t** argv)
         if (!result.success && diagnostic.find("out of bounds memory access") != std::string_view::npos) {
             if ((expected == L"access-violation" || expected == L"guard-page") &&
                 diagnostic.find(address) != std::string_view::npos) return 0;
-            if (expected == L"wasm32-unwrapped-offset" && diagnostic.find("0x0000000140000000") != std::string_view::npos)
+            if (expected == L"wasm32-unwrapped-offset" && diagnostic.find("0xffffffff40000000") != std::string_view::npos)
                 return 0;
             if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
                 return 0;

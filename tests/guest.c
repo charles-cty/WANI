@@ -9,6 +9,21 @@ uint32_t wani_main(void)
 {
 #if defined(WANI_TEST_UNKNOWN_IMPORT)
     return forbidden();
+#elif defined(WANI_TEST_NATIVE_VM)
+    const uint64_t address = sizeof(uintptr_t) == 8 ? UINT64_C(0x300000000) : UINT32_C(0x40000000);
+    const uint32_t commit = 0x1000, reserve = 0x2000, decommit = 0x4000, release = 0x8000;
+    const uint32_t read_write = 4;
+    const size_t initial = __builtin_wasm_memory_size(0);
+    wani_vm_range range = {address, WANI_VM_PAGE_BYTES};
+    if (wani_vm_allocate(&range, reserve | commit, read_write) || range.address != address) return 1;
+    unsigned char* buffer = (void*)(uintptr_t)address;
+    if (wani_random_bytes(buffer, 16)) return 2;
+    volatile unsigned char* marker = buffer + WANI_VM_PAGE_BYTES - 1;
+    *marker = 37;
+    if (wani_vm_free(&range, decommit) || wani_vm_allocate(&range, commit, read_write) || *marker) return 3;
+    range.bytes = 0;
+    if (wani_vm_free(&range, release) || __builtin_wasm_memory_size(0) != initial) return 4;
+    return 0;
 #elif defined(WANI_TEST_MEMORY)
     const uint32_t initial = __builtin_wasm_memory_size(0);
     if (initial >= 16) return 1;

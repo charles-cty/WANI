@@ -4,10 +4,11 @@
 #include <winternl.h>
 #include <cstddef>
 #include <cstdint>
+#include "common/guest_abi.h"
 
 namespace wani::host {
-constexpr std::size_t host_page_bytes = 4096;
-constexpr std::size_t host_allocation_granularity = 65536;
+constexpr std::size_t host_page_bytes = WANI_VM_PAGE_BYTES;
+constexpr std::size_t host_allocation_granularity = WANI_VM_ALLOCATION_GRANULARITY;
 
 enum class GuestAddressWidth { wasm32, wasm64 };
 
@@ -28,12 +29,13 @@ public:
     NTSTATUS initialize();
     // A zero address requests placement. Otherwise, use the exact address.
     // Sizes use host pages. Reservation bases and section offsets use the allocation granularity.
-    NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed);
+    NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear = false);
     NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
-    NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection);
+    NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear = false);
     NTSTATUS decommit(std::uintptr_t address, std::size_t bytes);
     NTSTATUS protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous);
-    NTSTATUS release(std::uintptr_t address);
+    NTSTATUS release(std::uintptr_t address, bool linear = false);
+    NTSTATUS reset(std::uintptr_t address, std::size_t bytes, bool discard);
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
     bool can_access(std::uintptr_t address, std::size_t bytes, bool write);

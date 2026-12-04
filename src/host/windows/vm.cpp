@@ -73,7 +73,7 @@ std::size_t committed_bytes(std::uintptr_t address, std::size_t bytes)
 }
 
 struct GuestVm::Region {
-    enum Kind { placeholder, private_memory, section_view };
+    enum Kind { placeholder, private_memory, linear_memory, section_view };
     Region* next;
     std::uintptr_t base;
     std::size_t bytes;
@@ -110,7 +110,7 @@ NTSTATUS GuestVm::initialize()
     if (initialized_) return STATUS_INVALID_PARAMETER;
     if (width_ == GuestAddressWidth::wasm32) {
         auto* base = reinterpret_cast<void*>(wasm32_limit);
-        std::size_t bytes = wasm32_limit;
+        std::size_t bytes = host_allocation_granularity;
         const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
             MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
         if (status < 0) return status;
@@ -219,7 +219,7 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed)
+NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear)
 {
     VmLock locked(lock_);
     const auto cost = committed ? bytes : 0;
@@ -234,7 +234,7 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
         coalesce();
         return status;
     }
-    region->kind = Region::private_memory;
+    region->kind = linear ? Region::linear_memory : Region::private_memory;
     region->charge = cost;
     charge_ += cost;
     address = region->base;
@@ -265,12 +265,13 @@ NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protection)
+NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear)
 {
     VmLock locked(lock_);
     auto* region = containing(address);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
-    if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
+    if (!region || region->kind != (linear ? Region::linear_memory : Region::private_memory) ||
+        !region->covers(address, bytes))
         return STATUS_CONFLICTING_ADDRESSES;
     const auto cost = bytes - committed_bytes(address, bytes);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
@@ -308,13 +309,26 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
     return NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
 }
 
-NTSTATUS GuestVm::release(std::uintptr_t address)
+NTSTATUS GuestVm::release(std::uintptr_t address, bool linear)
 {
     VmLock locked(lock_);
     auto* region = containing(address);
-    if (!region || region->kind != Region::private_memory) return STATUS_MEMORY_NOT_ALLOCATED;
+    if (!region || region->kind != (linear ? Region::linear_memory : Region::private_memory))
+        return STATUS_MEMORY_NOT_ALLOCATED;
     if (region->base != address) return STATUS_FREE_VM_NOT_AT_BASE;
     return restore(region);
+}
+
+NTSTATUS GuestVm::reset(std::uintptr_t address, std::size_t bytes, bool discard)
+{
+    VmLock locked(lock_);
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    const auto* region = containing(address);
+    if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
+        return STATUS_CONFLICTING_ADDRESSES;
+    if (discard && committed_bytes(address, bytes) != bytes) return STATUS_INVALID_PARAMETER;
+    auto* base = reinterpret_cast<void*>(address);
+    return NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_RESET, PAGE_READWRITE, nullptr, 0);
 }
 
 NTSTATUS GuestVm::unmap(std::uintptr_t address)

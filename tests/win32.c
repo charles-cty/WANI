@@ -23,24 +23,26 @@ static int check_system_memory(void)
     CHECK(memory.ullAvailVirtual && memory.ullAvailVirtual <= memory.ullTotalVirtual, 35);
 #ifdef __wasm__
     const SIZE_T limit = 3 * 1024 * 1024;
-    const SIZE_T committed = (__builtin_wasm_memory_size(0) - 1) * 65536u;
-    CHECK(system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors == 1 &&
-        system.dwActiveProcessorMask == 1 && system.dwPageSize == 65536 && system.dwAllocationGranularity == 65536, 36);
-    CHECK(memory.ullTotalPhys == limit && memory.ullTotalPageFile == limit && memory.ullTotalVirtual == limit, 37);
-    CHECK(memory.ullAvailPhys == limit - committed && memory.ullAvailPageFile == limit - committed &&
-        memory.ullAvailVirtual == limit - committed, 38);
-
     VM_COUNTERS_EX counters = {.WorkingSetSize = 123};
     ULONG returned = 0;
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters) - 1,
         &returned) == (NTSTATUS)0xc0000004 && counters.WorkingSetSize == 123, 39);
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters),
-        &returned) == 0 && returned == sizeof(counters) && counters.WorkingSetSize == committed, 40);
+        &returned) == 0 && returned == sizeof(counters), 40);
+    const SIZE_T committed = counters.WorkingSetSize;
+    CHECK(system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors == 1 &&
+        system.dwActiveProcessorMask == 1 && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
+    const uint64_t address_space = (uintptr_t)system.lpMaximumApplicationAddress -
+        (uint64_t)(uintptr_t)system.lpMinimumApplicationAddress + 1;
+    CHECK(memory.ullTotalPhys == limit && memory.ullTotalPageFile == limit && memory.ullTotalVirtual == address_space, 37);
+    CHECK(memory.ullAvailPhys == limit - committed && memory.ullAvailPageFile == limit - committed &&
+        memory.ullAvailVirtual == address_space - committed, 38);
+
     void* allocation = HeapAlloc(GetProcessHeap(), 0, committed);
     CHECK(allocation, 41);
     VM_COUNTERS basic = {0};
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &basic, sizeof(basic), NULL) == 0 &&
-        basic.WorkingSetSize > committed && basic.WorkingSetSize == (__builtin_wasm_memory_size(0) - 1) * 65536u, 42);
+        basic.WorkingSetSize >= committed * 2 && __builtin_wasm_memory_size(0) * 65536u <= committed + 65536u, 42);
     CHECK(HeapFree(GetProcessHeap(), 0, allocation), 43);
 #endif
     return 0;

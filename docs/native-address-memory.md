@@ -21,12 +21,12 @@ Wasm input and passes only output from its compiler process to the AOT loader.
 | wasm32 | Zero-extend `i32` to 64 bits | Add as an unsigned value without 32-bit wrap | `[0, 0x100000000)` |
 | wasm64 | Interpret `i64` as unsigned | Add as an unsigned value and trap on 64-bit overflow | Windows user virtual address range |
 
-The wasm32 worker reserves the 4 GiB range immediately above the guest range
-as inaccessible memory. The range covers every effective address that a
-wasm32 operand and static offset can generate above 4 GiB. A fixed reservation
-failure prevents startup. The guard also catches an access that starts below
-4 GiB and crosses it. A preceding Wasm integer operation such as `i32.add`
-still follows its own wrapping arithmetic.
+The wasm32 compiler sign-extends the 33-bit sum of the operand and static
+offset. Valid addresses stay in the low 4 GiB. Addresses with bit 32 set
+become inaccessible Windows kernel addresses and fault on access. The worker
+reserves an inaccessible 64 KiB range at 4 GiB to catch accesses that start
+below 4 GiB and cross it. A fixed reservation failure prevents startup.
+A preceding Wasm integer operation such as `i32.add` still wraps at 32 bits.
 
 Ordinary loads and stores use the effective address directly. The Windows page
 tables enforce commit state and access permissions. Execution accepts only

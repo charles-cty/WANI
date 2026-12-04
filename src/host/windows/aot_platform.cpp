@@ -97,17 +97,17 @@ bool wani::host::initialize_aot_platform()
 
 extern "C" NTSTATUS wani_vm_reserve_linear(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
 {
-    return vm->reserve(address, bytes, PAGE_READWRITE, false);
+    return vm->reserve(address, bytes, PAGE_READWRITE, false, true);
 }
 
 extern "C" NTSTATUS wani_vm_commit(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
 {
-    return vm->commit(address, bytes, PAGE_READWRITE);
+    return vm->commit(address, bytes, PAGE_READWRITE, true);
 }
 
 extern "C" void wani_vm_release(wani::host::GuestVm* vm, std::uintptr_t address)
 {
-    if (vm->release(address) < 0) wani_engine_abort();
+    if (vm->release(address, true) < 0) wani_engine_abort();
 }
 
 extern "C" NTSTATUS wani_vm_read(wani::host::GuestVm* vm, std::uintptr_t address, void* output, std::size_t bytes)

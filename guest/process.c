@@ -34,15 +34,16 @@ NTSTATUS WINAPI BCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, UCHAR* buffer, ULON
     return fill_random_bytes(buffer, length);
 }
 
-/* All heap storage belongs to guest linear memory. Free private regions keep
+/* The VM manager commits heap storage. Free private regions keep
  * their owner until the heap is destroyed. */
 #define HEAP_BLOCK_FREE UINT32_MAX
 static const HANDLE process_heap = (HANDLE)(uintptr_t)1;
-typedef struct HeapBlock {
+typedef struct __attribute__((aligned(16))) HeapBlock {
     uint32_t capacity;
     uint32_t size;
     struct HeapBlock* next;
     HANDLE owner;
+    void* arena;
 } HeapBlock;
 typedef struct PrivateHeap {
     struct PrivateHeap* next;
@@ -50,7 +51,7 @@ typedef struct PrivateHeap {
 } PrivateHeap;
 static HeapBlock* blocks;
 static PrivateHeap* private_heaps;
-_Static_assert(sizeof(HeapBlock) == 16, "Heap block alignment");
+_Static_assert(sizeof(HeapBlock) % 16 == 0, "Heap block alignment");
 
 static PrivateHeap** find_private_heap(HANDLE heap)
 {
@@ -76,7 +77,7 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
 {
     const PrivateHeap* private_heap = heap == process_heap ? NULL : *find_private_heap(heap);
     if (heap != process_heap && !private_heap) return NULL;
-    if (size > UINT32_MAX - WANI_PAGE_BYTES - sizeof(HeapBlock)) return NULL;
+    if (size > WANI_MAX_MEMORY_BYTES) return NULL;
     const uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
     const HANDLE free_owner = private_heap ? heap : NULL;
     HeapBlock* shared = NULL;
@@ -92,13 +93,13 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
     if (!selected && private_heap && !private_heap->growable) return NULL;
     if (!selected) selected = shared;
     if (!selected) {
-        uint32_t pages = (capacity + sizeof(HeapBlock) + WANI_PAGE_BYTES - 1) / WANI_PAGE_BYTES;
-        size_t previous = __builtin_wasm_memory_grow(0, pages);
-        if (previous == (size_t)-1) return NULL;
-        selected = (HeapBlock*)(uintptr_t)(previous * WANI_PAGE_BYTES);
-        selected->capacity = pages * WANI_PAGE_BYTES - sizeof(HeapBlock);
+        wani_vm_range range = {0, capacity + sizeof(HeapBlock)};
+        if (wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return NULL;
+        selected = (HeapBlock*)(uintptr_t)range.address;
+        selected->capacity = range.bytes - sizeof(HeapBlock);
         selected->next = NULL;
         selected->owner = NULL;
+        selected->arena = selected;
         if (tail) tail->next = selected;
         else blocks = selected;
     }
@@ -107,6 +108,7 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
         rest->capacity = selected->capacity - capacity - sizeof(HeapBlock);
         rest->size = HEAP_BLOCK_FREE;
         rest->owner = selected->owner;
+        rest->arena = selected->arena;
         rest->next = selected->next;
         selected->capacity = capacity;
         selected->next = rest;
@@ -131,6 +133,7 @@ static void coalesce_free_blocks(void)
     for (HeapBlock* block = blocks; block && block->next;) {
         HeapBlock* next = block->next;
         if (block->size == HEAP_BLOCK_FREE && next->size == HEAP_BLOCK_FREE && block->owner == next->owner &&
+            block->arena == next->arena &&
             (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
             block->capacity += sizeof(HeapBlock) + next->capacity;
             block->next = next->next;
@@ -231,15 +234,10 @@ BOOLEAN WINAPI RtlValidateHeap(HANDLE heap, ULONG flags, const void* pointer)
 {
     if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
     if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
-    const uint64_t committed = (uint64_t)__builtin_wasm_memory_size(0) * 65536;
-    uint64_t previous_end = 0;
     for (const HeapBlock* block = blocks; block; block = block->next) {
         const uintptr_t address = (uintptr_t)block;
-        const uint64_t payload = (uint64_t)address + sizeof(*block);
-        if (address < previous_end || (address & 15) || payload > committed) return FALSE;
-        const uint64_t end = payload + block->capacity;
-        if (!block->capacity || (block->capacity & 15) || end > committed) return FALSE;
-        previous_end = end;
+        if ((address & 15) || wani_vm_readable(block, sizeof(*block))) return FALSE;
+        if (!block->capacity || (block->capacity & 15) || wani_vm_readable(block + 1, block->capacity)) return FALSE;
         if (block->size == HEAP_BLOCK_FREE) continue;
         if (block->size > block->capacity) return FALSE;
         if (block + 1 == pointer) return block->owner == heap;

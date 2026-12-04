@@ -668,20 +668,21 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     wani_memory_usage usage;
     const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
     if (status) return status;
-    const ULONG limit_pages = usage.limit_bytes / WANI_PAGE_BYTES;
+    const ULONG limit_pages = usage.limit_bytes / WANI_VM_PAGE_BYTES;
     if (kind == SystemBasicInformation) {
         const SYSTEM_BASIC_INFORMATION info = {
-            .PageSize = WANI_PAGE_BYTES,
+            .PageSize = WANI_VM_PAGE_BYTES,
             .MmNumberOfPhysicalPages = limit_pages,
             .MmHighestPhysicalPage = limit_pages - 1,
-            .AllocationGranularity = WANI_PAGE_BYTES,
-            .HighestUserAddress = (void*)(uintptr_t)(usage.limit_bytes - 1),
+            .AllocationGranularity = WANI_VM_ALLOCATION_GRANULARITY,
+            .LowestUserAddress = (void*)(uintptr_t)WANI_VM_ALLOCATION_GRANULARITY,
+            .HighestUserAddress = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x7ffffffeffff) : UINT32_MAX),
             .ActiveProcessorsAffinityMask = guest_affinity,
             .NumberOfProcessors = 1
         };
         memcpy(buffer, &info, sizeof(info));
     } else {
-        const ULONG committed_pages = usage.committed_bytes / WANI_PAGE_BYTES;
+        const ULONG committed_pages = usage.committed_bytes / WANI_VM_PAGE_BYTES;
         const SYSTEM_PERFORMANCE_INFORMATION info = {
             .AvailablePages = limit_pages - committed_pages,
             .TotalCommittedPages = committed_pages,

@@ -235,14 +235,13 @@ static int check_virtual_memory(void)
     CHECK(memory[page + 3] == 0 && memory[2 * page] == 0);
     CHECK(VirtualFree(memory, 0, MEM_RELEASE));
 #ifdef __wasm__
-    unsigned char* gap = (void*)(uintptr_t)(__builtin_wasm_memory_size(0) * page);
-    void* fixed = VirtualAlloc(gap + 2 * page, page, MEM_RESERVE, PAGE_NOACCESS);
-    CHECK(fixed == gap + 2 * page);
-    CHECK(VirtualQuery(gap, &info, sizeof(info)) == sizeof(info) &&
-        info.State == MEM_FREE && info.RegionSize == 2 * page);
-    CHECK(!VirtualAlloc(gap + page, 2 * page, MEM_RESERVE, PAGE_NOACCESS) && GetLastError() == ERROR_INVALID_ADDRESS);
-    CHECK(VirtualAlloc(gap, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == gap);
-    CHECK(VirtualFree(gap, 0, MEM_RELEASE) && VirtualFree(fixed, 0, MEM_RELEASE));
+    unsigned char* fixed = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x300000000) : UINT32_C(0x40000000));
+    CHECK(VirtualAlloc(fixed, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == fixed);
+    CHECK(!VirtualAlloc(fixed + page, page, MEM_RESERVE, PAGE_NOACCESS) && GetLastError() == ERROR_INVALID_ADDRESS);
+    DWORD previous = 0;
+    CHECK(VirtualProtect(fixed + page + 1, 1, PAGE_READONLY, &previous) && previous == PAGE_READWRITE);
+    CHECK(VirtualQuery(fixed + page, &info, sizeof(info)) == sizeof(info) && info.Protect == PAGE_READONLY);
+    CHECK(VirtualFree(fixed, 0, MEM_RELEASE));
 #endif
     return 0;
 }

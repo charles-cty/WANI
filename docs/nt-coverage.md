@@ -308,9 +308,9 @@ The broker releases open file handles as part of session completion.
 `NtQuerySystemInformation` accepts `SystemBasicInformation`,
 `SystemCpuInformation`, and `SystemPerformanceInformation` with exact structure
 lengths. The guest reports one logical processor, an unknown native processor
-architecture, and 64 KiB linear-memory pages. The address range describes the
-session's linear-memory quota. The memory fields describe the quota, backed
-pages, and the remaining quota. Other performance and VM counters are zero.
+architecture, and 4 KiB host pages. The address range follows the guest pointer
+width. The memory fields describe the commitment quota, committed pages, and
+the remaining quota. Other performance and VM counters are zero.
 
 `NtQuerySystemInformation` also accepts `SystemLogicalProcessorInformation`
 and `SystemNumaProcessorMap`. `NtQuerySystemInformationEx` accepts
@@ -327,19 +327,21 @@ These APIs operate on anonymous memory in the current guest. Pass the current
 process pseudohandle or a guest process handle with `PROCESS_VM_OPERATION`
 for allocation, release, and prefetch, or `PROCESS_QUERY_LIMITED_INFORMATION`
 for queries.
-Addresses and sizes use 64 KiB guest pages.
+Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
+4 KiB host pages.
 
 | API | Supported mode |
 | --- | --- |
 | `NtAllocateVirtualMemory` | Use zero `ZeroBits`. Reserve with `MEM_RESERVE` and `PAGE_NOACCESS` or `PAGE_READWRITE`. Commit with `PAGE_READWRITE`. A null base with `MEM_COMMIT` also reserves the allocation. An explicit base with `MEM_COMMIT` alone must name a range within a single live reservation. Newly committed pages are zeroed. Already committed pages keep their contents. |
 | `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
-| `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. The call returns the affected size. |
+| `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. |
+| `NtProtectVirtualMemory` | Change a committed range to a data page protection and return the previous protection of its first page. |
 | `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
-| `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. Guest linear memory already has backing. |
+| `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. |
 
 `NtAllocateVirtualMemory` also accepts `MEM_RESET` with `PAGE_READWRITE` or
 `PAGE_NOACCESS` for a nonempty, page-aligned subrange of a live allocation.
-The guest zeroes the range and preserves its reservation and commit state.
+The kernel can discard the contents and preserves reservation and commit state.
 The Win32 `DiscardVirtualMemory` contract additionally requires all pages in
 the range to be committed.
 
@@ -349,15 +351,11 @@ The partition ID, node preference, and region flags are zero for guest
 allocations. Addresses outside a live virtual allocation return
 `STATUS_INVALID_ADDRESS` for this class.
 
-Explicit reservations round down to a 64 KiB page boundary and reject
-overlap with existing reservations, the module, or heap pages. Reservations
-use backed linear memory and count toward the session quota. Decommit keeps
-the address reservation. Release makes the pages available to later virtual
-allocations. Both keep the linear-memory size. The WASM engine can still
-access these pages through ordinary loads and stores, so applications must
-only use pointers to live committed pages. Module, heap, and unbacked addresses
-are outside the query contract. Page protection changes and mappings remain
-unsupported.
+Explicit reservations round down to a 64 KiB boundary and reject overlap with
+existing reservations, the module, or heap pages. Commit charges the session
+quota. Decommit keeps the address reservation and returns the backing to the
+quota. Release restores a placeholder. Windows page protections apply to
+ordinary WASM loads and stores.
 
 ## Clocks
 

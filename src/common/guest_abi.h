@@ -6,6 +6,8 @@
 /* Internal interface shared by the guest runtime and worker. */
 #define WANI_ABI_MODULE "wani_v3"
 #define WANI_PAGE_BYTES 65536u
+#define WANI_VM_PAGE_BYTES 4096u
+#define WANI_VM_ALLOCATION_GRANULARITY 65536u
 #define WANI_MAX_MEMORY_BYTES (256u * 1024u * 1024u)
 #define WANI_MAX_PATH_BYTES 4096u
 #define WANI_MAX_TRANSFER_BYTES 65536u
@@ -336,6 +338,21 @@ typedef struct wani_memory_usage {
     uint32_t limit_bytes, committed_bytes;
 } wani_memory_usage;
 WANI_IMPORT("memory_usage") uint32_t wani_get_memory_usage(wani_memory_usage* result);
+
+/* VM records use the same layout for both guest address widths. */
+typedef struct wani_vm_region {
+    uint64_t base, allocation_base, bytes, allocation_bytes, committed_bytes;
+    uint32_t allocation_protect, state, protect, type;
+} wani_vm_region;
+typedef struct wani_vm_range {
+    uint64_t address, bytes;
+} wani_vm_range;
+WANI_IMPORT("vm_allocate") uint32_t wani_vm_allocate(wani_vm_range* range, uint32_t type, uint32_t protect);
+WANI_IMPORT("vm_free") uint32_t wani_vm_free(wani_vm_range* range, uint32_t type);
+WANI_IMPORT("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_t protect, uint32_t* previous);
+WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
+WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
+WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
 
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);

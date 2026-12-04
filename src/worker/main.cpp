@@ -3,8 +3,11 @@
 #include "host/worker.hpp"
 #include <stdlib.h>
 #include <string.h>
+#define WIN32_NO_STATUS
 #include "host/windows/aot_platform.hpp"
 #include "host/windows/vm.hpp"
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 #include <string_view>
 
 namespace {
@@ -175,6 +178,125 @@ const char* memory_usage(GuestVm& vm, const std::uint64_t* arguments, std::uint3
     const wani_memory_usage usage{static_cast<std::uint32_t>(budget), static_cast<std::uint32_t>(committed)};
     if (vm.write(result, &usage, sizeof(usage)) < 0) return invalid_memory;
     return complete(result_status, WANI_STATUS_SUCCESS);
+}
+
+bool round_range(wani_vm_range& range, std::size_t alignment)
+{
+    const auto address = range.address & ~(alignment - 1);
+    const auto prefix = range.address - address;
+    constexpr auto mask = wani::host::host_page_bytes - 1;
+    if (!range.bytes || range.bytes > UINT64_MAX - prefix - mask) return false;
+    range.address = address;
+    range.bytes = (range.bytes + prefix + mask) & ~mask;
+    return range.bytes <= UINT64_MAX - address;
+}
+
+bool vm_protection(std::uint32_t protect)
+{
+    switch (protect & ~PAGE_GUARD) {
+    case PAGE_NOACCESS:
+    case PAGE_READONLY:
+    case PAGE_READWRITE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto record = arguments[0];
+    const auto type = static_cast<std::uint32_t>(arguments[1]);
+    const auto protect = static_cast<std::uint32_t>(arguments[2]);
+    wani_vm_range range;
+    if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0)
+        return invalid_memory;
+    if (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT))
+        return complete(status, STATUS_NOT_SUPPORTED);
+    if (!vm_protection(protect)) return complete(status, STATUS_INVALID_PAGE_PROTECTION);
+    const bool reserve = (type & MEM_RESERVE) != 0 || !range.address;
+    if (!round_range(range, reserve ? wani::host::host_allocation_granularity : wani::host::host_page_bytes))
+        return complete(status, STATUS_INVALID_PARAMETER);
+    std::uintptr_t address = range.address;
+    const auto result = reserve ? vm.reserve(address, range.bytes, protect, (type & MEM_COMMIT) != 0) :
+        vm.commit(address, range.bytes, protect);
+    if (result < 0) return complete(status, result == STATUS_QUOTA_EXCEEDED ? STATUS_NO_MEMORY : result);
+    range.address = address;
+    if (vm.write(record, &range, sizeof(range)) < 0) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* vm_free(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto record = arguments[0];
+    const auto type = static_cast<std::uint32_t>(arguments[1]);
+    wani_vm_range range;
+    if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0)
+        return invalid_memory;
+    if (!range.address || (type == MEM_RELEASE && range.bytes)) return complete(status, STATUS_INVALID_PARAMETER);
+    if (type != MEM_RELEASE && type != MEM_DECOMMIT) return complete(status, STATUS_NOT_SUPPORTED);
+    if (!range.bytes) {
+        wani::host::VmRegion info;
+        const auto result = vm.query(range.address, info);
+        if (result < 0 || info.pages.State == MEM_FREE) return complete(status, STATUS_MEMORY_NOT_ALLOCATED);
+        if (range.address != reinterpret_cast<std::uintptr_t>(info.pages.AllocationBase))
+            return complete(status, STATUS_FREE_VM_NOT_AT_BASE);
+        range.bytes = info.allocation_bytes;
+    }
+    if (!round_range(range, wani::host::host_page_bytes)) return complete(status, STATUS_INVALID_PARAMETER);
+    const auto result = type == MEM_RELEASE ? vm.release(range.address) : vm.decommit(range.address, range.bytes);
+    if (result < 0) return complete(status, result == STATUS_CONFLICTING_ADDRESSES ? STATUS_UNABLE_TO_FREE_VM : result);
+    if (type == MEM_RELEASE) range.bytes = 0;
+    if (vm.write(record, &range, sizeof(range)) < 0) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* vm_protect(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto record = arguments[0];
+    const auto protect = static_cast<std::uint32_t>(arguments[1]);
+    const auto previous = arguments[2];
+    wani_vm_range range;
+    if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0 ||
+        !vm.can_access(previous, sizeof(std::uint32_t), true)) return invalid_memory;
+    if (!vm_protection(protect)) return complete(status, STATUS_INVALID_PAGE_PROTECTION);
+    if (!round_range(range, wani::host::host_page_bytes)) return complete(status, STATUS_INVALID_PARAMETER);
+    ULONG old_protect;
+    const auto result = vm.protect(range.address, range.bytes, protect, old_protect);
+    if (result < 0) return complete(status, result);
+    if (vm.write(record, &range, sizeof(range)) < 0 || !write_word(vm, previous, old_protect))
+        return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* vm_reset(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    wani_vm_range range;
+    if (vm.read(arguments[0], &range, sizeof(range)) < 0) return invalid_memory;
+    const bool discard = arguments[1] != 0;
+    if (!discard && !round_range(range, wani::host::host_page_bytes))
+        return complete(status, STATUS_INVALID_PARAMETER);
+    return complete(status, vm.reset(range.address, range.bytes, discard));
+}
+
+const char* vm_query(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    static_assert(sizeof(wani_vm_region) == 56 && offsetof(wani_vm_region, allocation_protect) == 40);
+    wani::host::VmRegion info;
+    const auto result = vm.query(arguments[0], info);
+    if (result < 0) return complete(status, result);
+    const auto& pages = info.pages;
+    const wani_vm_region region{reinterpret_cast<std::uintptr_t>(pages.BaseAddress),
+        reinterpret_cast<std::uintptr_t>(pages.AllocationBase), pages.RegionSize,
+        info.allocation_bytes, info.charged_bytes, pages.AllocationProtect, pages.State, pages.Protect, pages.Type};
+    if (vm.write(arguments[1], &region, sizeof(region)) < 0) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
+}
+
+const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.can_access(arguments[0], arguments[1], false) ?
+        STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
 const char* random_bytes(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
@@ -913,6 +1035,12 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"process_times", {"ip", process_times}},
         {"process_cycles", {"ip", process_cycles}},
         {"memory_usage", {"ip", memory_usage}},
+        {"vm_allocate", {"ipii", vm_allocate}},
+        {"vm_free", {"ipi", vm_free}},
+        {"vm_protect", {"ipip", vm_protect}},
+        {"vm_reset", {"ipi", vm_reset}},
+        {"vm_query", {"ipp", vm_query}},
+        {"vm_readable", {"ipp", vm_readable}},
         {"random_bytes", {"ipi", random_bytes}},
         {"stream_write", {"iipip", stream_write}},
         {"path_info", {"iipip", path_info}},
