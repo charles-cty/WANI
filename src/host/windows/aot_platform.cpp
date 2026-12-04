@@ -111,10 +111,11 @@ extern "C" NTSTATUS wani_thread_stack(wani::host::GuestVm* vm, std::size_t bytes
     std::uintptr_t* base, std::uintptr_t* top)
 {
     constexpr auto guard = wani::host::host_page_bytes;
+    const auto committed_bytes = (bytes + guard - 1) & ~(guard - 1);
     std::uintptr_t address = 0;
-    const auto reserved = vm->reserve(address, bytes + guard, PAGE_READWRITE, false);
+    const auto reserved = vm->reserve(address, committed_bytes + guard, PAGE_READWRITE, false);
     if (reserved < 0) return reserved;
-    const auto committed = vm->commit(address + guard, bytes, PAGE_READWRITE);
+    const auto committed = vm->commit(address + guard, committed_bytes, PAGE_READWRITE);
     if (committed < 0) {
         if (vm->release(address) < 0) wani_engine_abort();
         return committed;

@@ -255,10 +255,12 @@ fn execute(
             } else {
                 instance.get_typed_func::<(u32, u64), u32>(&mut store, "wani_thread_start")?;
             }
+            let tls = threads::TlsLayout::read(&instance, &mut store, address_bits)?;
             store.data_mut().threads = Some(Arc::new(threads::ThreadGroup::new(
                 pre,
                 space,
                 address_bits,
+                tls,
             )));
         }
         main.call(&mut store, ()).map(|code| code as u32)

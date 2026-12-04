@@ -47,7 +47,8 @@ try {
             '-Wl,--export=wani_main', '-o', $module, (Join-Path $PSScriptRoot $source))
         if ($case.Define) { $clangArgs += "-D$($case.Define)" }
         if ($case.ContainsKey('Threads')) {
-            $clangArgs += "-I$PSScriptRoot/../src", '-Wl,--export=__stack_pointer', '-Wl,--export=wani_thread_start'
+            $clangArgs += "-I$PSScriptRoot/../src", '-Wl,--export=__stack_pointer', '-Wl,--export=wani_thread_start',
+                '-Wl,--export=__wasm_init_tls', '-Wl,--export=__tls_size', '-Wl,--export=__tls_align'
         }
         $shared = $case.ContainsKey('Shared') -or ($atomics -and $case.Define -notlike '*_UNSHARED')
         if ($atomics -or $shared) { $clangArgs += '-matomics' }

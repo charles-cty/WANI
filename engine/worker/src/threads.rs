@@ -5,7 +5,7 @@ use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
-use wasmtime::{Caller, FuncType, InstancePre, Linker, Result, Val, ValType};
+use wasmtime::{Caller, FuncType, Instance, InstancePre, Linker, Result, Store, Val, ValType};
 
 const STACK_BYTES: usize = 64 * 1024;
 const THREAD_LIMIT: usize = 32;
@@ -115,6 +115,51 @@ pub(crate) struct ThreadGroup {
     registry: Lock<Registry>,
     space: AddressSpace,
     address_bits: u32,
+    tls: Option<TlsLayout>,
+}
+
+pub(crate) struct TlsLayout {
+    size: usize,
+    alignment: usize,
+}
+
+impl TlsLayout {
+    pub(crate) fn read(
+        instance: &Instance,
+        store: &mut Store<Session>,
+        address_bits: u32,
+    ) -> Result<Option<Self>> {
+        if instance.get_func(&mut *store, "__wasm_init_tls").is_none() {
+            return Ok(None);
+        }
+        let mut read = |name| -> Result<usize> {
+            let global = instance
+                .get_global(&mut *store, name)
+                .ok_or_else(|| wasmtime::format_err!("module did not export {name}"))?;
+            match (address_bits, global.get(&mut *store)) {
+                (32, Val::I32(value)) => Ok(value as u32 as usize),
+                (64, Val::I64(value)) => Ok(value as usize),
+                _ => wasmtime::bail!("invalid WANI TLS global {name}"),
+            }
+        };
+        let size = read("__tls_size")?;
+        let alignment = read("__tls_align")?;
+        if address_bits == 32 {
+            instance.get_typed_func::<u32, ()>(&mut *store, "__wasm_init_tls")?;
+        } else {
+            instance.get_typed_func::<u64, ()>(&mut *store, "__wasm_init_tls")?;
+        }
+        if size == 0 {
+            return Ok(None);
+        }
+        wasmtime::ensure!(
+            size <= u32::MAX as usize
+                && alignment.is_power_of_two()
+                && alignment <= u32::MAX as usize,
+            "invalid WANI TLS layout"
+        );
+        Ok(Some(Self { size, alignment }))
+    }
 }
 
 impl ThreadGroup {
@@ -122,6 +167,7 @@ impl ThreadGroup {
         instance: InstancePre<Session>,
         space: AddressSpace,
         address_bits: u32,
+        tls: Option<TlsLayout>,
     ) -> Self {
         Self {
             instance,
@@ -133,6 +179,7 @@ impl ThreadGroup {
             }),
             space,
             address_bits,
+            tls,
         }
     }
 
@@ -152,8 +199,18 @@ impl ThreadGroup {
         let id = registry.next_id;
         let mut base = 0;
         let mut top = 0;
-        let status =
-            unsafe { wani_thread_stack(self.space.vm(), STACK_BYTES, &mut base, &mut top) };
+        let tls_bytes = self
+            .tls
+            .as_ref()
+            .map_or(0, |tls| tls.size + tls.alignment - 1);
+        let status = unsafe {
+            wani_thread_stack(
+                self.space.vm(),
+                STACK_BYTES + tls_bytes,
+                &mut base,
+                &mut top,
+            )
+        };
         if status < 0 {
             return Err(status as u32);
         }
@@ -164,7 +221,7 @@ impl ThreadGroup {
             stack: Stack {
                 space: self.space,
                 base,
-                top,
+                top: top - tls_bytes,
             },
             id,
             function,
@@ -241,13 +298,27 @@ impl Task {
             .get_global(&mut store, "__stack_pointer")
             .ok_or_else(|| wasmtime::format_err!("module did not export __stack_pointer"))?;
         let top = self.stack.top;
+        let tls = group
+            .tls
+            .as_ref()
+            .map(|layout| (top + layout.alignment - 1) & !(layout.alignment - 1));
         let result = if group.address_bits == 32 {
             stack.set(&mut store, Val::I32(top as i32))?;
+            if let Some(tls) = tls {
+                instance
+                    .get_typed_func::<u32, ()>(&mut store, "__wasm_init_tls")?
+                    .call(&mut store, tls as u32)?;
+            }
             let entry =
                 instance.get_typed_func::<(u32, u32), u32>(&mut store, "wani_thread_start")?;
             entry.call(&mut store, (self.function, self.argument as u32))
         } else {
             stack.set(&mut store, Val::I64(top as i64))?;
+            if let Some(tls) = tls {
+                instance
+                    .get_typed_func::<u64, ()>(&mut store, "__wasm_init_tls")?
+                    .call(&mut store, tls as u64)?;
+            }
             let entry =
                 instance.get_typed_func::<(u32, u64), u32>(&mut store, "wani_thread_start")?;
             entry.call(&mut store, (self.function, self.argument))

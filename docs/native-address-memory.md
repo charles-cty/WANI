@@ -85,7 +85,10 @@ this with passive data segments and an atomic initialization guard.
 The AOT compiler rejects active data segments in modules that can spawn.
 
 The worker commits a 64 KiB guest stack per secondary thread with an
-uncommitted page below it. Up to 32 secondary threads can be outstanding.
+uncommitted page below it. When the module exports LLD's
+`__wasm_init_tls`, `__tls_size` and `__tls_align`, the worker places the
+aligned TLS block above the stack and initializes it before calling the
+thread entry. Up to 32 secondary threads can be outstanding.
 Spawn transfers half of the caller's remaining fuel to the new store. Join
 returns unused fuel to the joining store and releases the thread ID.
 Session shutdown waits for outstanding threads under the broker deadline.
