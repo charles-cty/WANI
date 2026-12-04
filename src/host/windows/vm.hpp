@@ -36,6 +36,8 @@ public:
     NTSTATUS release(std::uintptr_t address);
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
+    bool can_access(std::uintptr_t address, std::size_t bytes, bool write);
+    void usage(std::size_t& budget, std::size_t& committed);
     // Host buffers must be outside the guest mappings. These operations hold
     // the VM lock from validation through the final access.
     NTSTATUS read(std::uintptr_t address, void* output, std::size_t bytes);

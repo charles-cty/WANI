@@ -9,26 +9,6 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-set(WASM3_SOURCE_DIR "" CACHE PATH "wasm3 checkout at 28ecb9af6d2040e474a70f7cb7f43666740141fb")
-if(NOT EXISTS "${WASM3_SOURCE_DIR}/source/wasm3.h")
-    message(FATAL_ERROR "Set WASM3_SOURCE_DIR to the pinned wasm3 checkout")
-endif()
-find_package(Git REQUIRED)
-execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${WASM3_SOURCE_DIR}" rev-parse HEAD
-    OUTPUT_VARIABLE WANI_ENGINE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-if(NOT WANI_ENGINE_REVISION STREQUAL "28ecb9af6d2040e474a70f7cb7f43666740141fb")
-    message(FATAL_ERROR "The wasm3 source revision does not match WANI's tested dependency")
-endif()
-add_subdirectory("${WASM3_SOURCE_DIR}/source" wasm3)
-set_property(TARGET m3 PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
-target_compile_definitions(m3 PUBLIC
-    NDEBUG d_m3HasWin32Host=0 d_m3HasPosixHost=0 d_m3GuardedMemory=0
-    d_m3HasFloat=0 d_m3NoFloatDynamic=0 d_m3VerboseErrorMessages=0
-    d_m3HasAtomics=0 d_m3HasStackSwitching=0 d_m3HasExceptionHandling=0
-    d_m3HasSnapshots=0 d_m3HasMemory64=0 d_m3HasMultiMemory=0
-    d_m3HasTypedRefs=0 d_m3HasWideArithmetic=0
-    M3_THREAD_LOCAL= _CRT_SECURE_NO_WARNINGS)
-target_compile_options(m3 PRIVATE /O2 /Zl /Gy /GL /utf-8 /Zc:preprocessor)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
     COMMAND lib.exe /nologo /machine:x64 "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/host/windows/ntdll_crt.def"
         "/out:${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
@@ -43,11 +23,25 @@ function(wani_native_worker target entry)
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/Zl;/Gy;/GL;/GR-;/utf-8>")
     target_link_libraries(${target} PRIVATE ntdll "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib")
     target_link_options(${target} PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
-        /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+        /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /BASE:0x10000000000 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 endfunction()
 wani_native_worker(wani-worker src/worker/main.cpp)
-target_sources(wani-worker PRIVATE src/host/windows/unavailable.c)
-target_link_libraries(wani-worker PRIVATE m3)
+find_program(CARGO_EXECUTABLE cargo REQUIRED)
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasmtime/crates/wasmtime/Cargo.toml")
+    message(FATAL_ERROR "Initialize the Wasmtime fork with git submodule update --init")
+endif()
+set(WANI_AOT_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker/release/wani_aot_worker.lib")
+set(WANI_AOT_COMPILER "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot/release/wani-aot.exe")
+add_custom_target(wani_aot_tools
+    COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker"
+    COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${WANI_AOT_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe"
+    BYPRODUCTS "${WANI_AOT_LIBRARY}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe" VERBATIM)
+target_sources(wani-worker PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+target_link_libraries(wani-worker PRIVATE "${WANI_AOT_LIBRARY}")
+add_dependencies(wani-worker wani_aot_tools)
 add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -113,25 +107,16 @@ if(BUILD_TESTING)
 endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
 if(BUILD_TESTING AND WASI_SDK_DIR)
-    find_program(CARGO_EXECUTABLE cargo REQUIRED)
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasmtime/crates/wasmtime/Cargo.toml")
-        message(FATAL_ERROR "Initialize the Wasmtime fork with git submodule update --init")
-    endif()
-    set(WANI_AOT_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker/release/wani_aot_worker.lib")
-    add_custom_target(wani_aot_tools
-        COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
-            "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker"
-        COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
-            "${CMAKE_CURRENT_SOURCE_DIR}/engine/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/aot-worker"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot/release/wani-aot.exe"
-            "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-aot.exe"
-        BYPRODUCTS "${WANI_AOT_LIBRARY}" VERBATIM)
     wani_native_worker(wani_aot_probe tests/aot-worker.cpp)
     target_sources(wani_aot_probe PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
     target_compile_definitions(wani_aot_probe PRIVATE WANI_AOT_TEST_WORKER)
     target_link_libraries(wani_aot_probe PRIVATE "${WANI_AOT_LIBRARY}")
-    add_dependencies(wani_aot_probe wani_aot_tools)
+    add_custom_target(wani_aot_test_compiler
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/aot-worker"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${WANI_AOT_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-aot.exe"
+        DEPENDS wani_aot_tools VERBATIM)
+    add_dependencies(wani_aot_probe wani_aot_test_compiler)
     set_target_properties(wani_aot_probe PROPERTIES OUTPUT_NAME wani-worker
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/aot-worker")
     add_executable(wani_aot_tests tests/aot-worker.cpp src/host/windows/process.cpp)
@@ -230,34 +215,36 @@ if(WASI_SDK_DIR)
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
         set_tests_properties(guest_sdk PROPERTIES TIMEOUT 60)
     endif()
-    function(wani_abi_guest name source)
+    function(wani_abi_guest name source width)
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
-            COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm32 -O2 -ffreestanding -nostdlib
+            COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm${width} -O2 -ffreestanding -nostdlib
                 "-I${CMAKE_CURRENT_SOURCE_DIR}/src" ${ARGN} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
-            COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" --no-entry --export=wani_main --allow-undefined
-                --initial-memory=196608 "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+            COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" -m wasm${width} --no-entry --export=wani_main --allow-undefined
+                --export-memory --global-base=65536 --no-stack-first --initial-memory=262144 "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
             DEPENDS "${source}" src/common/guest_abi.h VERBATIM)
         add_custom_target(${name}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm")
     endfunction()
     if(WANI_BUILD_BENCHMARKS)
-        wani_abi_guest(abi-benchmark benchmarks/abi-uppercase.c)
+        wani_abi_guest(abi-benchmark benchmarks/abi-uppercase.c 32)
     endif()
     if(BUILD_TESTING)
-        wani_abi_guest(abi_tests tests/guest.c)
-        wani_abi_guest(arguments tests/arguments.c)
-        wani_abi_guest(argument_limits tests/argument-limits.c)
+        wani_abi_guest(abi_tests tests/guest.c 32)
+        wani_abi_guest(abi_tests64 tests/guest.c 64)
+        wani_abi_guest(arguments tests/arguments.c 32)
+        wani_abi_guest(argument_limits tests/argument-limits.c 32)
         add_test(NAME arguments COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/arguments.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(arguments PROPERTIES TIMEOUT 25)
-        wani_abi_guest(bad_pointer tests/guest.c -DWANI_TEST_BAD_POINTER)
-        wani_abi_guest(bad_info_pointer tests/guest.c -DWANI_TEST_BAD_INFO_POINTER)
-        wani_abi_guest(bad_directory_pointer tests/guest.c -DWANI_TEST_BAD_DIRECTORY_POINTER)
-        wani_abi_guest(bad_random_pointer tests/guest.c -DWANI_TEST_BAD_RANDOM_POINTER)
-        wani_abi_guest(spin tests/guest.c -DWANI_TEST_SPIN)
-        wani_abi_guest(memory_limit tests/guest.c -DWANI_TEST_MEMORY)
-        wani_abi_guest(unknown_import tests/guest.c -DWANI_TEST_UNKNOWN_IMPORT)
+        wani_abi_guest(bad_pointer tests/guest.c 32 -DWANI_TEST_BAD_POINTER)
+        wani_abi_guest(bad_pointer64 tests/guest.c 64 -DWANI_TEST_BAD_POINTER)
+        wani_abi_guest(bad_info_pointer tests/guest.c 32 -DWANI_TEST_BAD_INFO_POINTER)
+        wani_abi_guest(bad_directory_pointer tests/guest.c 32 -DWANI_TEST_BAD_DIRECTORY_POINTER)
+        wani_abi_guest(bad_random_pointer tests/guest.c 32 -DWANI_TEST_BAD_RANDOM_POINTER)
+        wani_abi_guest(spin tests/guest.c 32 -DWANI_TEST_SPIN)
+        wani_abi_guest(memory_limit tests/guest.c 32 -DWANI_TEST_MEMORY)
+        wani_abi_guest(unknown_import tests/guest.c 32 -DWANI_TEST_UNKNOWN_IMPORT)
         add_executable(wani_unprivileged_tests tests/unprivileged.cpp)
         target_link_libraries(wani_unprivileged_tests PRIVATE wani_files advapi32)
         target_compile_options(wani_unprivileged_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)

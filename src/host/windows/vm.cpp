@@ -401,6 +401,20 @@ NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
     return STATUS_SUCCESS;
 }
 
+bool GuestVm::can_access(std::uintptr_t address, std::size_t bytes, bool write)
+{
+    VmLock locked(lock_);
+    bool section = false;
+    return accessible(address, bytes, write, section);
+}
+
+void GuestVm::usage(std::size_t& budget, std::size_t& committed)
+{
+    VmLock locked(lock_);
+    budget = budget_;
+    committed = charge_;
+}
+
 NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t bytes)
 {
     if (!bytes) return STATUS_SUCCESS;

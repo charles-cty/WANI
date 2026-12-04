@@ -7,7 +7,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 5;
+constexpr std::uint32_t transport_version = 6;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -64,13 +64,13 @@ struct Response {
 struct Startup {
     std::uint32_t magic;
     std::uint32_t version;
-    std::uint32_t module_bytes;
+    std::uint32_t artifact_bytes;
     std::uint32_t memory_bytes;
     std::uint64_t gas;
     std::uint32_t argument_count;
     std::uint32_t argument_bytes;
     std::uint32_t environment_bytes;
-    std::uint32_t reserved;
+    std::uint32_t address_bits;
 };
 inline bool request_has_payload(Operation operation)
 {

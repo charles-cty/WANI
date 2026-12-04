@@ -23,7 +23,7 @@ static int check_system_memory(void)
     CHECK(memory.ullAvailVirtual && memory.ullAvailVirtual <= memory.ullTotalVirtual, 35);
 #ifdef __wasm__
     const SIZE_T limit = 3 * 1024 * 1024;
-    const SIZE_T committed = __builtin_wasm_memory_size(0) * 65536u;
+    const SIZE_T committed = (__builtin_wasm_memory_size(0) - 1) * 65536u;
     CHECK(system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors == 1 &&
         system.dwActiveProcessorMask == 1 && system.dwPageSize == 65536 && system.dwAllocationGranularity == 65536, 36);
     CHECK(memory.ullTotalPhys == limit && memory.ullTotalPageFile == limit && memory.ullTotalVirtual == limit, 37);
@@ -40,7 +40,7 @@ static int check_system_memory(void)
     CHECK(allocation, 41);
     VM_COUNTERS basic = {0};
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &basic, sizeof(basic), NULL) == 0 &&
-        basic.WorkingSetSize > committed && basic.WorkingSetSize == __builtin_wasm_memory_size(0) * 65536u, 42);
+        basic.WorkingSetSize > committed && basic.WorkingSetSize == (__builtin_wasm_memory_size(0) - 1) * 65536u, 42);
     CHECK(HeapFree(GetProcessHeap(), 0, allocation), 43);
 #endif
     return 0;

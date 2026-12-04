@@ -3,7 +3,10 @@
 The `aot_worker` integration test exercises direct accesses through the
 Wasmtime fork in an NT-only LPAC worker. The test maps fixtures at fixed guest
 addresses before execution and checks data, stack, and linear growth in
-wasm32 and wasm64. The production `wani run` path still uses wasm3.
+wasm32 and wasm64. The `wani run` path compiles the module in a separate
+process with a 30-second compile deadline, then passes the artifact and
+address width to the LPAC worker. The session deadline starts when the worker
+launches.
 
 The Windows x64 worker runs one guest address space. A guest pointer is the
 Windows virtual address used by the instruction. The Wasmtime engine uses a

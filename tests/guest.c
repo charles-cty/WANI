@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#include <stddef.h>
 #include "common/guest_abi.h"
 static unsigned char data[32];
 #if defined(WANI_TEST_UNKNOWN_IMPORT)
@@ -13,30 +14,36 @@ uint32_t wani_main(void)
     if (initial >= 16) return 1;
     wani_memory_usage usage;
     if (wani_get_memory_usage(&usage) || usage.limit_bytes != 1024 * 1024 ||
-        usage.committed_bytes != initial * 65536u) return 6;
-    if (__builtin_wasm_memory_grow(0, 16 - initial) != initial) return 2;
-    wani_memory_usage* at_end = (wani_memory_usage*)(uintptr_t)(1024 * 1024 - sizeof(usage));
+        usage.committed_bytes != (initial - 1) * WANI_PAGE_BYTES) return 6;
+    if (__builtin_wasm_memory_grow(0, 17 - initial) != initial) return 2;
+    wani_memory_usage* at_end = (wani_memory_usage*)(uintptr_t)(17 * WANI_PAGE_BYTES - sizeof(usage));
     if (wani_get_memory_usage(at_end) || at_end->limit_bytes != 1024 * 1024 ||
         at_end->committed_bytes != at_end->limit_bytes) return 7;
-    volatile unsigned char* last = (volatile unsigned char*)(uintptr_t)(1024 * 1024 - 1);
+    volatile unsigned char* last = (volatile unsigned char*)(uintptr_t)(17 * WANI_PAGE_BYTES - 1);
     *last = 0x5a;
     if (*last != 0x5a) return 3;
     if (__builtin_wasm_memory_grow(0, 1) != UINT32_MAX) return 4;
-    if (__builtin_wasm_memory_size(0) != 16) return 5;
+    if (__builtin_wasm_memory_size(0) != 17) return 5;
     return 0;
 #elif defined(WANI_TEST_BAD_POINTER)
     uint32_t handle;
-    wani_open(1, (const char*)(uintptr_t)UINT32_MAX, 8, 1, &handle);
+    /* The wasm64 address would refer to a valid guest buffer if truncated. */
+    const uintptr_t invalid = sizeof(uintptr_t) == 8 ?
+        (uintptr_t)((UINT64_C(1) << 32) + (uintptr_t)"input.bin") : UINTPTR_MAX;
+    wani_open(1, (const char*)invalid, 9, 1, &handle);
     return 0; /* A missing trap must fail the host integration assertion. */
 #elif defined(WANI_TEST_BAD_INFO_POINTER)
-    wani_file_query(0, WANI_FILE_SUMMARY, (void*)(uintptr_t)(3 * 65536 - sizeof(wani_file_summary) + 1));
+    const size_t end = __builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
+    wani_file_query(0, WANI_FILE_SUMMARY, (void*)(uintptr_t)(end - sizeof(wani_file_summary) + 1));
     return 0;
 #elif defined(WANI_TEST_BAD_DIRECTORY_POINTER)
     uint32_t count;
-    wani_directory_query(0, 12u << 8, 0, 0, (void*)(uintptr_t)(3 * 65536 - 1), 2, &count);
+    const size_t end = __builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
+    wani_directory_query(0, 12u << 8, 0, 0, (void*)(uintptr_t)(end - 1), 2, &count);
     return 0;
 #elif defined(WANI_TEST_BAD_RANDOM_POINTER)
-    wani_random_bytes((void*)(uintptr_t)(3 * WANI_PAGE_BYTES - 16), 17);
+    const size_t end = __builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
+    wani_random_bytes((void*)(uintptr_t)(end - 16), 17);
     return 0;
 #elif defined(WANI_TEST_SPIN)
     volatile uint32_t* counter = (volatile uint32_t*)data;

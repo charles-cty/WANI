@@ -25,7 +25,7 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) defines the 48 `wani_v2` imports shared by the worker and guest runtime.
+[`guest_abi.h`](../src/common/guest_abi.h) defines the `wani_v3` imports shared by the worker and guest runtime.
 Rebuild modules that use the earlier import module with the current SDK.
 Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The guest NT and Win32
 adapters use the other imports for file, directory, stream, clock, process,
@@ -192,15 +192,13 @@ code through normal session completion. The broker releases open file handles
 as it does after `wani_main` returns.
 
 `memory_usage` writes two little-endian 32-bit byte counts. The first is the
-session's linear-memory quota. The second is the number of bytes backed across
-the guest's linear memories. The worker reads both from the WASM runtime.
-Freeing a heap block or releasing a virtual allocation makes it available for
-reuse by its allocator within those backed bytes.
+session's commitment quota. The second is the number of bytes charged to
+guest mappings. The worker reads both from the VM manager.
 
 `process_times` writes three signed 64-bit fields in 100 ns units. The
 first is the creation time since 1601-01-01 UTC. The other two are cumulative
 kernel and user CPU durations. The worker reads its own process accounting,
-which includes runtime startup and interpreter work. Errors preserve the
+which includes runtime startup and guest execution. Errors preserve the
 result.
 
 `process_cycles` writes two little-endian unsigned 64-bit fields. The first
@@ -492,7 +490,14 @@ the signed 32-bit result is −1, 0, or 1 for less than, equal, or greater than.
 The worker copies both inputs before writing the result, so the inputs and
 result can overlap. Invalid count or flag values preserve the result.
 
-All pointer arguments are unsigned byte offsets in linear memory 0. Result pointers identify four writable bytes, encoded little-endian; alignment is unrestricted. Offset zero is an ordinary memory address. Each buffer must fit entirely in memory; a zero-length buffer can point one byte past its end. Invalid ranges trap before file dispatch, including invalid result pointers on operations that would otherwise fail.
+Pointer arguments are unsigned virtual addresses. They use `i32` in wasm32 and
+`i64` in wasm64. File handles, byte counts, and operation selectors remain
+`i32` in both guest widths. Fixed-width transfer records use the same layout
+in both widths. Result count pointers identify four writable little-endian
+bytes at any alignment. A nonempty buffer must fit in accessible guest
+mappings. An empty buffer performs no access. Invalid ranges trap before file
+dispatch, including invalid result pointers on operations that would otherwise
+fail.
 
 Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and default to read sharing.
 

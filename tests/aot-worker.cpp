@@ -38,7 +38,7 @@ void run_guest(const Run& run, const unsigned char* artifact, Result& result)
     ULONG old = 0;
     if (vm.protect(address, bytes, run.protection, old) < 0) wani::host::exit_worker(6);
     result.success = wani_aot_run(artifact, run.artifact_bytes, run.fuel, run.memory_bytes,
-        run.address_bits, &vm, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
+        run.address_bits, &vm, nullptr, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
 }
 }
 
@@ -80,20 +80,22 @@ int wmain(int argc, wchar_t** argv)
         std::vector<unsigned char> module(static_cast<std::size_t>(length));
         wasm.seekg(0);
         if (!wasm.read(reinterpret_cast<char*>(module.data()), length)) throw std::runtime_error("Cannot read module");
-        std::vector<unsigned char> bytes;
+        wani::host::CompiledGuest guest;
         try {
-            bytes = wani::host::compile_aot(module, 10000);
+            guest = wani::host::compile_aot(module, 10000);
         } catch (const std::runtime_error& error) {
             if (expected == L"invalid-module" && std::string_view(error.what()) == "AOT compilation failed") return 0;
             throw;
         }
         const DWORD protection = expected == L"access-violation" ? PAGE_NOACCESS :
             expected == L"guard-page" ? PAGE_READWRITE | PAGE_GUARD : PAGE_READWRITE;
-        const Run run{static_cast<std::uint32_t>(bytes.size()), 4 * 1024 * 1024, 5000000,
-            target == L"wasm32" ? 32u : 64u, protection};
+        const auto address_bits = target == L"wasm32" ? 32u : 64u;
+        if (guest.address_bits != (expected == L"wrong-width" ? 32u : address_bits)) return 1;
+        const Run run{static_cast<std::uint32_t>(guest.artifact.size()), 4 * 1024 * 1024, 5000000,
+            address_bits, protection};
         Result result{};
         wani::host::Worker worker(5000);
-        const bool received = worker.send(&run, sizeof(run)) && worker.send(bytes.data(), run.artifact_bytes) &&
+        const bool received = worker.send(&run, sizeof(run)) && worker.send(guest.artifact.data(), run.artifact_bytes) &&
             worker.receive(&result, sizeof(result));
         const auto exit_code = worker.wait();
         if (!received || exit_code) {

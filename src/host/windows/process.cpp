@@ -308,7 +308,7 @@ private:
 }
 
 namespace wani::host {
-std::vector<unsigned char> compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms)
+CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms)
 {
     check(!module.empty() && module.size() <= max_module_bytes, "Module size is outside the supported range");
     const auto compiler = sibling(L"wani-aot.exe");
@@ -348,9 +348,10 @@ std::vector<unsigned char> compile_aot(const std::vector<unsigned char>& module,
 
     const bool sent = wani::send(input.write.get(), module.data(), static_cast<std::uint32_t>(module.size()));
     input.write.reset();
-    std::vector<unsigned char> artifact;
+    CompiledGuest guest{};
+    const bool has_width = sent && wani::receive(output.read.get(), &guest.address_bits, sizeof(guest.address_bits));
     unsigned char chunk[65536];
-    while (sent) {
+    while (has_width) {
         DWORD bytes = 0;
         if (!ReadFile(output.read.get(), chunk, sizeof(chunk), &bytes, nullptr)) {
             check(!deadline.expired(), "AOT compilation deadline exceeded");
@@ -358,15 +359,17 @@ std::vector<unsigned char> compile_aot(const std::vector<unsigned char>& module,
             break;
         }
         if (!bytes) break;
-        check(bytes <= max_artifact_bytes - artifact.size(), "AOT artifact exceeds the size limit");
-        artifact.insert(artifact.end(), chunk, chunk + bytes);
+        check(bytes <= max_artifact_bytes - guest.artifact.size(), "AOT artifact exceeds the size limit");
+        guest.artifact.insert(guest.artifact.end(), chunk, chunk + bytes);
     }
     check(!deadline.expired(), "AOT compilation deadline exceeded");
     check(WaitForSingleObject(child.process.get(), INFINITE) == WAIT_OBJECT_0, "Cannot wait for the AOT compiler");
     check(!deadline.expired(), "AOT compilation deadline exceeded");
     DWORD code = 1;
-    check(GetExitCodeProcess(child.process.get(), &code) && !code && sent && !artifact.empty(), "AOT compilation failed");
-    return artifact;
+    check(GetExitCodeProcess(child.process.get(), &code) && !code && has_width && !guest.artifact.empty(),
+        "AOT compilation failed");
+    check(guest.address_bits == 32 || guest.address_bits == 64, "Invalid AOT address width");
+    return guest;
 }
 
 std::uint32_t random_bytes(void* buffer, std::uint32_t length)

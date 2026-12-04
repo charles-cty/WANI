@@ -3,12 +3,12 @@
 
 extern crate alloc;
 
-use alloc::sync::Arc;
+use alloc::{collections::BTreeSet, sync::Arc};
 use core::alloc::{GlobalAlloc, Layout};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::fmt::{self, Write};
 use core::{panic::PanicInfo, ptr, slice};
-use wasmtime::{Engine, Instance, Module, Store, StoreLimitsBuilder};
+use wasmtime::{Engine, FuncType, Linker, Module, Store, StoreLimitsBuilder, Trap, Val, ValType};
 
 #[path = "../../config.rs"]
 mod config;
@@ -70,13 +70,93 @@ extern "C" fn fmodf(x: f32, y: f32) -> f32 {
     libm::fmodf(x, y)
 }
 
+#[repr(C)]
+struct Import {
+    signature: *const c_char,
+    call: unsafe extern "C" fn(*mut c_void, *const u64, *mut u32) -> *const c_char,
+}
+
+type ImportLookup = unsafe extern "C" fn(*const u8, usize) -> *const Import;
+
+struct Session {
+    limits: wasmtime::StoreLimits,
+    exit_code: Option<u32>,
+}
+
+fn link_imports(
+    engine: &Engine,
+    module: &Module,
+    address_bits: u32,
+    vm: *mut c_void,
+    find_import: Option<ImportLookup>,
+) -> wasmtime::Result<Linker<Session>> {
+    let mut linker = Linker::<Session>::new(engine);
+    let mut names = BTreeSet::new();
+    let vm = vm.expose_provenance();
+    for import in module.imports() {
+        let name = import.name();
+        wasmtime::ensure!(
+            import.module() == "wani_v3",
+            "unknown import namespace {}",
+            import.module()
+        );
+        if !names.insert(name) {
+            continue;
+        }
+        let lookup = find_import.ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
+        let binding = unsafe { lookup(name.as_ptr(), name.len()).as_ref() }
+            .ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
+        let signature = unsafe { CStr::from_ptr(binding.signature) }.to_bytes();
+        let exits = signature[0] == b'x';
+        let params = &signature[1..];
+        assert!(params.len() <= 7);
+        let ty = FuncType::new(
+            engine,
+            params.iter().map(|param| match param {
+                b'i' => ValType::I32,
+                b'I' => ValType::I64,
+                b'p' if address_bits == 32 => ValType::I32,
+                b'p' => ValType::I64,
+                _ => unreachable!(),
+            }),
+            (!exits).then_some(ValType::I32),
+        );
+        let call = binding.call;
+        linker.func_new("wani_v3", name, ty, move |mut caller, params, results| {
+            let mut words = [0u64; 7];
+            for (word, param) in words.iter_mut().zip(params) {
+                *word = match param {
+                    Val::I32(value) => *value as u32 as u64,
+                    Val::I64(value) => *value as u64,
+                    _ => unreachable!(),
+                };
+            }
+            let mut result = 0;
+            let vm = core::ptr::with_exposed_provenance_mut(vm);
+            let error = unsafe { call(vm, words.as_ptr(), &mut result) };
+            if !error.is_null() {
+                let message = unsafe { CStr::from_ptr(error) }.to_string_lossy();
+                wasmtime::bail!("{message}");
+            }
+            if exits {
+                caller.data_mut().exit_code = Some(result);
+                return Err(Trap::UnreachableCodeReached.into());
+            }
+            results[0] = Val::I32(result as i32);
+            Ok(())
+        })?;
+    }
+    Ok(linker)
+}
+
 fn execute(
     artifact: &[u8],
     fuel: u64,
     memory_bytes: usize,
     address_bits: u32,
     vm: *mut c_void,
-) -> wasmtime::Result<i32> {
+    find_import: Option<ImportLookup>,
+) -> wasmtime::Result<u32> {
     let space = memory::AddressSpace::new(vm, memory_bytes)?;
     let mut config = config::aot_config()?;
     config.with_wani_address_space(Arc::new(space));
@@ -97,12 +177,25 @@ fn execute(
         .instances(1)
         .memories(1)
         .build();
-    let mut store = Store::new(&engine, limits);
-    store.limiter(|limits| limits);
+    let linker = link_imports(&engine, &module, address_bits, vm, find_import)?;
+    let mut store = Store::new(
+        &engine,
+        Session {
+            limits,
+            exit_code: None,
+        },
+    );
+    store.limiter(|session| &mut session.limits);
     store.set_fuel(fuel)?;
-    let instance = Instance::new(&mut store, &module, &[])?;
-    let main = instance.get_typed_func::<(), i32>(&mut store, "wani_main")?;
-    main.call(&mut store, ())
+    let result = (|| {
+        let instance = linker.instantiate(&mut store, &module)?;
+        let main = instance.get_typed_func::<(), i32>(&mut store, "wani_main")?;
+        main.call(&mut store, ()).map(|code| code as u32)
+    })();
+    match store.data().exit_code {
+        Some(code) => Ok(code),
+        None => result,
+    }
 }
 
 struct Diagnostic<'a>(&'a mut [u8]);
@@ -123,22 +216,23 @@ impl Write for Diagnostic<'_> {
 /// The artifact must be valid compiler output. All pointers must be valid for
 /// the specified lengths. The diagnostic buffer must have at least one byte.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wani_aot_run(
+unsafe extern "C" fn wani_aot_run(
     artifact: *const u8,
     artifact_bytes: usize,
     fuel: u64,
     memory_bytes: usize,
     address_bits: u32,
     vm: *mut c_void,
+    find_import: Option<ImportLookup>,
     exit_code: *mut u32,
     diagnostic: *mut u8,
     diagnostic_bytes: usize,
 ) -> bool {
     let artifact = unsafe { slice::from_raw_parts(artifact, artifact_bytes) };
     let diagnostic = unsafe { slice::from_raw_parts_mut(diagnostic, diagnostic_bytes) };
-    match execute(artifact, fuel, memory_bytes, address_bits, vm) {
+    match execute(artifact, fuel, memory_bytes, address_bits, vm, find_import) {
         Ok(code) => {
-            unsafe { exit_code.write(code as u32) };
+            unsafe { exit_code.write(code) };
             true
         }
         Err(error) => {

@@ -28,7 +28,7 @@ wani --version
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--memory-mib` | 16 | Maximum guest linear memory, up to 256 MiB |
+| `--memory-mib` | 16 | Guest committed memory limit, up to 256 MiB |
 | `--handles` | 64 | Separate limits for open guest file handles and outstanding range locks, each up to 4,096 |
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Engine-weighted execution budget |
@@ -42,7 +42,7 @@ The command preserves the application's 32-bit exit value. Runtime failures retu
 
 Applications use a standard C `main` and the [Win32 SDK](docs/win32-sdk.md).
 The application build script uses Clang from Windows WASI SDK 34 by default.
-Pass `-ZigExecutable` to compile and link the application with `zig cc`.
+Pass `-ZigExecutable` to compile the application with `zig cc`.
 Win32 file, directory, and stream operations go through WINE and the guest NT
 adapter to the broker. Application paths use the `input/` and `output/` grant
 prefixes. The input grant permits reads, the output grant permits creation of
@@ -50,7 +50,7 @@ new files, and both grants permit directory enumeration.
 
 The SDK targets single-threaded wasm32 integer code and links WINE file
 functions compiled from the complete file and volume translation units. The [runtime contract](docs/runtime-design.md)
-describes the internal `wani_v2` imports used by startup, the guest NT
+describes the internal `wani_v3` imports used by startup, the guest NT
 adapter, and direct-ABI tests and benchmarks.
 
 ## Build on Windows
@@ -63,7 +63,7 @@ Keep the source and build directories on a Windows filesystem. From the source c
 .\scripts\build.ps1 -WasiSdkDirectory 'C:\Tools\wasi-sdk-34.0-x86_64-windows'
 ```
 
-Initialize the WINE and Wasmtime submodules with `git submodule update --init` before building. The AOT tests use Rust 1.95 or later for `x86_64-pc-windows-msvc`. The build script discovers Visual Studio, fetches the pinned wasm3 revision if absent, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. `-EngineDirectory` and `-WineDirectory` can select existing unmodified checkouts at the pinned revisions. Build and run WANI from a Windows-local directory.
+Initialize the WINE and Wasmtime submodules with `git submodule update --init` before building. The AOT compiler and worker use Rust 1.95 or later for `x86_64-pc-windows-msvc`. The build script discovers Visual Studio, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. Use `-WineDirectory` to select an unmodified checkout at the pinned revision. Build and run WANI from a Windows-local directory.
 
 For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
 

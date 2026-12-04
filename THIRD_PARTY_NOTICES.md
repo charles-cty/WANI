@@ -2,8 +2,6 @@
 
 WANI's original source is licensed under Apache-2.0. See `LICENSE`.
 
-The worker embeds wasm3, revision `28ecb9af6d2040e474a70f7cb7f43666740141fb`, under the MIT license. Copyright (c) 2019 Steven Massey, Volodymyr Shymanskyy. The full license is in the selected wasm3 checkout (`_deps/wasm3/LICENSE` by default).
-
 The AOT compiler and runtime embed the Wasmtime and Cranelift fork under the
 Apache-2.0 license with LLVM exception. See `third_party/wasmtime/LICENSE` and
 the pinned Cargo lockfiles under `engine` for its Rust dependencies.

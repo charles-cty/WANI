@@ -22,7 +22,7 @@ while keeping WANI's operations above the native syscall layer.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the existing `wani_v2` imports. Guest pointers and
+It reduces those calls to the `wani_v3` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -50,7 +50,7 @@ those values.
 | Code | Responsibility |
 | --- | --- |
 | `guest/nt.c`, `guest/process.c`, and `guest/error.c` | Guest NT reduction and guest state |
-| `src/worker/main.cpp` | Interpreter, guest memory checks, imports, and protocol |
+| `src/worker/main.cpp`, `engine/worker/` | AOT loader, guest memory checks, imports, and protocol |
 | `src/broker/files.*` and `src/broker/session.*` | Authority, accounting, and session dispatch |
 | `src/host/*.hpp` | Build-time host contract using existing WANI and NT values |
 | `src/host/windows/` | Windows objects, file operations, channels, processes, entry points, and startup |

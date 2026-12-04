@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_MODULE "wani_v2"
+#define WANI_ABI_MODULE "wani_v3"
 #define WANI_PAGE_BYTES 65536u
 #define WANI_MAX_MEMORY_BYTES (256u * 1024u * 1024u)
 #define WANI_MAX_PATH_BYTES 4096u
@@ -166,7 +166,8 @@ extern "C" {
 #endif
 /* Paths are UTF-8 relative paths. Results are written only on success, except
  * read also writes a zero byte count on end-of-file. Handles are session-local.
- * Buffers must lie in guest linear memory, including result pointers.
+ * Pointers use the module's address width and identify managed guest mappings.
+ * Transfer lengths, result counts and handles are 32-bit in both widths.
  */
 /* Open from an input or output grant ID or a session directory listing handle. */
 WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
@@ -330,7 +331,7 @@ typedef struct wani_process_cycles {
     uint64_t total, sample;
 } wani_process_cycles;
 WANI_IMPORT("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycles* cycles);
-/* Session quota and bytes currently backed across its linear memories. */
+/* Session quota and bytes currently charged to guest mappings. */
 typedef struct wani_memory_usage {
     uint32_t limit_bytes, committed_bytes;
 } wani_memory_usage;

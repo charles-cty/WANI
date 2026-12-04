@@ -19,7 +19,7 @@ $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # Place static data and the stack above the inaccessible low 64 KiB.
-$linkFlags = @('--no-entry', '--export=wani_main', '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
+$linkFlags = @('--no-entry', '--export=wani_main', '--export-memory', '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
 if ($ZigExecutable) {
     $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop).Path
     if ($zig.StartsWith('\\')) { throw 'Use a Windows-local Zig executable.' }
@@ -44,7 +44,7 @@ try {
         $objects += $object
     }
     if ($entries -ne 1) { throw 'Supply exactly one standard C main function.' }
-    # Unresolved functions are link errors. Only explicit wani_v2 imports survive.
+    # Unresolved functions are link errors. Only explicit wani_v3 imports survive.
     & $linker @linkFlags @objects "$SdkDirectory\lib\wani-win32.a" -o "$temporary\application.wasm"
     Move-Item -LiteralPath "$temporary\application.wasm" -Destination $OutputFile -Force
 } finally { Remove-Item -LiteralPath $temporary -Recurse -Force }

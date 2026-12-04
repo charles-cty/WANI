@@ -26,7 +26,7 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
         $start.ArgumentList.Add('--memory-mib')
         $start.ArgumentList.Add('1')
     }
-    if ($Module -eq 'abi_tests.wasm') {
+    if ($Module -in @('abi_tests.wasm', 'abi_tests64.wasm')) {
         $start.ArgumentList.Add('--handles')
         $start.ArgumentList.Add('2')
     }
@@ -48,7 +48,7 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
         }
         if ($ExpectedError -and $message -notmatch $ExpectedError) { throw "Unexpected diagnostic: $message" }
         if ($Deadline -and $message -notmatch 'deadline exceeded') { throw "Wrong deadline failure: $message" }
-        if (!$Deadline -and $Module -eq 'spin.wasm' -and $message -notmatch 'out of gas') { throw "Wrong loop failure: $message" }
+        if (!$Deadline -and $Module -eq 'spin.wasm' -and $message -notmatch 'all fuel consumed') { throw "Wrong loop failure: $message" }
         if ($Module -eq 'bad_pointer.wasm' -and $message -notmatch 'invalid guest memory') {
             throw "Wrong invalid-pointer failure: $message"
         }
@@ -66,6 +66,7 @@ try {
         throw 'Existing output changed after failed create'
     }
     Invoke-Wani abi_tests.wasm $true
+    Invoke-Wani abi_tests64.wasm $true
     Invoke-Wani memory_limit.wasm $true
     Invoke-Wani unknown_import.wasm $false -ExpectedError 'worker failed'
     # Structured malformed inputs cover parser boundaries, not arbitrary bytes.
@@ -78,9 +79,10 @@ try {
     foreach ($item in $corpus.GetEnumerator()) {
         $module = Join-Path $root ($item.Key + '.wasm')
         [IO.File]::WriteAllBytes($module, $item.Value)
-        Invoke-Wani $module $false -ExpectedError 'worker failed'
+        Invoke-Wani $module $false -ExpectedError 'AOT compilation failed'
     }
     Invoke-Wani bad_pointer.wasm $false
+    Invoke-Wani bad_pointer64.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_info_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_directory_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_random_pointer.wasm $false -ExpectedError 'invalid guest memory'
