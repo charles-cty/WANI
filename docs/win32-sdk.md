@@ -58,6 +58,13 @@ thread running. The worker waits for outstanding threads when main returns.
 `SwitchToThread` asks the host scheduler to yield the calling thread's time
 slice. It returns `TRUE` if the scheduler performed a yield.
 
+`GetThreadId` and `GetProcessIdOfThread` report guest IDs.
+`GetThreadPriority` reports normal relative priority. `GetThreadGroupAffinity`
+reports mask 1 in group 0 and `GetThreadIdealProcessorEx` reports processor 0
+in that group. `SetThreadAffinityMask` accepts mask 1. `SetThreadGroupAffinity`
+accepts mask 1 or the default mask 0 in group 0. Both report the previous
+guest affinity on success.
+
 ## Shared mappings
 
 Create an unnamed page-file section with `CreateFileMappingW` by passing

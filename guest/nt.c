@@ -61,7 +61,7 @@ static ULONG process_priority_class = PROCESS_PRIOCLASS_NORMAL;
 static ULONG process_disable_boost;
 static ULONG process_page_priority = MEMORY_PRIORITY_NORMAL;
 static IO_COUNTERS process_io;
-static const ULONG_PTR guest_affinity = 1;
+const ULONG_PTR wani_guest_affinity = 1;
 #define DOS_PATH_CAPACITY 4096u
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
@@ -758,7 +758,7 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
             .AllocationGranularity = WANI_VM_ALLOCATION_GRANULARITY,
             .LowestUserAddress = (void*)(uintptr_t)WANI_VM_ALLOCATION_GRANULARITY,
             .HighestUserAddress = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x7ffffffeffff) : UINT32_MAX),
-            .ActiveProcessorsAffinityMask = guest_affinity,
+            .ActiveProcessorsAffinityMask = wani_guest_affinity,
             .NumberOfProcessors = 1
         };
         memcpy(buffer, &info, sizeof(info));
@@ -1716,6 +1716,19 @@ static ULONG* process_setting(PROCESSINFOCLASS kind, ULONG* size)
     }
 }
 
+LONG wani_process_base_priority(void)
+{
+    static const LONG base_priorities[] = {
+        [0] = 8,
+        [PROCESS_PRIOCLASS_IDLE] = 4,
+        [PROCESS_PRIOCLASS_NORMAL] = 8,
+        [PROCESS_PRIOCLASS_HIGH] = 13,
+        [PROCESS_PRIOCLASS_BELOW_NORMAL] = 6,
+        [PROCESS_PRIOCLASS_ABOVE_NORMAL] = 10
+    };
+    return base_priorities[__atomic_load_n(&process_priority_class, __ATOMIC_RELAXED)];
+}
+
 NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* result,
     ULONG length, ULONG* returned_length)
 {
@@ -1724,7 +1737,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     switch (kind) {
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
     case ProcessIoCounters: required = sizeof(process_io); break;
-    case ProcessAffinityMask: required = sizeof(guest_affinity); break;
+    case ProcessAffinityMask: required = sizeof(wani_guest_affinity); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessCycleTime: required = sizeof(PROCESS_CYCLE_TIME_INFORMATION); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
@@ -1748,20 +1761,12 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
             memcpy(result, &priority, sizeof(priority));
         } else memcpy(result, &value, required);
     } else if (kind == ProcessBasicInformation) {
-        static const LONG base_priorities[] = {
-            [0] = 8,
-            [PROCESS_PRIOCLASS_IDLE] = 4,
-            [PROCESS_PRIOCLASS_NORMAL] = 8,
-            [PROCESS_PRIOCLASS_HIGH] = 13,
-            [PROCESS_PRIOCLASS_BELOW_NORMAL] = 6,
-            [PROCESS_PRIOCLASS_ABOVE_NORMAL] = 10
-        };
         TEB* teb = NtCurrentTeb();
         const PROCESS_BASIC_INFORMATION info = {
             .ExitStatus = STATUS_PENDING,
             .PebBaseAddress = teb->Peb,
-            .AffinityMask = guest_affinity,
-            .BasePriority = base_priorities[__atomic_load_n(&process_priority_class, __ATOMIC_RELAXED)],
+            .AffinityMask = wani_guest_affinity,
+            .BasePriority = wani_process_base_priority(),
             .UniqueProcessId = HandleToULong(teb->ClientId.UniqueProcess)
         };
         memcpy(result, &info, sizeof(info));
@@ -1769,7 +1774,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         memcpy(result, &process_io, sizeof(process_io));
     } else if (kind == ProcessAffinityMask) {
-        memcpy(result, &guest_affinity, sizeof(guest_affinity));
+        memcpy(result, &wani_guest_affinity, sizeof(wani_guest_affinity));
     } else if (kind == ProcessTimes) {
         wani_process_times times;
         const NTSTATUS status = (NTSTATUS)wani_get_process_times(&times);
@@ -1825,7 +1830,7 @@ BOOL WINAPI GetProcessAffinityMask(HANDLE process, DWORD_PTR* process_mask, DWOR
     const NTSTATUS status = NtQueryInformationProcess(process, ProcessAffinityMask, process_mask,
         sizeof(*process_mask), NULL);
     if (status) return set_ntstatus(status);
-    *system_mask = guest_affinity;
+    *system_mask = wani_guest_affinity;
     return TRUE;
 }
 

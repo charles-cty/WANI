@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements 61 NT APIs and provides guest-local compatibility
+The guest implements 63 NT APIs and provides guest-local compatibility
 implementations of `NtFlushInstructionCache` and `NtIsProcessInJob`. The count
 includes 22 file and directory APIs. File and directory calls operate under
 the input and output directory grants. NT handles are guest-local IDs. Native file handles stay
@@ -9,8 +9,8 @@ includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 63 of those names (12.8%), including the
-two compatibility entries. The other 431 names are outside the
+`Nt*` names. The guest supports 65 of those names (13.2%), including the
+two compatibility entries. The other 429 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -347,6 +347,21 @@ and other thread creation attributes are outside this contract.
 remaining time slice. It returns `STATUS_SUCCESS` or
 `STATUS_NO_YIELD_PERFORMED` according to the scheduler's result.
 
+`NtQueryInformationThread` accepts the current-thread pseudohandle or a thread
+handle that is still open. `ThreadBasicInformation` returns the guest IDs, exit
+status, affinity, and priority. A running thread reports `STATUS_PENDING`.
+The TEB address is available for the calling thread. A query for another
+thread returns a null TEB address. The current priority follows the guest
+process priority class, with a normal relative thread priority.
+`ThreadGroupInformation` returns mask 1 in group 0.
+`ThreadIdealProcessorEx` reports processor 0 in that group. Each class
+requires its exact record size and reports the number of bytes on success.
+
+`NtSetInformationThread(ThreadAffinityMask)` accepts mask 1.
+`ThreadGroupInformation` accepts mask 1 or the default mask 0 in group 0
+with zero reserved fields. The effective guest affinity remains mask 1.
+Affinity settings apply to the guest topology only.
+
 ## Guest system and memory
 
 `NtQuerySystemInformation` accepts `SystemBasicInformation`,
@@ -546,6 +561,8 @@ original implementations through the guest NT layer.
 | Open the current guest process | `OpenProcess` with the value from `GetCurrentProcessId` | `NtOpenProcess` validates the ID and requested access | Guest handle state |
 | Start a guest thread | `CreateThread`, `CreateRemoteThread`, and `CreateRemoteThreadEx` in the current guest process | `NtCreateThreadEx` with default stack, immediate start, and optional client ID | `thread_spawn` |
 | Yield the calling thread | `SwitchToThread` | `NtYieldExecution` reports the scheduler's result | `thread_yield` |
+| Query guest thread identity, status, and topology | `GetThreadId`, `GetProcessIdOfThread`, `GetExitCodeThread`, `GetThreadPriority`, `GetThreadGroupAffinity`, and `GetThreadIdealProcessorEx` | `NtQueryInformationThread` with basic, group, or ideal processor information | `thread_exit_code` and guest topology |
+| Select the sole guest processor | `SetThreadAffinityMask` and `SetThreadGroupAffinity` | `NtSetInformationThread` validates the mask and group | Guest topology |
 | Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Read current process CPU cycles | `QueryProcessCycleTime` | `NtQueryInformationProcess` with `ProcessCycleTime` | `process_cycles` |
@@ -657,5 +674,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Cross-process memory transfers, partial transfers, writable file-backed and executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | wasm32 and wasm64 SDK tests cover NT and Win32 thread creation, scheduler yields, process access checks, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
+| Thread and synchronization | wasm32 and wasm64 SDK tests cover NT and Win32 thread creation, scheduler yields, process access checks, timed waits, thread IDs, exit status, guest affinity, handle closure, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Suspended creation, thread times and descriptions, alertable waits, waits on multiple objects, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

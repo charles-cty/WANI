@@ -176,18 +176,138 @@ void WINAPI ExitThread(DWORD code)
     __builtin_unreachable();
 }
 
+static NTSTATUS thread_exit_status(HANDLE handle, uint32_t* code)
+{
+    if (handle == NtCurrentThread()) {
+        *code = STILL_ACTIVE;
+        return STATUS_SUCCESS;
+    }
+    if (handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
+    const uint32_t thread = wani_thread_handle_id(handle);
+    if (!thread) return STATUS_INVALID_HANDLE;
+    return (NTSTATUS)wani_thread_exit_code(thread, code);
+}
+
+NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, void* result,
+    ULONG length, ULONG* returned)
+{
+    ULONG size;
+    switch (kind) {
+    case ThreadBasicInformation: size = sizeof(THREAD_BASIC_INFORMATION); break;
+    case ThreadGroupInformation: size = sizeof(GROUP_AFFINITY); break;
+    case ThreadIdealProcessorEx: size = sizeof(PROCESSOR_NUMBER); break;
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    if (length != size) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    uint32_t code;
+    const NTSTATUS status = thread_exit_status(handle, &code);
+    if (status) return status;
+
+    if (kind == ThreadBasicInformation) {
+        TEB* current = NtCurrentTeb();
+        const uint32_t thread = wani_thread_handle_id(handle);
+        const BOOL is_current = !thread || ULongToHandle(thread) == current->ClientId.UniqueThread;
+        const THREAD_BASIC_INFORMATION info = {
+            .ExitStatus = (NTSTATUS)code,
+            .TebBaseAddress = is_current ? current : NULL,
+            .ClientId = {current->ClientId.UniqueProcess,
+                is_current ? current->ClientId.UniqueThread : ULongToHandle(thread)},
+            .AffinityMask = wani_guest_affinity,
+            .Priority = wani_process_base_priority(),
+            .BasePriority = THREAD_PRIORITY_NORMAL,
+        };
+        memcpy(result, &info, size);
+    } else if (kind == ThreadGroupInformation) {
+        const GROUP_AFFINITY affinity = {.Mask = wani_guest_affinity};
+        memcpy(result, &affinity, size);
+    } else {
+        const PROCESSOR_NUMBER processor = {0};
+        memcpy(result, &processor, size);
+    }
+    if (returned) *returned = size;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtSetInformationThread(HANDLE handle, THREADINFOCLASS kind, const void* value, ULONG length)
+{
+    switch (kind) {
+    case ThreadAffinityMask: {
+        if (length != sizeof(ULONG_PTR)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!value) return STATUS_ACCESS_VIOLATION;
+        ULONG_PTR mask;
+        memcpy(&mask, value, sizeof(mask));
+        if (mask != wani_guest_affinity) return STATUS_INVALID_PARAMETER;
+        break;
+    }
+    case ThreadGroupInformation: {
+        if (length != sizeof(GROUP_AFFINITY)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!value) return STATUS_ACCESS_VIOLATION;
+        GROUP_AFFINITY affinity;
+        memcpy(&affinity, value, sizeof(affinity));
+        if ((affinity.Mask & ~wani_guest_affinity) || affinity.Group ||
+            affinity.Reserved[0] || affinity.Reserved[1] || affinity.Reserved[2])
+            return STATUS_INVALID_PARAMETER;
+        break;
+    }
+    default: return STATUS_INVALID_INFO_CLASS;
+    }
+    uint32_t code;
+    return thread_exit_status(handle, &code);
+}
+
 BOOL WINAPI GetExitCodeThread(HANDLE handle, DWORD* code)
 {
     if (!code) return set_ntstatus(STATUS_ACCESS_VIOLATION);
-    if (handle == NtCurrentThread()) {
-        *code = STILL_ACTIVE;
-        return TRUE;
-    }
-    const uint32_t thread = wani_thread_handle_id(handle);
-    if (!thread) return set_ntstatus(STATUS_INVALID_HANDLE);
-    uint32_t value;
-    const NTSTATUS status = (NTSTATUS)wani_thread_exit_code(thread, &value);
-    if (!set_ntstatus(status)) return FALSE;
-    *code = value;
+    THREAD_BASIC_INFORMATION info;
+    if (!set_ntstatus(NtQueryInformationThread(handle, ThreadBasicInformation, &info, sizeof(info), NULL)))
+        return FALSE;
+    *code = (DWORD)info.ExitStatus;
+    return TRUE;
+}
+
+DWORD WINAPI GetThreadId(HANDLE handle)
+{
+    THREAD_BASIC_INFORMATION info;
+    if (!set_ntstatus(NtQueryInformationThread(handle, ThreadBasicInformation, &info, sizeof(info), NULL))) return 0;
+    return HandleToULong(info.ClientId.UniqueThread);
+}
+
+DWORD WINAPI GetProcessIdOfThread(HANDLE handle)
+{
+    THREAD_BASIC_INFORMATION info;
+    if (!set_ntstatus(NtQueryInformationThread(handle, ThreadBasicInformation, &info, sizeof(info), NULL))) return 0;
+    return HandleToULong(info.ClientId.UniqueProcess);
+}
+
+INT WINAPI GetThreadPriority(HANDLE handle)
+{
+    THREAD_BASIC_INFORMATION info;
+    if (!set_ntstatus(NtQueryInformationThread(handle, ThreadBasicInformation, &info, sizeof(info), NULL)))
+        return THREAD_PRIORITY_ERROR_RETURN;
+    return info.BasePriority;
+}
+
+BOOL WINAPI GetThreadGroupAffinity(HANDLE handle, GROUP_AFFINITY* affinity)
+{
+    if (!affinity) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    return set_ntstatus(NtQueryInformationThread(handle, ThreadGroupInformation, affinity, sizeof(*affinity), NULL));
+}
+
+BOOL WINAPI GetThreadIdealProcessorEx(HANDLE handle, PROCESSOR_NUMBER* processor)
+{
+    return set_ntstatus(NtQueryInformationThread(handle, ThreadIdealProcessorEx, processor, sizeof(*processor), NULL));
+}
+
+DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE handle, DWORD_PTR mask)
+{
+    if (!set_ntstatus(NtSetInformationThread(handle, ThreadAffinityMask, &mask, sizeof(mask)))) return 0;
+    return wani_guest_affinity;
+}
+
+BOOL WINAPI SetThreadGroupAffinity(HANDLE handle, const GROUP_AFFINITY* affinity, GROUP_AFFINITY* previous)
+{
+    if (!set_ntstatus(NtSetInformationThread(handle, ThreadGroupInformation, affinity, sizeof(*affinity)))) return FALSE;
+    if (previous) *previous = (GROUP_AFFINITY){.Mask = wani_guest_affinity};
     return TRUE;
 }

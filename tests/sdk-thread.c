@@ -96,13 +96,51 @@ static DWORD WINAPI identify_thread(void* argument)
     return 59;
 }
 
+static int check_thread_information(void)
+{
+    const HANDLE current = GetCurrentThread();
+    THREAD_BASIC_INFORMATION info = {.ExitStatus = 87};
+    ULONG returned = 91;
+    if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info) - 1, &returned) !=
+            (NTSTATUS)0xc0000004 || info.ExitStatus != 87 || returned != 91) return 45;
+    if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info) + 1, &returned) !=
+            (NTSTATUS)0xc0000004 || info.ExitStatus != 87 || returned != 91) return 45;
+    if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info), &returned) ||
+        returned != sizeof(info) || info.ExitStatus != STILL_ACTIVE || info.TebBaseAddress != NtCurrentTeb() ||
+        info.AffinityMask != 1 || GetThreadId(current) != GetCurrentThreadId() ||
+        GetProcessIdOfThread(current) != GetCurrentProcessId() || GetThreadPriority(current) != THREAD_PRIORITY_NORMAL)
+        return 46;
+
+    PROCESSOR_NUMBER ideal = {.Group = 8, .Number = 9, .Reserved = 1};
+    GROUP_AFFINITY group = {.Mask = 1}, previous = {0};
+    if (!GetThreadIdealProcessorEx(current, &ideal) || ideal.Group || ideal.Number || ideal.Reserved ||
+        !SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != 1 || previous.Group ||
+        SetThreadAffinityMask(current, 1) != 1) return 47;
+    group.Mask = 0;
+    if (!SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != 1 ||
+        SetThreadAffinityMask(current, 0) || GetLastError() != ERROR_INVALID_PARAMETER) return 47;
+    group.Group = 1;
+    previous.Mask = 89;
+    if (SetThreadGroupAffinity(current, &group, &previous) || GetLastError() != ERROR_INVALID_PARAMETER ||
+        previous.Mask != 89 || SetThreadAffinityMask(current, 2) || GetLastError() != ERROR_INVALID_PARAMETER ||
+        !GetThreadGroupAffinity(current, &group) || group.Mask != 1 || group.Group ||
+        group.Reserved[0] || group.Reserved[1] || group.Reserved[2]) return 48;
+    return 0;
+}
+
 static BOOL check_started_thread(HANDLE thread, DWORD id, const DWORD* observed)
 {
     DWORD code;
-    return thread && id && id != GetCurrentThreadId() &&
-        WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 &&
-        __atomic_load_n(observed, __ATOMIC_ACQUIRE) == id &&
-        GetExitCodeThread(thread, &code) && code == 59 && CloseHandle(thread);
+    if (!thread || !id || id == GetCurrentThreadId() || WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
+        __atomic_load_n(observed, __ATOMIC_ACQUIRE) != id || !GetExitCodeThread(thread, &code) || code != 59)
+        return FALSE;
+    THREAD_BASIC_INFORMATION info;
+    ULONG returned;
+    return !NtQueryInformationThread(thread, ThreadBasicInformation, &info, sizeof(info), &returned) &&
+        returned == sizeof(info) && info.ExitStatus == 59 && !info.TebBaseAddress &&
+        HandleToULong(info.ClientId.UniqueThread) == id && GetThreadId(thread) == id &&
+        GetProcessIdOfThread(thread) == GetCurrentProcessId() && CloseHandle(thread) &&
+        !GetThreadId(thread) && GetLastError() == ERROR_INVALID_HANDLE;
 }
 
 static int check_thread_entry_points(void)
@@ -155,6 +193,8 @@ int main(int argc, char** argv)
         WaitForSingleObject(thread, INFINITE);
         return 21;
     }
+    const int query_error = check_thread_information();
+    if (query_error) return query_error;
     const int entry_error = check_thread_entry_points();
     if (entry_error) return entry_error;
     struct Context context = {GetCurrentThreadId(), NtCurrentTeb(), FALSE};

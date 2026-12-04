@@ -16,6 +16,8 @@ WCHAR* file_name_AtoW(const char* name, BOOL allocate);
 DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
+LONG wani_process_base_priority(void);
+extern const ULONG_PTR wani_guest_affinity;
 static inline uint32_t wani_thread_handle_id(HANDLE handle)
 {
     const uintptr_t value = (uintptr_t)handle;

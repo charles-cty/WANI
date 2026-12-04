@@ -26,7 +26,7 @@ diff --git a/include/processthreadsapi.h b/include/processthreadsapi.h
 index cefd702..314f4a2 100644
 --- a/include/processthreadsapi.h
 +++ b/include/processthreadsapi.h
-@@ -172,12 +172,14 @@ WINBASEAPI BOOL        WINAPI GetExitCodeProcess(HANDLE,LPDWORD);
+@@ -172,14 +172,17 @@ WINBASEAPI BOOL        WINAPI GetExitCodeProcess(HANDLE,LPDWORD);
  WINBASEAPI BOOL        WINAPI GetExitCodeThread(HANDLE,LPDWORD);
  WINBASEAPI HRESULT     WINAPI GetMachineTypeAttributes(USHORT,MACHINE_ATTRIBUTES *);
  WINBASEAPI DWORD       WINAPI GetPriorityClass(HANDLE);
@@ -41,6 +41,9 @@ index cefd702..314f4a2 100644
  WINBASEAPI VOID        WINAPI GetStartupInfoW(LPSTARTUPINFOW);
 +WINBASEAPI BOOL        WINAPI GetSystemTimes(LPFILETIME,LPFILETIME,LPFILETIME);
  WINBASEAPI BOOL        WINAPI GetThreadContext(HANDLE,CONTEXT *);
+ WINBASEAPI HRESULT     WINAPI GetThreadDescription(HANDLE,PWSTR *);
++WINBASEAPI BOOL        WINAPI GetThreadIdealProcessorEx(HANDLE,PROCESSOR_NUMBER*);
+ WINBASEAPI BOOL        WINAPI GetThreadIOPendingFlag(HANDLE,PBOOL);
 diff --git a/include/winbase.h b/include/winbase.h
 index 749e5aa..db3aabc 100644
 --- a/include/winbase.h
