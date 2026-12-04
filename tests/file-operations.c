@@ -370,6 +370,36 @@ static int check_virtual_memory_advice(void)
     return 0;
 }
 
+static int check_virtual_lock(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const SIZE_T page = system.dwPageSize;
+    unsigned char* memory = VirtualAlloc(NULL, 2 * page, MEM_RESERVE, PAGE_NOACCESS);
+    CHECK(memory && VirtualAlloc(memory, page, MEM_COMMIT, PAGE_READWRITE) == memory);
+    CHECK(!VirtualLock(memory + page - 1, 2) && GetLastError() == ERROR_NOACCESS);
+    CHECK(!VirtualLock(memory, 0) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(VirtualLock(memory + 17, 21));
+    CHECK(VirtualLock(memory + 23, 1));
+    CHECK(VirtualUnlock(memory + page - 1, 1));
+    CHECK(!VirtualUnlock(memory + 17, 21) && GetLastError() == ERROR_NOT_LOCKED);
+#ifdef __wasm__
+    HANDLE operation = OpenProcess(PROCESS_VM_OPERATION, FALSE, GetCurrentProcessId());
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(operation && query);
+    void* address = memory + 17;
+    SIZE_T bytes = 21;
+    CHECK((uint32_t)NtLockVirtualMemory(query, &address, &bytes, 1) == 0xc0000022 &&
+        address == memory + 17 && bytes == 21);
+    CHECK(NtLockVirtualMemory(operation, &address, &bytes, 1) == 0 && address == memory && bytes == page);
+    CHECK((uint32_t)NtLockVirtualMemory(operation, &address, &bytes, 1) == 0x40000019);
+    CHECK(NtUnlockVirtualMemory(operation, &address, &bytes, 1) == 0);
+    CHECK(CloseHandle(operation) && CloseHandle(query));
+#endif
+    CHECK(VirtualFree(memory, 0, MEM_RELEASE));
+    return 0;
+}
+
 static int check_address_waits(void)
 {
     volatile LONG64 word = 0x1234567800000000;
@@ -535,6 +565,8 @@ int main(int argc, char** argv)
     if (process_memory_error) return process_memory_error;
     const int virtual_advice_error = check_virtual_memory_advice();
     if (virtual_advice_error) return virtual_advice_error;
+    const int virtual_lock_error = check_virtual_lock();
+    if (virtual_lock_error) return virtual_lock_error;
     const int sparse_error = check_sparse_file();
     if (sparse_error) return sparse_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

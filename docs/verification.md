@@ -11,7 +11,7 @@ use Windows-local paths.
 | AOT native address execution | `aot_worker`: separate compiler, fixed low and high addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | NT-only AOT worker | `aot_worker_dependencies`: only NTDLL imports, link-map checks, and PE protection flags |
-| Native address management | `native_virtual_memory`: reservation conflicts, placeholder reuse, decommit and recommit, protection, section aliases, and concurrent commitment quota |
+| Native address management | `native_virtual_memory`: reservation conflicts, placeholder reuse, decommit and recommit, protection, section aliases, and concurrent commitment quota. `win32_application` and `wasm64_win32_application`: lock and unlock page ranges, including invalid ranges and repeated locks |
 | Process sandbox | `worker_sandbox`: LPAC file, process, and handle access checks, low and high mappings, and map-read only access to a broker-granted private file section |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |

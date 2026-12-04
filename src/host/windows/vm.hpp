@@ -41,6 +41,7 @@ public:
     NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear = false);
     NTSTATUS decommit(std::uintptr_t address, std::size_t bytes);
     NTSTATUS protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous);
+    NTSTATUS pin(std::uintptr_t address, std::size_t bytes, bool lock);
     NTSTATUS release(std::uintptr_t address, bool linear = false);
     NTSTATUS reset(std::uintptr_t address, std::size_t bytes, bool discard);
     NTSTATUS unmap(std::uintptr_t address);

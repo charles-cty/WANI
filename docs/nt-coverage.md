@@ -1,6 +1,6 @@
 # Guest NT API coverage
 
-The guest implements 57 NT APIs and provides a guest-local compatibility
+The guest implements 59 NT APIs and provides a guest-local compatibility
 implementation of `NtFlushInstructionCache`. The count includes 22 file and
 directory APIs. File and directory calls operate under the input and output
 directory grants. NT handles are guest-local IDs. Native file handles stay
@@ -9,8 +9,8 @@ includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 58 of those names (11.7%), including the
-instruction-cache compatibility entry. The other 436 names are outside the
+`Nt*` names. The guest supports 60 of those names (12.1%), including the
+instruction-cache compatibility entry. The other 434 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -345,6 +345,7 @@ Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 | `NtAllocateVirtualMemoryEx` | Same allocation modes with a null extended-parameter array and zero count. |
 | `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. |
 | `NtProtectVirtualMemory` | Change a committed range to a data page protection and return the previous protection of its first page. |
+| `NtLockVirtualMemory`, `NtUnlockVirtualMemory` | Pin or unpin committed, readable guest pages in the worker's process working set. Use flags `1`. The range is page-rounded on success. A repeated lock can return `STATUS_WAS_LOCKED`. |
 | `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
 | `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. |
 | `NtReadVirtualMemory`, `NtWriteVirtualMemory` | Copy between guest ranges with `PROCESS_VM_READ` or `PROCESS_VM_WRITE`, respectively. Both full ranges must be accessible. If either is inaccessible, return `STATUS_PARTIAL_COPY`, report zero bytes, and preserve the destination. |
@@ -504,6 +505,7 @@ original implementations through the guest NT layer.
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
+| Pin or unpin pages | `VirtualLock` and `VirtualUnlock` | `NtLockVirtualMemory` and `NtUnlockVirtualMemory` with `PROCESS_VM_OPERATION` | `vm_pin` |
 | Copy current-process memory | `ReadProcessMemory` and `WriteProcessMemory` | `NtReadVirtualMemory` and `NtWriteVirtualMemory` with guest process rights | `vm_copy` |
 | Request instruction-cache synchronization | `FlushInstructionCache` | `NtFlushInstructionCache` validates the guest process handle | Guest-local success for the AOT runtime |
 | Flush a mapped view | `FlushViewOfFile` | `NtFlushVirtualMemory` checks the view range and reports anonymous views to Wine as `STATUS_NOT_MAPPED_DATA` | `view_flush` |

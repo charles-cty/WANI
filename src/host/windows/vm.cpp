@@ -15,6 +15,8 @@ __declspec(dllimport) NTSTATUS NTAPI NtFreeVirtualMemory(HANDLE, PVOID*, PSIZE_T
 __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
     PLARGE_INTEGER, ULONG, ULONG, HANDLE);
 __declspec(dllimport) NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtLockVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtUnlockVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE, HANDLE, PVOID*, PLARGE_INTEGER, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE, PVOID, ULONG);
@@ -513,6 +515,18 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
         return STATUS_CONFLICTING_ADDRESSES;
     auto* base = reinterpret_cast<void*>(address);
     return NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
+}
+
+NTSTATUS GuestVm::pin(std::uintptr_t address, std::size_t bytes, bool lock)
+{
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
+    auto* base = reinterpret_cast<void*>(address);
+    constexpr ULONG process_working_set = 1;
+    return lock ? NtLockVirtualMemory(current_process(), &base, &bytes, process_working_set)
+                : NtUnlockVirtualMemory(current_process(), &base, &bytes, process_working_set);
 }
 
 NTSTATUS GuestVm::release(std::uintptr_t address, bool linear)

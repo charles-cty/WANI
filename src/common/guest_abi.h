@@ -353,6 +353,8 @@ typedef struct wani_vm_range {
 WANI_IMPORT("vm_allocate") uint32_t wani_vm_allocate(wani_vm_range* range, uint32_t type, uint32_t protect);
 WANI_IMPORT("vm_free") uint32_t wani_vm_free(wani_vm_range* range, uint32_t type);
 WANI_IMPORT("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_t protect, uint32_t* previous);
+/* Lock or unlock committed guest pages. The range receives the page-rounded bounds on success. */
+WANI_IMPORT("vm_pin") uint32_t wani_vm_pin(wani_vm_range* range, uint32_t lock);
 WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
 WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
 WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);

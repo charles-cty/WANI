@@ -307,6 +307,20 @@ const char* vm_protect(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
     return complete(status, STATUS_SUCCESS);
 }
 
+const char* vm_pin(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto record = arguments[0];
+    const auto lock = arguments[1];
+    wani_vm_range range;
+    if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0)
+        return invalid_memory;
+    if (lock > 1 || !round_range(range, wani::host::host_page_bytes))
+        return complete(status, STATUS_INVALID_PARAMETER);
+    const auto result = vm.pin(range.address, range.bytes, lock != 0);
+    if (result >= 0 && vm.write(record, &range, sizeof(range)) < 0) return invalid_memory;
+    return complete(status, result);
+}
+
 const char* vm_reset(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     wani_vm_range range;
@@ -1205,6 +1219,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},
         {"vm_protect", {"ipip", vm_protect}},
+        {"vm_pin", {"ipi", vm_pin}},
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},

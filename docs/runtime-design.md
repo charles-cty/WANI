@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 71 `wani_v3` function imports.
-The C++ worker binds 63 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 72 `wani_v3` function imports.
+The C++ worker binds 64 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -61,6 +61,7 @@ encoded as an unsigned 32-bit value.
 | `vm_allocate` | Reserve or commit pages in the guest address space |
 | `vm_free` | Decommit pages or release a reservation |
 | `vm_protect` | Change page protection and report the previous protection |
+| `vm_pin` | Pin or unpin a guest page range. Return the page-rounded bounds on success |
 | `vm_reset` | Reset or discard pages while preserving their allocation |
 | `vm_query` | Query page state, protection, and allocation bounds |
 | `vm_readable` | Check whether the complete guest range is readable |
@@ -139,6 +140,7 @@ memory_usage(usage_out:i32) -> i32
 vm_allocate(range:i32, type:i32, protect:i32) -> i32
 vm_free(range:i32, type:i32) -> i32
 vm_protect(range:i32, protect:i32, previous_out:i32) -> i32
+vm_pin(range:i32, lock:i32) -> i32
 vm_reset(range:i32, discard:i32) -> i32
 vm_query(address:i32, region_out:i32) -> i32
 vm_readable(address:i32, bytes:i32) -> i32
@@ -199,6 +201,12 @@ The `vm_readable`, `vm_copy`, and `view_flush` lengths and the `thread_spawn`
 argument also use the guest pointer width. VM and section range records hold
 a little-endian 64-bit address and size in both guest widths. For
 `section_create`, file ID zero selects anonymous backing.
+
+`vm_pin` takes `1` to pin and `0` to unpin. The worker validates the complete
+page-rounded range as committed and readable while holding the VM lock. It
+uses the worker's process working set. OS quota errors pass through, and the
+range record changes only on success. An already pinned page can produce the
+informational success status `STATUS_WAS_LOCKED`.
 
 `section_query` writes a 64-bit byte length, a 32-bit file-backed flag, and a
 32-bit zero in a fixed 16-byte record. Anonymous lengths are page-rounded.

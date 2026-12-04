@@ -241,6 +241,32 @@ NTSTATUS WINAPI NtProtectVirtualMemory(HANDLE process, void** base, SIZE_T* size
     return status;
 }
 
+static NTSTATUS pin_virtual_memory(HANDLE process, void** base, SIZE_T* size, ULONG flags, BOOL lock)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_VM_OPERATION);
+    if (access) return access;
+    if (!flags || (flags & ~3u)) return STATUS_INVALID_PARAMETER;
+    if (flags & 2u) return STATUS_PRIVILEGE_NOT_HELD;
+    if (!base || !size) return STATUS_ACCESS_VIOLATION;
+    wani_vm_range range = {(uintptr_t)*base, *size};
+    const NTSTATUS status = (NTSTATUS)wani_vm_pin(&range, lock);
+    if (status >= 0) {
+        *base = (void*)(uintptr_t)range.address;
+        *size = (SIZE_T)range.bytes;
+    }
+    return status;
+}
+
+NTSTATUS WINAPI NtLockVirtualMemory(HANDLE process, void** base, SIZE_T* size, ULONG flags)
+{
+    return pin_virtual_memory(process, base, size, flags, TRUE);
+}
+
+NTSTATUS WINAPI NtUnlockVirtualMemory(HANDLE process, void** base, SIZE_T* size, ULONG flags)
+{
+    return pin_virtual_memory(process, base, size, flags, FALSE);
+}
+
 NTSTATUS WINAPI NtSetInformationVirtualMemory(HANDLE process, VIRTUAL_MEMORY_INFORMATION_CLASS kind,
     ULONG_PTR count, MEMORY_RANGE_ENTRY* ranges, void* data, ULONG data_length)
 {

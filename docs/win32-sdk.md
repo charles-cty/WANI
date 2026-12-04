@@ -530,6 +530,12 @@ size of the entire reservation, its original protection, and total committed
 bytes across all its pages. Pass a buffer at least as large as
 `WIN32_MEMORY_REGION_INFORMATION`. The Win32 result sets the `Private` flag.
 
+Use `VirtualLock` and `VirtualUnlock` on committed, readable guest memory.
+The operation covers every page touched by the supplied range and uses the
+worker's working-set quota. Locks are page-based. A single unlock can release
+a page locked more than once. Unlocking an unlocked page returns
+`ERROR_NOT_LOCKED`.
+
 `ReadProcessMemory` and `WriteProcessMemory` copy between ranges in the
 current guest process. Use the process pseudohandle or a guest process handle
 with `PROCESS_VM_READ` for reads. For writes through a regular handle, use
