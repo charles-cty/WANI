@@ -8,6 +8,7 @@
 #include "common/guest_abi.h"
 
 namespace wani {
+struct FileCopyRange;
 
 class Files {
 public:
@@ -18,6 +19,8 @@ public:
     FileResult read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
         host::Object& section) const;
     FileResult write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length);
+    FileResult copy_range(std::uint32_t source, std::uint32_t destination, std::uint64_t source_offset,
+        const FileCopyRange& range);
     FileResult close(std::uint32_t id);
     FileResult duplicate(std::uint32_t id);
     FileResult reopen(std::uint32_t id, std::uint32_t mode);

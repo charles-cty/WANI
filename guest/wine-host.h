@@ -16,6 +16,9 @@ WCHAR* file_name_AtoW(const char* name, BOOL allocate);
 DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
+NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,
+    ULONG length, LARGE_INTEGER* source_offset, LARGE_INTEGER* destination_offset,
+    ULONG* source_key, ULONG* destination_key, ULONG flags);
 LONG wani_process_base_priority(void);
 extern const ULONG_PTR wani_guest_affinity;
 static inline uint32_t wani_thread_handle_id(HANDLE handle)

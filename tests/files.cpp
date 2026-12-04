@@ -278,6 +278,31 @@ static void append_tests(const fs::path& root)
         "Append fixture has the wrong contents");
 }
 
+static void copy_range_tests(const fs::path& root)
+{
+    wani::Files files(root / "input", root / "output", 3, 4);
+    const auto source = files.open(WANI_INPUT_DIRECTORY, "nested/data", WANI_OPEN_READ);
+    const auto destination = files.open(WANI_OUTPUT_DIRECTORY, "range-copy", WANI_CREATE_READ_WRITE);
+    const auto append = files.open(WANI_OUTPUT_DIRECTORY, "range-append", WANI_CREATE_NEW | WANI_CREATE_APPEND_ONLY);
+    require(!source.status && !destination.status && !append.status, "Cannot open range copy files");
+    require(files.copy_range(source.value, source.value, 0, {0, 1, 0}).status == WANI_STATUS_ACCESS_DENIED &&
+        files.copy_range(source.value, append.value, 0, {0, 1, 0}).status == WANI_STATUS_ACCESS_DENIED,
+        "Range copy bypassed destination rights");
+    require(files.copy_range(source.value, destination.value, INT64_MAX, {0, 1, 0}).status ==
+        WANI_STATUS_INVALID_PARAMETER, "Range copy accepted signed offset overflow");
+    require(files.copy_range(source.value, destination.value, 0, {2, 3, 0}).status ==
+        WANI_STATUS_QUOTA_EXCEEDED, "Range copy bypassed the extent limit");
+    const auto short_copy = files.copy_range(source.value, destination.value, 7, {1, 3, 0});
+    require(!short_copy.status && short_copy.value == 1, "Range copy crossed EOF");
+    const auto exact_copy = files.copy_range(source.value, destination.value, 0, {0, 3, 0});
+    require(!exact_copy.status && exact_copy.value == 3 &&
+        files.copy_range(source.value, destination.value, 0, {0, 1, 0}).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Range copy did not charge the bytes written");
+    char data[3];
+    const auto read = files.read(destination.value, 0, data, sizeof(data));
+    require(!read.status && read.value == sizeof(data) && !memcmp(data, "aBc", sizeof(data)), "Range copy data differs");
+}
+
 static void rename_tests(const fs::path& root)
 {
     const auto output = root / "output";
@@ -336,6 +361,7 @@ int main()
         sparse_clear_quota_tests(root);
         allocated_range_authority_tests(root);
         append_tests(root);
+        copy_range_tests(root);
         rename_tests(root);
         {
             wani::Files files((root / "input").wstring(), (root / "output").wstring(), 2, 3);

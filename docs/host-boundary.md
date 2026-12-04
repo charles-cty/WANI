@@ -81,9 +81,11 @@ pointers, handles, `OBJECT_ATTRIBUTES`, security descriptors, APCs, and SDK cont
 structures stay inside the host implementation. The guest adapter validates or
 reduces their guest forms. Unsupported calls return explicit errors.
 
-Read and write operations use explicit nonnegative offsets and complete
-synchronously. File positions and NT offset sentinels remain in the guest
-adapter. Directory state belongs to each opened directory object. Captured
+Reads, writes, and file range copies use explicit nonnegative offsets and
+complete synchronously. A range copy uses two open file capabilities. The
+broker checks both and charges the destination write budget. File positions
+and NT offset sentinels remain in the guest adapter. Directory state belongs
+to each opened directory object. Captured
 masks, restart, continuation, queries without cursor updates, end-of-search
 statuses, and buffer boundaries follow the [directory contract](directory-enumeration.md).
 

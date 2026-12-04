@@ -188,6 +188,9 @@ WANI_IMPORT("read") uint32_t wani_read(uint32_t handle, uint64_t offset,
     void* buffer, uint32_t capacity, uint32_t* transferred);
 WANI_IMPORT("write") uint32_t wani_write(uint32_t handle, uint64_t offset,
     const void* buffer, uint32_t length, uint32_t* transferred);
+/* Copy between open files at explicit byte offsets. Success writes the byte count. */
+WANI_IMPORT("file_copy_range") uint32_t wani_file_copy_range(uint32_t source, uint32_t destination,
+    uint64_t source_offset, uint64_t destination_offset, uint32_t length, uint32_t* transferred);
 WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
 WANI_IMPORT("file_duplicate") uint32_t wani_file_duplicate(uint32_t handle, uint32_t* new_handle);
 /* Open the same ordinary file with independent state using a read or metadata mode. */

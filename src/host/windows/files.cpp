@@ -14,6 +14,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_A
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCopyFileChunk(HANDLE, HANDLE, HANDLE,
+    PIO_STATUS_BLOCK, ULONG, PLARGE_INTEGER, PLARGE_INTEGER, PULONG, PULONG, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFlushBuffersFileEx(HANDLE, ULONG, PVOID, ULONG, PIO_STATUS_BLOCK);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtFsControlFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
@@ -269,6 +271,19 @@ FileResult File::write(std::uint64_t offset, const void* buffer, std::uint32_t l
         &io, const_cast<void*>(buffer), length, &position, nullptr);
     const auto transferred = status >= 0 ? static_cast<std::uint32_t>(io.Information) : 0;
     return {static_cast<std::uint32_t>(status), transferred};
+}
+
+FileResult File::copy_range(const File& destination, std::uint64_t source_offset,
+    std::uint64_t destination_offset, std::uint32_t length) const
+{
+    LARGE_INTEGER source_position{}, destination_position{};
+    source_position.QuadPart = static_cast<LONGLONG>(source_offset);
+    destination_position.QuadPart = static_cast<LONGLONG>(destination_offset);
+    IO_STATUS_BLOCK io{};
+    const auto status = NtCopyFileChunk(NativeAccess::get(object_), NativeAccess::get(destination.object_),
+        nullptr, &io, length, &source_position, &destination_position, nullptr, nullptr, 0);
+    if (io.Information > length) throw std::runtime_error("Invalid file copy byte count");
+    return {static_cast<std::uint32_t>(status), static_cast<std::uint32_t>(io.Information)};
 }
 
 FileResult File::information(wani_file_info& info) const

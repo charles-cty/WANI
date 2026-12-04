@@ -171,6 +171,24 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
     return result;
 }
 
+FileResult Files::copy_range(std::uint32_t source, std::uint32_t destination, std::uint64_t source_offset,
+    const FileCopyRange& range)
+{
+    if (!valid_file_copy_range(source_offset, range)) return {WANI_STATUS_INVALID_PARAMETER};
+    const auto input = files_.find(source);
+    const auto output = files_.find(destination);
+    if (input == files_.end() || output == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    if ((input->second.mode != WANI_OPEN_READ && input->second.mode != WANI_CREATE_READ_WRITE) ||
+        !writable_output(output->second.mode) || output->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
+    if (!range.length) return {};
+    if (range.length > write_budget_ || range.destination_offset > max_file_bytes_ ||
+        range.length > max_file_bytes_ - range.destination_offset) return {WANI_STATUS_QUOTA_EXCEEDED};
+    const auto result = input->second.opened->file.copy_range(output->second.opened->file, source_offset,
+        range.destination_offset, range.length);
+    write_budget_ -= result.value;
+    return result;
+}
+
 FileResult Files::close(std::uint32_t id)
 {
     const auto found = files_.find(id);

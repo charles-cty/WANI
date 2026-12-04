@@ -940,6 +940,27 @@ const char* write_file(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
 {
     return file_io(arguments, vm, result_status, true);
 }
+const char* file_copy_range(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+{
+    const auto source = static_cast<std::uint32_t>(arguments[0]);
+    const auto destination = static_cast<std::uint32_t>(arguments[1]);
+    const auto source_offset = arguments[2];
+    const wani::FileCopyRange range{arguments[3], static_cast<std::uint32_t>(arguments[4]), 0};
+    const auto transferred = arguments[5];
+    if (!vm.can_access(transferred, sizeof(std::uint32_t), true)) return invalid_memory;
+    if (!wani::valid_file_copy_range(source_offset, range)) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    memcpy(channel.payload, &range, sizeof(range));
+    wani::Request request{};
+    request.operation = wani::Operation::file_copy_range;
+    request.handle = source;
+    request.flags = destination;
+    request.offset = source_offset;
+    request.length = sizeof(range);
+    wani::Response response{};
+    if (!exchange(request, response) || response.value > range.length) return failed_channel;
+    if (!response.status && !write_word(vm, transferred, response.value)) return invalid_memory;
+    return complete(result_status, response.status);
+}
 const char* directory_query(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
@@ -1210,6 +1231,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"open", {"iipiip", broker_import<open_file>}},
         {"read", {"iiIpip", broker_import<read_file>}},
         {"write", {"iiIpip", broker_import<write_file>}},
+        {"file_copy_range", {"iiiIIip", broker_import<file_copy_range>}},
         {"close", {"ii", broker_import<close_file>}},
         {"file_duplicate", {"iip", broker_import<file_duplicate>}},
         {"file_reopen", {"iiip", broker_import<file_reopen>}},

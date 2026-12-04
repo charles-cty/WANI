@@ -155,6 +155,8 @@ still rejects reparse points under the directory grants.
 `CopyFileW/A`, `CopyFileExW/A`, and `CopyFile2` copy an ordinary input file to
 an absent output path. They copy the file data, basic timestamps, and the
 supported attributes. The narrow paths use the selected ANSI or OEM code page.
+Copies without progress or cancellation use `NtCopyFileChunk` to move data
+between the authorized handles in the broker.
 `CopyFileExW/A` and `CopyFile2` accept zero flags or `COPY_FILE_FAIL_IF_EXISTS`
 and can report synchronous progress for the default stream. Progress is
 reported at stream boundaries or at whole transfers of up to 64 KiB.

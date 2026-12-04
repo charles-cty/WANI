@@ -1,16 +1,16 @@
 # Guest NT API coverage
 
-The guest implements 63 NT APIs and provides guest-local compatibility
+The guest implements 64 NT APIs and provides guest-local compatibility
 implementations of `NtFlushInstructionCache` and `NtIsProcessInJob`. The count
-includes 22 file and directory APIs. File and directory calls operate under
+includes 23 file and directory APIs. File and directory calls operate under
 the input and output directory grants. NT handles are guest-local IDs. Native file handles stay
 in the broker. The API count
 includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 65 of those names (13.2%), including the
-two compatibility entries. The other 429 names are outside the
+`Nt*` names. The guest supports 66 of those names (13.4%), including the
+two compatibility entries. The other 428 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -19,6 +19,7 @@ supported set. The tables describe the supported modes and workflows.
 | `NtOpenFile` | Open existing files and directories by grant path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
+| `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
 | `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle in nonalertable mode |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
@@ -131,6 +132,11 @@ Output handles exclude external writers. For ordinary file transfers, the guest
 writes the completion status and byte count to `IO_STATUS_BLOCK` before
 returning. It ignores the completion context. Event and APC completion,
 completion ports, and keyed I/O are unsupported.
+
+`NtCopyFileChunk` takes explicit source and destination offsets. A destination
+offset of `-1` selects EOF. A nonempty copy at or beyond source EOF returns
+`STATUS_END_OF_FILE` and sets the source position to the requested offset.
+Pass null event and key pointers and set flags to zero.
 
 The guest treats synchronous file and directory handles as signaled because
 their operations complete before control returns to the caller. The wait uses
@@ -557,7 +563,7 @@ original implementations through the guest NT layer.
 | Transfer data at an explicit offset on a synchronous file | `ReadFile` and `WriteFile` with `OVERLAPPED` and a null event, `GetOverlappedResult`, and `GetOverlappedResultEx` | `NtReadFile` and `NtWriteFile` complete the status block inline. `NtWaitForSingleObject` reports the idle handle as signaled | `read` and `write` for data and guest handle state for the wait |
 | Append to a newly created output | `CreateFileW/A` or `CreateFile2` with `FILE_APPEND_DATA` and optional `GENERIC_READ` | `NtCreateFile` with append-only access, then `NtWriteFile` at EOF | `open` with append access and the existing `write` |
 | Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
-| Copy an ordinary input file to an absent output path | `CopyFileW/A`, `CopyFileExW/A`, or `CopyFile2`, with progress and cancellation on the extended calls | `NtCreateFile`, synchronous `NtReadFile` and `NtWriteFile`, basic information query and update, and file disposition on cancellation | Existing file and metadata services |
+| Copy an ordinary input file to an absent output path | `CopyFileW/A`, `CopyFileExW/A`, or `CopyFile2`, with progress and cancellation on the extended calls | `NtCopyFileChunk` for copies without progress or cancellation. Calls with either use synchronous reads and writes and can set file disposition | `file_copy_range` or `read` and `write`, plus metadata services |
 | Duplicate or move a file or directory handle | `DuplicateHandle` with `DUPLICATE_SAME_ACCESS` and optional `DUPLICATE_CLOSE_SOURCE` | `NtDuplicateObject` validates process rights and shares the open file state | `file_duplicate` and `close` |
 | Convert the current process pseudohandle to a regular handle | `DuplicateHandle` with `GetCurrentProcess()` as the source handle | `NtDuplicateObject` creates a guest process handle with the selected access | Guest handle state |
 | Compare two handles | `CompareObjectHandles` | `NtCompareObjects` compares the identity of the objects referenced by the handles | Guest handle state |
@@ -669,7 +675,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 73
+The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 74
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.

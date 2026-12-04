@@ -66,6 +66,12 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         case wani::Operation::write:
             result = files.write(request.handle, request.offset, payload.data(), request.length);
             break;
+        case wani::Operation::file_copy_range: {
+            FileCopyRange range;
+            memcpy(&range, payload.data(), sizeof(range));
+            result = files.copy_range(request.handle, request.flags, request.offset, range);
+            break;
+        }
         case wani::Operation::close: result = files.close(request.handle); break;
         case wani::Operation::file_duplicate: result = files.duplicate(request.handle); break;
         case wani::Operation::file_reopen: result = files.reopen(request.handle, request.flags); break;

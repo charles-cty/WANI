@@ -29,6 +29,8 @@ public:
     std::uint32_t reopen(std::uint32_t mode, File& result) const;
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
+    FileResult copy_range(const File& destination, std::uint64_t source_offset,
+        std::uint64_t destination_offset, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
     std::uint32_t read_only_section(std::uint64_t bytes, Object& result) const;
     std::uint32_t open_metadata(std::string_view path, File& result) const;

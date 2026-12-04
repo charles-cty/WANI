@@ -14,7 +14,7 @@ enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -52,6 +52,20 @@ struct FileSectionGrant {
 };
 static_assert(sizeof(FileSectionGrant) == 16 && offsetof(FileSectionGrant, worker_handle) == 8);
 
+struct FileCopyRange {
+    std::uint64_t destination_offset;
+    std::uint32_t length;
+    std::uint32_t reserved;
+};
+static_assert(sizeof(FileCopyRange) == 16);
+
+inline bool valid_file_copy_range(std::uint64_t source_offset, const FileCopyRange& range)
+{
+    constexpr auto maximum = static_cast<std::uint64_t>(INT64_MAX);
+    return !range.reserved && source_offset <= maximum - range.length &&
+        range.destination_offset <= maximum - range.length;
+}
+
 struct Request {
     std::uint32_t magic;
     std::uint32_t version;
@@ -88,6 +102,7 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
+        operation == Operation::file_copy_range ||
         operation == Operation::file_rename || operation == Operation::clock_calendar ||
         operation == Operation::clock_zone_lookup || operation == Operation::text_code_page || operation == Operation::finish;
 }
@@ -270,6 +285,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
     case Operation::file_section:
         return request.flags == 0 && request.length == 0 && request.offset <= WANI_MAX_MEMORY_BYTES;
+    case Operation::file_copy_range:
+        return request.offset <= INT64_MAX && request.length == sizeof(FileCopyRange);
     case Operation::path_info:
         return request.offset <= 1 && request.length <= WANI_MAX_PATH_BYTES &&
             metadata_size(request.operation, request.flags) != 0;

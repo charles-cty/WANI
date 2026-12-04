@@ -21,6 +21,9 @@ typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Open NtOpenFile
 #define Read NtReadFile
 #define Write NtWriteFile
+#define CopyChunk NtCopyFileChunk
+NTSTATUS WINAPI NtCopyFileChunk(HANDLE, HANDLE, HANDLE, IO_STATUS_BLOCK*, ULONG,
+    LARGE_INTEGER*, LARGE_INTEGER*, ULONG*, ULONG*, ULONG);
 #define Query NtQueryInformationFile
 #define Set NtSetInformationFile
 #define QueryAttributes NtQueryAttributesFile
@@ -52,6 +55,8 @@ typedef FILE_BASIC_INFO TestBasicInfo;
 #pragma warning(disable:4191) /* GetProcAddress uses an untyped function pointer. */
 typedef NTSTATUS (NTAPI *OpenFn)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
 typedef NTSTATUS (NTAPI *ReadFn)(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,PLARGE_INTEGER,PULONG);
+typedef NTSTATUS (NTAPI *CopyChunkFn)(HANDLE,HANDLE,HANDLE,PIO_STATUS_BLOCK,ULONG,
+    PLARGE_INTEGER,PLARGE_INTEGER,PULONG,PULONG,ULONG);
 typedef NTSTATUS (NTAPI *QueryFn)(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG);
 typedef NTSTATUS (NTAPI *AttributesFn)(POBJECT_ATTRIBUTES,PVOID);
 typedef NTSTATUS (NTAPI *FlushExFn)(HANDLE,ULONG,PVOID,ULONG,PIO_STATUS_BLOCK);
@@ -81,6 +86,7 @@ static AttributesFn QueryAttributes;
 static FlushExFn FlushEx;
 static CancelFileFn CancelFile;
 static CancelFileExFn CancelFileEx;
+static CopyChunkFn CopyChunk;
 static QueryClockFn QueryClock;
 static QueryCounterFn QueryCounter;
 static DelayFn Delay;
@@ -667,6 +673,45 @@ static int check_file_metadata_classes(HANDLE file)
     return 0;
 }
 
+static int check_copy_chunk(HANDLE source)
+{
+    HANDLE output = CreateFileW(L"output/chunk.tmp", GENERIC_READ | GENERIC_WRITE | DELETE,
+        0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE);
+    LARGE_INTEGER from = {.QuadPart = 131075}, to = {.QuadPart = 1}, zero = {0}, position;
+    IO_STATUS_BLOCK io;
+    CHECK(CopyChunk(source, output, NULL, &io, 4, &from, &to, NULL, NULL, 0) == 0);
+    CHECK(io.Status == 0 && io.Information == 2 && from.QuadPart == 131075 && to.QuadPart == 1);
+    CHECK(SetFilePointerEx(output, zero, &position, FILE_CURRENT) && position.QuadPart == 3);
+    CHECK(SetFilePointerEx(source, zero, &position, FILE_CURRENT) && position.QuadPart == 131077);
+    from.QuadPart = 131080;
+    CHECK(CopyChunk(source, output, NULL, &io, 1, &from, &to, NULL, NULL, 0) == TEST_END_OF_FILE);
+    CHECK(io.Status == TEST_END_OF_FILE && !io.Information);
+    CHECK(SetFilePointerEx(output, zero, &position, FILE_CURRENT) && position.QuadPart == 3);
+    CHECK(SetFilePointerEx(source, zero, &position, FILE_CURRENT) && position.QuadPart == 131080);
+    from.QuadPart = 0;
+    to.QuadPart = -1;
+    CHECK(CopyChunk(source, output, NULL, &io, 2, &from, &to, NULL, NULL, 0) == 0 && io.Information == 2);
+    CHECK(SetFilePointerEx(output, zero, &position, FILE_CURRENT) && position.QuadPart == 5);
+    to.QuadPart = 20;
+    CHECK(CopyChunk(source, output, NULL, &io, 0, &from, &to, NULL, NULL, 0) == 0 && !io.Information);
+    CHECK(SetFilePointerEx(source, zero, &position, FILE_CURRENT) && position.QuadPart == 2);
+    CHECK(SetFilePointerEx(output, zero, &position, FILE_CURRENT) && position.QuadPart == 5);
+    to.QuadPart = -2;
+    io.Status = 99;
+    io.Information = 7;
+    CHECK(CopyChunk(source, output, NULL, &io, 1, &from, &to, NULL, NULL, 0) == TEST_INVALID_PARAMETER &&
+        io.Status == 99 && io.Information == 7);
+    CHECK(SetFilePointerEx(output, zero, NULL, FILE_BEGIN));
+    unsigned char data[5];
+    DWORD bytes;
+    CHECK(ReadFile(output, data, sizeof(data), &bytes, NULL) && bytes == sizeof(data));
+    CHECK(!data[0] && data[1] == (131075u * 29u + 7u) % 256u &&
+        data[2] == (131076u * 29u + 7u) % 256u && data[3] == 7 && data[4] == 36);
+    CHECK(SetFilePointerEx(source, zero, NULL, FILE_BEGIN) && CloseHandle(output));
+    return 0;
+}
+
 static int check_cancel_io(HANDLE file)
 {
     IO_STATUS_BLOCK io = {.Status = 99, .Information = 7};
@@ -1015,6 +1060,7 @@ int main(int argc, char** argv)
     FlushEx = (FlushExFn)GetProcAddress(module, "NtFlushBuffersFileEx");
     CancelFile = (CancelFileFn)GetProcAddress(module, "NtCancelIoFile");
     CancelFileEx = (CancelFileExFn)GetProcAddress(module, "NtCancelIoFileEx");
+    CopyChunk = (CopyChunkFn)GetProcAddress(module, "NtCopyFileChunk");
     QueryClock = (QueryClockFn)GetProcAddress(module, "NtQuerySystemTime");
     QueryCounter = (QueryCounterFn)GetProcAddress(module, "NtQueryPerformanceCounter");
     Delay = (DelayFn)GetProcAddress(module, "NtDelayExecution");
@@ -1100,6 +1146,9 @@ int main(int argc, char** argv)
     if (metadata_error) return metadata_error;
     const int cancel_error = check_cancel_io(input);
     if (cancel_error) return cancel_error;
+    CHECK(CopyChunk);
+    const int copy_error = check_copy_chunk(input);
+    if (copy_error) return copy_error;
     const int file_classes_error = check_file_metadata_classes(input);
     if (file_classes_error) return file_classes_error;
     const int locks_error = check_file_locks(input);

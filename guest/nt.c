@@ -3170,6 +3170,51 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
     return status;
 }
 
+NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,
+    ULONG length, LARGE_INTEGER* source_offset, LARGE_INTEGER* destination_offset,
+    ULONG* source_key, ULONG* destination_key, ULONG flags)
+{
+    if (!io || !source_offset || !destination_offset) return STATUS_ACCESS_VIOLATION;
+    if (event || source_key || destination_key || flags) return STATUS_NOT_SUPPORTED;
+    const LONGLONG from = source_offset->QuadPart;
+    const LONGLONG requested = destination_offset->QuadPart;
+    if (from < 0 || from > INT64_MAX - (LONGLONG)length || requested < -1 ||
+        requested > INT64_MAX - (LONGLONG)length) return STATUS_INVALID_PARAMETER;
+
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    const unsigned input = find_file_handle(source), output = find_file_handle(destination);
+    if (input == ARRAYSIZE(handles) || output == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    GuestOpenFile* source_file = handles[input].file;
+    GuestOpenFile* destination_file = handles[output].file;
+    if (source_file->directory || destination_file->directory) return STATUS_INVALID_DEVICE_REQUEST;
+    if (!(source_file->access & FILE_READ_DATA) || !(destination_file->access & FILE_WRITE_DATA))
+        return STATUS_ACCESS_DENIED;
+
+    uint64_t to = requested == -1 ? 0 : (uint64_t)requested;
+    if (requested == -1 && length) {
+        wani_file_info info;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[output].id, WANI_FILE_BASIC, &info);
+        if (status) return status;
+        to = info.size;
+    }
+    uint32_t transferred = 0;
+    const NTSTATUS status = (NTSTATUS)wani_file_copy_range(handles[input].id, handles[output].id,
+        (uint64_t)from, to, length, &transferred);
+    if (status == STATUS_END_OF_FILE) source_file->position = from;
+    if (transferred) {
+        source_file->position = (uint64_t)from + transferred;
+        destination_file->position = to + transferred;
+        ++process_io.WriteOperationCount;
+        process_io.WriteTransferCount += transferred;
+    }
+    if (length && (!status || status == STATUS_END_OF_FILE)) {
+        ++process_io.ReadOperationCount;
+        process_io.ReadTransferCount += transferred;
+    }
+    io->Information = transferred;
+    return io->Status = status;
+}
+
 static NTSTATUS file_lock(HANDLE handle, IO_STATUS_BLOCK* io, const LARGE_INTEGER* offset,
     const LARGE_INTEGER* length, const ULONG* key, uint32_t mode)
 {

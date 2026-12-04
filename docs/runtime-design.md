@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 73 `wani_v3` function imports.
-The C++ worker binds 65 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 74 `wani_v3` function imports.
+The C++ worker binds 66 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -47,6 +47,7 @@ encoded as an unsigned 32-bit value.
 | `open` | Open a relative UTF-8 path from a grant or a directory listing handle for input data, metadata, directory listing, or exclusive output creation |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
+| `file_copy_range` | Copy a byte range between authorized file handles at explicit offsets |
 | `close` | Release the session-local handle |
 | `file_duplicate` | Issue another handle with the same authority to an open file or directory |
 | `file_reopen` | Reopen the same ordinary file for authorized reads or metadata with independent state |
@@ -117,7 +118,7 @@ encoded as an unsigned 32-bit value.
 | `text_convert` | Convert counted text between UTF-16 and UTF-8, ANSI, or OEM |
 | `text_compare` | Compare counted UTF-16 strings in ordinal order, with optional invariant case folding |
 
-Paths have at most 4096 bytes. Transfers have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Broker-issued handles and guest-local object handles use disjoint numeric ranges. Each range advances monotonically within a session. Exhaustion is an operation error.
+Paths have at most 4096 bytes. Transfers through the channel payload have at most 65536 bytes. Native handles and host pointers never appear in guest memory. Broker-issued handles and guest-local object handles use disjoint numeric ranges. Each range advances monotonically within a session. Exhaustion is an operation error.
 
 The following signatures use wasm32 pointers. For wasm64, pointer arguments
 use `i64`. Handles, function selectors, and fixed-width counts keep their
@@ -127,6 +128,7 @@ listed types.
 open(directory:i32, path:i32, path_bytes:i32, mode:i32, handle_out:i32) -> i32
 read(handle:i32, offset:i64, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 write(handle:i32, offset:i64, buffer:i32, length:i32, transferred_out:i32) -> i32
+file_copy_range(source:i32, destination:i32, source_offset:i64, destination_offset:i64, length:i32, transferred_out:i32) -> i32
 close(handle:i32) -> i32
 file_duplicate(handle:i32, handle_out:i32) -> i32
 file_reopen(handle:i32, mode:i32, handle_out:i32) -> i32
@@ -657,6 +659,15 @@ NT attribute bits left by 16. On Windows, the broker applies these flags in
 the native create call. Normal closure and session cleanup both release
 the host handle. Writes to temporary files count toward the same cumulative
 budget.
+
+`file_copy_range` requires data-read access on the source and full data-write
+access on the destination. Each offset plus the requested length must fit a
+nonnegative signed 64-bit file offset. The broker checks the requested length
+against the output extent and remaining write budget, then charges the actual
+bytes copied. A short successful copy writes its actual byte count. An empty
+range succeeds with a zero count. Errors preserve the result word. The Windows
+backend copies data between native file handles without staging it in guest
+memory.
 
 `file_delete_pending` accepts mode 0 to clear the deletion mark, mode 1 to
 remove the name when the final open reference closes, and mode 2 to remove

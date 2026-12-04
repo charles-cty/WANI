@@ -50,8 +50,8 @@ static BOOL copy_file(const WCHAR* source, const WCHAR* target, DWORD flags, Cop
     const DWORD chunk = WANI_MAX_TRANSFER_BYTES;
     const BOOL cancellable = progress.legacy || progress.modern || progress.cancel;
     const HANDLE heap = GetProcessHeap();
-    char* buffer = HeapAlloc(heap, 0, chunk);
-    if (!buffer) {
+    char* buffer = cancellable ? HeapAlloc(heap, 0, chunk) : NULL;
+    if (cancellable && !buffer) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
     }
@@ -69,7 +69,7 @@ static BOOL copy_file(const WCHAR* source, const WCHAR* target, DWORD flags, Cop
     if (!set_ntstatus(NtQueryInformationFile(input, &io, &info, sizeof(info), FileBasicInformation))) goto done;
     info.FileAttributes &= FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
         FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_TEMPORARY;
-    if (cancellable && !GetFileSizeEx(input, &size)) goto done;
+    if (!GetFileSizeEx(input, &size)) goto done;
     /* Apply read-only after copying so cancellation can remove the new file. */
     const DWORD initial_attributes = cancellable ? info.FileAttributes & ~FILE_ATTRIBUTE_READONLY : info.FileAttributes;
     output = CreateFileW(target, GENERIC_WRITE | (cancellable ? DELETE : 0), FILE_SHARE_READ, NULL,
@@ -77,12 +77,24 @@ static BOOL copy_file(const WCHAR* source, const WCHAR* target, DWORD flags, Cop
     if (output == INVALID_HANDLE_VALUE) goto done;
 
     total.QuadPart = (ULONGLONG)size.QuadPart;
-    if (cancellable) {
-        const COPYFILE2_MESSAGE started = {.Type = COPYFILE2_CALLBACK_STREAM_STARTED,
-            .Info.StreamStarted = {1, 0, input, output, total, total}};
-        action = report_copy(&progress, &started, size, transferred, input, output);
-        if (action != PROGRESS_CONTINUE) goto done;
+    if (!cancellable) {
+        LARGE_INTEGER position = {0};
+        while (position.QuadPart < size.QuadPart) {
+            const ULONG length = (ULONG)min((LONGLONG)chunk, size.QuadPart - position.QuadPart);
+            const NTSTATUS status = NtCopyFileChunk(input, output, NULL, &io, length,
+                &position, &position, NULL, NULL, 0);
+            if (status == STATUS_END_OF_FILE) break;
+            if (!set_ntstatus(status)) goto done;
+            position.QuadPart += io.Information;
+            if (io.Information < length) break;
+        }
+        copied = TRUE;
+        goto done;
     }
+    const COPYFILE2_MESSAGE started = {.Type = COPYFILE2_CALLBACK_STREAM_STARTED,
+        .Info.StreamStarted = {1, 0, input, output, total, total}};
+    action = report_copy(&progress, &started, size, transferred, input, output);
+    if (action != PROGRESS_CONTINUE) goto done;
 
     ULONGLONG chunk_number = 0;
     for (;;) {
@@ -146,7 +158,7 @@ done:
         }
         if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
         if (output != INVALID_HANDLE_VALUE) CloseHandle(output);
-        HeapFree(heap, 0, buffer);
+        if (buffer) HeapFree(heap, 0, buffer);
         SetLastError(error);
         return error == ERROR_SUCCESS;
     }
