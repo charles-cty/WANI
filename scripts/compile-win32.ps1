@@ -22,8 +22,12 @@ if ($OutputFile.StartsWith('\\') -or $SdkDirectory.StartsWith('\\') -or $WasiSdk
 $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
-# Place static data and the stack above the inaccessible low 64 KiB.
+# The runtime caps the shared memory at the session budget plus the low 64 KiB guard.
+# Place static data and the stack above that guard.
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
+    '--shared-memory', '--import-memory=wani_v3,memory', '--max-memory=268500992',
+    '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
+    '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
 if ($ZigExecutable) {
     $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop).Path
@@ -36,7 +40,7 @@ if ($AddressBits -eq 64) {
     if (!$ZigExecutable) { $targetFlags = @('--target=wasm64-unknown-unknown', '-nostdlibinc') }
     $targetFlags += @('-D_WIN64', '-D_NO_CRT_STDIO_INLINE', '-isystem', "$SdkDirectory\include\msvcrt")
 }
-$compileFlags = $targetFlags + @('-O2', '-fno-builtin', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
+$compileFlags = $targetFlags + @('-O2', '-matomics', '-mbulk-memory', '-fno-builtin', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     "-I$SdkDirectory\include")
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('wani-compile-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $temporary | Out-Null

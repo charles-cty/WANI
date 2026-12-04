@@ -9,7 +9,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::fmt::{self, Write};
 use core::{panic::PanicInfo, ptr, slice};
 use wasmtime::{
-    Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder, Trap, Val,
+    Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder, Val,
     ValType,
 };
 
@@ -84,7 +84,7 @@ type ImportLookup = unsafe extern "C" fn(*const u8, usize) -> *const Import;
 
 struct Session {
     limits: wasmtime::StoreLimits,
-    exit_code: Option<u32>,
+    thread_exit_code: Option<u32>,
     thread_id: u32,
     threads: Option<Arc<threads::ThreadGroup>>,
 }
@@ -126,7 +126,7 @@ fn link_imports(
         let binding = unsafe { lookup(name.as_ptr(), name.len()).as_ref() }
             .ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
         let signature = unsafe { CStr::from_ptr(binding.signature) }.to_bytes();
-        let exits = signature[0] == b'x';
+        let returns = signature[0] != b'x';
         let params = &signature[1..];
         assert!(params.len() <= 7);
         let ty = FuncType::new(
@@ -138,10 +138,10 @@ fn link_imports(
                 b'p' => ValType::I64,
                 _ => unreachable!(),
             }),
-            (!exits).then_some(ValType::I32),
+            returns.then_some(ValType::I32),
         );
         let call = binding.call;
-        linker.func_new("wani_v3", name, ty, move |mut caller, params, results| {
+        linker.func_new("wani_v3", name, ty, move |_caller, params, results| {
             let mut words = [0u64; 7];
             for (word, param) in words.iter_mut().zip(params) {
                 *word = match param {
@@ -157,10 +157,7 @@ fn link_imports(
                 let message = unsafe { CStr::from_ptr(error) }.to_string_lossy();
                 wasmtime::bail!("{message}");
             }
-            if exits {
-                caller.data_mut().exit_code = Some(result);
-                return Err(Trap::UnreachableCodeReached.into());
-            }
+            wasmtime::ensure!(returns, "non-returning WANI import returned");
             results[0] = Val::I32(result as i32);
             Ok(())
         })?;
@@ -184,7 +181,7 @@ fn new_store(
         engine,
         Session {
             limits,
-            exit_code: None,
+            thread_exit_code: None,
             thread_id,
             threads: None,
         },
@@ -268,10 +265,7 @@ fn execute(
     if let Some(group) = store.data_mut().threads.take() {
         group.finish()?;
     }
-    match store.data().exit_code {
-        Some(code) => Ok(code),
-        None => result,
-    }
+    store.data().thread_exit_code.map_or(result, Ok)
 }
 
 struct Diagnostic<'a>(&'a mut [u8]);

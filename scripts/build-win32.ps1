@@ -10,7 +10,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $source = Split-Path $PSScriptRoot -Parent
 & "$PSScriptRoot\prepare-wine.ps1" -WineDirectory $WineDirectory -OutputDirectory "$OutputDirectory\generated"
 $flags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot",
-    '-O2', '-ffreestanding', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
+    '-O2', '-ffreestanding', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
     "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
 if ($AddressBits -eq 64) {
@@ -21,7 +21,8 @@ if ($AddressBits -eq 64) {
 $units = @("$OutputDirectory\generated\wine-file.c", "$OutputDirectory\generated\wine-volume.c",
     "$OutputDirectory\generated\wine-memory.c", "$OutputDirectory\generated\wine-process.c",
     "$OutputDirectory\generated\wine-sync.c", "$OutputDirectory\generated\wine-bcryptprimitives.c", "$source\guest\nt.c",
-    "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c")
+    "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
+    "$source\guest\thread.c")
 $objects = @()
 foreach ($unit in $units) {
     $object = Join-Path $OutputDirectory ([IO.Path]::GetFileNameWithoutExtension($unit) + '.o')

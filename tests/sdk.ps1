@@ -90,5 +90,14 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
             throw "$($case.Description) was accepted or damaged output"
         }
     }
+    & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output"
+    & {
+        $PSNativeCommandUseErrorActionPreference = $false
+        & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- main
+        if ($LASTEXITCODE -ne 71) { throw 'ExitProcess on the main thread failed' }
+        & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- child
+        if ($LASTEXITCODE -ne 73) { throw 'ExitProcess on a secondary thread failed' }
+    }
     'Build-output SDK compilation and Win32 execution passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

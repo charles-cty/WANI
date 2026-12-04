@@ -161,10 +161,25 @@ const char* process_id(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
     return complete(result_status, status);
 }
 
-const char* process_exit(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
+std::uint32_t finish(std::uint32_t status, std::uint32_t code)
 {
-    const auto code = static_cast<std::uint32_t>(arguments[0]);
-    return complete(result_status, code);
+    if (!wani::host::worker_modules_valid()) status = 14;
+    wani::Request request{};
+    request.operation = wani::Operation::finish;
+    request.handle = status;
+    request.offset = code;
+    while (diagnostic[request.length]) ++request.length;
+    memcpy(channel.payload, diagnostic, request.length);
+    wani::Response response{};
+    return exchange(request, response) ? status : 10;
+}
+
+const char* process_exit(GuestVm&, const std::uint64_t* arguments, std::uint32_t&)
+{
+    // Exit the worker with the calling thread's process exit code. Hold the
+    // channel through termination so no concurrent request follows finish.
+    const BrokerCall locked;
+    wani::host::exit_worker(finish(0, static_cast<std::uint32_t>(arguments[0])));
 }
 
 const char* process_times(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
@@ -1171,15 +1186,7 @@ extern "C" WANI_NOINLINE void worker_main()
     std::uint32_t status = 14;
     if (wani::host::initialize_worker(channel.connection) && wani::host::initialize_aot_platform()) {
         status = execute();
-        if (!wani::host::worker_modules_valid()) status = 14;
-        wani::Request request{};
-        request.operation = wani::Operation::finish;
-        request.handle = status;
-        request.offset = application_exit;
-        while (diagnostic[request.length]) ++request.length;
-        memcpy(channel.payload, diagnostic, request.length);
-        wani::Response response{};
-        if (!exchange(request, response)) status = 10;
+        status = finish(status, application_exit);
         wani::host::destroy_worker();
     }
     wani::host::exit_worker(status);

@@ -8,12 +8,12 @@
 #include "common/guest_abi.h"
 
 /* Single-threaded guest state. IDs remain monotonic across slot reuse. */
-#define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
 #define WANI_STDOUT_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 0))
 #define WANI_STDERR_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 1))
 #define WANI_STDIN_HANDLE ((HANDLE)(uintptr_t)(WANI_PSEUDOHANDLE_BASE + 2))
 
-static TEB thread_environment;
+static _Thread_local TEB thread_environment;
+static _Thread_local void* tls_modules[1];
 typedef struct GuestOpenFile {
     uint64_t position;
     BOOL directory;
@@ -42,11 +42,13 @@ typedef struct GuestStream {
 static GuestHandle handles[4096];
 static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE;
 static GuestStream standard_input, standard_output, standard_error;
-static PEB process_environment;
 static WCHAR empty_environment[2];
 static RTL_USER_PROCESS_PARAMETERS process_parameters = {
     .hStdOutput = WANI_STDOUT_HANDLE, .hStdError = WANI_STDERR_HANDLE,
     .dwFlags = STARTF_USESTDHANDLES, .Environment = empty_environment
+};
+static PEB process_environment = {
+    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &process_parameters
 };
 /* An NT value of one is a Win32 error mode of zero. */
 static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
@@ -312,12 +314,14 @@ TEB* WINAPI NtCurrentTeb(void)
         uint32_t id;
         if (wani_process_id(&id)) __builtin_trap();
         thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
+        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)wani_thread_id();
+        thread_environment.Peb = &process_environment;
+        thread_environment.Tib.Self = &thread_environment.Tib;
+        tls_modules[0] = __builtin_thread_pointer();
+        thread_environment.ThreadLocalStoragePointer = tls_modules;
+        thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;
+        thread_environment.StaticUnicodeString.MaximumLength = sizeof(thread_environment.StaticUnicodeBuffer);
     }
-    thread_environment.Peb = &process_environment;
-    process_environment.ProcessHeap = (HANDLE)(uintptr_t)1;
-    process_environment.ProcessParameters = &process_parameters;
-    thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;
-    thread_environment.StaticUnicodeString.MaximumLength = sizeof(thread_environment.StaticUnicodeBuffer);
     return &thread_environment;
 }
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(LONG) == 4 && sizeof(SIZE_T) == sizeof(void*), "Guest Windows data model");
@@ -1380,7 +1384,7 @@ static unsigned find_file_handle(HANDLE handle)
 static NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG_INFORMATION flags,
     ACCESS_MASK process_access, HANDLE* result)
 {
-    if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_PSEUDOHANDLE_BASE)
+    if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_THREAD_HANDLE_BASE)
         return STATUS_TOO_MANY_OPENED_FILES;
     const uint32_t id = next_local_handle++;
     handles[slot] = (GuestHandle){id, NULL, flags, kind, process_access};
@@ -1856,6 +1860,8 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
 
 NTSTATUS WINAPI NtClose(HANDLE handle)
 {
+    const uint32_t thread = wani_thread_handle_id(handle);
+    if (thread) return (NTSTATUS)wani_thread_close(thread);
     GuestStream* stream = find_stream(handle);
     if (stream) {
         if (stream->flags.ProtectFromClose) return STATUS_HANDLE_NOT_CLOSABLE;
@@ -2828,7 +2834,11 @@ NTSTATUS WINAPI NtUnlockFile(HANDLE handle, IO_STATUS_BLOCK* io, LARGE_INTEGER* 
 
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
-    (void)alertable; (void)timeout;
+    const uint32_t thread = wani_thread_handle_id(handle);
+    if (thread) {
+        if (alertable) return STATUS_NOT_SUPPORTED;
+        return (NTSTATUS)wani_thread_wait(thread, timeout != NULL, timeout ? timeout->QuadPart : 0);
+    }
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) {
         if (handle == NtCurrentProcess() || handle == NtCurrentThread() || find_stream(handle))

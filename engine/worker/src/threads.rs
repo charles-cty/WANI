@@ -12,6 +12,10 @@ const THREAD_LIMIT: usize = 32;
 const INVALID_HANDLE: u32 = 0xc0000008;
 const INVALID_PARAMETER: u32 = 0xc000000d;
 const QUOTA_EXCEEDED: u32 = 0xc0000044;
+const TIMEOUT: u32 = 0x102;
+const STILL_ACTIVE: u32 = 259;
+const UNSUCCESSFUL: u32 = 0xc0000001;
+const MAX_THREAD_ID: u32 = 0x3fff_ffef;
 
 unsafe extern "C" {
     fn wani_thread_stack(vm: *mut c_void, bytes: usize, base: *mut usize, top: *mut usize) -> i32;
@@ -21,8 +25,8 @@ unsafe extern "C" {
         context: *mut c_void,
         result: *mut usize,
     ) -> i32;
-    fn wani_thread_wait(handle: usize);
-    fn wani_thread_close(handle: usize);
+    fn wani_native_thread_wait(handle: usize, timed: bool, ticks: i64) -> u32;
+    fn wani_native_thread_close(handle: usize);
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
 }
@@ -83,23 +87,40 @@ impl Drop for Stack {
     }
 }
 
+struct ThreadExit {
+    code: u32,
+    fuel: u64,
+    error: Option<wasmtime::Error>,
+}
+
 type ThreadOutcome = Result<(u32, u64)>;
 
 struct Thread {
     handle: usize,
-    outcome: Arc<Lock<Option<ThreadOutcome>>>,
+    outcome: Arc<Lock<ThreadExit>>,
 }
 
 impl Thread {
-    fn join(self) -> ThreadOutcome {
-        unsafe { wani_thread_wait(self.handle) };
-        self.outcome.lock().take().unwrap()
+    fn wait(&self, timeout: Option<i64>) -> u32 {
+        unsafe { wani_native_thread_wait(self.handle, timeout.is_some(), timeout.unwrap_or(0)) }
+    }
+
+    fn await_exit(&self) {
+        assert_eq!(self.wait(None), 0);
+    }
+
+    fn exit_code(&self) -> core::result::Result<u32, u32> {
+        match self.wait(Some(0)) {
+            TIMEOUT => Ok(STILL_ACTIVE),
+            0 => Ok(self.outcome.lock().code),
+            status => Err(status),
+        }
     }
 }
 
 impl Drop for Thread {
     fn drop(&mut self) {
-        unsafe { wani_thread_close(self.handle) };
+        unsafe { wani_native_thread_close(self.handle) };
     }
 }
 
@@ -107,7 +128,14 @@ struct Registry {
     next_id: u32,
     closing: bool,
     unreaped: usize,
-    threads: Vec<(u32, Thread)>,
+    threads: Vec<ThreadEntry>,
+    detached_error: Option<wasmtime::Error>,
+}
+
+struct ThreadEntry {
+    id: u32,
+    thread: Arc<Thread>,
+    open: bool,
 }
 
 pub(crate) struct ThreadGroup {
@@ -176,6 +204,7 @@ impl ThreadGroup {
                 closing: false,
                 unreaped: 0,
                 threads: Vec::new(),
+                detached_error: None,
             }),
             space,
             address_bits,
@@ -193,7 +222,20 @@ impl ThreadGroup {
         if registry.closing {
             return Err(INVALID_PARAMETER);
         }
-        if registry.unreaped >= THREAD_LIMIT || registry.next_id == u32::MAX {
+        let mut index = 0;
+        while index < registry.threads.len() {
+            let entry = &registry.threads[index];
+            if !entry.open && entry.thread.wait(Some(0)) == 0 {
+                let entry = registry.threads.swap_remove(index);
+                if let Some(error) = entry.thread.outcome.lock().error.take() {
+                    registry.detached_error.get_or_insert(error);
+                }
+                registry.unreaped -= 1;
+            } else {
+                index += 1;
+            }
+        }
+        if registry.unreaped >= THREAD_LIMIT || registry.next_id > MAX_THREAD_ID {
             return Err(QUOTA_EXCEEDED);
         }
         let id = registry.next_id;
@@ -214,7 +256,11 @@ impl ThreadGroup {
         if status < 0 {
             return Err(status as u32);
         }
-        let outcome = Arc::new(Lock::new(None));
+        let outcome = Arc::new(Lock::new(ThreadExit {
+            code: STILL_ACTIVE,
+            fuel: 0,
+            error: None,
+        }));
         let task = Box::new(Task {
             group: self.clone(),
             outcome: outcome.clone(),
@@ -237,35 +283,75 @@ impl ThreadGroup {
         }
         registry.next_id += 1;
         registry.unreaped += 1;
-        registry.threads.push((id, Thread { handle, outcome }));
+        registry.threads.push(ThreadEntry {
+            id,
+            thread: Arc::new(Thread { handle, outcome }),
+            open: true,
+        });
         Ok(id)
     }
 
-    fn take(&self, id: u32) -> Option<Thread> {
-        let mut registry = self.registry.lock();
-        let index = registry
+    fn find(&self, id: u32) -> Option<Arc<Thread>> {
+        self.registry
+            .lock()
             .threads
             .iter()
-            .position(|(candidate, _)| *candidate == id)?;
-        Some(registry.threads.swap_remove(index).1)
+            .find(|entry| entry.id == id && entry.open)
+            .map(|entry| entry.thread.clone())
     }
 
-    fn join(&self, thread: Thread) -> ThreadOutcome {
-        let result = thread.join();
-        self.registry.lock().unreaped -= 1;
-        result
+    fn close(&self, id: u32) -> u32 {
+        let mut registry = self.registry.lock();
+        let Some(entry) = registry
+            .threads
+            .iter_mut()
+            .find(|entry| entry.id == id && entry.open)
+        else {
+            return INVALID_HANDLE;
+        };
+        entry.open = false;
+        0
+    }
+
+    fn join(&self, id: u32) -> Result<core::result::Result<(u32, u64), u32>> {
+        let Some(thread) = self.find(id) else {
+            return Ok(Err(INVALID_HANDLE));
+        };
+        thread.await_exit();
+        let mut registry = self.registry.lock();
+        let Some(index) = registry
+            .threads
+            .iter()
+            .position(|entry| entry.id == id && entry.open)
+        else {
+            return Ok(Err(INVALID_HANDLE));
+        };
+        registry.threads.swap_remove(index);
+        registry.unreaped -= 1;
+        let mut outcome = thread.outcome.lock();
+        if let Some(error) = outcome.error.take() {
+            return Err(error);
+        }
+        Ok(Ok((outcome.code, core::mem::take(&mut outcome.fuel))))
     }
 
     pub(crate) fn finish(&self) -> Result<()> {
-        {
+        let threads: Vec<_> = {
             let mut registry = self.registry.lock();
             registry.closing = true;
+            registry
+                .threads
+                .iter()
+                .map(|entry| entry.thread.clone())
+                .collect()
+        };
+        for thread in threads {
+            thread.await_exit();
         }
-        let mut first_error = None;
-        loop {
-            let thread = self.registry.lock().threads.pop();
-            let Some((_, thread)) = thread else { break };
-            if let Err(error) = self.join(thread) {
+        let mut registry = self.registry.lock();
+        let mut first_error = registry.detached_error.take();
+        for entry in registry.threads.drain(..) {
+            if let Some(error) = entry.thread.outcome.lock().error.take() {
                 first_error.get_or_insert(error);
             }
         }
@@ -275,7 +361,7 @@ impl ThreadGroup {
 
 struct Task {
     group: Arc<ThreadGroup>,
-    outcome: Arc<Lock<Option<ThreadOutcome>>>,
+    outcome: Arc<Lock<ThreadExit>>,
     stack: Stack,
     id: u32,
     function: u32,
@@ -323,9 +409,9 @@ impl Task {
                 instance.get_typed_func::<(u32, u64), u32>(&mut store, "wani_thread_start")?;
             entry.call(&mut store, (self.function, self.argument))
         };
-        let code = match (store.data().exit_code, result) {
-            (Some(_), _) => wasmtime::bail!("process_exit was called on a secondary thread"),
-            (None, result) => result?,
+        let code = match store.data().thread_exit_code {
+            Some(code) => code,
+            None => result?,
         };
         Ok((code, store.get_fuel()?))
     }
@@ -333,13 +419,36 @@ impl Task {
 
 unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
     let task = unsafe { Box::from_raw(context.cast::<Task>()) };
-    let result = task.run();
-    *task.outcome.lock() = Some(result);
+    let outcome = match task.run() {
+        Ok((code, fuel)) => ThreadExit {
+            code,
+            fuel,
+            error: None,
+        },
+        Err(error) => ThreadExit {
+            code: UNSUCCESSFUL,
+            fuel: 0,
+            error: Some(error),
+        },
+    };
+    *task.outcome.lock() = outcome;
     0
 }
 
 fn write_u32(space: AddressSpace, address: usize, value: u32) -> Result<()> {
     wasmtime::WaniAddressSpace::write(&space, address, &value.to_le_bytes())
+}
+
+fn refund_fuel(caller: &mut Caller<'_, Session>, unused: u64) -> Result<()> {
+    let fuel = caller.get_fuel()?;
+    caller.set_fuel(fuel + unused)
+}
+
+#[derive(Clone, Copy)]
+enum Output {
+    Spawn,
+    Join,
+    ExitCode,
 }
 
 pub(crate) fn link(
@@ -360,55 +469,118 @@ pub(crate) fn link(
         Val::I64(value) => *value as u64,
         _ => unreachable!(),
     };
-    let handler = match name {
+    let (operation, ty) = match name {
         "thread_id" => {
             linker.func_wrap("wani_v3", name, |caller: Caller<'_, Session>| {
                 caller.data().thread_id
             })?;
             return Ok(true);
         }
+        "thread_exit" => {
+            linker.func_wrap(
+                "wani_v3",
+                name,
+                |mut caller: Caller<'_, Session>, code: u32| -> Result<()> {
+                    caller.data_mut().thread_exit_code = Some(code);
+                    Err(wasmtime::Trap::UnreachableCodeReached.into())
+                },
+            )?;
+            return Ok(true);
+        }
+        "thread_wait" => {
+            linker.func_wrap(
+                "wani_v3",
+                name,
+                |mut caller: Caller<'_, Session>, id: u32, mode: u32, ticks: i64| -> Result<u32> {
+                    let timeout = match mode {
+                        0 => None,
+                        1 => Some(ticks),
+                        _ => return Ok(INVALID_PARAMETER),
+                    };
+                    if id == caller.data().thread_id {
+                        return Ok(INVALID_PARAMETER);
+                    }
+                    let Some(thread) = caller
+                        .data()
+                        .threads
+                        .as_ref()
+                        .and_then(|group| group.find(id))
+                    else {
+                        return Ok(INVALID_HANDLE);
+                    };
+                    let status = thread.wait(timeout);
+                    if status == 0 {
+                        let unused = core::mem::take(&mut thread.outcome.lock().fuel);
+                        refund_fuel(&mut caller, unused)?;
+                    }
+                    Ok(status)
+                },
+            )?;
+            return Ok(true);
+        }
+        "thread_close" => {
+            linker.func_wrap("wani_v3", name, |caller: Caller<'_, Session>, id: u32| {
+                caller
+                    .data()
+                    .threads
+                    .as_ref()
+                    .map_or(INVALID_HANDLE, |group| group.close(id))
+            })?;
+            return Ok(true);
+        }
         "thread_spawn" => (
-            true,
+            Output::Spawn,
             FuncType::new(
                 linker.engine(),
                 [ValType::I32, pointer(), pointer()],
                 [ValType::I32],
             ),
         ),
-        "thread_join" => (
-            false,
+        "thread_join" | "thread_exit_code" => (
+            if name == "thread_join" {
+                Output::Join
+            } else {
+                Output::ExitCode
+            },
             FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]),
         ),
         _ => return Ok(false),
     };
-    let (spawn, ty) = handler;
     linker.func_new("wani_v3", name, ty, move |mut caller, args, results| {
         let id = args[0].unwrap_i32() as u32;
         let output = address(args.last().unwrap()) as usize;
         let status = if let Some(group) = caller.data().threads.clone() {
             // Validate the output before creating or reaping a thread.
             space.check_writable(output, 4)?;
-            if spawn {
-                let fuel = caller.get_fuel()?;
-                let child_fuel = fuel / 2;
-                match group.spawn(id, address(&args[1]), child_fuel) {
-                    Ok(thread_id) => {
+            let result = match operation {
+                Output::Spawn => {
+                    let fuel = caller.get_fuel()?;
+                    let child_fuel = fuel / 2;
+                    let result = group.spawn(id, address(&args[1]), child_fuel);
+                    if result.is_ok() {
                         caller.set_fuel(fuel - child_fuel)?;
-                        write_u32(space, output, thread_id)?;
-                        0
                     }
-                    Err(error) => error,
+                    result
                 }
-            } else if id == caller.data().thread_id {
-                INVALID_PARAMETER
-            } else if let Some(thread) = group.take(id) {
-                let (code, unused) = group.join(thread)?;
-                let fuel = caller.get_fuel()?;
-                caller.set_fuel(fuel + unused)?;
-                write_u32(space, output, code)?;
-                0
-            } else {
-                INVALID_HANDLE
+                Output::Join if id == caller.data().thread_id => Err(INVALID_PARAMETER),
+                Output::Join => match group.join(id)? {
+                    Ok((code, unused)) => {
+                        refund_fuel(&mut caller, unused)?;
+                        Ok(code)
+                    }
+                    Err(status) => Err(status),
+                },
+                Output::ExitCode => group
+                    .find(id)
+                    .ok_or(INVALID_HANDLE)
+                    .and_then(|thread| thread.exit_code()),
+            };
+            match result {
+                Ok(value) => {
+                    write_u32(space, output, value)?;
+                    0
+                }
+                Err(status) => status,
             }
         } else {
             INVALID_PARAMETER

@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <windows.h>
+#include <winternl.h>
+#include <stdint.h>
+
+static _Thread_local volatile DWORD tls_value = 11;
+static LONG ready;
+static LONG release_worker;
+static CRITICAL_SECTION section;
+static DWORD total;
+static DWORD slot;
+
+static BOOL exercise_shared_state(void)
+{
+    const HANDLE heap = GetProcessHeap();
+    for (DWORD i = 0; i < 200; ++i) {
+        DWORD* value = HeapAlloc(heap, 0, sizeof(*value));
+        if (!value) return FALSE;
+        *value = i;
+        value = HeapReAlloc(heap, HEAP_ZERO_MEMORY, value, (i % 57 + 2) * sizeof(*value));
+        if (!value || *value != i || value[1] || !HeapFree(heap, 0, value)) return FALSE;
+        EnterCriticalSection(&section);
+        if (!TryEnterCriticalSection(&section)) return FALSE;
+        ++total;
+        LeaveCriticalSection(&section);
+        LeaveCriticalSection(&section);
+    }
+    return TRUE;
+}
+
+struct Context {
+    DWORD parent;
+    TEB* teb;
+    BOOL explicit_exit;
+};
+
+static DWORD WINAPI run(void* argument)
+{
+    const struct Context* context = argument;
+    TEB* teb = NtCurrentTeb();
+    if (GetCurrentThreadId() == context->parent || teb == context->teb ||
+        teb->Peb != context->teb->Peb || teb->ClientId.UniqueThread != ULongToHandle(GetCurrentThreadId()) ||
+        tls_value != 11 || GetLastError() != 0) return 1;
+    if (TlsGetValue(slot) || GetLastError() || !TlsSetValue(slot, (void*)(uintptr_t)61)) return 13;
+    tls_value = 29;
+    SetLastError(31);
+    __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
+    WakeByAddressSingle(&ready);
+    LONG expected = 0;
+    while (!__atomic_load_n(&release_worker, __ATOMIC_ACQUIRE))
+        if (!WaitOnAddress(&release_worker, &expected, sizeof(expected), INFINITE)) return 2;
+    if (tls_value != 29 || GetLastError() != 31) return 3;
+    if (TlsGetValue(slot) != (void*)(uintptr_t)61) return 14;
+    if (!exercise_shared_state()) return 10;
+    if (context->explicit_exit) ExitThread(47);
+    return 53;
+}
+
+static DWORD WINAPI exit_process(void* argument)
+{
+    if (argument) {
+        ExitProcess(73);
+    }
+    LONG expected = 0;
+    while (!__atomic_load_n(&release_worker, __ATOMIC_ACQUIRE))
+        WaitOnAddress(&release_worker, &expected, sizeof(expected), INFINITE);
+    return 1;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2) {
+        const BOOL use_child = argv[1][0] == 'c';
+        HANDLE thread = CreateThread(NULL, 0, exit_process, (void*)(uintptr_t)use_child, 0, NULL);
+        if (!thread) return 20;
+        if (!use_child) ExitProcess(71);
+        WaitForSingleObject(thread, INFINITE);
+        return 21;
+    }
+    struct Context context = {GetCurrentThreadId(), NtCurrentTeb(), FALSE};
+    tls_value = 13;
+    SetLastError(17);
+    InitializeCriticalSection(&section);
+    DWORD slots[65];
+    for (unsigned index = 0; index < 65; ++index) {
+        slots[index] = TlsAlloc();
+        if (slots[index] == TLS_OUT_OF_INDEXES) return 15;
+    }
+    slot = slots[64];
+    if (!TlsSetValue(slot, (void*)(uintptr_t)67)) return 16;
+    for (unsigned iteration = 0; iteration < 36; ++iteration) {
+        ready = 0;
+        release_worker = 0;
+        context.explicit_exit = iteration % 2;
+        DWORD id, code;
+        HANDLE thread = CreateThread(NULL, 0, run, &context, 0, &id);
+        if (!thread || id == context.parent) return 4;
+        LONG expected = 0;
+        while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) {
+            if (!GetExitCodeThread(thread, &code) || code != STILL_ACTIVE) return 5;
+            if (!WaitOnAddress(&ready, &expected, sizeof(expected), 100) && GetLastError() != ERROR_TIMEOUT) return 6;
+        }
+        SetLastError(17);
+        if (!GetExitCodeThread(thread, &code) || code != STILL_ACTIVE ||
+            WaitForSingleObject(thread, 0) != WAIT_TIMEOUT ||
+            WaitForSingleObject(thread, 1) != WAIT_TIMEOUT) return 7;
+        __atomic_store_n(&release_worker, 1, __ATOMIC_RELEASE);
+        WakeByAddressSingle(&release_worker);
+        if (!exercise_shared_state()) return 11;
+        if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
+            WaitForSingleObject(thread, 0) != WAIT_OBJECT_0 ||
+            !GetExitCodeThread(thread, &code) || code != (context.explicit_exit ? 47 : 53)) return 8;
+        if (tls_value != 13 || GetLastError() != 17 ||
+            !CloseHandle(thread) || CloseHandle(thread) || GetLastError() != ERROR_INVALID_HANDLE) return 9;
+        if (TlsGetValue(slot) != (void*)(uintptr_t)67) return 17;
+        SetLastError(17);
+    }
+    DeleteCriticalSection(&section);
+    if (total != 36 * 400) return 12;
+    if (!TlsFree(slot) || TlsAlloc() != slot || TlsGetValue(slot) || GetLastError()) return 18;
+    for (unsigned index = 0; index < 65; ++index) if (!TlsFree(slots[index])) return 19;
+    return 0;
+}

@@ -17,6 +17,8 @@
 #define WANI_MAX_ENVIRONMENT_BYTES 32767u
 /* Broker-issued handles stay below the guest-local handle range. */
 #define WANI_LOCAL_HANDLE_BASE UINT32_C(0x80000000)
+#define WANI_THREAD_HANDLE_BASE UINT32_C(0xc0000000)
+#define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
 #define WANI_INPUT_DIRECTORY 1u
 #define WANI_OUTPUT_DIRECTORY 2u
 #define WANI_OPEN_READ 1u
@@ -372,6 +374,11 @@ WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintpt
     uint32_t* thread_id);
 WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_id") uint32_t wani_thread_id(void);
+/* NT timeout ticks. With has_timeout zero the wait is indefinite. */
+WANI_IMPORT("thread_wait") uint32_t wani_thread_wait(uint32_t thread_id, uint32_t has_timeout, int64_t ticks);
+WANI_IMPORT("thread_close") uint32_t wani_thread_close(uint32_t thread_id);
+WANI_IMPORT("thread_exit_code") uint32_t wani_thread_exit_code(uint32_t thread_id, uint32_t* exit_code);
+WANI_IMPORT("thread_exit") void wani_thread_exit(uint32_t exit_code);
 
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);

@@ -51,7 +51,31 @@ typedef struct PrivateHeap {
 } PrivateHeap;
 static HeapBlock* blocks;
 static PrivateHeap* private_heaps;
+static WaniMutex heap_mutex;
 _Static_assert(sizeof(HeapBlock) % 16 == 0, "Heap block alignment");
+
+void wani_mutex_lock(WaniMutex* mutex)
+{
+    LONG unlocked = 0;
+    if (__atomic_compare_exchange_n(&mutex->state, &unlocked, 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+    while (__atomic_exchange_n(&mutex->state, 2, __ATOMIC_ACQUIRE) != 0) {
+        const LONG contended = 2;
+        if (RtlWaitOnAddress(&mutex->state, &contended, sizeof(contended), NULL)) __builtin_trap();
+    }
+}
+
+void wani_mutex_unlock(WaniMutex* mutex)
+{
+    if (__atomic_exchange_n(&mutex->state, 0, __ATOMIC_RELEASE) == 2)
+        RtlWakeAddressSingle(&mutex->state);
+}
+
+static WaniMutex* lock_heap(void)
+{
+    wani_mutex_lock(&heap_mutex);
+    return &heap_mutex;
+}
 
 static PrivateHeap** find_private_heap(HANDLE heap)
 {
@@ -69,6 +93,7 @@ static HeapBlock* find_live_block(HANDLE heap, const void* pointer)
 
 BOOL wani_heap_contains(const void* pointer, size_t minimum)
 {
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     const HeapBlock* block = find_live_block(process_heap, pointer);
     return block && minimum <= block->size;
 }
@@ -121,6 +146,7 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
 void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
 {
     if (flags & ~(HEAP_ZERO_MEMORY | HEAP_NO_SERIALIZE)) return NULL;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     HeapBlock* block = allocate_block(heap, size);
     if (!block) return NULL;
     void* result = block + 1;
@@ -141,9 +167,8 @@ static void coalesce_free_blocks(void)
     }
 }
 
-BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
+static BOOLEAN free_heap_block(HANDLE heap, void* pointer)
 {
-    if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
     if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
     if (!pointer) return TRUE;
     HeapBlock* released = find_live_block(heap, pointer);
@@ -154,9 +179,17 @@ BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
     return TRUE;
 }
 
+BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
+{
+    if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
+    return free_heap_block(heap, pointer);
+}
+
 void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
 {
     if (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY | HEAP_NO_SERIALIZE)) return NULL;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     HeapBlock* block = find_live_block(heap, pointer);
     if (!block) return NULL;
     const SIZE_T old_size = block->size;
@@ -167,16 +200,19 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
         return pointer;
     }
     if (flags & HEAP_REALLOC_IN_PLACE_ONLY) return NULL;
-    void* replacement = RtlAllocateHeap(heap, flags, size);
-    if (!replacement) return NULL;
+    HeapBlock* allocated = allocate_block(heap, size);
+    if (!allocated) return NULL;
+    void* replacement = allocated + 1;
     memcpy(replacement, pointer, old_size);
-    RtlFreeHeap(heap, 0, pointer);
+    if (flags & HEAP_ZERO_MEMORY) memset((unsigned char*)replacement + old_size, 0, size - old_size);
+    free_heap_block(heap, pointer);
     return replacement;
 }
 
 SIZE_T WINAPI RtlSizeHeap(HANDLE heap, ULONG flags, const void* pointer)
 {
     if (flags & ~HEAP_NO_SERIALIZE) return (SIZE_T)-1;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     const HeapBlock* block = find_live_block(heap, pointer);
     return block ? block->size : (SIZE_T)-1;
 }
@@ -186,13 +222,15 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
 {
     if ((flags & ~(HEAP_NO_SERIALIZE | HEAP_GROWABLE)) || base || lock || parameters) return NULL;
     if (reserve && commit > reserve) return NULL;
-    PrivateHeap* heap = RtlAllocateHeap(process_heap, 0, sizeof(*heap));
-    if (!heap) return NULL;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* guard = lock_heap();
+    HeapBlock* header = allocate_block(process_heap, sizeof(PrivateHeap));
+    if (!header) return NULL;
+    PrivateHeap* heap = (PrivateHeap*)(header + 1);
     const SIZE_T initial = reserve ? reserve : commit;
     if (initial) {
         HeapBlock* block = allocate_block(process_heap, initial);
         if (!block) {
-            RtlFreeHeap(process_heap, 0, heap);
+            free_heap_block(process_heap, heap);
             return NULL;
         }
         block->owner = heap;
@@ -206,6 +244,7 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
 
 HANDLE WINAPI RtlDestroyHeap(HANDLE heap)
 {
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     PrivateHeap** link = find_private_heap(heap);
     if (!*link) return heap;
     *link = (*link)->next;
@@ -215,12 +254,13 @@ HANDLE WINAPI RtlDestroyHeap(HANDLE heap)
             block->size = HEAP_BLOCK_FREE;
         }
     }
-    RtlFreeHeap(process_heap, 0, heap);
+    free_heap_block(process_heap, heap);
     return NULL;
 }
 
 ULONG WINAPI RtlGetProcessHeaps(ULONG capacity, HANDLE* output)
 {
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     ULONG count = 1;
     if (capacity) output[0] = process_heap;
     for (PrivateHeap* heap = private_heaps; heap; heap = heap->next) {
@@ -233,6 +273,7 @@ ULONG WINAPI RtlGetProcessHeaps(ULONG capacity, HANDLE* output)
 BOOLEAN WINAPI RtlValidateHeap(HANDLE heap, ULONG flags, const void* pointer)
 {
     if (flags & ~HEAP_NO_SERIALIZE) return FALSE;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
     for (const HeapBlock* block = blocks; block; block = block->next) {
         const uintptr_t address = (uintptr_t)block;
@@ -249,6 +290,7 @@ NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE heap, HEAP_INFORMATION_CLASS kind
     void* output, SIZE_T capacity, SIZE_T* required)
 {
     if (kind != HeapCompatibilityInformation) return STATUS_INVALID_INFO_CLASS;
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
     if (heap != process_heap && !*find_private_heap(heap)) return STATUS_ACCESS_VIOLATION;
     if (required) *required = sizeof(ULONG);
     if (capacity < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
@@ -260,35 +302,96 @@ NTSTATUS WINAPI RtlQueryHeapInformation(HANDLE heap, HEAP_INFORMATION_CLASS kind
 
 NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, ULONG spin, ULONG flags)
 {
-    (void)spin;
-    if (flags & ~RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO) return STATUS_INVALID_PARAMETER;
+    if ((flags & ~(RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO | RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO)) ||
+        (flags & RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO && flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO))
+        return STATUS_INVALID_PARAMETER;
     memset(section, 0, sizeof(*section));
     section->LockCount = -1;
+    section->SpinCount = spin;
+    if (flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO) return STATUS_SUCCESS;
     section->DebugInfo = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*section->DebugInfo));
     if (!section->DebugInfo) return STATUS_NO_MEMORY;
     section->DebugInfo->CriticalSection = section;
     return STATUS_SUCCESS;
 }
+
+NTSTATUS WINAPI RtlInitializeCriticalSectionAndSpinCount(RTL_CRITICAL_SECTION* section, ULONG spin)
+{
+    return RtlInitializeCriticalSectionEx(section, spin, 0);
+}
+
+NTSTATUS WINAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* section)
+{
+    return RtlInitializeCriticalSectionEx(section, 0, 0);
+}
+
+BOOL WINAPI RtlTryEnterCriticalSection(RTL_CRITICAL_SECTION* section)
+{
+    const HANDLE self = (HANDLE)(uintptr_t)wani_thread_id();
+    if (__atomic_load_n(&section->OwningThread, __ATOMIC_RELAXED) != self) {
+        LONG unlocked = -1;
+        if (!__atomic_compare_exchange_n(&section->LockCount, &unlocked, 0, FALSE,
+            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return FALSE;
+        __atomic_store_n(&section->OwningThread, self, __ATOMIC_RELAXED);
+    }
+    ++section->RecursionCount;
+    return TRUE;
+}
+
 NTSTATUS WINAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* section)
 {
-    ++section->RecursionCount;
-    ++section->LockCount;
-    section->OwningThread = (HANDLE)(uintptr_t)1;
+    if (!RtlTryEnterCriticalSection(section)) {
+        const LONG contended = 1;
+        while (__atomic_exchange_n(&section->LockCount, contended, __ATOMIC_ACQUIRE) != -1) {
+            if (RtlWaitOnAddress(&section->LockCount, &contended, sizeof(contended), NULL)) __builtin_trap();
+        }
+        __atomic_store_n(&section->OwningThread, (HANDLE)(uintptr_t)wani_thread_id(), __ATOMIC_RELAXED);
+        section->RecursionCount = 1;
+    }
     return STATUS_SUCCESS;
 }
 NTSTATUS WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* section)
 {
-    if (section->RecursionCount <= 0) __builtin_trap();
-    --section->LockCount;
-    if (!--section->RecursionCount) section->OwningThread = NULL;
+    if (__atomic_load_n(&section->OwningThread, __ATOMIC_RELAXED) != (HANDLE)(uintptr_t)wani_thread_id())
+        __builtin_trap();
+    if (!--section->RecursionCount) {
+        __atomic_store_n(&section->OwningThread, NULL, __ATOMIC_RELAXED);
+        if (__atomic_exchange_n(&section->LockCount, -1, __ATOMIC_RELEASE) == 1)
+            RtlWakeAddressSingle(&section->LockCount);
+    }
     return STATUS_SUCCESS;
 }
 NTSTATUS WINAPI RtlDeleteCriticalSection(RTL_CRITICAL_SECTION* section)
 {
-    if (section->RecursionCount) __builtin_trap();
-    RtlFreeHeap(GetProcessHeap(), 0, section->DebugInfo);
+    if (__atomic_load_n(&section->LockCount, __ATOMIC_RELAXED) != -1) __builtin_trap();
+    if (section->DebugInfo) RtlFreeHeap(GetProcessHeap(), 0, section->DebugInfo);
     section->DebugInfo = NULL;
     return STATUS_SUCCESS;
+}
+
+void WINAPI InitializeCriticalSection(CRITICAL_SECTION* section)
+{
+    if (RtlInitializeCriticalSection(section)) __builtin_trap();
+}
+
+void WINAPI EnterCriticalSection(CRITICAL_SECTION* section)
+{
+    RtlEnterCriticalSection(section);
+}
+
+void WINAPI LeaveCriticalSection(CRITICAL_SECTION* section)
+{
+    RtlLeaveCriticalSection(section);
+}
+
+void WINAPI DeleteCriticalSection(CRITICAL_SECTION* section)
+{
+    RtlDeleteCriticalSection(section);
+}
+
+BOOL WINAPI TryEnterCriticalSection(CRITICAL_SECTION* section)
+{
+    return RtlTryEnterCriticalSection(section);
 }
 
 void WINAPI RtlInitUnicodeString(UNICODE_STRING* string, const WCHAR* value)
@@ -319,8 +422,10 @@ size_t wcslen(const WCHAR* string)
 
 /* Each change publishes a complete environment block, so allocation failure
  * preserves the previous block. */
-void WINAPI RtlAcquirePebLock(void) {}
-void WINAPI RtlReleasePebLock(void) {}
+static RTL_CRITICAL_SECTION peb_lock = {.LockCount = -1};
+
+void WINAPI RtlAcquirePebLock(void) { RtlEnterCriticalSection(&peb_lock); }
+void WINAPI RtlReleasePebLock(void) { RtlLeaveCriticalSection(&peb_lock); }
 
 static RTL_USER_PROCESS_PARAMETERS* current_parameters(void)
 {

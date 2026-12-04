@@ -139,13 +139,14 @@ extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* conte
     return status;
 }
 
-extern "C" void wani_thread_wait(std::uintptr_t handle)
+extern "C" NTSTATUS wani_native_thread_wait(std::uintptr_t handle, bool timed, std::int64_t ticks)
 {
-    if (NtWaitForSingleObject(reinterpret_cast<HANDLE>(handle), FALSE, nullptr) != STATUS_SUCCESS)
-        wani_engine_abort();
+    LARGE_INTEGER timeout{};
+    timeout.QuadPart = ticks;
+    return NtWaitForSingleObject(reinterpret_cast<HANDLE>(handle), FALSE, timed ? &timeout : nullptr);
 }
 
-extern "C" void wani_thread_close(std::uintptr_t handle)
+extern "C" void wani_native_thread_close(std::uintptr_t handle)
 {
     if (NtClose(reinterpret_cast<HANDLE>(handle)) < 0) wani_engine_abort();
 }

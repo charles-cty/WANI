@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK builds single-threaded wasm32 and wasm64 C programs that use integer
+The guest SDK builds wasm32 and wasm64 C programs that use integer
 operations and define either `int main(void)` or `int main(int argc, char** argv)`.
 It supports a subset of Win32 for files, directories, volumes, standard streams,
 the current process, memory, clocks, and system random numbers. The
@@ -34,6 +34,22 @@ The script requires exactly one standard C `main` and rejects missing link
 dependencies. Some declarations in the WINE headers have no implementation
 in the SDK. Some functions link successfully and then reject unsupported
 operations at runtime.
+
+## Threads
+
+`CreateThread` accepts a start routine and an argument. Pass zero for stack
+size and creation flags, and null for security attributes. Each secondary
+thread receives a 64 KiB stack, an independent TEB and C thread-local
+storage. Threads share the process heap, address space and global data.
+Use `TlsAlloc`, `TlsGetValue`, `TlsSetValue`, and `TlsFree` for dynamic TLS
+slots. The process heap and critical sections serialize concurrent callers.
+
+`WaitForSingleObject` supports polling, finite timeouts and indefinite waits
+on thread handles. Read completion with `GetExitCodeThread` and release the
+handle with `CloseHandle`. A thread supplies its exit code by returning from
+the start routine or calling `ExitThread`. Closing the handle leaves the
+thread running. The worker waits for outstanding threads when main returns.
+`ExitProcess` ends the session with the supplied code from any thread.
 
 ## Compile with Zig
 

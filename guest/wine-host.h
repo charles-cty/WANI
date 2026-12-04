@@ -3,14 +3,34 @@
 #define WANI_WINE_HOST_H
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
 #include "winerror.h"
 #include "ntstatus.h"
+#include "common/guest_abi.h"
 WCHAR* wani_command_line(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
+static inline uint32_t wani_thread_handle_id(HANDLE handle)
+{
+    const uintptr_t value = (uintptr_t)handle;
+    return value > WANI_THREAD_HANDLE_BASE && value < WANI_PSEUDOHANDLE_BASE ?
+        (uint32_t)(value - WANI_THREAD_HANDLE_BASE) : 0;
+}
+
+typedef struct {
+    LONG state;
+} WaniMutex;
+
+void wani_mutex_lock(WaniMutex* mutex);
+void wani_mutex_unlock(WaniMutex* mutex);
+static inline void wani_mutex_release(WaniMutex** mutex)
+{
+    wani_mutex_unlock(*mutex);
+}
+
 static inline BOOL set_ntstatus(NTSTATUS status)
 {
     if (status) SetLastError(RtlNtStatusToDosError(status));

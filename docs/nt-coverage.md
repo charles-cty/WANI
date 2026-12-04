@@ -16,7 +16,7 @@ entry points. The tables describe the supported modes and workflows.
 | `NtOpenFile` | Open existing files and directories by grant path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
@@ -185,8 +185,8 @@ alone to clear the settable attributes.
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Deletion by path, directory rename, overwrite of existing output
-files, file mapping, asynchronous I/O, process creation, threads, registry access, and
-synchronization objects are outside this implementation.
+files, file mapping, asynchronous I/O, process creation, registry access, and
+named synchronization objects are outside this implementation.
 
 ## Handle attributes
 
@@ -421,8 +421,8 @@ by WINE and selects Windows NT version semantics. WINE's debug trace and warning
 messages are disabled with its own build switches.
 
 Clang compiles each complete translation unit to an object. The guest archive
-contains those objects, the NT adapters, startup, last-error accessors, memory primitives, and single-threaded
-heap/critical-section support. The WASM linker discards unreachable functions. A reachable function
+contains those objects, the NT adapters, startup, last-error accessors, memory primitives,
+heap and critical section support, and thread entry points. The WASM linker discards unreachable functions. A reachable function
 with a missing dependency fails to link.
 
 The tested Win32 additions are `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
@@ -565,4 +565,5 @@ workflows that combine the families, using independent programs as test cases.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests check the session quota and reuse of released pages | Address reservation independent of physical backing, access protection, mappings, C runtime coverage, and loader behavior |
-| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models. Threads and synchronization are deferred |
+| Thread and synchronization | wasm32 and wasm64 SDK tests cover thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Alertable waits, suspended thread creation, and named synchronization objects |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |
