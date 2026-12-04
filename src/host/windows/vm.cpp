@@ -576,6 +576,22 @@ std::uint32_t GuestVm::wake(std::uintptr_t address, std::uint32_t count)
 {
     if (!count) return 0;
     VmLock locked(lock_);
+    return wake_locked(address, count);
+}
+
+NTSTATUS GuestVm::notify(std::uintptr_t address, std::uint32_t count, std::uint32_t& woken)
+{
+    constexpr auto bytes = sizeof(std::uint32_t);
+    if (address % bytes) return STATUS_INVALID_PARAMETER;
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
+    woken = wake_locked(address, count);
+    return STATUS_SUCCESS;
+}
+
+std::uint32_t GuestVm::wake_locked(std::uintptr_t address, std::uint32_t count)
+{
     auto& queue = wait_queue(address);
     std::uint32_t woken = 0;
     for (auto* waiter = queue.first; waiter && woken < count;) {

@@ -130,6 +130,23 @@ extern "C" NTSTATUS wani_vm_fill(wani::host::GuestVm* vm, std::uintptr_t destina
     return vm->fill(destination, value, bytes);
 }
 
+extern "C" bool wani_vm_can_read(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
+{
+    return vm->can_access(address, bytes, false);
+}
+
+extern "C" NTSTATUS wani_vm_wait(wani::host::GuestVm* vm, std::uintptr_t address, std::uint64_t expected,
+    std::uint32_t bytes, std::int64_t timeout_ns, std::uint32_t* outcome)
+{
+    return vm->wait(address, expected, bytes, timeout_ns, *outcome);
+}
+
+extern "C" NTSTATUS wani_vm_notify(wani::host::GuestVm* vm, std::uintptr_t address, std::uint32_t count,
+    std::uint32_t* woken)
+{
+    return vm->notify(address, count, *woken);
+}
+
 extern "C" std::int32_t wasmtime_mmap_new(std::size_t size, unsigned flags, void** result)
 {
     void* base = nullptr;

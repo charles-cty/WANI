@@ -50,6 +50,7 @@ public:
     NTSTATUS wait(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes,
         std::int64_t timeout_ns, std::uint32_t& outcome);
     std::uint32_t wake(std::uintptr_t address, std::uint32_t count);
+    NTSTATUS notify(std::uintptr_t address, std::uint32_t count, std::uint32_t& woken);
 
 private:
     struct Region;
@@ -61,6 +62,7 @@ private:
         void remove(Waiter& waiter);
     };
     WaitQueue& wait_queue(std::uintptr_t address);
+    std::uint32_t wake_locked(std::uintptr_t address, std::uint32_t count);
     Region* containing(std::uintptr_t address) const;
     NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
     NTSTATUS split(Region* region, std::uintptr_t boundary);

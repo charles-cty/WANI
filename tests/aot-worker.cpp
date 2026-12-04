@@ -112,8 +112,12 @@ int wmain(int argc, wchar_t** argv)
                 return 0;
             if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
                 return 0;
-            if (expected == L"bulk-fault") return 0;
+            if (expected == L"bulk-fault" || expected == L"atomic-bounds") return 0;
         }
+        if (expected == L"atomic-misaligned" && !result.success &&
+            diagnostic.find("unaligned atomic") != std::string_view::npos) return 0;
+        if (expected == L"atomic-unshared" && !result.success &&
+            diagnostic.find("atomic wait on non-shared memory") != std::string_view::npos) return 0;
         if (expected == L"out-of-fuel" && !result.success &&
             diagnostic.find("all fuel consumed") != std::string_view::npos) return 0;
         if (expected == L"wrong-width" && !result.success &&

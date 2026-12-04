@@ -20,14 +20,30 @@ try {
         @{ Target = 'wasm64'; Define = ''; Outcome = 'wasm64-offset-overflow' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
-        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' }
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_MISALIGNED'; Outcome = 'atomic-misaligned' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_WAIT_UNSHARED'; Outcome = 'atomic-unshared' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_NOTIFY_UNSHARED'; Outcome = '37' }
     )) {
         $module = Join-Path $root 'guest.wasm'
-        $source = if ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
+        $atomics = $case.Define -like 'WANI_TEST_ATOMIC*'
+        $source = if ($atomics) { 'aot-atomic.S' } elseif ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
         $clangArgs = @("--target=$($case.Target)", '-O2', '-ffreestanding', '-nostdlib', '-mbulk-memory',
             '-Wl,--no-entry', '-Wl,--export-memory', '-Wl,--global-base=65536', '-Wl,--no-stack-first',
             '-Wl,--export=wani_main', '-o', $module, (Join-Path $PSScriptRoot $source))
         if ($case.Define) { $clangArgs += "-D$($case.Define)" }
+        $shared = $case.ContainsKey('Shared') -or ($atomics -and $case.Define -notlike '*_UNSHARED')
+        if ($atomics -or $shared) { $clangArgs += '-matomics' }
+        if ($shared) {
+            $clangArgs += '-Xlinker', '--extra-features=atomics,bulk-memory', '-Wl,--shared-memory',
+                '-Wl,--max-memory=4259840'
+        }
         & "$WasiSdkDirectory\bin\clang.exe" @clangArgs
         $width = if ($case.Outcome -eq 'wrong-width') { 'wasm64' } else { $case.Target }
         & "$BuildDirectory\aot-worker\wani_aot_tests.exe" $module $case.Outcome $width

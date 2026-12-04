@@ -2,7 +2,8 @@
 use alloc::{boxed::Box, string::String};
 use core::ffi::c_void;
 use wasmtime::{
-    LinearMemory, MemoryCreator, MemoryType, Result, Trap, WANI_LINEAR_BASE, WaniAddressSpace,
+    LinearMemory, MemoryCreator, MemoryType, Result, Trap, WANI_LINEAR_BASE, WaitResult,
+    WaniAddressSpace,
 };
 
 unsafe extern "C" {
@@ -13,6 +14,16 @@ unsafe extern "C" {
     fn wani_vm_write(vm: *mut c_void, address: usize, input: *const u8, bytes: usize) -> i32;
     fn wani_vm_copy(vm: *mut c_void, destination: usize, source: usize, bytes: usize) -> i32;
     fn wani_vm_fill(vm: *mut c_void, destination: usize, value: u8, bytes: usize) -> i32;
+    fn wani_vm_can_read(vm: *mut c_void, address: usize, bytes: usize) -> bool;
+    fn wani_vm_wait(
+        vm: *mut c_void,
+        address: usize,
+        expected: u64,
+        bytes: u32,
+        timeout_ns: i64,
+        outcome: *mut u32,
+    ) -> i32;
+    fn wani_vm_notify(vm: *mut c_void, address: usize, count: u32, woken: *mut u32) -> i32;
 }
 
 // The native caller owns the synchronized VM until the store and engine drop.
@@ -132,6 +143,14 @@ fn check_access(status: i32) -> Result<()> {
     }
 }
 
+fn check_atomic_status(status: i32) -> Result<(), Trap> {
+    match status as u32 {
+        0 => Ok(()),
+        0xc000000d => Err(Trap::HeapMisaligned),
+        _ => Err(Trap::MemoryOutOfBounds),
+    }
+}
+
 unsafe impl WaniAddressSpace for AddressSpace {
     fn read(&self, address: usize, output: &mut [u8]) -> Result<()> {
         check_access(unsafe { wani_vm_read(self.vm(), address, output.as_mut_ptr(), output.len()) })
@@ -147,5 +166,48 @@ unsafe impl WaniAddressSpace for AddressSpace {
 
     fn fill(&self, destination: usize, value: u8, bytes: usize) -> Result<()> {
         check_access(unsafe { wani_vm_fill(self.vm(), destination, value, bytes) })
+    }
+
+    fn check_atomic_access(&self, address: usize, bytes: u32) -> Result<(), Trap> {
+        let bytes = bytes as usize;
+        if !address.is_multiple_of(bytes) {
+            return Err(Trap::HeapMisaligned);
+        }
+        if !unsafe { wani_vm_can_read(self.vm(), address, bytes) } {
+            return Err(Trap::MemoryOutOfBounds);
+        }
+        Ok(())
+    }
+
+    fn atomic_wait(
+        &self,
+        address: usize,
+        expected: u64,
+        bytes: u32,
+        timeout_ns: i64,
+    ) -> Result<WaitResult, Trap> {
+        let mut outcome = 0;
+        check_atomic_status(unsafe {
+            wani_vm_wait(
+                self.vm(),
+                address,
+                expected,
+                bytes,
+                timeout_ns,
+                &mut outcome,
+            )
+        })?;
+        Ok(match outcome {
+            0 => WaitResult::Ok,
+            1 => WaitResult::Mismatch,
+            2 => WaitResult::TimedOut,
+            _ => unreachable!(),
+        })
+    }
+
+    fn atomic_notify(&self, address: usize, count: u32) -> Result<u32, Trap> {
+        let mut woken = 0;
+        check_atomic_status(unsafe { wani_vm_notify(self.vm(), address, count, &mut woken) })?;
+        Ok(woken)
     }
 }

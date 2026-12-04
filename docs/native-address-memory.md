@@ -63,6 +63,14 @@ destination access before copying or filling. `memory.copy` allows overlap.
 Section views can alias the same bytes. Code generation and optimization must
 preserve observable effects across these aliases and the guest memory order.
 
+Shared linear memory uses the same VM manager and serializes growth before
+publishing the new size. Atomic loads, stores, and read-modify-write
+instructions use native x64 instructions. `memory.atomic.wait32`,
+`memory.atomic.wait64`, and `memory.atomic.notify` use the worker's
+address wait queue and validate the entire word against guest mappings.
+Wasm atomic wait requires shared memory. Notify on readable non-shared
+memory returns zero.
+
 ## Faults
 
 The VEH attributes an exception using the active guest thread state, the
