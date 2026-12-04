@@ -524,6 +524,14 @@ size of the entire reservation, its original protection, and total committed
 bytes across all its pages. Pass a buffer at least as large as
 `WIN32_MEMORY_REGION_INFORMATION`. The Win32 result sets the `Private` flag.
 
+`ReadProcessMemory` and `WriteProcessMemory` copy between ranges in the
+current guest process. Use the process pseudohandle or a guest process handle
+with `PROCESS_VM_READ` for reads. For writes through a regular handle, use
+`PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE`.
+An inaccessible range returns `ERROR_PARTIAL_COPY`, reports zero bytes, and
+preserves the destination. `FlushInstructionCache` checks the process handle
+and succeeds. The AOT runtime keeps executable code outside guest mappings.
+
 `PrefetchVirtualMemory` accepts a nonempty range list and flags 0 or 1.
 Use a current-process handle with `PROCESS_VM_OPERATION` or its pseudohandle.
 The worker validates the range list and treats prefetch as advisory.

@@ -337,6 +337,11 @@ const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
+const char* vm_copy(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.copy(arguments[0], arguments[1], arguments[2]));
+}
+
 const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, ULONG protect,
     ACCESS_MASK access, std::uint32_t& id, NTSTATUS& status)
 {
@@ -1187,6 +1192,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},
+        {"vm_copy", {"ippp", vm_copy}},
         {"section_create", {"iIiiip", section_create}},
         {"section_map", {"iipIi", section_map}},
         {"section_unmap", {"ip", section_unmap}},

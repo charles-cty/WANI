@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 68 `wani_v3` function imports.
-The C++ worker binds 60 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 69 `wani_v3` function imports.
+The C++ worker binds 61 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -64,6 +64,7 @@ encoded as an unsigned 32-bit value.
 | `vm_reset` | Reset or discard pages while preserving their allocation |
 | `vm_query` | Query page state, protection, and allocation bounds |
 | `vm_readable` | Check whether the complete guest range is readable |
+| `vm_copy` | Copy between two guest ranges after checking both complete ranges. Overlapping ranges are allowed |
 | `address_wait` | Compare a guest word and wait for a wake or timeout if it matches |
 | `address_wake` | Wake up to the specified number of waiters at one guest address |
 | `thread_spawn` | Start a secondary thread at a guest function with one argument |
@@ -139,6 +140,7 @@ vm_protect(range:i32, protect:i32, previous_out:i32) -> i32
 vm_reset(range:i32, discard:i32) -> i32
 vm_query(address:i32, region_out:i32) -> i32
 vm_readable(address:i32, bytes:i32) -> i32
+vm_copy(destination:i32, source:i32, bytes:i32) -> i32
 address_wait(address:i32, expected:i64, bytes:i32, timeout_ns:i64, outcome_out:i32) -> i32
 address_wake(address:i32, count:i32, woken_out:i32) -> i32
 thread_spawn(function:i32, argument:i32, thread_id_out:i32) -> i32
@@ -189,8 +191,8 @@ text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capac
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
-The `vm_readable` length and `thread_spawn` argument also use the guest
-pointer width. VM and section range records hold a little-endian 64-bit
+The `vm_readable` and `vm_copy` lengths and the `thread_spawn` argument also
+use the guest pointer width. VM and section range records hold a little-endian 64-bit
 address and size in both guest widths. For `section_create`, file ID zero
 selects anonymous backing.
 
@@ -246,6 +248,11 @@ as it does after `wani_main` returns.
 `memory_usage` writes two little-endian 32-bit byte counts. The first is the
 session's commitment quota. The second is the number of bytes charged to
 guest mappings. The worker reads both from the VM manager.
+
+`vm_copy` runs inside the worker. It requires a readable source and a writable
+destination in managed guest memory. It holds the VM lock for validation and
+the copy. An inaccessible range returns `STATUS_ACCESS_VIOLATION` and preserves
+the destination. A zero length succeeds without accessing either address.
 
 `address_wait` compares a naturally aligned 1-, 2-, 4-, or 8-byte guest word
 with the low bytes of an expected value and enrolls the caller if they match.

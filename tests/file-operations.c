@@ -294,6 +294,46 @@ static int check_virtual_memory_handles(void)
     return 0;
 }
 
+static int check_process_memory_copy(void)
+{
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const SIZE_T page = system.dwPageSize;
+    const DWORD id = GetCurrentProcessId();
+    HANDLE reader = OpenProcess(PROCESS_VM_READ, FALSE, id);
+    HANDLE writer = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE, FALSE, id);
+    CHECK(reader && writer);
+    unsigned char* base = VirtualAlloc(NULL, 2 * page, MEM_RESERVE, PAGE_NOACCESS);
+    CHECK(base && VirtualAlloc(base, page, MEM_COMMIT, PAGE_READWRITE) == base);
+
+    unsigned char* end = base + page - 3;
+    const unsigned char input[] = {13, 47, 191};
+    unsigned char output[sizeof(input)] = {0};
+    SIZE_T copied = 99;
+    CHECK(WriteProcessMemory(writer, end, input, sizeof(input), &copied) && copied == sizeof(input));
+    CHECK(ReadProcessMemory(reader, end, output, sizeof(output), &copied) && copied == sizeof(output));
+    CHECK(output[0] == 13 && output[1] == 47 && output[2] == 191);
+    CHECK(FlushInstructionCache(GetCurrentProcess(), NULL, 0));
+    CHECK(!ReadProcessMemory(writer, end, output, sizeof(output), &copied) && GetLastError() == ERROR_ACCESS_DENIED);
+
+#ifdef __wasm__
+    CHECK(ReadProcessMemory(reader, end, end + 1, 2, NULL));
+    CHECK(end[0] == 13 && end[1] == 13 && end[2] == 47);
+    CHECK(!ReadProcessMemory(reader, end + 1, output, sizeof(output), &copied) &&
+        GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
+    CHECK(output[0] == 13 && output[1] == 47 && output[2] == 191);
+    CHECK(!WriteProcessMemory(writer, end + 1, input, sizeof(input), &copied) &&
+        GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
+    CHECK(end[0] == 13 && end[1] == 13 && end[2] == 47);
+    CHECK(!ReadProcessMemory(reader, end, (void*)(uintptr_t)1, 1, &copied) &&
+        GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
+#endif
+
+    CHECK(VirtualFree(base, 0, MEM_RELEASE));
+    CHECK(CloseHandle(reader) && CloseHandle(writer));
+    return 0;
+}
+
 static int check_virtual_memory_advice(void)
 {
     SYSTEM_INFO system;
@@ -491,6 +531,8 @@ int main(int argc, char** argv)
     if (wait_error) return wait_error;
     const int virtual_handles_error = check_virtual_memory_handles();
     if (virtual_handles_error) return virtual_handles_error;
+    const int process_memory_error = check_process_memory_copy();
+    if (process_memory_error) return process_memory_error;
     const int virtual_advice_error = check_virtual_memory_advice();
     if (virtual_advice_error) return virtual_advice_error;
     const int sparse_error = check_sparse_file();

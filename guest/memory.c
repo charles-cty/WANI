@@ -6,6 +6,36 @@
 _Static_assert(sizeof(wani_vm_range) == 16 && sizeof(wani_vm_region) == 56 &&
     offsetof(wani_vm_region, allocation_protect) == 40, "VM import record layout");
 
+static NTSTATUS copy_process_memory(HANDLE process, ACCESS_MASK access, void* destination,
+    const void* source, SIZE_T size, SIZE_T* transferred)
+{
+    NTSTATUS status = wani_check_process_access(process, access);
+    if (!status) {
+        status = (NTSTATUS)wani_copy_guest_memory(destination, source, size);
+        if (status == STATUS_ACCESS_VIOLATION) status = STATUS_PARTIAL_COPY;
+    }
+    if (transferred) *transferred = status ? 0 : size;
+    return status;
+}
+
+NTSTATUS WINAPI NtReadVirtualMemory(HANDLE process, const void* address, void* buffer, SIZE_T size, SIZE_T* transferred)
+{
+    return copy_process_memory(process, PROCESS_VM_READ, buffer, address, size, transferred);
+}
+
+NTSTATUS WINAPI NtWriteVirtualMemory(HANDLE process, void* address, const void* buffer, SIZE_T size, SIZE_T* transferred)
+{
+    return copy_process_memory(process, PROCESS_VM_WRITE, address, buffer, size, transferred);
+}
+
+NTSTATUS WINAPI NtFlushInstructionCache(HANDLE process, const void* address, SIZE_T size)
+{
+    /* Guest mappings contain data. The AOT image is separate from guest memory. */
+    (void)address;
+    (void)size;
+    return wani_check_process_access(process, 0);
+}
+
 NTSTATUS WINAPI RtlWaitOnAddress(const void* address, const void* compare, SIZE_T bytes, const LARGE_INTEGER* timeout)
 {
     if (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) return STATUS_INVALID_PARAMETER;

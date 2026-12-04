@@ -356,6 +356,8 @@ WANI_IMPORT("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_
 WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
 WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
 WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
+/* Check both complete guest ranges before copying. Overlapping ranges are allowed. */
+WANI_IMPORT("vm_copy") uint32_t wani_copy_guest_memory(void* destination, const void* source, uintptr_t bytes);
 /* File zero creates a page-file section. A nonzero file ID requests a read-only section. */
 WANI_IMPORT("section_create") uint32_t wani_section_create(uint64_t bytes, uint32_t protect,
     uint32_t access, uint32_t file, uint32_t* id);

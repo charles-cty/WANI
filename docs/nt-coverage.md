@@ -1,15 +1,17 @@
 # Guest NT API coverage
 
-The guest implements 53 NT APIs, including 22 file and directory APIs. File and
-directory calls operate under the input and output directory grants. NT handles
-are guest-local IDs. Native file handles stay in the broker. The API count
+The guest implements 55 NT APIs and provides a guest-local compatibility
+implementation of `NtFlushInstructionCache`. The count includes 22 file and
+directory APIs. File and directory calls operate under the input and output
+directory grants. NT handles are guest-local IDs. Native file handles stay
+in the broker. The API count
 includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest implements 53 of those names (10.7%). The other 441
-names are outside the implemented set. The tables describe the supported modes
-and workflows for the implemented entry points.
+`Nt*` names. The guest supports 56 of those names (11.3%), including the
+instruction-cache compatibility entry. The other 438 names are outside the
+supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
 | --- | --- |
@@ -249,7 +251,8 @@ same grant, path, and handle checks as for DOS paths.
 Use a null thread ID and unnamed object attributes. Supported access is a
 nonzero combination of `PROCESS_QUERY_LIMITED_INFORMATION`,
 `PROCESS_QUERY_INFORMATION`, `PROCESS_SET_INFORMATION`, `PROCESS_TERMINATE`,
-`PROCESS_VM_OPERATION`, `PROCESS_DUP_HANDLE`, and `SYNCHRONIZE`. The guest
+`PROCESS_VM_OPERATION`, `PROCESS_VM_READ`, `PROCESS_VM_WRITE`,
+`PROCESS_DUP_HANDLE`, and `SYNCHRONIZE`. The guest
 rejects other IDs and access bits. Query access also grants limited query
 access. Process handles support close, duplication, and handle flags. The
 current process pseudohandle can be duplicated into a regular process handle.
@@ -344,6 +347,8 @@ Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 | `NtProtectVirtualMemory` | Change a committed range to a data page protection and return the previous protection of its first page. |
 | `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
 | `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. |
+| `NtReadVirtualMemory`, `NtWriteVirtualMemory` | Copy between guest ranges with `PROCESS_VM_READ` or `PROCESS_VM_WRITE`, respectively. Both full ranges must be accessible. If either is inaccessible, return `STATUS_PARTIAL_COPY`, report zero bytes, and preserve the destination. |
+| `NtFlushInstructionCache` | Accept a current guest process handle and succeed without a host cache operation. Guest mappings hold data, and the AOT image is separate. |
 
 `NtAllocateVirtualMemory` also accepts `MEM_RESET` with `PAGE_READWRITE` or
 `PAGE_NOACCESS` for a nonempty, page-aligned subrange of a live allocation.
@@ -497,6 +502,8 @@ original implementations through the guest NT layer.
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
+| Copy current-process memory | `ReadProcessMemory` and `WriteProcessMemory` | `NtReadVirtualMemory` and `NtWriteVirtualMemory` with guest process rights | `vm_copy` |
+| Request instruction-cache synchronization | `FlushInstructionCache` | `NtFlushInstructionCache` validates the guest process handle | Guest-local success for the AOT runtime |
 | Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Read the current guest processor number | `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` | `NtGetCurrentProcessorNumber` and `NtGetCurrentProcessorNumberEx` report processor 0 in group 0 | Guest-local topology |
@@ -585,6 +592,6 @@ workflows that combine the families, using independent programs as test cases.
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, and release. WASM tests cover protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Writable file-backed and executable sections, C runtime coverage, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Cross-process memory transfers, partial transfers, writable file-backed and executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | wasm32 and wasm64 SDK tests cover Win32 thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Direct NT thread creation (`NtCreateThreadEx`), suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

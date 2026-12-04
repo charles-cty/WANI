@@ -294,7 +294,7 @@ static int check_process_handles(void)
     DWORD after;
     CHECK(GetProcessHandleCount(current, &after) && after == count);
 #ifdef __wasm__
-    CHECK(!OpenProcess(PROCESS_VM_READ, FALSE, id) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!OpenProcess(PROCESS_CREATE_THREAD, FALSE, id) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, id ^ 1u) && GetLastError() == ERROR_INVALID_PARAMETER);
 #endif
     return 0;
