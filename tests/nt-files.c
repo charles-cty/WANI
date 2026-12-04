@@ -241,6 +241,59 @@ static int check_process_error_mode(HANDLE file)
     return 0;
 }
 
+static int check_process_settings(void)
+{
+    const HANDLE self = GetCurrentProcess();
+    const DWORD id = GetCurrentProcessId();
+    const HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    const HANDLE setter = OpenProcess(PROCESS_SET_INFORMATION, FALSE, id);
+    CHECK(query && setter);
+
+    const DWORD original_class = GetPriorityClass(query);
+    CHECK(original_class);
+    CHECK(!SetPriorityClass(query, BELOW_NORMAL_PRIORITY_CLASS) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(SetPriorityClass(setter, BELOW_NORMAL_PRIORITY_CLASS));
+    CHECK(GetPriorityClass(query) == BELOW_NORMAL_PRIORITY_CLASS);
+    struct {
+        NTSTATUS exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR process_id, parent_id;
+    } basic;
+    C_ASSERT(sizeof(basic) == sizeof(PROCESS_BASIC_INFORMATION));
+    CHECK(QueryProcess(self, ProcessBasicInformation, &basic, sizeof(basic), NULL) == 0 && basic.base_priority == 6);
+    CHECK(SetPriorityClass(setter, original_class));
+
+    BOOL initial_boost, boost;
+    CHECK(GetProcessPriorityBoost(query, &initial_boost));
+    CHECK(SetProcessPriorityBoost(setter, !initial_boost));
+    CHECK(GetProcessPriorityBoost(query, &boost) && boost == !initial_boost);
+    CHECK(SetProcessPriorityBoost(setter, initial_boost));
+
+    const PROCESSINFOCLASS page_priority = (PROCESSINFOCLASS)39;
+    MEMORY_PRIORITY_INFORMATION initial, requested = {3};
+    ULONG used = 0;
+    CHECK(QueryProcess(query, page_priority, &initial, sizeof(initial), &used) == 0 && used == sizeof(initial));
+    CHECK(SetProcessInformation(setter, ProcessMemoryPriority, &requested, sizeof(requested)));
+    CHECK(QueryProcess(query, page_priority, &requested, sizeof(requested), NULL) == 0 && requested.MemoryPriority == 3);
+    requested.MemoryPriority = 6;
+    CHECK(!SetProcessInformation(setter, ProcessMemoryPriority, &requested, sizeof(requested)) &&
+        GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(QueryProcess(query, page_priority, &requested, sizeof(requested), NULL) == 0 && requested.MemoryPriority == 3);
+    CHECK(SetProcessInformation(setter, ProcessMemoryPriority, &initial, sizeof(initial)));
+
+    BOOL job = TRUE;
+    CHECK(IsProcessInJob(query, NULL, &job));
+#ifdef __wasm__
+    CHECK(!job && NtIsProcessInJob(query, NULL) == 0x00000123);
+#endif
+    CHECK(!IsProcessInJob(setter, NULL, &job) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!IsProcessInJob(query, (HANDLE)(uintptr_t)1, &job) && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(CloseHandle(query) && CloseHandle(setter));
+    return 0;
+}
+
 static int check_process_handles(void)
 {
     const HANDLE current = GetCurrentProcess();
@@ -890,6 +943,8 @@ int main(int argc, char** argv)
     if (random_error) return random_error;
     const int io_accounting_error = check_process_io_accounting();
     if (io_accounting_error) return io_accounting_error;
+    const int process_settings_error = check_process_settings();
+    if (process_settings_error) return process_settings_error;
     const int text_error = check_ordinal_comparison();
     if (text_error) return text_error;
     const int file_options_error = check_file_open_options();

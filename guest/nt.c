@@ -56,6 +56,9 @@ static PEB process_environment = {
 };
 /* An NT value of one is a Win32 error mode of zero. */
 static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
+static ULONG process_priority_class = PROCESS_PRIOCLASS_NORMAL;
+static ULONG process_disable_boost;
+static ULONG process_page_priority = MEMORY_PRIORITY_NORMAL;
 static IO_COUNTERS process_io;
 static const ULONG_PTR guest_affinity = 1;
 #define DOS_PATH_CAPACITY 4096u
@@ -1629,6 +1632,13 @@ NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
     wani_process_exit((uint32_t)status);
 }
 
+NTSTATUS WINAPI NtIsProcessInJob(HANDLE process, HANDLE job)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    if (access) return access;
+    return job ? STATUS_INVALID_HANDLE : STATUS_PROCESS_NOT_IN_JOB;
+}
+
 static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, ULONG* returned_length)
 {
     const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
@@ -1654,10 +1664,25 @@ static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, U
     return STATUS_SUCCESS;
 }
 
+static ULONG* process_setting(PROCESSINFOCLASS kind, ULONG* size)
+{
+    *size = sizeof(ULONG);
+    switch (kind) {
+    case ProcessDefaultHardErrorMode: return &process_error_mode;
+    case ProcessPriorityBoost: return &process_disable_boost;
+    case ProcessPagePriority: return &process_page_priority;
+    case ProcessPriorityClass:
+        *size = sizeof(PROCESS_PRIORITY_CLASS);
+        return &process_priority_class;
+    default: return NULL;
+    }
+}
+
 NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* result,
     ULONG length, ULONG* returned_length)
 {
     ULONG required;
+    const ULONG* setting = process_setting(kind, &required);
     switch (kind) {
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
     case ProcessIoCounters: required = sizeof(process_io); break;
@@ -1665,28 +1690,40 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessCycleTime: required = sizeof(PROCESS_CYCLE_TIME_INFORMATION); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
-    case ProcessDefaultHardErrorMode: required = sizeof(process_error_mode); break;
-    case ProcessPriorityClass: required = sizeof(PROCESS_PRIORITY_CLASS); break;
     case ProcessWow64Information: required = sizeof(ULONG_PTR); break;
     case ProcessSessionInformation: required = sizeof(ULONG); break;
     case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
         break;
-    default: return STATUS_INVALID_INFO_CLASS;
+    default: if (!setting) return STATUS_INVALID_INFO_CLASS;
     }
     if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
     const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
     if (!result) return STATUS_ACCESS_VIOLATION;
 
-    if (kind == ProcessBasicInformation) {
+    if (setting) {
+        const ULONG value = __atomic_load_n(setting, __ATOMIC_RELAXED);
+        if (kind == ProcessPriorityClass) {
+            const PROCESS_PRIORITY_CLASS priority = {.PriorityClass = (UCHAR)value};
+            memcpy(result, &priority, sizeof(priority));
+        } else memcpy(result, &value, required);
+    } else if (kind == ProcessBasicInformation) {
+        static const LONG base_priorities[] = {
+            [0] = 8,
+            [PROCESS_PRIOCLASS_IDLE] = 4,
+            [PROCESS_PRIOCLASS_NORMAL] = 8,
+            [PROCESS_PRIOCLASS_HIGH] = 13,
+            [PROCESS_PRIOCLASS_BELOW_NORMAL] = 6,
+            [PROCESS_PRIOCLASS_ABOVE_NORMAL] = 10
+        };
         TEB* teb = NtCurrentTeb();
         const PROCESS_BASIC_INFORMATION info = {
             .ExitStatus = STATUS_PENDING,
             .PebBaseAddress = teb->Peb,
             .AffinityMask = guest_affinity,
-            .BasePriority = 8,
+            .BasePriority = base_priorities[__atomic_load_n(&process_priority_class, __ATOMIC_RELAXED)],
             .UniqueProcessId = HandleToULong(teb->ClientId.UniqueProcess)
         };
         memcpy(result, &info, sizeof(info));
@@ -1722,12 +1759,6 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
             .PrivateUsage = usage.committed_bytes
         };
         memcpy(result, &info, required);
-    } else if (kind == ProcessDefaultHardErrorMode) {
-        const ULONG mode = __atomic_load_n(&process_error_mode, __ATOMIC_RELAXED);
-        memcpy(result, &mode, sizeof(mode));
-    } else if (kind == ProcessPriorityClass) {
-        const PROCESS_PRIORITY_CLASS priority = {.PriorityClass = PROCESS_PRIOCLASS_NORMAL};
-        memcpy(result, &priority, sizeof(priority));
     } else if (kind == ProcessWow64Information) {
         const ULONG_PTR wow64 = 0;
         memcpy(result, &wow64, sizeof(wow64));
@@ -1762,14 +1793,27 @@ BOOL WINAPI GetProcessAffinityMask(HANDLE process, DWORD_PTR* process_mask, DWOR
 
 NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* value, ULONG length)
 {
-    if (kind != ProcessDefaultHardErrorMode) return STATUS_INVALID_INFO_CLASS;
-    if (length != sizeof(process_error_mode)) return STATUS_INFO_LENGTH_MISMATCH;
+    ULONG required;
+    ULONG* setting = process_setting(kind, &required);
+    if (!setting) return STATUS_INVALID_INFO_CLASS;
+    if (length != required) return STATUS_INFO_LENGTH_MISMATCH;
     const NTSTATUS access = wani_check_process_access(process, PROCESS_SET_INFORMATION);
     if (access) return access;
     if (!value) return STATUS_ACCESS_VIOLATION;
-    ULONG mode;
-    memcpy(&mode, value, sizeof(mode));
-    __atomic_store_n(&process_error_mode, mode, __ATOMIC_RELAXED);
+    ULONG updated;
+    if (kind == ProcessPriorityClass) {
+        PROCESS_PRIORITY_CLASS priority;
+        memcpy(&priority, value, sizeof(priority));
+        updated = priority.PriorityClass;
+        if (updated > PROCESS_PRIOCLASS_ABOVE_NORMAL) return STATUS_INVALID_PARAMETER;
+        if (updated == PROCESS_PRIOCLASS_REALTIME) return STATUS_PRIVILEGE_NOT_HELD;
+    } else {
+        memcpy(&updated, value, sizeof(updated));
+        if (kind == ProcessPriorityBoost) updated = !!updated;
+        if (kind == ProcessPagePriority &&
+            (updated < MEMORY_PRIORITY_VERY_LOW || updated > MEMORY_PRIORITY_NORMAL)) return STATUS_INVALID_PARAMETER;
+    }
+    __atomic_store_n(setting, updated, __ATOMIC_RELAXED);
     return STATUS_SUCCESS;
 }
 

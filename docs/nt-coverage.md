@@ -1,16 +1,16 @@
 # Guest NT API coverage
 
-The guest implements 59 NT APIs and provides a guest-local compatibility
-implementation of `NtFlushInstructionCache`. The count includes 22 file and
-directory APIs. File and directory calls operate under the input and output
-directory grants. NT handles are guest-local IDs. Native file handles stay
+The guest implements 59 NT APIs and provides guest-local compatibility
+implementations of `NtFlushInstructionCache` and `NtIsProcessInJob`. The count
+includes 22 file and directory APIs. File and directory calls operate under
+the input and output directory grants. NT handles are guest-local IDs. Native file handles stay
 in the broker. The API count
 includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 60 of those names (12.1%), including the
-instruction-cache compatibility entry. The other 434 names are outside the
+`Nt*` names. The guest supports 61 of those names (12.3%), including the
+two compatibility entries. The other 433 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -263,7 +263,7 @@ a guest handle slot.
 `NtQueryInformationProcess` accepts the current process pseudohandle or a
 guest process handle with query access.
 `ProcessBasicInformation` returns the guest PEB, a pending exit status,
-one logical processor in the guest affinity mask, normal base priority 8,
+one logical processor in the guest affinity mask, the guest base priority,
 the current process ID, and zero for the parent ID.
 `ProcessHandleCount` counts open file, directory, DOS device, and process
 handles, plus available standard streams. Each duplicate counts separately. `ProcessTimes` returns
@@ -282,7 +282,10 @@ multiple PAL transfers. Reads at EOF count as operations with zero bytes.
 The guest reports zero other-operation counters and excludes internal broker
 traffic. `ProcessAffinityMask` reports the mask of the one guest processor (1).
 
-`ProcessPriorityClass` reports normal priority and a clear foreground flag.
+`ProcessPriorityClass` reports the guest priority class and a clear foreground
+flag. `ProcessBasicInformation.BasePriority` follows that class. The initial
+class is normal. `ProcessPriorityBoost` reports whether boosts are disabled.
+`ProcessPagePriority` reports the guest's memory priority, initially normal (5).
 `ProcessWow64Information` returns a zero guest pointer. The guest executes
 as WebAssembly and has no WOW64 process environment block.
 `ProcessSessionInformation` returns the guest session ID, zero. Each query
@@ -302,6 +305,18 @@ the low bit of the Win32 mode.
 The Wine Win32 entry points translate that bit and preserve the alignment
 flag on subsequent `SetErrorMode` calls. A direct NT write replaces all
 four bytes.
+
+The same update right applies to `ProcessPriorityClass`, `ProcessPriorityBoost`,
+and `ProcessPagePriority`. The class record occupies two bytes. The other two
+records use four-byte integers. The guest rejects realtime priority with
+`STATUS_PRIVILEGE_NOT_HELD`, treats any nonzero boost value as disabled, and
+accepts page priorities 1 through 5. These settings affect the guest's process
+records and leave host scheduling and page priority under host control.
+
+`NtIsProcessInJob` checks the current guest process handle for query access.
+A null job handle reports `STATUS_PROCESS_NOT_IN_JOB`. The worker's host job
+remains private to the runtime. A non-null job handle returns
+`STATUS_INVALID_HANDLE`.
 
 `NtTerminateProcess` ends the current guest when given its process
 pseudohandle or a guest process handle with `PROCESS_TERMINATE`. The full
@@ -500,7 +515,8 @@ original implementations through the guest NT layer.
 | Query the current guest session ID | `ProcessIdToSessionId` | Guest PEB, also available through `NtQueryInformationProcess(ProcessSessionInformation)` | Guest process state |
 | Read current process times | `GetProcessTimes` | `NtQueryInformationProcess` with `ProcessTimes` | `process_times` |
 | Read current process CPU cycles | `QueryProcessCycleTime` | `NtQueryInformationProcess` with `ProcessCycleTime` | `process_cycles` |
-| Query process priority and WOW64 state | `GetPriorityClass` and `IsWow64Process` | `NtQueryInformationProcess` with `ProcessPriorityClass` and `ProcessWow64Information` | Guest process state |
+| Query and set guest process priorities | `GetPriorityClass`, `SetPriorityClass`, `GetProcessPriorityBoost`, `SetProcessPriorityBoost`, and `SetProcessInformation(ProcessMemoryPriority)` | `NtQueryInformationProcess` and `NtSetInformationProcess` with `ProcessPriorityClass`, `ProcessPriorityBoost`, and `ProcessPagePriority` | Guest process state |
+| Query WOW64 state and guest job membership | `IsWow64Process` and `IsProcessInJob` with a null job handle | `NtQueryInformationProcess(ProcessWow64Information)` and `NtIsProcessInJob` | Guest process state |
 | Query process I/O counters and affinity | `GetProcessIoCounters` and `GetProcessAffinityMask` | `NtQueryInformationProcess` with `ProcessIoCounters` and `ProcessAffinityMask` | Guest I/O accounting and processor topology |
 | Query guest system and memory limits | `GetSystemInfo` and `GlobalMemoryStatusEx` | `NtQuerySystemInformation` with `SystemBasicInformation`, `SystemCpuInformation`, or `SystemPerformanceInformation`, plus `NtQueryInformationProcess(ProcessVmCounters)` | `memory_usage` |
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
@@ -599,4 +615,4 @@ workflows that combine the families, using independent programs as test cases.
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Cross-process memory transfers, partial transfers, writable file-backed and executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | wasm32 and wasm64 SDK tests cover Win32 thread creation, timed waits, handle closure, exit status, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Direct NT thread creation (`NtCreateThreadEx`), suspended creation, alertable waits, waits on multiple objects, and named synchronization objects |
-| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

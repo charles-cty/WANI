@@ -465,6 +465,13 @@ device objects, process handles, and available standard streams.
 Process CPU time and accumulated cycles include worker startup and guest
 execution.
 
+`GetPriorityClass`, `SetPriorityClass`, `GetProcessPriorityBoost`, and
+`SetProcessPriorityBoost` read or update the guest process settings. Use
+`SetProcessInformation(ProcessMemoryPriority)` to set a guest page priority
+from 1 through 5. These values are guest-local. The runtime retains control
+of host scheduling and page priority. `IsProcessInJob` with a null job handle
+reports that the guest is outside a guest job.
+
 `GetProcessIoCounters` reports the guest's file and standard-stream read and
 write counts and transferred bytes. One read or write counts once even when
 it spans multiple broker transfers. `GetProcessAffinityMask` returns process
