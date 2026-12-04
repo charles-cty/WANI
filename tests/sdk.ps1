@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$BuildDirectory,
     [Parameter(Mandatory)][string]$WasiSdkDirectory,
+    [ValidateSet(32, 64)][int]$AddressBits = 32,
     [string]$ZigExecutable
 )
 Set-StrictMode -Version 3.0
@@ -9,7 +10,8 @@ $PSNativeCommandUseErrorActionPreference = $true
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $source = Split-Path $PSScriptRoot -Parent
 $compile = "$source\scripts\compile-win32.ps1"
-$compileOptions = @{ WasiSdkDirectory = $WasiSdkDirectory; SdkDirectory = "$build\win32\sdk" }
+$guestBuild = "$build\win$AddressBits"
+$compileOptions = @{ WasiSdkDirectory = $WasiSdkDirectory; SdkDirectory = "$guestBuild\sdk"; AddressBits = $AddressBits }
 if ($ZigExecutable) { $compileOptions.ZigExecutable = $ZigExecutable }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-sdk-' + [guid]::NewGuid().ToString('N'))
 try {
@@ -44,7 +46,7 @@ int main(int argc, char** argv) {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
-    foreach ($argument in @('run', "$build\win32\commandline.wasm", "$root\input", "$root\output",
+    foreach ($argument in @('run', "$guestBuild\commandline.wasm", "$root\input", "$root\output",
         '--env', "WANI_TEST_STARTUP=$unicode = value", '--env', 'WANI_TEST_EMPTY=',
         '--', '', 'two words', '--option', 'a"b\', $unicode)) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)

@@ -1,4 +1,8 @@
-param([Parameter(Mandatory)][string]$BuildDirectory, [Parameter(Mandatory)][string]$Runtime)
+param(
+    [Parameter(Mandatory)][string]$BuildDirectory,
+    [Parameter(Mandatory)][string]$Runtime,
+    [string]$NativeDirectory = $BuildDirectory
+)
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-win32-test-' + [guid]::NewGuid().ToString('N'))
@@ -31,7 +35,7 @@ try {
                 [IO.File]::SetAttributes("$directory\input\large.bin", 'Hidden, Archive')
             }
             if ($kind -eq 'native') {
-                Invoke-Application "$BuildDirectory\$case-native.exe" @() $directory
+                Invoke-Application "$NativeDirectory\$case-native.exe" @() $directory
             } else {
                 $arguments = @('run', "$BuildDirectory\$case.wasm", "$directory\input", "$directory\output")
                 if ($case -eq 'win32-tests') { $arguments += '--memory-mib', '3' }

@@ -48,7 +48,7 @@ adapter to the broker. Application paths use the `input/` and `output/` grant
 prefixes. The input grant permits reads, the output grant permits creation of
 new files, and both grants permit directory enumeration.
 
-The SDK targets single-threaded wasm32 integer code and links WINE file
+The SDK targets single-threaded wasm32 and wasm64 C code and links WINE file
 functions compiled from the complete file and volume translation units. The [runtime contract](docs/runtime-design.md)
 describes the internal `wani_v3` imports used by startup, the guest NT
 adapter, and direct-ABI tests and benchmarks.

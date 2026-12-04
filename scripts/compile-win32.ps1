@@ -2,13 +2,17 @@ param(
     [Parameter(Mandatory)][string[]]$SourceFiles,
     [Parameter(Mandatory)][string]$OutputFile,
     [Parameter(Mandatory)][string]$WasiSdkDirectory,
-    [string]$SdkDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'build\win32\sdk'),
+    [string]$SdkDirectory,
+    [ValidateSet(32, 64)][int]$AddressBits = 32,
     [string]$ZigExecutable
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandArgumentPassing = 'Standard'
 $PSNativeCommandUseErrorActionPreference = $true
+if (!$SdkDirectory) {
+    $SdkDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) "build\win$AddressBits\sdk"
+}
 $SdkDirectory = (Resolve-Path -LiteralPath $SdkDirectory).Path
 $WasiSdkDirectory = (Resolve-Path -LiteralPath $WasiSdkDirectory).Path
 $OutputFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
@@ -19,12 +23,18 @@ $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # Place static data and the stack above the inaccessible low 64 KiB.
-$linkFlags = @('--no-entry', '--export=wani_main', '--export-memory', '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
+$linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
+    '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
 if ($ZigExecutable) {
     $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop).Path
     if ($zig.StartsWith('\\')) { throw 'Use a Windows-local Zig executable.' }
     $compiler = $zig
-    $targetFlags = @('cc', '-target', 'wasm32-wasi', '-lc')
+    $targetFlags = @('cc', '-target', "wasm$AddressBits-wasi")
+    if ($AddressBits -eq 32) { $targetFlags += '-lc' }
+}
+if ($AddressBits -eq 64) {
+    if (!$ZigExecutable) { $targetFlags = @('--target=wasm64-unknown-unknown', '-nostdlibinc') }
+    $targetFlags += @('-D_WIN64', '-D_NO_CRT_STDIO_INLINE', '-isystem', "$SdkDirectory\include\msvcrt")
 }
 $compileFlags = $targetFlags + @('-O2', '-fno-builtin', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     "-I$SdkDirectory\include")

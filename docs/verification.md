@@ -7,7 +7,7 @@ use Windows-local paths.
 
 | Requirement | Implementation and tests |
 | --- | --- |
-| Embedded wasm32 execution | `runtime`: real compiled integer guests, checked entry signature, malformed headers/sections, unknown imports |
+| wasm32 and wasm64 execution | `runtime`: compiled guests in both widths, checked entry signature, malformed headers/sections, unknown imports |
 | AOT native address execution | `aot_worker`: separate compiler, fixed low and high addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | NT-only AOT worker | `aot_worker_dependencies`: only NTDLL imports, link-map checks, and PE protection flags |
@@ -22,9 +22,9 @@ use Windows-local paths.
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
-| Win32 application | `win32_application`: native and WASM builds of identical sources; EOF, positions, errors, Unicode, large I/O, policy denial, exact path boundaries |
+| Win32 application | `win32_application` and `wasm64_win32_application`: native and WASM builds of identical sources, including file I/O, policy, heap, and virtual memory |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
-| Guest SDK delivery | `guest_sdk` compiles and runs applications with both standard `main` forms and checks that link and entry-point errors preserve the existing output |
+| Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
@@ -37,10 +37,10 @@ The LPAC tests exercise specific Windows object access checks. A read grant
 also permits an existing hard link in that directory. The broker treats the
 granted names as the authority boundary.
 
-The `wani run` SDK path supports single-threaded integer wasm32 on the
-validated Windows build. The AOT tests use freestanding guests and explicitly
-mapped addresses. Full WINE integration, existing PE applications, floating
-point, threads, GUI, dynamic translation, replay, and process cloning require
+The `wani run` SDK path supports single-threaded wasm32 and wasm64 on the
+validated Windows x64 build. The AOT tests use freestanding guests and
+explicitly mapped addresses. Full WINE integration, existing PE applications,
+threads, GUI, dynamic translation, replay, and process cloning require
 separate work.
 
 ## Run the checks

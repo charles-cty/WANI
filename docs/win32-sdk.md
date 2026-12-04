@@ -1,6 +1,6 @@
 # Build and run Win32 C programs
 
-The guest SDK builds single-threaded wasm32 C programs that use integer
+The guest SDK builds single-threaded wasm32 and wasm64 C programs that use integer
 operations and define either `int main(void)` or `int main(int argc, char** argv)`.
 It supports a subset of Win32 for files, directories, volumes, standard streams,
 the current process, memory, clocks, and system random numbers. The
@@ -25,9 +25,10 @@ Get-Content .\output\output.bin
 ```
 
 `-SourceFiles` accepts one or more `.c` paths. Include `windows.h` in the
-application. The compiler selects the Win32 data model with 32-bit pointers
-and `LONG`, 16-bit `WCHAR`, and little-endian memory. It defines
-`WIN32_LEAN_AND_MEAN`.
+application. The SDK defaults to wasm32. Pass `-AddressBits 64` to build
+wasm64. The SDK selects 32-bit or 64-bit pointers with the matching Windows
+structure layouts. Both widths use 32-bit `LONG`, 16-bit `WCHAR`, and
+little-endian memory. The compiler defines `WIN32_LEAN_AND_MEAN`.
 
 The script requires exactly one standard C `main` and rejects missing link
 dependencies. Some declarations in the WINE headers have no implementation
@@ -52,10 +53,10 @@ $compileOptions = @{
 .\scripts\compile-win32.ps1 @compileOptions
 ```
 
-The script uses `zig cc` with the `wasm32-wasi` target. It links the
-application with `wani-win32.a`, exports `wani_main`, and sets a 64 KiB stack
-so a small application fits within the default guest memory limit. Zig
-supplies headers at compile time. The script links without the WASI runtime.
+The script uses `zig cc` with `wasm32-wasi` or `wasm64-wasi`. The wasm64
+build uses the SDK's WINE CRT headers. The WASI SDK linker links the
+application with the matching `wani-win32.a`, exports `wani_main`, and
+sets a 64 KiB stack. The resulting module uses the WANI runtime.
 Run the resulting `.wasm` with the same `wani.exe run` command as above.
 
 ## File contract
@@ -244,7 +245,7 @@ record with a null `hEvent`. The control completes before the call returns.
 
 ## Rebuild and relink the library
 
-The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build produces headers and the library under `build/win32/sdk`. For another build directory, pass its `win32/sdk` path with `-SdkDirectory`. Git is needed to apply the patch during a rebuild.
+The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build places headers and libraries under `build/win32/sdk` and `build/win64/sdk`. For another build directory, pass the matching SDK path with `-SdkDirectory`. Git applies the patch during a rebuild.
 
 ```powershell
 .\scripts\build-win32.ps1 -WineDirectory "$PWD\third_party\wine" -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows -OutputDirectory "$PWD\build\win32"

@@ -18,7 +18,7 @@
          return FALSE;
      }
  
-+#ifdef __wasm32__
++#ifdef __wasm__
 +    /* WASM bounds traps cannot be caught with native SEH. Validate ownership
 +     * before dereferencing this heap-backed search handle. */
 +    if (!wani_heap_contains( info, sizeof(*info) ))
@@ -36,7 +36,7 @@
              }
          }
      }
-+#ifndef __wasm32__
++#ifndef __wasm__
      __EXCEPT_PAGE_FAULT
      {
          WARN( "illegal handle %p\n", handle );

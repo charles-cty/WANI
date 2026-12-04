@@ -141,43 +141,35 @@ if(WASI_SDK_DIR)
     endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
     file(GLOB WANI_GUEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/guest/*")
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/file-operations.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-files.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-directory.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory-policy.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/scan.wasm"
-        COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
-            -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
-            -OutputDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32"
-        DEPENDS ${WANI_GUEST_SOURCES} scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-            src/common/guest_abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
-            tests/file-operations.c tests/nt-files.c
-            tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
-            patches/wine/0002-wasm-directory-search.patch patches/wine/0003-wasm-process-exports.patch
-            patches/wine/0004-wasm-shared-user-data.patch patches/wine/0005-wasm-file-copy.patch
-            patches/wine/0006-wasm-temp-paths.patch patches/wine/0007-wasm-counted-rename.patch
-            patches/wine/0008-wasm-drive-type.patch patches/wine/0009-wasm-volume-path.patch
-            patches/wine/0010-wasm-final-file-name.patch patches/wine/0011-wasm-file-storage-info.patch
-            patches/wine/0012-wasm-batch-metadata.patch patches/wine/0013-wasm-file-allocation.patch
-            patches/wine/0014-wasm-memory-region-info.patch
-            "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
-            "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
-            "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
-            "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c" VERBATIM)
-    add_custom_target(win32_guests ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/win32/uppercase.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-tests.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/win32-policy.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/commandline.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/streams.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/file-operations.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-files.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory.wasm" "${CMAKE_CURRENT_BINARY_DIR}/win32/nt-directory.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/directory-policy.wasm"
-        "${CMAKE_CURRENT_BINARY_DIR}/win32/scan.wasm")
+    set(WANI_WIN32_APPLICATIONS uppercase win32-tests win32-policy commandline streams
+        file-operations nt-files directory nt-directory directory-policy scan)
+    foreach(width IN ITEMS 32 64)
+        set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
+        set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a")
+        foreach(application IN LISTS WANI_WIN32_APPLICATIONS)
+            list(APPEND guest_outputs "${sdk_output}/${application}.wasm")
+        endforeach()
+        add_custom_command(OUTPUT ${guest_outputs}
+            COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
+                -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
+                -OutputDirectory "${sdk_output}" -AddressBits ${width}
+            DEPENDS ${WANI_GUEST_SOURCES} scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
+                src/common/guest_abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
+                tests/file-operations.c tests/nt-files.c
+                tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
+                patches/wine/0002-wasm-directory-search.patch patches/wine/0003-wasm-process-exports.patch
+                patches/wine/0004-wasm-shared-user-data.patch patches/wine/0005-wasm-file-copy.patch
+                patches/wine/0006-wasm-temp-paths.patch patches/wine/0007-wasm-counted-rename.patch
+                patches/wine/0008-wasm-drive-type.patch patches/wine/0009-wasm-volume-path.patch
+                patches/wine/0010-wasm-final-file-name.patch patches/wine/0011-wasm-file-storage-info.patch
+                patches/wine/0012-wasm-batch-metadata.patch patches/wine/0013-wasm-file-allocation.patch
+                patches/wine/0014-wasm-memory-region-info.patch
+                "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
+                "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
+                "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
+                "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c" VERBATIM)
+        add_custom_target(win${width}_guests ALL DEPENDS ${guest_outputs})
+    endforeach()
     if(BUILD_TESTING)
         add_executable(uppercase-native examples/win32/uppercase.c)
         add_executable(win32-tests-native tests/win32.c)
@@ -201,6 +193,11 @@ if(WASI_SDK_DIR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32" -Runtime "$<TARGET_FILE:wani>")
         set_tests_properties(win32_application PROPERTIES TIMEOUT 60)
+        add_test(NAME wasm64_win32_application COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}/win64" -Runtime "$<TARGET_FILE:wani>"
+            -NativeDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32")
+        set_tests_properties(wasm64_win32_application PROPERTIES TIMEOUT 60)
         add_test(NAME directory COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/directory.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(directory PROPERTIES TIMEOUT 60)
@@ -214,6 +211,10 @@ if(WASI_SDK_DIR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
         set_tests_properties(guest_sdk PROPERTIES TIMEOUT 60)
+        add_test(NAME wasm64_guest_sdk COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}"
+            -WasiSdkDirectory "${WASI_SDK_DIR}" -AddressBits 64)
+        set_tests_properties(wasm64_guest_sdk PROPERTIES TIMEOUT 60)
     endif()
     function(wani_abi_guest name source width)
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
