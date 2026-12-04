@@ -372,6 +372,8 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_STAT` (8) | `wani_file_stat` with sizes, timestamps, attributes, link count, file IDs, and volume and device information | 104 |
 | `WANI_FILE_CASE_SENSITIVITY` (9) | A 32-bit flags word with bit 0 set for a case-sensitive directory | 4 |
 | `WANI_FILE_STAT_LX` (10) | `wani_file_stat_lx` with file stat fields and optional Linux metadata | 96 |
+| `WANI_FILE_REMOTE` (11) | One byte set to 1 for a remote device or 0 for a local device | 1 |
+| `WANI_FILE_LINKS` (12) | `wani_file_links` with accessible and total link counts, deletion and directory flags, and a zero reserved field | 12 |
 
 Unused storage fields are zero. Summary queries require the index, basic
 metadata, and alignment to succeed. The serial field is zero when omitted or

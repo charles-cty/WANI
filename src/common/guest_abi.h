@@ -129,6 +129,8 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_STAT 8u
 #define WANI_FILE_CASE_SENSITIVITY 9u
 #define WANI_FILE_STAT_LX 10u
+#define WANI_FILE_REMOTE 11u
+#define WANI_FILE_LINKS 12u
 #define WANI_PATH_BASIC 0u
 #define WANI_PATH_QUERY_SHIFT 16u
 #define WANI_PATH_GRANT_MASK UINT32_C(0xffff)
@@ -278,6 +280,11 @@ typedef struct wani_file_summary {
     uint64_t index, alignment_bytes;
     uint32_t serial, reserved;
 } wani_file_summary;
+typedef struct wani_file_links {
+    uint32_t accessible, total;
+    uint8_t delete_pending, directory;
+    uint16_t reserved;
+} wani_file_links;
 WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. */
 typedef struct wani_file_basic_update {

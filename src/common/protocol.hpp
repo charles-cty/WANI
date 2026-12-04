@@ -37,6 +37,7 @@ static_assert(sizeof(wani_volume_device) == 8);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_summary) == 80 && offsetof(wani_file_summary, serial) == 72);
+static_assert(sizeof(wani_file_links) == 12 && offsetof(wani_file_links, delete_pending) == 8);
 static_assert(sizeof(wani_volume_attributes) == 1056 && offsetof(wani_volume_attributes, filesystem_status) == 1052);
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
     offsetof(wani_file_basic_update, attributes) == 32);
@@ -200,6 +201,8 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_STAT: return sizeof(wani_file_stat);
         case WANI_FILE_STAT_LX: return sizeof(wani_file_stat_lx);
         case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
+        case WANI_FILE_REMOTE: return sizeof(std::uint8_t);
+        case WANI_FILE_LINKS: return sizeof(wani_file_links);
         }
     } else if (operation == Operation::volume_query) {
         switch (kind) {

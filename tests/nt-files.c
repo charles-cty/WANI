@@ -610,6 +610,48 @@ static int check_append_only(void)
     return 0;
 }
 
+static int check_file_metadata_classes(HANDLE file)
+{
+    const FILE_INFORMATION_CLASS priority_class = (FILE_INFORMATION_CLASS)43;
+    const FILE_INFORMATION_CLASS remote_class = (FILE_INFORMATION_CLASS)51;
+    const FILE_INFORMATION_CLASS links_class = (FILE_INFORMATION_CLASS)54;
+    IO_STATUS_BLOCK io;
+    unsigned char remote[2] = {123, 45};
+    CHECK(Query(file, &io, remote, sizeof(remote), remote_class) == 0);
+    CHECK(io.Information == 1 && remote[0] == 0 && remote[1] == 45);
+
+    struct { ULONG accessible, total; BOOLEAN delete_pending, directory; } links;
+    CHECK(Query(file, &io, &links, sizeof(links), links_class) == 0);
+    CHECK(io.Information == sizeof(links) && links.accessible == 1 && links.total == 1 &&
+        !links.delete_pending && !links.directory);
+
+    FILE_IO_PRIORITY_HINT_INFO hint = {IoPriorityHintLow};
+    CHECK(SetFileInformationByHandle(file, FileIoPriorityHintInfo, &hint, sizeof(hint)));
+    HANDLE duplicate;
+    const HANDLE self = GetCurrentProcess();
+    CHECK(DuplicateHandle(self, file, self, &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    hint.PriorityHint = IoPriorityHintNormal;
+    CHECK(Query(duplicate, &io, &hint, sizeof(hint), priority_class) == 0);
+    CHECK(io.Information == sizeof(hint) && hint.PriorityHint == IoPriorityHintLow);
+    CHECK(CloseHandle(duplicate));
+
+    HANDLE reopened = ReOpenFile(file, GENERIC_READ, FILE_SHARE_READ, 0);
+    CHECK(reopened != INVALID_HANDLE_VALUE);
+    CHECK(Query(reopened, &io, &hint, sizeof(hint), priority_class) == 0 && hint.PriorityHint == IoPriorityHintNormal);
+    CHECK(CloseHandle(reopened));
+    CHECK(Query(file, &io, &hint, sizeof(hint) - 1, priority_class) == TEST_LENGTH_MISMATCH);
+    hint.PriorityHint = MaximumIoPriorityHintType;
+    CHECK(!SetFileInformationByHandle(file, FileIoPriorityHintInfo, &hint, sizeof(hint)) &&
+        GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(Query(file, &io, &hint, sizeof(hint), priority_class) == 0 && hint.PriorityHint == IoPriorityHintLow);
+
+    HANDLE metadata = ReOpenFile(file, 0, FILE_SHARE_READ, 0);
+    CHECK(metadata != INVALID_HANDLE_VALUE);
+    CHECK(Query(metadata, &io, &hint, sizeof(hint), priority_class) == (NTSTATUS)0xc0000022);
+    CHECK(CloseHandle(metadata));
+    return 0;
+}
+
 static int check_cancel_io(HANDLE file)
 {
     IO_STATUS_BLOCK io = {.Status = 99, .Information = 7};
@@ -1043,6 +1085,8 @@ int main(int argc, char** argv)
     if (metadata_error) return metadata_error;
     const int cancel_error = check_cancel_io(input);
     if (cancel_error) return cancel_error;
+    const int file_classes_error = check_file_metadata_classes(input);
+    if (file_classes_error) return file_classes_error;
     const int locks_error = check_file_locks(input);
     if (locks_error) return locks_error;
     const int process_information_error = check_process_information(input);

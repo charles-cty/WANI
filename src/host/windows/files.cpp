@@ -305,6 +305,29 @@ std::uint32_t File::read_only_section(std::uint64_t bytes, Object& result) const
     return WANI_STATUS_SUCCESS;
 }
 
+FileResult File::remote(std::uint8_t& result) const
+{
+    BOOLEAN remote = FALSE;
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &remote, sizeof(remote),
+        static_cast<FILE_INFORMATION_CLASS>(51)); // FileIsRemoteDeviceInformation
+    if (!status) result = remote != FALSE;
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::links(wani_file_links& result) const
+{
+    wani_file_links info{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(54)); // FileStandardLinkInformation
+    if (!status) {
+        info.reserved = 0;
+        result = info;
+    }
+    return {static_cast<std::uint32_t>(status)};
+}
+
 std::uint32_t File::open_metadata(std::string_view path, File& result) const
 {
     if (path.size() > WANI_MAX_PATH_BYTES) return WANI_STATUS_INVALID_PARAMETER;

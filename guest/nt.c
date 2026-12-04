@@ -17,6 +17,7 @@ static _Thread_local void* tls_modules[1];
 extern char __stack_low[], __stack_high[];
 typedef struct GuestOpenFile {
     uint64_t position;
+    PRIORITY_HINT io_priority;
     BOOL directory;
     BOOL delete_pending;
     ACCESS_MASK access;
@@ -1303,7 +1304,8 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
         return status;
     }
     *opened = (GuestOpenFile){.access = read ? FILE_GENERIC_READ : metadata, .mode = file_mode, .drive = existing->drive,
-        .name_bytes = existing->name_bytes, .references = 1, .name = opened->initial_name};
+        .name_bytes = existing->name_bytes, .references = 1, .name = opened->initial_name,
+        .io_priority = IoPriorityHintNormal};
     memcpy(opened->name, existing->name, existing->name_bytes);
     handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
     *result = (HANDLE)(uintptr_t)id;
@@ -1449,6 +1451,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (!status) {
         handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
         opened->position = 0;
+        opened->io_priority = IoPriorityHintNormal;
         opened->directory = directory;
         opened->delete_pending = FALSE;
         opened->drive = drive;
@@ -2545,11 +2548,29 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileAllInformation: required = sizeof(FILE_ALL_INFORMATION); break;
     case FileAlignmentInformation: required = sizeof(FILE_ALIGNMENT_INFORMATION); break;
     case FileCompressionInformation: required = sizeof(FILE_COMPRESSION_INFO); break;
+    case FileIoPriorityHintInformation: required = sizeof(FILE_IO_PRIORITY_HINT_INFO); break;
+    case FileIsRemoteDeviceInformation: required = sizeof(BOOLEAN); break;
+    case FileStandardLinkInformation: required = sizeof(wani_file_links); break;
     case FileStreamInformation: required = sizeof(FILE_STREAM_INFORMATION); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     if (kind == FileStreamInformation) return query_file_stream(slot, io, buffer, length);
+    if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+    if (kind == FileIoPriorityHintInformation) {
+        const GuestOpenFile* file = handles[slot].file;
+        if (!(file->access & FILE_READ_DATA)) return io->Status = STATUS_ACCESS_DENIED;
+        const FILE_IO_PRIORITY_HINT_INFO hint = {file->io_priority};
+        memcpy(buffer, &hint, sizeof(hint));
+        io->Information = sizeof(hint);
+        return io->Status = STATUS_SUCCESS;
+    }
+    if (kind == FileIsRemoteDeviceInformation || kind == FileStandardLinkInformation) {
+        const uint32_t selector = kind == FileIsRemoteDeviceInformation ? WANI_FILE_REMOTE : WANI_FILE_LINKS;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, selector, buffer);
+        if (!status) io->Information = required;
+        return io->Status = status;
+    }
     if (kind == FileAccessInformation || kind == FileModeInformation) {
         const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : handles[slot].file->mode;
         memcpy(buffer, &value, required);
@@ -2696,6 +2717,15 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (kind == FileIoPriorityHintInformation) {
+        FILE_IO_PRIORITY_HINT_INFO hint;
+        if (length < sizeof(hint)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+        memcpy(&hint, buffer, sizeof(hint));
+        if ((ULONG)hint.PriorityHint >= MaximumIoPriorityHintType) return io->Status = STATUS_INVALID_PARAMETER;
+        handles[slot].file->io_priority = hint.PriorityHint;
+        return io->Status = STATUS_SUCCESS;
+    }
     if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind == FileRenameInformation || kind == FileRenameInformationEx)
         return io->Status = rename_file(&handles[slot], buffer, length, kind == FileRenameInformationEx);

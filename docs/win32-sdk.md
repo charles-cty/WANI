@@ -318,6 +318,12 @@ bits. Set `FILE_ATTRIBUTE_NORMAL` alone to clear those bits.
 `FileAllocationInfo` reserves storage beyond EOF without extending the file.
 The filesystem can truncate data when the allocation shrinks. Allocation
 growth uses the session write budget.
+
+`SetFileInformationByHandle(FileIoPriorityHintInfo)` accepts very low, low,
+or normal priority for a live file or directory. The setting belongs to the
+open object and applies to its duplicate handles. The guest stores the hint
+without changing the host's I/O scheduling.
+
 See [NT API coverage](nt-coverage.md) for the implemented NT APIs and
 information-class, path, and quota limits.
 

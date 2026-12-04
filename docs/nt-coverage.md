@@ -26,8 +26,8 @@ supported set. The tables describe the supported modes and workflows.
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, or section handle |
 | `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, and case sensitivity classes |
-| `NtSetInformationFile` | Position, EOF, storage allocation, and basic attributes, plus deletion and no-replace rename classes on output files created with delete access |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, case sensitivity, I/O priority hint, remote device, and standard link classes |
+| `NtSetInformationFile` | Position, EOF, storage allocation, basic attributes, and I/O priority hint, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, set or clear sparse allocation, or zero a range in a writable output |
@@ -185,6 +185,14 @@ timestamps. A zero timestamp leaves that time unchanged. The accepted
 attribute bits are read-only, hidden, system, archive, normal, and temporary.
 A zero mask leaves the attributes unchanged. Use `FILE_ATTRIBUTE_NORMAL`
 alone to clear the settable attributes.
+
+`FileIoPriorityHintInformation` stores the hint on the guest open object.
+Duplicated handles share it. Each independent open starts at normal priority.
+Setting accepts the three Win32 hints on any live ordinary file or directory
+handle. Querying requires data-read or directory-list access. The hint changes
+guest state only. `FileIsRemoteDeviceInformation` and
+`FileStandardLinkInformation` return the host's remote-device flag and
+accessible and total link counts, with delete-pending and directory flags.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -551,6 +559,7 @@ original implementations through the guest NT layer.
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
 | Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
+| Set an I/O priority hint | `SetFileInformationByHandle(FileIoPriorityHintInfo)` | `NtSetInformationFile(FileIoPriorityHintInformation)` | Guest open state |
 | Reserve or release file allocation | `SetFileInformationByHandle(FileAllocationInfo)` | `NtSetInformationFile(FileAllocationInformation)` | `file_allocate` |
 | Change sparse allocation or zero a byte range | `DeviceIoControl(FSCTL_SET_SPARSE)` and `DeviceIoControl(FSCTL_SET_ZERO_DATA)` | Synchronous `NtFsControlFile` on a writable output handle | `file_make_sparse`, `file_clear_sparse`, and `file_zero_range` |
 | Query compression format | `DeviceIoControl(FSCTL_GET_COMPRESSION)` with a two-byte result buffer | Synchronous `NtFsControlFile` on a granted handle | Existing `file_query` with the compression selector |
