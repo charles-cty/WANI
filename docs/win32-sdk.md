@@ -479,6 +479,12 @@ and system masks of 1, which identify the single guest processor.
 `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` report that
 processor as number 0 in group 0.
 
+`GetSystemTimes` reports the worker's accumulated kernel and user time for the
+guest CPU and returns zero idle time. `QueryIdleProcessorCycleTime` and
+`QueryIdleProcessorCycleTimeEx` report one zero-valued 64-bit idle count. Use
+group 0 for the extended call and pass a zero byte count to query the buffer
+size.
+
 `GetProcessHeap` provides the default heap. `HeapCreate` creates a private
 heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed
 capacity. The guest reserves the fixed capacity at creation. Block headers

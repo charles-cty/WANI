@@ -702,6 +702,48 @@ static int check_processor_topology(void)
 }
 #endif
 
+static int check_system_times(void)
+{
+    FILETIME idle, kernel, user;
+    CHECK(GetSystemTimes(NULL, NULL, NULL));
+    CHECK(GetSystemTimes(&idle, &kernel, &user));
+    CHECK(file_ticks(kernel) >= file_ticks(idle));
+
+    ULONG bytes = 0;
+    CHECK(QueryIdleProcessorCycleTime(&bytes, NULL) && bytes && bytes % sizeof(ULONG64) == 0);
+    ULONG64* cycles = HeapAlloc(GetProcessHeap(), 0, bytes);
+    CHECK(cycles);
+    ULONG actual = bytes;
+    CHECK(QueryIdleProcessorCycleTime(&actual, cycles) && actual == bytes);
+#ifdef __wasm__
+    CHECK(bytes == sizeof(*cycles) && !cycles[0] && !file_ticks(idle));
+    ULONG64 result[2] = {123, 456};
+    ULONG required = 99;
+    const SYSTEM_INFORMATION_CLASS idle_class = SystemProcessorIdleCycleTimeInformation;
+    CHECK(QuerySystem(idle_class, result, sizeof(*result) - 1, &required) == (NTSTATUS)0xc0000023);
+    CHECK(required == sizeof(*result) && result[0] == 123);
+    actual = sizeof(result);
+    CHECK(QueryIdleProcessorCycleTimeEx(0, &actual, result) && actual == sizeof(*result));
+    CHECK(!result[0] && result[1] == 456);
+    USHORT group = 1;
+    CHECK(NtQuerySystemInformationEx(idle_class, &group, sizeof(group), result, sizeof(result), &required) ==
+        TEST_INVALID_PARAMETER && result[1] == 456);
+
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION info;
+    CHECK(QuerySystem(SystemProcessorPerformanceInformation, NULL, 0, &required) == TEST_LENGTH_MISMATCH &&
+        required == sizeof(info));
+    CHECK(QuerySystem(SystemProcessorPerformanceInformation, &info, sizeof(info), NULL) == 0);
+    CHECK(!info.IdleTime.QuadPart && (uint64_t)info.KernelTime.QuadPart >= file_ticks(kernel) &&
+        (uint64_t)info.UserTime.QuadPart >= file_ticks(user));
+    FILETIME creation, exit;
+    CHECK(GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user));
+    CHECK(file_ticks(kernel) >= (uint64_t)info.KernelTime.QuadPart &&
+        file_ticks(user) >= (uint64_t)info.UserTime.QuadPart);
+#endif
+    CHECK(HeapFree(GetProcessHeap(), 0, cycles));
+    return 0;
+}
+
 static int check_process_times(void)
 {
     const HANDLE process = GetCurrentProcess();
@@ -961,6 +1003,8 @@ int main(int argc, char** argv)
     if (delay_error) return delay_error;
     const int process_times_error = check_process_times();
     if (process_times_error) return process_times_error;
+    const int system_times_error = check_system_times();
+    if (system_times_error) return system_times_error;
 #ifdef __wasm__
     const int topology_error = check_processor_topology();
     if (topology_error) return topology_error;

@@ -24,7 +24,7 @@ use Windows-local paths.
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
-| Win32 application | `win32_application` and `wasm64_win32_application`: native and WASM builds of identical sources, including file I/O, policy, heap, and virtual memory |
+| Win32 application | `win32_application` and `wasm64_win32_application`: native and WASM builds of identical sources, including file I/O, policy, heap, virtual memory, and guest CPU accounting |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |

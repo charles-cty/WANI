@@ -52,7 +52,7 @@ static RTL_USER_PROCESS_PARAMETERS process_parameters = {
     .dwFlags = STARTF_USESTDHANDLES, .Environment = empty_environment
 };
 static PEB process_environment = {
-    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &process_parameters
+    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &process_parameters, .NumberOfProcessors = 1
 };
 /* An NT value of one is a Win32 error mode of zero. */
 static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
@@ -661,6 +661,32 @@ static NTSTATUS query_topology(LOGICAL_PROCESSOR_RELATIONSHIP kind, void* buffer
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS query_processor_times(void* buffer, ULONG length, ULONG* required)
+{
+    const ULONG size = sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION);
+    if (required) *required = size;
+    if (length != size) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    wani_process_times times;
+    const NTSTATUS status = (NTSTATUS)wani_get_process_times(&times);
+    if (status) return status;
+    const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION info = {
+        .KernelTime.QuadPart = times.kernel, .UserTime.QuadPart = times.user
+    };
+    memcpy(buffer, &info, sizeof(info));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS query_idle_cycles(void* buffer, ULONG length, ULONG* required)
+{
+    const ULONGLONG cycles = 0;
+    if (required) *required = sizeof(cycles);
+    if (length < sizeof(cycles)) return STATUS_BUFFER_TOO_SMALL;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    memcpy(buffer, &cycles, sizeof(cycles));
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS kind, void* query, ULONG query_length,
     void* buffer, ULONG length, ULONG* required)
 {
@@ -680,6 +706,13 @@ NTSTATUS WINAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS kind, void* 
         const NTSTATUS status = copy_system_information(buffer, length, required, &cpu, sizeof(cpu));
         return status == STATUS_INFO_LENGTH_MISMATCH ? STATUS_BUFFER_TOO_SMALL : status;
     }
+    if (kind == SystemProcessorIdleCycleTimeInformation) {
+        USHORT group;
+        if (!query || query_length < sizeof(group)) return STATUS_INVALID_PARAMETER;
+        memcpy(&group, query, sizeof(group));
+        if (group) return STATUS_INVALID_PARAMETER;
+        return query_idle_cycles(buffer, length, required);
+    }
     return STATUS_INVALID_INFO_CLASS;
 }
 
@@ -690,6 +723,8 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     case SystemBasicInformation: size = sizeof(SYSTEM_BASIC_INFORMATION); break;
     case SystemCpuInformation: size = sizeof(SYSTEM_CPU_INFORMATION); break;
     case SystemPerformanceInformation: size = sizeof(SYSTEM_PERFORMANCE_INFORMATION); break;
+    case SystemProcessorPerformanceInformation: return query_processor_times(buffer, length, required);
+    case SystemProcessorIdleCycleTimeInformation: return query_idle_cycles(buffer, length, required);
     case SystemLogicalProcessorInformation: return query_legacy_topology(buffer, length, required);
     case SystemNumaProcessorMap: return query_numa_map(buffer, length, required);
     case SystemTimeAdjustmentInformation: return query_time_adjustment(buffer, length, required);

@@ -345,6 +345,14 @@ a null process handle.
 `NtGetCurrentProcessorNumberEx` also returns processor 0. Its optional
 `PROCESSOR_NUMBER` result reports processor 0 in group 0.
 
+`NtQuerySystemInformation(SystemProcessorPerformanceInformation)` returns one
+processor record. Its kernel and user times come from the current worker's
+process accounting, in 100 ns units. Idle time and the other counters are zero.
+`SystemProcessorIdleCycleTimeInformation` returns one zero-valued 64-bit
+counter. The extended query takes a 16-bit group ID and accepts group 0.
+Both idle-cycle forms report the required size on short buffers, and preserve
+any trailing space in a larger buffer.
+
 ## Guest virtual memory
 
 These APIs operate in the current guest address space. Pass the current process
@@ -528,6 +536,7 @@ original implementations through the guest NT layer.
 | Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
 | Query guest processor topology | `GetLogicalProcessorInformation`, `GetLogicalProcessorInformationEx`, `GetNumaHighestNodeNumber`, `GetNumaNodeProcessorMaskEx`, and `GetSystemCpuSetInformation` | `NtQuerySystemInformation` and `NtQuerySystemInformationEx` with topology and CPU set classes | Guest-local topology |
 | Read the current guest processor number | `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` | `NtGetCurrentProcessorNumber` and `NtGetCurrentProcessorNumberEx` report processor 0 in group 0 | Guest-local topology |
+| Read CPU accounting for the guest topology | `GetSystemTimes`, `QueryIdleProcessorCycleTime`, and `QueryIdleProcessorCycleTimeEx` | Processor performance and idle cycle classes of `NtQuerySystemInformation` and `NtQuerySystemInformationEx` | `process_times` and guest-local idle counters |
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class and the supported flags | `open` with delete access and `file_delete_pending` |
