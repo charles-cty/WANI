@@ -143,3 +143,38 @@ index 7b0f0a6..ce74111 100644
              RtlFreeUnicodeString( &nt_name );
              break;
          }
+diff --git a/dlls/kernelbase/volume.c b/dlls/kernelbase/volume.c
+--- a/dlls/kernelbase/volume.c
++++ b/dlls/kernelbase/volume.c
+@@ -614,24 +618,23 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH GetDiskFreeSpaceExW( LPCWSTR root, PULARGE_INTEGER avail,
+                                                    PULARGE_INTEGER total, PULARGE_INTEGER totalfree )
+ {
+-    FILE_FS_SIZE_INFORMATION info;
++    FILE_FS_FULL_SIZE_INFORMATION info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+     HANDLE handle;
+-    UINT units;
++    ULONGLONG unit_bytes;
+
+     TRACE( "%s,%p,%p,%p\n", debugstr_w(root), avail, total, totalfree );
+
+     if (!open_device_root( root, &handle )) return FALSE;
+
+-    status = NtQueryVolumeInformationFile( handle, &io, &info, sizeof(info), FileFsSizeInformation );
++    status = NtQueryVolumeInformationFile( handle, &io, &info, sizeof(info), FileFsFullSizeInformation );
+     NtClose( handle );
+     if (!set_ntstatus( status )) return FALSE;
+
+-    units = info.SectorsPerAllocationUnit * info.BytesPerSector;
+-    if (total) total->QuadPart = info.TotalAllocationUnits.QuadPart * units;
+-    if (totalfree) totalfree->QuadPart = info.AvailableAllocationUnits.QuadPart * units;
+-    /* FIXME: this one should take quotas into account */
+-    if (avail) avail->QuadPart = info.AvailableAllocationUnits.QuadPart * units;
++    unit_bytes = (ULONGLONG)info.SectorsPerAllocationUnit * info.BytesPerSector;
++    if (total) total->QuadPart = info.TotalAllocationUnits.QuadPart * unit_bytes;
++    if (totalfree) totalfree->QuadPart = info.ActualAvailableAllocationUnits.QuadPart * unit_bytes;
++    if (avail) avail->QuadPart = info.CallerAvailableAllocationUnits.QuadPart * unit_bytes;
+     return TRUE;
+ }

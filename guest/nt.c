@@ -2956,6 +2956,16 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
         io->Information = sizeof(sectors);
         return io->Status = STATUS_SUCCESS;
     }
+    if (kind == FileFsFullSizeInformation && stream < 0) {
+        _Static_assert(sizeof(wani_volume_full_space) == sizeof(FILE_FS_FULL_SIZE_INFORMATION) &&
+            offsetof(wani_volume_full_space, actual_available_units) ==
+            offsetof(FILE_FS_FULL_SIZE_INFORMATION, ActualAvailableAllocationUnits), "NT volume space layout");
+        if (length < sizeof(wani_volume_full_space)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+        const NTSTATUS status = (NTSTATUS)wani_volume_query(HandleToULong(handle), WANI_VOLUME_FULL_SPACE, buffer);
+        if (!status) io->Information = sizeof(wani_volume_full_space);
+        return io->Status = status;
+    }
     if (kind == FileFsFullSizeInformationEx && stream < 0) {
         wani_volume_usage usage;
         _Static_assert(sizeof(usage) == sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) &&

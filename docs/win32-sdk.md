@@ -326,7 +326,9 @@ alignment, and compression information,
 `GetFileAttributesW` and `GetFileAttributesExW` for files and directories under
 either grant, `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`.
 `SetFileTime` sets creation, access, and write times on a
-newly created output file while its writable handle is open. These run the
+newly created output file while its writable handle is open. Pass an all-ones
+`FILETIME` to suppress automatic access or write time updates on that open
+file. Duplicate handles share the setting. These calls run the
 original WINE implementations. Seeking and
 resizing are restricted to ordinary file handles; input files remain read-only.
 `SetFileInformationByHandle` accepts `FileEndOfFileInfo` and
@@ -406,6 +408,8 @@ Volume GUID paths are outside the guest namespace.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 either grant. They report available space and capacity on the backing volume.
+`GetDiskFreeSpaceExW/A` returns separate caller-available and volume-free
+byte counts.
 `GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage
 pool counts where the backing filesystem provides them.
 `GetFileInformationByHandleEx(FileStorageInfo)` returns sector sizes, storage

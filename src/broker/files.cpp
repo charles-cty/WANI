@@ -245,6 +245,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     case WANI_VOLUME_INFO: return query_record(buffer, file, &host::File::volume);
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
+    case WANI_VOLUME_FULL_SPACE: return query_record(buffer, file, &host::File::volume_full_space);
     case WANI_VOLUME_USAGE: return query_record(buffer, file, &host::File::volume_usage);
     case WANI_VOLUME_DEVICE: return query_record(buffer, file, &host::File::volume_device);
     case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
@@ -412,7 +413,7 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!writable_output(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
-    if (update.creation < 0 || update.access < 0 || update.write < 0 || update.change < 0 ||
+    if (update.creation < 0 || update.access < -1 || update.write < -1 || update.change < 0 ||
         update.reserved || (update.attributes & ~WANI_FILE_ATTRIBUTES) ||
         ((update.attributes & WANI_FILE_ATTR_NORMAL) && update.attributes != WANI_FILE_ATTR_NORMAL))
         return {WANI_STATUS_INVALID_PARAMETER};

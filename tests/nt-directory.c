@@ -363,6 +363,19 @@ static int check_volume_space(HANDLE file, const WCHAR* root, const char* narrow
     word(space.sectors_per_unit);
     word(space.bytes_per_sector);
 
+    struct FullSize {
+        LARGE_INTEGER total, caller_available, actual_available;
+        ULONG sectors_per_unit, bytes_per_sector;
+        uint64_t tail;
+    } full = {.total.QuadPart = -1, .tail = UINT64_MAX};
+    const ULONG full_bytes = offsetof(struct FullSize, tail);
+    CHECK(QueryVolume(file, &io, &full, full_bytes - 1, 7 /* FileFsFullSizeInformation */) == TEST_LENGTH_MISMATCH);
+    CHECK(full.total.QuadPart == -1 && full.tail == UINT64_MAX);
+    CHECK(QueryVolume(file, &io, &full, sizeof(full), 7) == 0 && io.Information == full_bytes);
+    CHECK(full.tail == UINT64_MAX && full.total.QuadPart == space.total.QuadPart &&
+        full.sectors_per_unit == space.sectors_per_unit && full.bytes_per_sector == space.bytes_per_sector);
+    CHECK(full.caller_available.QuadPart >= 0 && full.caller_available.QuadPart <= full.actual_available.QuadPart);
+
     ULARGE_INTEGER available, total, free;
     CHECK(GetDiskFreeSpaceExW(root, &available, &total, &free));
     CHECK(total.QuadPart == total_bytes && available.QuadPart <= total_bytes && available.QuadPart <= free.QuadPart);

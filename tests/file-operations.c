@@ -118,6 +118,31 @@ static int check_reopen_file(void)
     return 0;
 }
 
+static int check_timestamp_suppression(void)
+{
+    const HANDLE file = CreateFileW(L"output/timestamps.tmp", GENERIC_WRITE | DELETE, 0, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    const HANDLE process = GetCurrentProcess();
+    HANDLE duplicate;
+    CHECK(DuplicateHandle(process, file, process, &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS));
+
+    const FILETIME preserved = {0x1880c000, 0x01d5ee96};
+    const FILETIME suppress = {UINT32_MAX, UINT32_MAX};
+    CHECK(SetFileTime(file, NULL, &preserved, &preserved));
+    CHECK(SetFileTime(file, NULL, &suppress, &suppress));
+    DWORD bytes;
+    CHECK(WriteFile(duplicate, "x", 1, &bytes, NULL) && bytes == 1);
+    FILETIME access, write;
+    CHECK(GetFileTime(duplicate, NULL, &access, &write));
+    CHECK(!CompareFileTime(&access, &preserved) && !CompareFileTime(&write, &preserved));
+    const FILETIME updated = {0x1880c100, 0x01d5ee96};
+    CHECK(SetFileTime(duplicate, NULL, NULL, &updated));
+    CHECK(GetFileTime(file, NULL, &access, &write) && !CompareFileTime(&write, &updated));
+    CHECK(CloseHandle(duplicate) && CloseHandle(file));
+    return 0;
+}
+
 static int check_process_heap(void)
 {
     HANDLE heap = GetProcessHeap();
@@ -632,6 +657,8 @@ int main(int argc, char** argv)
     }
     const int reopen_error = check_reopen_file();
     if (reopen_error) return reopen_error;
+    const int timestamp_error = check_timestamp_suppression();
+    if (timestamp_error) return timestamp_error;
     const int temporary_paths_error = check_temporary_paths();
     if (temporary_paths_error) return temporary_paths_error;
     int heap_error = check_process_heap();

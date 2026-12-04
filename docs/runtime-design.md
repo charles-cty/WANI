@@ -402,6 +402,7 @@ EA read access for the duration of the query.
 | `WANI_VOLUME_DEVICE` (5) | `wani_volume_device` with NT device type and characteristic bits | 8 |
 | `WANI_VOLUME_SECTORS` (6) | `wani_volume_sectors` with logical and physical sector sizes, NT storage flags, and sector and partition alignment offsets | 28 |
 | `WANI_VOLUME_ATTRIBUTES` (7) | `wani_volume_attributes` with volume information, filesystem attributes, and the separate filesystem query status | 1056 |
+| `WANI_VOLUME_FULL_SPACE` (8) | `wani_volume_full_space` with total units, caller-available units, actual free units, and sector geometry | 32 |
 
 Volume labels and filesystem names fit up to 256 UTF-16 code units. Sector
 sizes and offsets are in bytes. An unknown offset is `UINT32_MAX`. Available
@@ -495,7 +496,9 @@ count with `STATUS_BUFFER_OVERFLOW`. Other errors preserve both outputs.
 `file_set_basic` reads a 40-byte record with four little-endian signed 64-bit
 NT timestamps for creation, access, write, and change time, followed by a
 32-bit attribute mask and a reserved zero. Positive values set their
-timestamps. Zero preserves a timestamp and negative values fail. The allowed NT
+timestamps. Zero leaves a field unchanged. An access or write timestamp of
+−1 suppresses automatic updates for that field on the open file. All other
+negative values fail. The allowed NT
 attribute bits are read-only, hidden, system, archive, normal, and temporary.
 `NORMAL` is valid on its own. A zero attribute mask leaves the attributes
 unchanged. The broker checks the entire request before applying the update

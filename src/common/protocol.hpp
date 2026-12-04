@@ -32,6 +32,7 @@ static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, f
 static_assert(sizeof(wani_volume_info) == 528 && offsetof(wani_volume_info, label) == 16);
 static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_info, name) == 12);
 static_assert(sizeof(wani_volume_space) == 24 && offsetof(wani_volume_space, sectors_per_unit) == 16);
+static_assert(sizeof(wani_volume_full_space) == 32 && offsetof(wani_volume_full_space, sectors_per_unit) == 24);
 static_assert(sizeof(wani_volume_usage) == 96 && offsetof(wani_volume_usage, sectors_per_unit) == 88);
 static_assert(sizeof(wani_volume_device) == 8);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
@@ -209,6 +210,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_VOLUME_INFO: return sizeof(wani_volume_info);
         case WANI_VOLUME_FILESYSTEM: return sizeof(wani_filesystem_info);
         case WANI_VOLUME_SPACE: return sizeof(wani_volume_space);
+        case WANI_VOLUME_FULL_SPACE: return sizeof(wani_volume_full_space);
         case WANI_VOLUME_USAGE: return sizeof(wani_volume_usage);
         case WANI_VOLUME_DEVICE: return sizeof(wani_volume_device);
         case WANI_VOLUME_SECTORS: return sizeof(wani_volume_sectors);

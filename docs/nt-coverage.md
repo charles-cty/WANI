@@ -36,7 +36,7 @@ supported set. The tables describe the supported modes and workflows.
 | `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` by grant path or relative to a directory listing handle |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Synchronous queries with the same twelve record classes and optional restart, single-entry, and no-cursor-update flags |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, `FileFsFullSizeInformationEx`, and `FileFsSectorSizeInformation` for file and directory handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, both full-size information classes, and `FileFsSectorSizeInformation` for file and directory handles |
 
 Open calls accept case-insensitive absolute guest paths on I:
 (input) or O: (output), and `FILE_SYNCHRONOUS_IO_NONALERT |
@@ -181,7 +181,9 @@ comparison within the host filesystem's guarantees.
 
 Basic metadata updates require a live writable output file.
 `FileBasicInformation` accepts positive creation, access, write, and change
-timestamps. A zero timestamp leaves that time unchanged. The accepted
+timestamps. A zero timestamp leaves that time unchanged. Use −1 for access
+or write time to suppress the corresponding automatic updates on that open
+file, including through duplicate handles. The accepted
 attribute bits are read-only, hidden, system, archive, normal, and temporary.
 A zero mask leaves the attributes unchanged. Use `FILE_ATTRIBUTE_NORMAL`
 alone to clear the settable attributes.
@@ -538,7 +540,7 @@ original implementations through the guest NT layer.
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | Batched guest file and volume summary, or guest-local `FileNameInformation` | `file_query` with the summary and volume serial |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | Guest volume and filesystem queries, batched when both outputs are requested | `volume_query` with volume, filesystem, or combined attributes |
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode and `volume_query` |
-| Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsSizeInformation)` | `open` in directory metadata mode and `volume_query` with the space selector |
+| Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile` with `FileFsSizeInformation` or `FileFsFullSizeInformation`, respectively | `open` in directory metadata mode and `volume_query` with the corresponding space selector |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_query` with the usage selector |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Query a granted DOS device | `QueryDosDeviceW` with a drive alias or null for the list | `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject`, or the DOS directory query | Guest drive aliases |
@@ -592,7 +594,7 @@ original implementations through the guest NT layer.
 | Query stored size by path | `GetCompressedFileSizeW/A` | Grant-relative path lookup with host `FileCompressionInformation` | `path_info` with the compression selector |
 | Query sector sizes and alignment | `GetFileInformationByHandleEx(FileStorageInfo)` | `NtQueryVolumeInformationFile(FileFsSectorSizeInformation)` | `volume_query` with the sectors selector |
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
-| Set output-file timestamps | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
+| Set output-file timestamps or suppress automatic updates | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
 | Set an I/O priority hint | `SetFileInformationByHandle(FileIoPriorityHintInfo)` | `NtSetInformationFile(FileIoPriorityHintInformation)` | Guest open state |
 | Reserve or release file allocation | `SetFileInformationByHandle(FileAllocationInfo)` | `NtSetInformationFile(FileAllocationInformation)` | `file_allocate` |

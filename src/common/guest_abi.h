@@ -144,6 +144,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_VOLUME_DEVICE 5u
 #define WANI_VOLUME_SECTORS 6u
 #define WANI_VOLUME_ATTRIBUTES 7u
+#define WANI_VOLUME_FULL_SPACE 8u
 #define WANI_ANSI_TO_UTF16 1u
 #define WANI_OEM_TO_UTF16 2u
 #define WANI_UTF16_TO_ANSI 3u
@@ -239,6 +240,10 @@ typedef struct wani_volume_space {
     uint64_t total_units, available_units;
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_space;
+typedef struct wani_volume_full_space {
+    uint64_t total_units, caller_available_units, actual_available_units;
+    uint32_t sectors_per_unit, bytes_per_sector;
+} wani_volume_full_space;
 /* Counts are in allocation units. Pool and reservation counts may be zero. */
 typedef struct wani_volume_usage {
     uint64_t total_units, available_units, pool_unavailable_units;
@@ -288,7 +293,8 @@ typedef struct wani_file_links {
     uint16_t reserved;
 } wani_file_links;
 WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
-/* Zero leaves a field unchanged. */
+/* Zero leaves a field unchanged. Access and write accept -1 to suppress
+ * automatic updates for this open file. */
 typedef struct wani_file_basic_update {
     int64_t creation, access, write, change;
     uint32_t attributes, reserved;

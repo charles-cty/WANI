@@ -42,6 +42,7 @@ public:
     FileResult volume(wani_volume_info& result) const;
     FileResult filesystem(wani_filesystem_info& result) const;
     FileResult volume_space(wani_volume_space& result) const;
+    FileResult volume_full_space(wani_volume_full_space& result) const;
     FileResult volume_usage(wani_volume_usage& result) const;
     FileResult volume_device(wani_volume_device& result) const;
     FileResult volume_sectors(wani_volume_sectors& result) const;

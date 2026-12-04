@@ -491,6 +491,16 @@ FileResult File::volume_space(wani_volume_space& result) const
     return {};
 }
 
+FileResult File::volume_full_space(wani_volume_full_space& result) const
+{
+    wani_volume_full_space space{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &space, sizeof(space), 7 /* FileFsFullSizeInformation */);
+    if (!status) result = space;
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::volume_usage(wani_volume_usage& result) const
 {
     wani_volume_usage usage{};
