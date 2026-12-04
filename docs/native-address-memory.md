@@ -2,8 +2,8 @@
 
 The `aot_worker` integration test exercises direct accesses through the
 Wasmtime fork in an NT-only LPAC worker. The test maps fixtures at fixed guest
-addresses before execution. Normal SDK data, stack, and heap placement still
-use the wasm3 execution path through `wani run`.
+addresses before execution and checks data, stack, and linear growth in
+wasm32 and wasm64. The production `wani run` path still uses wasm3.
 
 The Windows x64 worker runs one guest address space. A guest pointer is the
 Windows virtual address used by the instruction. The Wasmtime engine uses a
@@ -37,8 +37,8 @@ grants outside the worker.
 Windows x64 uses 4 KiB protection and commit pages and a 64 KiB allocation
 granularity for reservation bases and section offsets. The Wasm page used by
 `memory.size` and `memory.grow` is 64 KiB. Keep those units distinct at API
-boundaries. `[0, 64 KiB)` stays inaccessible. SDK data and stack placement
-starts at or above 64 KiB.
+boundaries. `[0, 64 KiB)` stays inaccessible. The SDK links static data at
+64 KiB and places the stack after the data.
 
 The VM manager owns guest reservations, backing, section views, and quota
 accounting. It carves reservations from owned placeholders. Release and unmap

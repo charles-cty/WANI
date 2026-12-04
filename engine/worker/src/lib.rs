@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #![no_std]
 
+extern crate alloc;
+
+use alloc::sync::Arc;
 use core::alloc::{GlobalAlloc, Layout};
+use core::ffi::c_void;
 use core::fmt::{self, Write};
 use core::{panic::PanicInfo, ptr, slice};
 use wasmtime::{Engine, Instance, Module, Store, StoreLimitsBuilder};
 
 #[path = "../../config.rs"]
 mod config;
+mod memory;
 
 unsafe extern "C" {
     fn wani_engine_alloc(bytes: usize) -> *mut u8;
@@ -70,8 +75,12 @@ fn execute(
     fuel: u64,
     memory_bytes: usize,
     address_bits: u32,
+    vm: *mut c_void,
 ) -> wasmtime::Result<i32> {
-    let engine = Engine::new(&config::aot_config()?)?;
+    let space = memory::AddressSpace::new(vm, memory_bytes)?;
+    let mut config = config::aot_config()?;
+    config.with_wani_address_space(Arc::new(space));
+    let engine = Engine::new(&config)?;
 
     // The launcher sends the bytes produced by the pinned WANI compiler.
     let module = unsafe { Module::deserialize(&engine, artifact)? };
@@ -83,7 +92,7 @@ fn execute(
         "unexpected guest address width"
     );
     let limits = StoreLimitsBuilder::new()
-        .memory_size(memory_bytes)
+        .memory_size(space.logical_limit)
         .table_elements(65_536)
         .instances(1)
         .memories(1)
@@ -120,13 +129,14 @@ pub unsafe extern "C" fn wani_aot_run(
     fuel: u64,
     memory_bytes: usize,
     address_bits: u32,
+    vm: *mut c_void,
     exit_code: *mut u32,
     diagnostic: *mut u8,
     diagnostic_bytes: usize,
 ) -> bool {
     let artifact = unsafe { slice::from_raw_parts(artifact, artifact_bytes) };
     let diagnostic = unsafe { slice::from_raw_parts_mut(diagnostic, diagnostic_bytes) };
-    match execute(artifact, fuel, memory_bytes, address_bits) {
+    match execute(artifact, fuel, memory_bytes, address_bits, vm) {
         Ok(code) => {
             unsafe { exit_code.write(code as u32) };
             true

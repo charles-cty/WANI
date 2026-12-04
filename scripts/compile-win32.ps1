@@ -18,16 +18,13 @@ if ($OutputFile.StartsWith('\\') -or $SdkDirectory.StartsWith('\\') -or $WasiSdk
 $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
-$linkFlags = @('--no-entry', '--export=wani_main')
+# Place static data and the stack above the inaccessible low 64 KiB.
+$linkFlags = @('--no-entry', '--export=wani_main', '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
 if ($ZigExecutable) {
     $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop).Path
     if ($zig.StartsWith('\\')) { throw 'Use a Windows-local Zig executable.' }
     $compiler = $zig
     $targetFlags = @('cc', '-target', 'wasm32-wasi', '-lc')
-    $linker = $zig
-    # Match the wasm-ld stack size so small modules fit under the default memory limit.
-    $linkFlags = @('cc', '-target', 'wasm32-wasi', '-nostdlib', '-Wl,--no-entry',
-        '-Wl,--export=wani_main', '-Wl,-z,stack-size=65536')
 }
 $compileFlags = $targetFlags + @('-O2', '-fno-builtin', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     "-I$SdkDirectory\include")

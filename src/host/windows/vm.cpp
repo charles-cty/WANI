@@ -6,6 +6,7 @@
 #include <intrin.h>
 #include <new>
 #include <stdlib.h>
+#include <string.h>
 
 extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, PSIZE_T,
@@ -354,6 +355,92 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
         info.charged_bytes = region->charge;
     }
     result = info;
+    return STATUS_SUCCESS;
+}
+
+bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const
+{
+    if (bytes > UINTPTR_MAX - address) return false;
+    const auto end = address + bytes;
+    auto* region = containing(address);
+    while (address < end) {
+        MEMORY_BASIC_INFORMATION pages{};
+        if (!region || !region->contains(address) || region->kind == Region::placeholder ||
+            read_pages(address, pages) < 0 || pages.State != MEM_COMMIT || (pages.Protect & PAGE_GUARD))
+            return false;
+        switch (pages.Protect & 0xff) {
+        case PAGE_READONLY:
+        case PAGE_EXECUTE_READ:
+            if (write) return false;
+            break;
+        case PAGE_READWRITE:
+        case PAGE_WRITECOPY:
+        case PAGE_EXECUTE_READWRITE:
+        case PAGE_EXECUTE_WRITECOPY:
+            break;
+        default:
+            return false;
+        }
+        section |= region->kind == Region::section_view;
+        const auto page_end = reinterpret_cast<std::uintptr_t>(pages.BaseAddress) + pages.RegionSize;
+        const auto region_end = region->base + region->bytes;
+        const auto next = page_end < region_end ? page_end : region_end;
+        address = next < end ? next : end;
+        if (address == region_end) region = region->next;
+    }
+    return true;
+}
+
+NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
+{
+    if (!bytes) return STATUS_SUCCESS;
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
+    memcpy(output, reinterpret_cast<const void*>(address), bytes);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t bytes)
+{
+    if (!bytes) return STATUS_SUCCESS;
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(address, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
+    memcpy(reinterpret_cast<void*>(address), input, bytes);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes)
+{
+    if (!bytes) return STATUS_SUCCESS;
+    VmLock locked(lock_);
+    bool source_section = false, destination_section = false;
+    if (!accessible(source, bytes, false, source_section) || !accessible(destination, bytes, true, destination_section))
+        return STATUS_ACCESS_VIOLATION;
+    auto* output = reinterpret_cast<void*>(destination);
+    auto* input = reinterpret_cast<const void*>(source);
+    if (source_section && destination_section) {
+        // Distinct virtual views can overlap in the section's backing store.
+        // Snapshot before any write, since address order cannot resolve that overlap.
+        auto* snapshot = realloc(nullptr, bytes);
+        if (!snapshot) return STATUS_NO_MEMORY;
+        memcpy(snapshot, input, bytes);
+        memcpy(output, snapshot, bytes);
+        free(snapshot);
+    } else {
+        memmove(output, input, bytes);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::size_t bytes)
+{
+    if (!bytes) return STATUS_SUCCESS;
+    VmLock locked(lock_);
+    bool section = false;
+    if (!accessible(destination, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
+    memset(reinterpret_cast<void*>(destination), value, bytes);
     return STATUS_SUCCESS;
 }
 }

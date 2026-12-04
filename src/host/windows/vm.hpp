@@ -36,6 +36,12 @@ public:
     NTSTATUS release(std::uintptr_t address);
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
+    // Host buffers must be outside the guest mappings. These operations hold
+    // the VM lock from validation through the final access.
+    NTSTATUS read(std::uintptr_t address, void* output, std::size_t bytes);
+    NTSTATUS write(std::uintptr_t address, const void* input, std::size_t bytes);
+    NTSTATUS copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes);
+    NTSTATUS fill(std::uintptr_t destination, unsigned char value, std::size_t bytes);
 
 private:
     struct Region;
@@ -43,6 +49,7 @@ private:
     NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
     NTSTATUS split(Region* region, std::uintptr_t boundary);
     NTSTATUS restore(Region* region);
+    bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
     void coalesce();
 
     SRWLOCK lock_ = SRWLOCK_INIT;

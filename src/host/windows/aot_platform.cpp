@@ -95,6 +95,41 @@ bool wani::host::initialize_aot_platform()
     return RtlFlsAlloc(nullptr, &tls_slot) >= 0;
 }
 
+extern "C" NTSTATUS wani_vm_reserve_linear(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
+{
+    return vm->reserve(address, bytes, PAGE_READWRITE, false);
+}
+
+extern "C" NTSTATUS wani_vm_commit(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
+{
+    return vm->commit(address, bytes, PAGE_READWRITE);
+}
+
+extern "C" void wani_vm_release(wani::host::GuestVm* vm, std::uintptr_t address)
+{
+    if (vm->release(address) < 0) wani_engine_abort();
+}
+
+extern "C" NTSTATUS wani_vm_read(wani::host::GuestVm* vm, std::uintptr_t address, void* output, std::size_t bytes)
+{
+    return vm->read(address, output, bytes);
+}
+
+extern "C" NTSTATUS wani_vm_write(wani::host::GuestVm* vm, std::uintptr_t address, const void* input, std::size_t bytes)
+{
+    return vm->write(address, input, bytes);
+}
+
+extern "C" NTSTATUS wani_vm_copy(wani::host::GuestVm* vm, std::uintptr_t destination, std::uintptr_t source, std::size_t bytes)
+{
+    return vm->copy(destination, source, bytes);
+}
+
+extern "C" NTSTATUS wani_vm_fill(wani::host::GuestVm* vm, std::uintptr_t destination, unsigned char value, std::size_t bytes)
+{
+    return vm->fill(destination, value, bytes);
+}
+
 extern "C" std::int32_t wasmtime_mmap_new(std::size_t size, unsigned flags, void** result)
 {
     void* base = nullptr;

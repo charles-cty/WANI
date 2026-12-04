@@ -17,11 +17,15 @@ try {
         @{ Target = 'wasm32'; Define = ''; Outcome = 'wrong-width' },
         @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_FUEL'; Outcome = 'out-of-fuel' },
         @{ Target = 'wasm32'; Define = ''; Outcome = 'wasm32-unwrapped-offset' },
-        @{ Target = 'wasm64'; Define = ''; Outcome = 'wasm64-offset-overflow' }
+        @{ Target = 'wasm64'; Define = ''; Outcome = 'wasm64-offset-overflow' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' }
     )) {
         $module = Join-Path $root 'guest.wasm'
         $source = if ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
-        $clangArgs = @("--target=$($case.Target)", '-O2', '-ffreestanding', '-nostdlib', '-Wl,--no-entry', '-Wl,--export-memory',
+        $clangArgs = @("--target=$($case.Target)", '-O2', '-ffreestanding', '-nostdlib', '-mbulk-memory',
+            '-Wl,--no-entry', '-Wl,--export-memory', '-Wl,--global-base=65536', '-Wl,--no-stack-first',
             '-Wl,--export=wani_main', '-o', $module, (Join-Path $PSScriptRoot $source))
         if ($case.Define) { $clangArgs += "-D$($case.Define)" }
         & "$WasiSdkDirectory\bin\clang.exe" @clangArgs

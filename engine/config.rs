@@ -5,7 +5,7 @@ pub fn aot_config() -> Result<Config> {
     let mut config = Config::new();
     config.target("x86_64-pc-windows-msvc")?;
     config.module_version(ModuleVersionStrategy::Custom(
-        "wani-aot-48.0.10-native-1".into(),
+        "wani-aot-48.0.10-native-2".into(),
     ))?;
     config.wasm_memory64(true);
     config.wasm_custom_page_sizes(false);

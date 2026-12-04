@@ -145,6 +145,17 @@ void high_section_views()
         access(second, true) == EXCEPTION_ACCESS_VIOLATION, "Section views did not share backing and preserve protection");
     expect(vm.query(second, info), 0, "Query mapped region");
     require(info.pages.Type == MEM_MAPPED && info.charged_bytes == page, "Section view accounting is incorrect");
+    const unsigned char input[]{11, 23, 46, 91};
+    expect(vm.write(first, input, sizeof(input)), 0, "Seed overlapping section aliases");
+    expect(vm.copy(first + 1, second, sizeof(input)), 0, "Copy a source through an overlapping alias");
+    unsigned char output[5]{};
+    expect(vm.read(second, output, sizeof(output)), 0, "Read result through section alias");
+    require(output[0] == 11 && output[1] == 11 && output[2] == 23 && output[3] == 46 && output[4] == 91,
+        "Copy failed to preserve the original aliased source");
+    expect(vm.fill(second, 0x5a, sizeof(output)), STATUS_ACCESS_VIOLATION, "Reject fill of read-only alias");
+    expect(vm.fill(first + page - 1, 0x5a, 2), STATUS_ACCESS_VIOLATION, "Reject fill crossing into a placeholder");
+    require(*reinterpret_cast<volatile const unsigned char*>(first + page - 1) == 0,
+        "Failed fill modified the writable prefix");
     expect(vm.decommit(first, page), STATUS_CONFLICTING_ADDRESSES, "Reject decommit of section storage");
     expect(vm.release(first), STATUS_MEMORY_NOT_ALLOCATED, "Reject private release of a section view");
     auto overflow = above + 2 * granularity;

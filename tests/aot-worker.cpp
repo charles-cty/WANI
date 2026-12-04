@@ -38,7 +38,7 @@ void run_guest(const Run& run, const unsigned char* artifact, Result& result)
     ULONG old = 0;
     if (vm.protect(address, bytes, run.protection, old) < 0) wani::host::exit_worker(6);
     result.success = wani_aot_run(artifact, run.artifact_bytes, run.fuel, run.memory_bytes,
-        run.address_bits, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
+        run.address_bits, &vm, &result.exit_code, result.diagnostic, sizeof(result.diagnostic));
 }
 }
 
@@ -89,7 +89,7 @@ int wmain(int argc, wchar_t** argv)
         }
         const DWORD protection = expected == L"access-violation" ? PAGE_NOACCESS :
             expected == L"guard-page" ? PAGE_READWRITE | PAGE_GUARD : PAGE_READWRITE;
-        const Run run{static_cast<std::uint32_t>(bytes.size()), 4 * 1024 * 1024, 100000,
+        const Run run{static_cast<std::uint32_t>(bytes.size()), 4 * 1024 * 1024, 5000000,
             target == L"wasm32" ? 32u : 64u, protection};
         Result result{};
         wani::host::Worker worker(5000);
@@ -110,6 +110,7 @@ int wmain(int argc, wchar_t** argv)
                 return 0;
             if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
                 return 0;
+            if (expected == L"bulk-fault") return 0;
         }
         if (expected == L"out-of-fuel" && !result.success &&
             diagnostic.find("all fuel consumed") != std::string_view::npos) return 0;
