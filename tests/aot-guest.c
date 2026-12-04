@@ -35,6 +35,18 @@ int wani_main(void)
     static volatile size_t length = 2;
     __builtin_memset((void*)(address + 4095), 0xaa, length);
     return 1;
+#elif defined(WANI_TEST_AOT_SECTION)
+    const uintptr_t address = sizeof(uintptr_t) == 4 ? (uintptr_t)UINT32_C(0x40000000) : (uintptr_t)UINT64_C(0x300000000);
+    volatile unsigned char* first = (volatile unsigned char*)address;
+    volatile unsigned char* second = (volatile unsigned char*)(address + 65536);
+    if (first[0] != 37 || second[0] != 37) return 1;
+    first[1] = 11;
+    second[2] = 19;
+    if (second[1] != 11 || first[2] != 19) return 2;
+    // Virtual ranges are disjoint, but the destination starts inside the source section bytes.
+    __builtin_memmove((void*)(second + 1), (const void*)first, 3);
+    if (first[0] != 37 || first[1] != 37 || first[2] != 11 || first[3] != 19) return 3;
+    return 37;
 #else
     const uintptr_t address = sizeof(uintptr_t) == 4 ? (uintptr_t)UINT32_C(0x40000000) : (uintptr_t)UINT64_C(0x300000000);
     return *(volatile const unsigned char*)address;

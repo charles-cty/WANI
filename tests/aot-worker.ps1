@@ -12,6 +12,8 @@ try {
     foreach ($case in @(
         @{ Target = 'wasm32'; Define = ''; Outcome = '37' },
         @{ Target = 'wasm64'; Define = ''; Outcome = '37' },
+        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_SECTION'; Outcome = 'section-alias' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_SECTION'; Outcome = 'section-alias' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'access-violation' },
         @{ Target = 'wasm32'; Define = ''; Outcome = 'guard-page' },
         @{ Target = 'wasm32'; Define = ''; Outcome = 'wrong-width' },
