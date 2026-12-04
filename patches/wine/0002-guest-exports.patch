@@ -1,0 +1,334 @@
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 7b0f0a6..ce74111 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -481,6 +481,7 @@ DWORD file_name_WtoA( LPCWSTR src, INT srclen, LPSTR dest, INT destlen )
+ /***********************************************************************
+  *           is_same_file
+  */
++#if 0  /* WANI supplies the file copy policy. */
+ static BOOL is_same_file( HANDLE h1, HANDLE h2 )
+ {
+     FILE_OBJECTID_BUFFER id1, id2;
+@@ -490,6 +491,7 @@ static BOOL is_same_file( HANDLE h1, HANDLE h2 )
+             !NtFsControlFile( h2, 0, NULL, NULL, &io, FSCTL_GET_OBJECT_ID, NULL, 0, &id2, sizeof(id2) ) &&
+             !memcmp( &id1.ObjectId, &id2.ObjectId, sizeof(id1.ObjectId) ));
+ }
++#endif
+
+
+ /******************************************************************************
+@@ -503,6 +505,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH AreFileApisANSI(void)
+ /******************************************************************************
+  *  copy_file
+  */
++#if 0  /* WANI supplies the file copy policy. */
+ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params )
+ {
+     DWORD flags = params ? params->dwCopyFlags : 0;
+@@ -639,6 +642,7 @@ BOOL WINAPI CopyFileExW( const WCHAR *source, const WCHAR *dest, LPPROGRESS_ROUT
+
+     return copy_file( source, dest, &params );
+ }
++#endif
+
+
+ /**************************************************************************
+@@ -1697,6 +1704,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetCompressedFileSizeA( LPCSTR name, LPDWORD size
+ /******************************************************************************
+  *	GetCompressedFileSizeW   (kernelbase.@)
+  */
++#if 0  /* WANI supplies this guest path query. */
+ DWORD WINAPI DECLSPEC_HOTPATCH GetCompressedFileSizeW( LPCWSTR name, LPDWORD size_high )
+ {
+     UNICODE_STRING nt_name;
+@@ -1724,6 +1732,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetCompressedFileSizeW( LPCWSTR name, LPDWORD siz
+     NtClose( handle );
+     return ret;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1907,6 +1916,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetFinalPathNameByHandleA( HANDLE file, LPSTR pat
+ /***********************************************************************
+  *	GetFinalPathNameByHandleW   (kernelbase.@)
+  */
++#if 0  /* WANI supplies this guest path query. */
+ DWORD WINAPI DECLSPEC_HOTPATCH GetFinalPathNameByHandleW( HANDLE file, LPWSTR path,
+                                                           DWORD count, DWORD flags )
+ {
+@@ -2052,6 +2062,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetFinalPathNameByHandleW( HANDLE file, LPWSTR pa
+     if ((WCHAR *)info != buffer) HeapFree( GetProcessHeap(), 0, info );
+     return result;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -2443,6 +2454,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetSystemWow64Directory2W( LPWSTR path, UINT count
+ /***********************************************************************
+  *	GetTempFileNameA   (kernelbase.@)
+  */
++#if 0  /* WANI creates temporary files within its grants. */
+ UINT WINAPI DECLSPEC_HOTPATCH GetTempFileNameA( LPCSTR path, LPCSTR prefix, UINT unique, LPSTR buffer )
+ {
+     WCHAR *pathW, *prefixW = NULL;
+@@ -2523,6 +2535,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetTempFileNameW( LPCWSTR path, LPCWSTR prefix, UI
+     TRACE( "returning %s\n", debugstr_w( buffer ));
+     return unique;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -2546,6 +2559,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetTempPathA( DWORD count, LPSTR path )
+ /***********************************************************************
+  *	GetTempPathW   (kernelbase.@)
+  */
++#if 0  /* WANI selects the temporary path within its grants. */
+ DWORD WINAPI DECLSPEC_HOTPATCH GetTempPathW( DWORD count, LPWSTR path )
+ {
+     WCHAR tmp_path[MAX_PATH];
+@@ -2594,6 +2608,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetTempPathW( DWORD count, LPWSTR path )
+     TRACE( "returning %u, %s\n", ret, debugstr_w( path ));
+     return ret;
+ }
++#endif
+
+
+ /***********************************************************************
+diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
+index 2ce2dca..ccee1b4 100644
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -108,6 +108,7 @@ static const SIZE_T page_mask = 0xfff;
+ /***********************************************************************
+  *             DiscardVirtualMemory   (kernelbase.@)
+  */
++#if 0  /* WANI supplies discard through its VM manager. */
+ DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
+ {
+     NTSTATUS status;
+@@ -116,6 +117,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
+     status = NtAllocateVirtualMemory( GetCurrentProcess(), &ret, 0, &size, MEM_RESET, PAGE_NOACCESS );
+     return RtlNtStatusToDosError( status );
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1647,6 +1649,7 @@ LPVOID WINAPI DECLSPEC_HOTPATCH VirtualAllocExNuma( HANDLE process, void *addr,
+ /***********************************************************************
+  *             QueryVirtualMemoryInformation   (kernelbase.@)
+  */
++#if 0  /* WANI supplies the guest memory query. */
+ BOOL WINAPI DECLSPEC_HOTPATCH QueryVirtualMemoryInformation( HANDLE process, const void *addr,
+         WIN32_MEMORY_INFORMATION_CLASS info_class, void *info, SIZE_T size, SIZE_T *ret_size)
+ {
+@@ -1659,6 +1662,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryVirtualMemoryInformation( HANDLE process, con
+             return FALSE;
+     }
+ }
++#endif
+
+
+ /***********************************************************************
+diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+index c58e977..94b679a 100644
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -436,6 +436,7 @@ static NTSTATUS create_cmd_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBU
+ /*********************************************************************
+  *           CloseHandle   (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process state. */
+ BOOL WINAPI DECLSPEC_HOTPATCH CloseHandle( HANDLE handle )
+ {
+     if (handle == (HANDLE)STD_INPUT_HANDLE)
+@@ -447,6 +448,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH CloseHandle( HANDLE handle )
+
+     return set_ntstatus( NtClose( handle ));
+ }
++#endif
+
+
+ /**********************************************************************
+@@ -765,6 +767,7 @@ DWORD WINAPI kernelbase_GetCurrentProcessId(void)
+ /***********************************************************************
+  *           GetErrorMode   (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process error mode. */
+ UINT WINAPI DECLSPEC_HOTPATCH GetErrorMode(void)
+ {
+     UINT mode;
+@@ -773,6 +776,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetErrorMode(void)
+                                &mode, sizeof(mode), NULL );
+     return mode;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1164,6 +1168,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryProcessCycleTime( HANDLE process, ULONG64 *cy
+ /***********************************************************************
+  *           SetErrorMode   (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process error mode. */
+ UINT WINAPI DECLSPEC_HOTPATCH SetErrorMode( UINT mode )
+ {
+     UINT old = GetErrorMode();
+@@ -1172,6 +1177,7 @@ UINT WINAPI DECLSPEC_HOTPATCH SetErrorMode( UINT mode )
+                              &mode, sizeof(mode) );
+     return old;
+ }
++#endif
+
+
+ /*************************************************************************
+@@ -1343,6 +1349,7 @@ BOOL WINAPI BaseFlushAppcompatCache(void)
+ /***********************************************************************
+  *           GetCommandLineA   (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process state. */
+ LPSTR WINAPI GetCommandLineA(void)
+ {
+     return command_lineA;
+@@ -1356,6 +1363,7 @@ LPWSTR WINAPI GetCommandLineW(void)
+ {
+     return command_lineW;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1397,6 +1405,7 @@ void WINAPI DECLSPEC_HOTPATCH GetStartupInfoW( STARTUPINFOW *info )
+ /***********************************************************************
+  *           GetStdHandle    (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process state. */
+ HANDLE WINAPI DECLSPEC_HOTPATCH GetStdHandle( DWORD std_handle )
+ {
+     switch (std_handle)
+@@ -1446,6 +1455,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetStdHandleEx( DWORD std_handle, HANDLE handle, H
+     *ptr = handle;
+     return TRUE;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -1635,6 +1649,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetEnvironmentStringsW( WCHAR *env )
+ /***********************************************************************
+  *           GetEnvironmentVariableA   (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest process state. */
+ DWORD WINAPI DECLSPEC_HOTPATCH GetEnvironmentVariableA( LPCSTR name, LPSTR value, DWORD size )
+ {
+     UNICODE_STRING us_name, us_value;
+@@ -1667,6 +1682,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetEnvironmentVariableA( LPCSTR name, LPSTR value
+     HeapFree( GetProcessHeap(), 0, valueW );
+     return ret;
+ }
++#endif
+
+
+ /***********************************************************************
+diff --git a/dlls/kernelbase/sync.c b/dlls/kernelbase/sync.c
+index 94f846e..775f2dd 100644
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -39,8 +39,6 @@
+
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+
+-static const struct _KUSER_SHARED_DATA *user_shared_data = (struct _KUSER_SHARED_DATA *)0x7ffe0000;
+-
+ /* check if current version is NT or Win95 */
+ static inline BOOL is_version_nt(void)
+ {
+@@ -59,6 +57,7 @@ static inline LARGE_INTEGER *get_nt_timeout( LARGE_INTEGER *time, DWORD timeout
+ /***********************************************************************
+  *              BaseGetNamedObjectDirectory  (kernelbase.@)
+  */
++#if 0  /* WANI owns the guest object namespace. */
+ NTSTATUS WINAPI BaseGetNamedObjectDirectory( HANDLE *dir )
+ {
+     static HANDLE handle;
+@@ -85,6 +84,8 @@ NTSTATUS WINAPI BaseGetNamedObjectDirectory( HANDLE *dir )
+     *dir = handle;
+     return status;
+ }
++#endif
++
+
+ static void get_create_object_attributes( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *nameW,
+                                           SECURITY_ATTRIBUTES *sa, const WCHAR *name )
+@@ -175,6 +176,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetSystemTimes( FILETIME *idle, FILETIME *kernel,
+ }
+
+
++#if 0  /* WANI supplies the guest clocks. */
+ /******************************************************************************
+  *           GetTickCount   (kernelbase.@)
+  */
+@@ -242,6 +244,7 @@ void WINAPI DECLSPEC_HOTPATCH QueryUnbiasedInterruptTimePrecise( ULONGLONG *time
+
+     RtlQueryUnbiasedInterruptTime( time );
+ }
++#endif
+
+
+ /***********************************************************************
+diff --git a/dlls/kernelbase/volume.c b/dlls/kernelbase/volume.c
+index edfd777..9d78347 100644
+--- a/dlls/kernelbase/volume.c
++++ b/dlls/kernelbase/volume.c
+@@ -107,6 +107,7 @@ static BOOL open_device_root( LPCWSTR root, HANDLE *handle )
+     return set_ntstatus( status );
+ }
+
++#if 0  /* WANI has its own drive namespace. */
+ /* query the type of a drive from the mount manager */
+ static DWORD get_mountmgr_drive_type( LPCWSTR root )
+ {
+@@ -135,6 +136,7 @@ static DWORD get_mountmgr_drive_type( LPCWSTR root )
+     CloseHandle( mgr );
+     return data.type;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -549,6 +551,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetLogicalDriveStringsW( UINT len, LPWSTR buffer )
+ /***********************************************************************
+  *           GetDriveTypeW   (kernelbase.@)
+  */
++#if 0  /* WANI classifies granted drives. */
+ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+ {
+     FILE_FS_DEVICE_INFORMATION info;
+@@ -594,6 +597,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+     TRACE( "%s -> %d\n", debugstr_w(root), ret );
+     return ret;
+ }
++#endif
+
+
+ /***********************************************************************
+@@ -750,6 +754,7 @@ HRESULT WINAPI GetDiskSpaceInformationA( LPCSTR root, DISK_SPACE_INFORMATION *in
+ }
+
+
++#if 0  /* WANI resolves paths in its drive namespace. */
+ static BOOL is_dos_path( const UNICODE_STRING *path )
+ {
+     static const WCHAR global_prefix[4] = {'\\','?','?','\\'};
+@@ -912,6 +917,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetVolumePathNameW( const WCHAR *path, WCHAR *volu
+     SetLastError( ERROR_FILENAME_EXCED_RANGE );
+     return FALSE;
+ }
++#endif
+
+
+ static MOUNTMGR_MOUNT_POINTS *query_mount_points( HANDLE mgr, MOUNTMGR_MOUNT_POINT *input, DWORD insize )

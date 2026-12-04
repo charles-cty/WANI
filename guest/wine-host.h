@@ -12,6 +12,8 @@
 #include "ntstatus.h"
 #include "common/guest_abi.h"
 WCHAR* wani_command_line(void);
+WCHAR* file_name_AtoW(const char* name, BOOL allocate);
+DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 static inline uint32_t wani_thread_handle_id(HANDLE handle)

@@ -137,4 +137,4 @@ return the volume outputs even if the filesystem outputs fail. The native
 queries still run separately inside the broker.
 [Guest file and volume adapters](../guest/nt.c) ·
 [Broker metadata dispatch](../src/broker/files.cpp) ·
-[Wine patch](../patches/wine/0012-wasm-batch-metadata.patch)
+[Wine patch](../patches/wine/0005-batched-metadata.patch)

@@ -1,0 +1,164 @@
+diff --git a/include/minwinbase.h b/include/minwinbase.h
+index bc2fc12..0894ae8 100644
+--- a/include/minwinbase.h
++++ b/include/minwinbase.h
+@@ -187,6 +187,19 @@ typedef enum _FILE_INFO_BY_HANDLE_CLASS {
+     MaximumFileInfoByHandlesClass
+ } FILE_INFO_BY_HANDLE_CLASS, *PFILE_INFO_BY_HANDLE_CLASS;
+
++typedef struct _FILE_CASE_SENSITIVE_INFO {
++    ULONG Flags;
++} FILE_CASE_SENSITIVE_INFO, *PFILE_CASE_SENSITIVE_INFO;
++#define FILE_CS_FLAG_CASE_SENSITIVE_DIR 0x00000001
++
++typedef enum _FILE_INFO_BY_NAME_CLASS {
++    FileStatByNameInfo,
++    FileStatLxByNameInfo,
++    FileCaseSensitiveByNameInfo,
++    FileStatBasicByNameInfo,
++    MaximumFileInfoByNameClass
++} FILE_INFO_BY_NAME_CLASS, *PFILE_INFO_BY_NAME_CLASS;
++
+ #define LOCKFILE_FAIL_IMMEDIATELY   1
+ #define LOCKFILE_EXCLUSIVE_LOCK     2
+
+diff --git a/include/processthreadsapi.h b/include/processthreadsapi.h
+index cefd702..314f4a2 100644
+--- a/include/processthreadsapi.h
++++ b/include/processthreadsapi.h
+@@ -172,6 +172,7 @@ WINBASEAPI BOOL        WINAPI GetExitCodeProcess(HANDLE,LPDWORD);
+ WINBASEAPI BOOL        WINAPI GetExitCodeThread(HANDLE,LPDWORD);
+ WINBASEAPI HRESULT     WINAPI GetMachineTypeAttributes(USHORT,MACHINE_ATTRIBUTES *);
+ WINBASEAPI DWORD       WINAPI GetPriorityClass(HANDLE);
++WINBASEAPI BOOL        WINAPI GetProcessHandleCount(HANDLE,PDWORD);
+ WINBASEAPI DWORD       WINAPI GetProcessId(HANDLE);
+ WINBASEAPI DWORD       WINAPI GetProcessIdOfThread(HANDLE);
+ WINBASEAPI BOOL        WINAPI GetProcessInformation(HANDLE,PROCESS_INFORMATION_CLASS,void*,DWORD);
+diff --git a/include/winbase.h b/include/winbase.h
+index 749e5aa..db3aabc 100644
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -556,6 +556,16 @@ typedef struct _FILE_COMPRESSION_INFO {
+     UCHAR Reserved[3];
+ } FILE_COMPRESSION_INFO, *PFILE_COMPRESSION_INFO;
+
++typedef struct _FILE_STORAGE_INFO {
++    ULONG LogicalBytesPerSector;
++    ULONG PhysicalBytesPerSectorForAtomicity;
++    ULONG PhysicalBytesPerSectorForPerformance;
++    ULONG FileSystemEffectivePhysicalBytesPerSectorForAtomicity;
++    ULONG Flags;
++    ULONG ByteOffsetForSectorAlignment;
++    ULONG ByteOffsetForPartitionAlignment;
++} FILE_STORAGE_INFO, *PFILE_STORAGE_INFO;
++
+ typedef struct _FILE_REMOTE_PROTOCOL_INFO {
+     USHORT StructureVersion;
+     USHORT StructureSize;
+@@ -1555,6 +1565,8 @@ typedef struct _WIN32_MEMORY_RANGE_ENTRY
+     SIZE_T NumberOfBytes;
+ } WIN32_MEMORY_RANGE_ENTRY, *PWIN32_MEMORY_RANGE_ENTRY;
+
++WINBASEAPI BOOL WINAPI PrefetchVirtualMemory(HANDLE,ULONG_PTR,WIN32_MEMORY_RANGE_ENTRY*,ULONG);
++
+ typedef struct DISK_SPACE_INFORMATION
+ {
+     ULONGLONG ActualTotalAllocationUnits;
+@@ -1645,6 +1657,7 @@ WINBASEAPI BOOL        WINAPI CloseHandle(HANDLE);
+ WINBASEAPI BOOL        WINAPI CommConfigDialogA(LPCSTR,HWND,LPCOMMCONFIG);
+ WINBASEAPI BOOL        WINAPI CommConfigDialogW(LPCWSTR,HWND,LPCOMMCONFIG);
+ #define                       CommConfigDialog WINELIB_NAME_AW(CommConfigDialog)
++WINBASEAPI BOOL        WINAPI CompareObjectHandles(HANDLE,HANDLE);
+ WINBASEAPI BOOL        WINAPI ConnectNamedPipe(HANDLE,LPOVERLAPPED);
+ WINBASEAPI BOOL        WINAPI ContinueDebugEvent(DWORD,DWORD,DWORD);
+ WINBASEAPI HANDLE      WINAPI ConvertToGlobalHandle(HANDLE hSrc);
+@@ -1973,6 +1986,7 @@ WINBASEAPI BOOL        WINAPI GetFileAttributesExW(LPCWSTR,GET_FILEEX_INFO_LEVEL
+ #define                       GetFileAttributesEx WINELIB_NAME_AW(GetFileAttributesEx)
+ WINBASEAPI BOOL        WINAPI GetFileInformationByHandle(HANDLE,BY_HANDLE_FILE_INFORMATION*);
+ WINBASEAPI BOOL        WINAPI GetFileInformationByHandleEx(HANDLE,FILE_INFO_BY_HANDLE_CLASS,LPVOID,DWORD);
++WINBASEAPI BOOL        WINAPI GetFileInformationByName(LPCWSTR,FILE_INFO_BY_NAME_CLASS,LPVOID,DWORD);
+ WINBASEAPI DWORD       WINAPI GetFinalPathNameByHandleA(HANDLE,LPSTR,DWORD,DWORD);
+ WINBASEAPI DWORD       WINAPI GetFinalPathNameByHandleW(HANDLE,LPWSTR,DWORD,DWORD);
+ #define                       GetFinalPathNameByHandle WINELIB_NAME_AW(GetFinalPathNameByHandle)
+diff --git a/include/winioctl.h b/include/winioctl.h
+index a895598..5644a6c 100644
+--- a/include/winioctl.h
++++ b/include/winioctl.h
+@@ -597,6 +597,20 @@ typedef struct RETRIEVAL_POINTERS_BUFFER {
+  *	NT I/O-Manager
+  */
+
++typedef struct _FILE_SET_SPARSE_BUFFER {
++    BOOLEAN SetSparse;
++} FILE_SET_SPARSE_BUFFER, *PFILE_SET_SPARSE_BUFFER;
++
++typedef struct _FILE_ZERO_DATA_INFORMATION {
++    LARGE_INTEGER FileOffset;
++    LARGE_INTEGER BeyondFinalZero;
++} FILE_ZERO_DATA_INFORMATION, *PFILE_ZERO_DATA_INFORMATION;
++
++typedef struct _FILE_ALLOCATED_RANGE_BUFFER {
++    LARGE_INTEGER FileOffset;
++    LARGE_INTEGER Length;
++} FILE_ALLOCATED_RANGE_BUFFER, *PFILE_ALLOCATED_RANGE_BUFFER;
++
+ /*
+  * structures for NtQueryVolumeInformationFile
+  * (wdm.h)
+diff --git a/include/winternl.h b/include/winternl.h
+index e8f25f9..cdcf4c4 100644
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -1777,6 +1777,44 @@ typedef struct _FILE_STAT_INFORMATION {
+     ULONG EffectiveAccess;
+ } FILE_STAT_INFORMATION, *PFILE_STAT_INFORMATION;
+
++typedef struct _FILE_STAT_LX_INFORMATION {
++    LARGE_INTEGER FileId;
++    LARGE_INTEGER CreationTime;
++    LARGE_INTEGER LastAccessTime;
++    LARGE_INTEGER LastWriteTime;
++    LARGE_INTEGER ChangeTime;
++    LARGE_INTEGER AllocationSize;
++    LARGE_INTEGER EndOfFile;
++    ULONG FileAttributes;
++    ULONG ReparseTag;
++    ULONG NumberOfLinks;
++    ACCESS_MASK EffectiveAccess;
++    ULONG LxFlags, LxUid, LxGid, LxMode, LxDeviceIdMajor, LxDeviceIdMinor;
++} FILE_STAT_LX_INFORMATION, *PFILE_STAT_LX_INFORMATION;
++#define LX_FILE_METADATA_HAS_UID 0x1
++#define LX_FILE_METADATA_HAS_GID 0x2
++#define LX_FILE_METADATA_HAS_MODE 0x4
++#define LX_FILE_METADATA_HAS_DEVICE_ID 0x8
++#define LX_FILE_CASE_SENSITIVE_DIR 0x10
++
++typedef struct _FILE_STAT_BASIC_INFORMATION {
++    LARGE_INTEGER FileId;
++    LARGE_INTEGER CreationTime;
++    LARGE_INTEGER LastAccessTime;
++    LARGE_INTEGER LastWriteTime;
++    LARGE_INTEGER ChangeTime;
++    LARGE_INTEGER AllocationSize;
++    LARGE_INTEGER EndOfFile;
++    ULONG FileAttributes;
++    ULONG ReparseTag;
++    ULONG NumberOfLinks;
++    ULONG DeviceType;
++    ULONG DeviceCharacteristics;
++    ULONG Reserved;
++    LARGE_INTEGER VolumeSerialNumber;
++    FILE_ID_128 FileId128;
++} FILE_STAT_BASIC_INFORMATION, *PFILE_STAT_BASIC_INFORMATION;
++
+ typedef struct _FILE_IO_COMPLETION_NOTIFICATION_INFORMATION {
+     ULONG Flags;
+ } FILE_IO_COMPLETION_NOTIFICATION_INFORMATION, *PFILE_IO_COMPLETION_NOTIFICATION_INFORMATION;
+@@ -4944,6 +4982,7 @@ NTSYSAPI NTSTATUS  WINAPI NtQueryEaFile(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,BOOL
+ NTSYSAPI NTSTATUS  WINAPI NtQueryEvent(HANDLE,EVENT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES*,FILE_NETWORK_OPEN_INFORMATION*);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationAtom(RTL_ATOM,ATOM_INFORMATION_CLASS,PVOID,ULONG,ULONG*);
++NTSYSAPI NTSTATUS  WINAPI NtQueryInformationByName(POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationFile(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationJobObject(HANDLE,JOBOBJECTINFOCLASS,PVOID,ULONG,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationPort(HANDLE,PORT_INFORMATION_CLASS,PVOID,ULONG,PULONG);

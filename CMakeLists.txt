@@ -141,6 +141,9 @@ if(WASI_SDK_DIR)
     endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
     file(GLOB WANI_GUEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/guest/*")
+    file(GLOB WANI_WINE_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/wine/*.patch")
+    set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
+    file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
     set(WANI_WIN32_APPLICATIONS uppercase win32-tests win32-policy commandline streams
         file-operations nt-files directory nt-directory directory-policy scan)
     foreach(width IN ITEMS 32 64)
@@ -153,17 +156,11 @@ if(WASI_SDK_DIR)
             COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width}
-            DEPENDS ${WANI_GUEST_SOURCES} scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-                src/common/guest_abi.h patches/wine/0001-wasm32-headers.patch examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
+            DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
+                scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
+                src/common/guest_abi.h examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
-                patches/wine/0002-wasm-directory-search.patch patches/wine/0003-wasm-process-exports.patch
-                patches/wine/0004-wasm-shared-user-data.patch patches/wine/0005-wasm-file-copy.patch
-                patches/wine/0006-wasm-temp-paths.patch patches/wine/0007-wasm-counted-rename.patch
-                patches/wine/0008-wasm-drive-type.patch patches/wine/0009-wasm-volume-path.patch
-                patches/wine/0010-wasm-final-file-name.patch patches/wine/0011-wasm-file-storage-info.patch
-                patches/wine/0012-wasm-batch-metadata.patch patches/wine/0013-wasm-file-allocation.patch
-                patches/wine/0014-wasm-memory-region-info.patch patches/wine/0015-wasm-named-objects.patch
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"

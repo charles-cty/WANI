@@ -1,0 +1,145 @@
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 7b0f0a6..ce74111 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -1393,7 +1397,12 @@ HANDLE WINAPI DECLSPEC_HOTPATCH FindFirstFileExW( LPCWSTR filename, FINDEX_INFO_
+         goto error;
+     }
+
+-    RtlInitializeCriticalSectionEx( &info->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO );
++    if ((status = RtlInitializeCriticalSectionEx( &info->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO )))
++    {
++        NtClose( info->handle );
++        SetLastError( RtlNtStatusToDosError( status ) );
++        goto error;
++    }
+     info->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": FIND_FIRST_INFO.cs");
+     info->path      = nt_name;
+     info->magic     = FIND_FIRST_MAGIC;
+@@ -1650,7 +1659,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH FindClose( HANDLE handle )
+         return FALSE;
+     }
+
+-    __TRY
++    /* Validate the search handle before accessing it without SEH. */
++    if (!wani_heap_contains( info, sizeof(*info) ))
++    {
++        SetLastError( ERROR_INVALID_HANDLE );
++        return FALSE;
++    }
+     {
+         if (info->magic == FIND_FIRST_MAGIC)
+         {
+@@ -1670,13 +1684,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH FindClose( HANDLE handle )
+             }
+         }
+     }
+-    __EXCEPT_PAGE_FAULT
+-    {
+-        WARN( "illegal handle %p\n", handle );
+-        SetLastError( ERROR_INVALID_HANDLE );
+-        return FALSE;
+-    }
+-    __ENDTRY
+
+     return TRUE;
+ }
+@@ -1734,7 +1743,7 @@ UINT WINAPI DECLSPEC_HOTPATCH GetCurrentDirectoryA( UINT buflen, LPSTR buf )
+     WCHAR bufferW[MAX_PATH];
+     DWORD ret;
+
+-    if (buflen && buf && ((ULONG_PTR)buf >> 16) == 0)
++    if ((GetVersion() & 0x80000000) && buflen && buf && ((ULONG_PTR)buf >> 16) == 0)
+     {
+         /* Win9x catches access violations here, returning zero.
+          * This behaviour resulted in some people not noticing
+@@ -3176,12 +3189,21 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_
+
+     switch (class)
+     {
+-    case FileRemoteProtocolInfo:
++    case FileNormalizedNameInfo:
++        status = NtQueryInformationFile( handle, &io, info, size, FileNormalizedNameInformation );
++        break;
++
+     case FileStorageInfo:
++        status = NtQueryVolumeInformationFile( handle, &io, info, size, FileFsSectorSizeInformation );
++        break;
++
++    case FileCaseSensitiveInfo:
++        status = NtQueryInformationFile( handle, &io, info, size, FileCaseSensitiveInformation );
++        break;
++
++    case FileRemoteProtocolInfo:
+     case FileDispositionInfoEx:
+     case FileRenameInfoEx:
+-    case FileCaseSensitiveInfo:
+-    case FileNormalizedNameInfo:
+         FIXME( "%p, %u, %p, %lu\n", handle, class, info, size );
+         SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+         return FALSE;
+@@ -3806,7 +3828,6 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetFileInformationByHandle( HANDLE file, FILE_INFO
+     switch (class)
+     {
+     case FileNameInfo:
+-    case FileAllocationInfo:
+     case FileStreamInfo:
+     case FileIdBothDirectoryInfo:
+     case FileIdBothDirectoryRestartInfo:
+@@ -3821,6 +3842,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetFileInformationByHandle( HANDLE file, FILE_INFO
+         SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+         return FALSE;
+
++    case FileAllocationInfo:
++        status = NtSetInformationFile( file, &io, info, size, FileAllocationInformation );
++        break;
+     case FileEndOfFileInfo:
+         status = NtSetInformationFile( file, &io, info, size, FileEndOfFileInformation );
+         break;
+@@ -3841,22 +3865,36 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetFileInformationByHandle( HANDLE file, FILE_INFO
+         {
+             FILE_RENAME_INFORMATION *rename_info;
+             UNICODE_STRING nt_name;
+-            ULONG size;
+-
+-            if ((status = RtlDosPathNameToNtPathName_U_WithStatus( ((FILE_RENAME_INFORMATION *)info)->FileName,
+-                                                                   &nt_name, NULL, NULL )))
+-                break;
+-
+-            size = sizeof(*rename_info) + nt_name.Length;
+-            if ((rename_info = HeapAlloc( GetProcessHeap(), 0, size )))
++            const FILE_RENAME_INFORMATION *source = info;
++            const ULONG header = offsetof( FILE_RENAME_INFORMATION, FileName );
++            ULONG name_bytes, rename_size;
++            WCHAR *name;
++
++            status = STATUS_INVALID_PARAMETER;
++            if (!source || size < header) break;
++            name_bytes = source->FileNameLength;
++            if (!name_bytes || name_bytes % sizeof(WCHAR) || name_bytes > size - header ||
++                name_bytes > UNICODE_STRING_MAX_CHARS * sizeof(WCHAR)) break;
++            status = STATUS_NO_MEMORY;
++            if (!(name = HeapAlloc( GetProcessHeap(), 0, (SIZE_T)name_bytes + sizeof(WCHAR) ))) break;
++            memcpy( name, source->FileName, name_bytes );
++            name[name_bytes / sizeof(WCHAR)] = 0;
++            status = wcslen( name ) == name_bytes / sizeof(WCHAR)
++                ? RtlDosPathNameToNtPathName_U_WithStatus( name, &nt_name, NULL, NULL ) : STATUS_INVALID_PARAMETER;
++            HeapFree( GetProcessHeap(), 0, name );
++            if (status) break;
++
++            rename_size = sizeof(*rename_info) + nt_name.Length;
++            if ((rename_info = HeapAlloc( GetProcessHeap(), 0, rename_size )))
+             {
+-                memcpy( rename_info, info, sizeof(*rename_info) );
++                memcpy( rename_info, info, header );
+                 memcpy( rename_info->FileName, nt_name.Buffer, nt_name.Length + sizeof(WCHAR) );
+                 rename_info->FileNameLength = nt_name.Length;
+-                status = NtSetInformationFile( file, &io, rename_info, size,
++                status = NtSetInformationFile( file, &io, rename_info, rename_size,
+                         class == FileRenameInfo ? FileRenameInformation : FileRenameInformationEx );
+                 HeapFree( GetProcessHeap(), 0, rename_info );
+             }
++            else status = STATUS_NO_MEMORY;
+             RtlFreeUnicodeString( &nt_name );
+             break;
+         }

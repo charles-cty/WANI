@@ -393,32 +393,34 @@ The corresponding `RtlQueryTimeZoneInformation` and
 The build copies the complete pinned `dlls/kernelbase/file.c`,
 `dlls/kernelbase/volume.c`, `dlls/kernelbase/memory.c`,
 `dlls/kernelbase/process.c`, and `dlls/kernelbase/sync.c` into the build tree
-with `kernelbase.h`. A small checked-in source patch adapts
-search cleanup, checks critical-section allocation failure, and limits a Win9x
-pointer check to Win9x semantics. The process patch retains WANI's startup and
-handle entry points and matches Windows' short-buffer behavior for environment reads.
-The sync patch selects the guest clock adapters for routines that read the
-NT shared page.
-The copy patch uses the broker's exclusive creation policy, rejects unsupported
-copy options, and propagates transfer and metadata errors.
-The temporary-path patch uses the output grant as the fallback and formats
-the temporary file suffix without the Windows CRT.
-The rename patch validates the caller's counted name before path conversion.
-The drive-type patch accepts bare drive letters and uses the device information
-from an opened volume for WASM drive classification.
-The volume-path patch resolves WASM paths to the roots of the two directory grants.
-The file-name patch selects guest opened and normalized names for WASM and
-routes `FileNormalizedNameInfo` to its NT information class. The Wine NT
-path mode uses guest DOS device links to find the device prefix.
-The metadata patch batches file summaries and paired volume attributes
-through the guest adapter.
-The allocation patch routes `FileAllocationInfo` to the guest NT adapter.
-WIDL generates the COM headers referenced by the translation
-unit from the same pinned WINE IDL files. A small header patch adds the wasm32
-context/TEB declarations and excludes native unwind declarations. The
+with `kernelbase.h`. The build applies the patches in `patches/wine` by name.
+The architecture patch supplies Wasm context and TEB declarations. The
+declarations patch supplies Win32 and NT types and prototypes missing from
+the pinned headers.
+
+The export patch omits the Wine definitions that WANI implements in
+`guest`. These functions use WANI's process state, guest clocks, object
+namespace, VM manager, or directory grants. Wine still supplies the narrow
+wrappers for compressed file size, drive type, and final path queries, and
+the wrappers for the temporary path APIs.
+
+The file and environment patches retain fixes to Wine's algorithms and NT
+class dispatch. File changes cover search cleanup without SEH, counted
+rename validation, and file information classes. Environment changes cover
+buffer lengths, allocation errors, and the OEM code page for environment
+snapshots. The metadata patch keeps the single broker request for a file
+summary or a paired volume query.
+
+WIDL generates COM headers from the pinned Wine IDL files. The
 `guest/wine-platform.h` preinclude declares the UTF-16 CRT interface expected
 by WINE and selects Windows NT version semantics. WINE's debug trace and warning
 messages are disabled with its own build switches.
+
+When updating Wine, check the upstream implementations for the file and
+environment fixes and the upstream headers for the added declarations.
+Drop each hunk when upstream supplies the same behavior. Keep guest policy
+in `guest` and use the export patch only to select the implementation.
+Build and run the SDK tests for both address widths after updating the pin.
 
 Clang compiles each complete translation unit to an object. The guest archive
 contains those objects, the NT adapters, startup, last-error accessors, memory primitives,

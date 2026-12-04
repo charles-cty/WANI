@@ -381,6 +381,11 @@ void WINAPI QueryInterruptTime(ULONGLONG* time)
     if (!wani_clock_read(WANI_CLOCK_UPTIME, &reading)) *time = reading.ticks;
 }
 
+void WINAPI QueryInterruptTimePrecise(ULONGLONG* time)
+{
+    QueryInterruptTime(time);
+}
+
 BOOL WINAPI RtlQueryUnbiasedInterruptTime(ULONGLONG* time)
 {
     if (!time) {
@@ -945,12 +950,18 @@ static BOOL path_separator(WCHAR value)
     return value == '/' || value == '\\';
 }
 
-static uint32_t drive_grant(WCHAR letter)
+static unsigned find_drive(WCHAR letter)
 {
     if (letter >= 'a' && letter <= 'z') letter -= 'a' - 'A';
-    for (size_t index = 0; index < ARRAYSIZE(guest_drives); ++index)
-        if (letter == guest_drives[index].name[0]) return guest_drives[index].grant;
-    return 0;
+    for (unsigned index = 0; index < ARRAYSIZE(guest_drives); ++index)
+        if (letter == guest_drives[index].name[0]) return index;
+    return ARRAYSIZE(guest_drives);
+}
+
+static uint32_t drive_grant(WCHAR letter)
+{
+    const unsigned drive = find_drive(letter);
+    return drive < ARRAYSIZE(guest_drives) ? guest_drives[drive].grant : 0;
 }
 
 static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
@@ -1454,6 +1465,12 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
     return open_local_handle(free_handle_slot(), local_dos_directory, flags, 0, result);
 }
 
+NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE* directory)
+{
+    *directory = NULL;
+    return STATUS_NOT_SUPPORTED;
+}
+
 NTSTATUS WINAPI NtOpenSymbolicLinkObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
@@ -1750,6 +1767,22 @@ NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, v
     return STATUS_SUCCESS;
 }
 
+UINT WINAPI GetErrorMode(void)
+{
+    return __atomic_load_n(&process_error_mode, __ATOMIC_RELAXED) ^ SEM_FAILCRITICALERRORS;
+}
+
+UINT WINAPI SetErrorMode(UINT mode)
+{
+    ULONG previous = __atomic_load_n(&process_error_mode, __ATOMIC_RELAXED);
+    ULONG updated;
+    do {
+        updated = (mode | (previous & SEM_NOALIGNMENTFAULTEXCEPT)) ^ SEM_FAILCRITICALERRORS;
+    } while (!__atomic_compare_exchange_n(&process_error_mode, &previous, updated, FALSE,
+        __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+    return previous ^ SEM_FAILCRITICALERRORS;
+}
+
 static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)
 {
     GuestStream* stream = find_stream(handle);
@@ -1758,11 +1791,8 @@ static OBJECT_HANDLE_FLAG_INFORMATION* find_handle_flags(HANDLE handle)
     return slot < ARRAYSIZE(handles) ? &handles[slot].flags : NULL;
 }
 
-NTSTATUS wani_query_file_object_name(HANDLE handle, void* result, ULONG length, ULONG* required, BOOL normalized)
+static NTSTATUS query_file_object_name(unsigned slot, void* result, ULONG length, ULONG* required, BOOL normalized)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
     if (!result && length) return STATUS_ACCESS_VIOLATION;
 
     const GuestOpenFile* file = handles[slot].file;
@@ -1795,11 +1825,81 @@ NTSTATUS wani_query_file_object_name(HANDLE handle, void* result, ULONG length, 
     return STATUS_SUCCESS;
 }
 
+DWORD WINAPI GetFinalPathNameByHandleW(HANDLE handle, WCHAR* output, DWORD capacity, DWORD flags)
+{
+    if (flags & ~(FILE_NAME_OPENED | VOLUME_NAME_GUID | VOLUME_NAME_NONE | VOLUME_NAME_NT)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (flags & VOLUME_NAME_GUID) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const BOOL normalized = !(flags & FILE_NAME_OPENED);
+    flags &= ~FILE_NAME_OPENED;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    const unsigned slot = find_file_handle(handle);
+    if (slot == ARRAYSIZE(handles)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    struct {
+        OBJECT_NAME_INFORMATION info;
+        WCHAR name[MAX_PATH];
+    } local;
+    OBJECT_NAME_INFORMATION* info = &local.info;
+    ULONG bytes;
+    NTSTATUS status = query_file_object_name(slot, &local, sizeof(local), &bytes, normalized);
+    if (status == STATUS_BUFFER_OVERFLOW) {
+        info = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
+        if (!info) {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return 0;
+        }
+        status = query_file_object_name(slot, info, bytes, NULL, normalized);
+    }
+
+    DWORD result = 0;
+    if (set_ntstatus(status)) {
+        if (flags == (VOLUME_NAME_NONE | VOLUME_NAME_NT)) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            goto done;
+        }
+        const WCHAR* name = info->Name.Buffer + ARRAYSIZE(nt_dos_prefix);
+        DWORD units = info->Name.Length / sizeof(WCHAR) - ARRAYSIZE(nt_dos_prefix);
+        const WCHAR* prefix = L"\\\\?\\";
+        DWORD prefix_units = 4;
+        if (flags != VOLUME_NAME_DOS) {
+            const unsigned drive = find_drive(name[0]);
+            if (drive == ARRAYSIZE(guest_drives)) __builtin_trap();
+            name += 2;
+            units -= 2;
+            prefix = guest_drives[drive].device.Buffer;
+            prefix_units = flags == VOLUME_NAME_NT ? guest_drives[drive].device.Length / sizeof(WCHAR) : 0;
+        }
+        result = prefix_units + units;
+        if (result < capacity) {
+            memcpy(output, prefix, prefix_units * sizeof(WCHAR));
+            memcpy(output + prefix_units, name, (units + 1) * sizeof(WCHAR));
+        } else {
+            if (flags != VOLUME_NAME_NONE) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            ++result;
+        }
+    }
+done:
+    if (info != &local.info) RtlFreeHeap(GetProcessHeap(), 0, info);
+    return result;
+}
+
 NTSTATUS WINAPI NtQueryObject(HANDLE handle, OBJECT_INFORMATION_CLASS kind, void* result,
     ULONG length, ULONG* required)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    if (kind == ObjectNameInformation) return wani_query_file_object_name(handle, result, length, required, FALSE);
+    if (kind == ObjectNameInformation) {
+        const unsigned slot = find_file_handle(handle);
+        if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+        return query_file_object_name(slot, result, length, required, FALSE);
+    }
     if (kind != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
     const ULONG size = sizeof(OBJECT_HANDLE_FLAG_INFORMATION);
     if (length < size) {
@@ -1979,18 +2079,21 @@ static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_
     return (NTSTATUS)wani_get_path_info(resolved.grant | (kind << WANI_PATH_QUERY_SHIFT), path, length, info);
 }
 
-NTSTATUS wani_query_path_stored_size(const WCHAR* path, LARGE_INTEGER* size)
+DWORD WINAPI GetCompressedFileSizeW(const WCHAR* path, DWORD* high)
 {
     UNICODE_STRING name;
     NTSTATUS status = RtlDosPathNameToNtPathName_U_WithStatus(path, &name, NULL, NULL);
-    if (status) return status;
+    if (!set_ntstatus(status)) return INVALID_FILE_SIZE;
     OBJECT_ATTRIBUTES attributes;
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
     wani_file_storage storage;
     status = query_path_metadata(&attributes, WANI_FILE_COMPRESSION, &storage);
     RtlFreeUnicodeString(&name);
-    if (!status) size->QuadPart = storage.stored_size;
-    return status;
+    if (!set_ntstatus(status)) return INVALID_FILE_SIZE;
+    if (high) *high = (DWORD)((uint64_t)storage.stored_size >> 32);
+    const DWORD low = (DWORD)storage.stored_size;
+    if (low == INVALID_FILE_SIZE) SetLastError(ERROR_SUCCESS);
+    return low;
 }
 
 static FILE_BASIC_INFORMATION basic_information(const wani_file_info* info)
@@ -2013,7 +2116,7 @@ NTSTATUS WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES* attributes, FILE_
     return STATUS_SUCCESS;
 }
 
-BOOL wani_get_volume_path(const WCHAR* source, WCHAR* result, DWORD capacity)
+BOOL WINAPI GetVolumePathNameW(const WCHAR* source, WCHAR* result, DWORD capacity)
 {
     if (!source || !*source || !result || !capacity) return set_ntstatus(STATUS_INVALID_PARAMETER);
     if (source[0] == '\\' && source[1] == '?' && source[2] == '?' && source[3] == '\\')
@@ -2069,9 +2172,44 @@ BOOL wani_get_volume_path(const WCHAR* source, WCHAR* result, DWORD capacity)
     return TRUE;
 }
 
+UINT WINAPI GetDriveTypeW(const WCHAR* root)
+{
+    if (!root) root = L"\\";
+    const WCHAR drive_root[] = {root[0], ':', '\\', 0};
+    if (root[0] && root[1] == ':' && !root[2]) root = drive_root;
+    UNICODE_STRING path;
+    if (!RtlDosPathNameToNtPathName_U(root, &path, NULL, NULL)) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return DRIVE_NO_ROOT_DIR;
+    }
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IO_STATUS_BLOCK io;
+    HANDLE handle;
+    const NTSTATUS opened = NtOpenFile(&handle, SYNCHRONIZE, &attributes, &io, 0,
+        FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    RtlFreeUnicodeString(&path);
+    if (!set_ntstatus(opened)) return DRIVE_NO_ROOT_DIR;
+    FILE_FS_DEVICE_INFORMATION info;
+    const NTSTATUS status = NtQueryVolumeInformationFile(handle, &io, &info, sizeof(info), FileFsDeviceInformation);
+    NtClose(handle);
+    if (!set_ntstatus(status)) return DRIVE_UNKNOWN;
+    switch (info.DeviceType) {
+    case FILE_DEVICE_CD_ROM:
+    case FILE_DEVICE_CD_ROM_FILE_SYSTEM: return DRIVE_CDROM;
+    case FILE_DEVICE_VIRTUAL_DISK: return DRIVE_RAMDISK;
+    case FILE_DEVICE_NETWORK_FILE_SYSTEM: return DRIVE_REMOTE;
+    case FILE_DEVICE_DISK:
+    case FILE_DEVICE_DISK_FILE_SYSTEM:
+        if (info.Characteristics & FILE_REMOTE_DEVICE) return DRIVE_REMOTE;
+        if (info.Characteristics & FILE_REMOVABLE_MEDIA) return DRIVE_REMOVABLE;
+        return DRIVE_FIXED;
+    default: return DRIVE_UNKNOWN;
+    }
+}
+
 BOOL WINAPI GetVolumePathNameA(const char* source, char* result, DWORD capacity)
 {
-    WCHAR* file_name_AtoW(const char*, BOOL);
     if (!source || !*source || !result || !capacity) return set_ntstatus(STATUS_INVALID_PARAMETER);
     const WCHAR* wide_path = file_name_AtoW(source, FALSE);
     WCHAR root[8] = {0};

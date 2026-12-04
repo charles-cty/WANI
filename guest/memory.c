@@ -121,7 +121,7 @@ NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE process, void* address)
     return NtUnmapViewOfSectionEx(process, address, 0);
 }
 
-DWORD wani_discard_virtual_memory(void* base, SIZE_T size)
+DWORD WINAPI DiscardVirtualMemory(void* base, SIZE_T size)
 {
     const wani_vm_range range = {(uintptr_t)base, size};
     return RtlNtStatusToDosError((NTSTATUS)wani_vm_reset(&range, TRUE));
@@ -223,6 +223,7 @@ static NTSTATUS query_memory_region(const void* address, void* buffer, SIZE_T le
     const MEMORY_REGION_INFORMATION info = {
         .AllocationBase = (void*)(uintptr_t)region.allocation_base,
         .AllocationProtect = region.allocation_protect,
+        .Private = region.type == MEM_PRIVATE,
         .RegionSize = (SIZE_T)region.allocation_bytes,
         .CommitSize = (SIZE_T)region.committed_bytes
     };
@@ -257,6 +258,14 @@ NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, const void* address, MEMORY
     memcpy(buffer, &info, sizeof(info));
     if (returned) *returned = sizeof(info);
     return STATUS_SUCCESS;
+}
+
+BOOL WINAPI QueryVirtualMemoryInformation(HANDLE process, const void* address,
+    WIN32_MEMORY_INFORMATION_CLASS kind, void* buffer, SIZE_T length, SIZE_T* returned)
+{
+    if (kind != MemoryRegionInfo) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (length < sizeof(WIN32_MEMORY_REGION_INFORMATION)) return set_ntstatus(STATUS_INFO_LENGTH_MISMATCH);
+    return set_ntstatus(NtQueryVirtualMemory(process, address, MemoryRegionInformation, buffer, length, returned));
 }
 
 /* WINE exposes the process heap and forwards the other exports to NTDLL. */

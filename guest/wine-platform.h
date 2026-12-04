@@ -6,13 +6,10 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
+NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE*);
 BOOL wani_heap_contains(const void*, size_t);
-DWORD wani_discard_virtual_memory(void*, SIZE_T);
-BOOL wani_get_volume_path(const WCHAR*, WCHAR*, DWORD);
 NTSTATUS wani_query_file_all(HANDLE, IO_STATUS_BLOCK*, FILE_ALL_INFORMATION*, ULONG*);
-NTSTATUS wani_query_path_stored_size(const WCHAR*, LARGE_INTEGER*);
 NTSTATUS wani_query_volume_attributes(HANDLE, void*, ULONG, void*, ULONG, NTSTATUS*);
-NTSTATUS wani_query_file_object_name(HANDLE, void*, ULONG, ULONG*, BOOL);
 /* WINE normally gets these UTF-16 CRT declarations from its native toolchain.
  * WASI's wide-character library has a different ABI and is not linked here. */
 size_t wcslen(const WCHAR*);

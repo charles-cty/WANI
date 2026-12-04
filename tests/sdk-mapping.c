@@ -48,6 +48,11 @@ int main(int argc, char** argv)
     MEMORY_BASIC_INFORMATION info;
     if (!VirtualQuery((void*)suffix, &info, sizeof(info)) || info.Protect != PAGE_READONLY ||
         info.Type != MEM_MAPPED) return 15;
+    WIN32_MEMORY_REGION_INFORMATION region;
+    SIZE_T returned;
+    if (!QueryVirtualMemoryInformation(GetCurrentProcess(), (const void*)suffix, MemoryRegionInfo,
+            &region, sizeof(region), &returned) || returned != sizeof(region) ||
+        region.AllocationBase != (const void*)suffix || region.Private) return 20;
     DWORD previous;
     if (VirtualProtect((void*)suffix, 4096, PAGE_READWRITE, &previous)) return 16;
     if (!UnmapViewOfFile((void*)full) || suffix[2] != 157 || !UnmapViewOfFile((void*)suffix)) return 17;

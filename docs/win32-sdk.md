@@ -283,14 +283,16 @@ record with a null `hEvent`. The control completes before the call returns.
 
 ## Rebuild and relink the library
 
-The checkout contains WINE in `third_party/wine`, the header patch in `patches/wine`, and the adapters in `guest`. The default build places headers and libraries under `build/win32/sdk` and `build/win64/sdk`. For another build directory, pass the matching SDK path with `-SdkDirectory`. Git applies the patch during a rebuild.
+The checkout contains Wine in `third_party/wine`, the patches in `patches/wine`, and the adapters in `guest`. The default build places headers and libraries under `build/win32/sdk` and `build/win64/sdk`. For another build directory, pass the matching SDK path with `-SdkDirectory`.
 
 ```powershell
 .\scripts\build-win32.ps1 -WineDirectory "$PWD\third_party\wine" -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows -OutputDirectory "$PWD\build\win32"
 .\scripts\compile-win32.ps1 -SourceFiles .\examples\win32\uppercase.c -OutputFile .\build\relinked.wasm -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows
 ```
 
-The build copies WINE headers into its output tree before applying the patch. Original dependency files remain unchanged. Edit the header patch or adapters, rebuild, and relink to test modifications. The host runtime requires only the resulting WASM module and does not require the compiler or SDK at execution time.
+The build copies Wine sources and headers into its output tree with their
+upstream paths and applies the patches with Git. To test a change, edit the
+patch or guest adapter, rebuild, and relink. See [Wine compilation](nt-coverage.md#wine-compilation).
 
 ## File metadata and positioning
 
@@ -407,8 +409,7 @@ directory query classes and their restart variants on these handles.
 Wildcard matching and cursor semantics
 come from the host NT kernel. See [directory enumeration](directory-enumeration.md)
 for the scanner example, record classes, limits, and native comparison tests.
-The build applies a small source patch for WASM search cleanup in addition to
-the header patches; complete WINE translation units remain the build inputs.
+The file semantics patch adapts Wine search cleanup for Wasm.
 
 ## Clocks and delays
 

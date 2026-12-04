@@ -10,10 +10,13 @@ The Win32 guest library and Win32 example contain WINE code from revision `7384c
 
 The guest library also compiles the complete `dlls/bcryptprimitives/main.c` translation unit. Copyright 2023 Christopher S. Denton.
 
-The checkout includes original WINE sources and headers under `third_party/wine`, the header patch under `patches/wine`, adapters under `guest`, and build scripts under `scripts`. `build/win32/sdk/lib/wani-win32.a` can be replaced or rebuilt. The example application source is included, and `scripts/compile-win32.ps1` relinks it with the library. See `docs/win32-sdk.md` for rebuilding and relinking. WANI places no additional restriction on modifying the WINE portion or reverse engineering a combined application to debug such modifications. Applications distributed by other parties must supply their own applicable relinking material.
+`guest/file-policy.c` adapts Wine's file copy and temporary file operations.
+It uses the same LGPL-2.1-or-later license as the source file.
 
-`patches/wine/0002-wasm-directory-search.patch` modifies search cleanup for the
-WASM execution model and checks critical-section initialization failure. It is
-applied to the build-tree copy of the complete WINE source file.
+The checkout includes original WINE sources and headers under `third_party/wine`, patches under `patches/wine`, adapters under `guest`, and build scripts under `scripts`. `build/win32/sdk/lib/wani-win32.a` can be replaced or rebuilt. The example application source is included, and `scripts/compile-win32.ps1` relinks it with the library. See `docs/win32-sdk.md` for rebuilding and relinking. WANI places no additional restriction on modifying the WINE portion or reverse engineering a combined application to debug such modifications. Applications distributed by other parties must supply their own applicable relinking material.
+
+The build applies the patches to the build-tree copies of the complete Wine
+sources and headers. The file semantics patch modifies search cleanup for
+Wasm and checks critical-section initialization failure.
 
 WASI SDK provides the guest compiler and linker. The freestanding example does not link WASI libc. LLVM and SDK component licenses apply to the build tools, which are separate build dependencies.
