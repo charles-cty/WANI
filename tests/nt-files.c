@@ -613,12 +613,27 @@ static int check_append_only(void)
 static int check_file_metadata_classes(HANDLE file)
 {
     const FILE_INFORMATION_CLASS priority_class = (FILE_INFORMATION_CLASS)43;
+    const FILE_INFORMATION_CLASS ea_class = (FILE_INFORMATION_CLASS)7;
     const FILE_INFORMATION_CLASS remote_class = (FILE_INFORMATION_CLASS)51;
+    const FILE_INFORMATION_CLASS protocol_class = (FILE_INFORMATION_CLASS)55;
     const FILE_INFORMATION_CLASS links_class = (FILE_INFORMATION_CLASS)54;
     IO_STATUS_BLOCK io;
     unsigned char remote[2] = {123, 45};
     CHECK(Query(file, &io, remote, sizeof(remote), remote_class) == 0);
     CHECK(io.Information == 1 && remote[0] == 0 && remote[1] == 45);
+
+    ULONG ea_bytes[2] = {99, 98};
+    CHECK(Query(file, &io, ea_bytes, sizeof(ea_bytes[0]) - 1, ea_class) == TEST_LENGTH_MISMATCH);
+    CHECK(ea_bytes[0] == 99);
+    CHECK(Query(file, &io, ea_bytes, sizeof(ea_bytes), ea_class) == 0);
+    CHECK(io.Information == sizeof(ea_bytes[0]) && ea_bytes[0] == 0 && ea_bytes[1] == 98);
+
+    FILE_REMOTE_PROTOCOL_INFO protocol = {.StructureVersion = 99};
+    CHECK(Query(file, &io, &protocol, sizeof(protocol) - 1, protocol_class) == TEST_LENGTH_MISMATCH);
+    CHECK(Query(file, &io, &protocol, sizeof(protocol), protocol_class) == TEST_INVALID_PARAMETER);
+    CHECK(!io.Information && protocol.StructureVersion == 99);
+    CHECK(!GetFileInformationByHandleEx(file, FileRemoteProtocolInfo, &protocol, sizeof(protocol)) &&
+        GetLastError() == ERROR_INVALID_PARAMETER && protocol.StructureVersion == 99);
 
     struct { ULONG accessible, total; BOOLEAN delete_pending, directory; } links;
     CHECK(Query(file, &io, &links, sizeof(links), links_class) == 0);

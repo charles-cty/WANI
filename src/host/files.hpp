@@ -37,6 +37,8 @@ public:
     FileResult case_sensitivity(std::uint32_t& result) const;
     FileResult remote(std::uint8_t& result) const;
     FileResult links(wani_file_links& result) const;
+    FileResult extended_attribute_size(std::uint32_t& result) const;
+    FileResult remote_protocol(wani_file_remote_protocol& result) const;
     FileResult identity(wani_file_identity& result) const;
     FileResult index(std::uint64_t& result) const;
     FileResult volume(wani_volume_info& result) const;

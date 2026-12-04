@@ -379,6 +379,13 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_STAT_LX` (10) | `wani_file_stat_lx` with file stat fields and optional Linux metadata | 96 |
 | `WANI_FILE_REMOTE` (11) | One byte set to 1 for a remote device or 0 for a local device | 1 |
 | `WANI_FILE_LINKS` (12) | `wani_file_links` with accessible and total link counts, deletion and directory flags, and a zero reserved field | 12 |
+| `WANI_FILE_EA_SIZE` (13) | A 32-bit size in bytes for the file's extended attribute records | 4 |
+| `WANI_FILE_REMOTE_PROTOCOL` (14) | `wani_file_remote_protocol` with protocol identifier, versions, flags, and SMB server and share capabilities | 28 |
+
+The remote protocol selector forwards the filesystem's status for local
+files and unsupported providers. When the provider reports SMB protocol
+details, the record includes the server capabilities, share capabilities,
+and share flags. Other providers supply only the common fields.
 
 Unused storage fields are zero. Summary queries require the index, basic
 metadata, and alignment to succeed. The serial field is zero when omitted or

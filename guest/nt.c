@@ -2556,12 +2556,33 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     case FileIoPriorityHintInformation: required = sizeof(FILE_IO_PRIORITY_HINT_INFO); break;
     case FileIsRemoteDeviceInformation: required = sizeof(BOOLEAN); break;
     case FileStandardLinkInformation: required = sizeof(wani_file_links); break;
+    case FileEaInformation: required = sizeof(FILE_EA_INFORMATION); break;
+    case FileRemoteProtocolInformation: required = sizeof(FILE_REMOTE_PROTOCOL_INFO); break;
     case FileStreamInformation: required = sizeof(FILE_STREAM_INFORMATION); break;
     default: return io->Status = STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     if (kind == FileStreamInformation) return query_file_stream(slot, io, buffer, length);
     if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+    if (kind == FileRemoteProtocolInformation) {
+        wani_file_remote_protocol protocol;
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, WANI_FILE_REMOTE_PROTOCOL, &protocol);
+        if (status) return io->Status = status;
+        FILE_REMOTE_PROTOCOL_INFO result = {
+            .StructureVersion = protocol.version,
+            .StructureSize = sizeof(result),
+            .Protocol = protocol.protocol,
+            .ProtocolMajorVersion = protocol.major,
+            .ProtocolMinorVersion = protocol.minor,
+            .ProtocolRevision = protocol.revision,
+            .Flags = protocol.flags,
+            .ProtocolSpecificReserved.Reserved = {protocol.server_capabilities, protocol.share_capabilities,
+                protocol.share_flags},
+        };
+        memcpy(buffer, &result, sizeof(result));
+        io->Information = sizeof(result);
+        return io->Status = STATUS_SUCCESS;
+    }
     if (kind == FileIoPriorityHintInformation) {
         const GuestOpenFile* file = handles[slot].file;
         if (!(file->access & FILE_READ_DATA)) return io->Status = STATUS_ACCESS_DENIED;
@@ -2570,8 +2591,9 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         io->Information = sizeof(hint);
         return io->Status = STATUS_SUCCESS;
     }
-    if (kind == FileIsRemoteDeviceInformation || kind == FileStandardLinkInformation) {
-        const uint32_t selector = kind == FileIsRemoteDeviceInformation ? WANI_FILE_REMOTE : WANI_FILE_LINKS;
+    if (kind == FileIsRemoteDeviceInformation || kind == FileStandardLinkInformation || kind == FileEaInformation) {
+        const uint32_t selector = kind == FileEaInformation ? WANI_FILE_EA_SIZE :
+            kind == FileIsRemoteDeviceInformation ? WANI_FILE_REMOTE : WANI_FILE_LINKS;
         const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, selector, buffer);
         if (!status) io->Information = required;
         return io->Status = status;

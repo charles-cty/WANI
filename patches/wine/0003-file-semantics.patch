@@ -53,7 +53,7 @@ index 7b0f0a6..ce74111 100644
      {
          /* Win9x catches access violations here, returning zero.
           * This behaviour resulted in some people not noticing
-@@ -3176,12 +3189,21 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_
+@@ -3176,12 +3189,24 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandleEx( HANDLE handle, FILE_
 
      switch (class)
      {
@@ -71,6 +71,9 @@ index 7b0f0a6..ce74111 100644
 +        break;
 +
 +    case FileRemoteProtocolInfo:
++        status = NtQueryInformationFile( handle, &io, info, size, FileRemoteProtocolInformation );
++        break;
++
      case FileDispositionInfoEx:
      case FileRenameInfoEx:
 -    case FileCaseSensitiveInfo:

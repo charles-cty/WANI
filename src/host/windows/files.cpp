@@ -3,6 +3,7 @@
 #include "handle.hpp"
 #include "native.hpp"
 #include <winternl.h>
+#include <winnetwk.h>
 #include <winioctl.h>
 #include <algorithm>
 #include <limits>
@@ -326,6 +327,38 @@ FileResult File::links(wani_file_links& result) const
         result = info;
     }
     return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::extended_attribute_size(std::uint32_t& result) const
+{
+    ULONG bytes = 0;
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &bytes, sizeof(bytes),
+        static_cast<FILE_INFORMATION_CLASS>(7)); // FileEaInformation
+    if (!status) result = bytes;
+    return {static_cast<std::uint32_t>(status)};
+}
+
+FileResult File::remote_protocol(wani_file_remote_protocol& result) const
+{
+    FILE_REMOTE_PROTOCOL_INFO info{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
+        static_cast<FILE_INFORMATION_CLASS>(55)); // FileRemoteProtocolInformation
+    if (status) return {static_cast<std::uint32_t>(status)};
+    result = {info.Protocol, info.Flags, info.StructureVersion, info.ProtocolMajorVersion,
+        info.ProtocolMinorVersion, info.ProtocolRevision, 0, 0, 0};
+    if (info.Protocol == WNNC_NET_LANMAN && info.StructureVersion >= 2) {
+        // The first three words are the server capabilities, share capabilities, and share flags.
+        ULONG words[3];
+        constexpr auto offset = offsetof(FILE_REMOTE_PROTOCOL_INFO, GenericReserved) + sizeof(info.GenericReserved);
+        static_assert(offset + sizeof(words) <= sizeof(info));
+        memcpy(words, reinterpret_cast<const unsigned char*>(&info) + offset, sizeof(words));
+        result.server_capabilities = words[0];
+        result.share_capabilities = words[1];
+        result.share_flags = words[2];
+    }
+    return {};
 }
 
 std::uint32_t File::open_metadata(std::string_view path, File& result) const

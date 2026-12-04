@@ -356,6 +356,13 @@ guest drive root. It starts with a backslash and omits the drive letter.
 `::$DATA` stream on an open file. Direct NT queries on a directory return an
 empty list. The guest namespace excludes named streams.
 
+`GetFileInformationByHandleEx(FileRemoteProtocolInfo)` queries the protocol
+for an open file on a remote filesystem. It reports common protocol fields
+and available SMB server and share capabilities. On a local file it returns
+`ERROR_INVALID_PARAMETER`. Direct NT callers can also query
+`FileEaInformation` for the total size of the backing file's extended
+attribute records.
+
 `GetFileInformationByName` queries a file or directory under either grant
 without a guest handle. Use `FileStatByNameInfo`, `FileStatBasicByNameInfo`,
 `FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo`. Include

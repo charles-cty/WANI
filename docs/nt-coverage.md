@@ -26,7 +26,7 @@ supported set. The tables describe the supported modes and workflows.
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, or section handle |
 | `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, case sensitivity, I/O priority hint, remote device, and standard link classes |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, case sensitivity, I/O priority hint, remote device, remote protocol, extended attribute size, and standard link classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, basic attributes, and I/O priority hint, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
@@ -197,6 +197,9 @@ handle. Querying requires data-read or directory-list access. The hint changes
 guest state only. `FileIsRemoteDeviceInformation` and
 `FileStandardLinkInformation` return the host's remote-device flag and
 accessible and total link counts, with delete-pending and directory flags.
+`FileEaInformation` reports the backing filesystem's extended attribute
+record size in bytes. `FileRemoteProtocolInformation` queries the protocol
+of the backing open file. Local files return `STATUS_INVALID_PARAMETER`.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -596,6 +599,7 @@ original implementations through the guest NT layer.
 | Query stored size by path | `GetCompressedFileSizeW/A` | Grant-relative path lookup with host `FileCompressionInformation` | `path_info` with the compression selector |
 | Query sector sizes and alignment | `GetFileInformationByHandleEx(FileStorageInfo)` | `NtQueryVolumeInformationFile(FileFsSectorSizeInformation)` | `volume_query` with the sectors selector |
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
+| Query a remote file's protocol | `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` | `NtQueryInformationFile(FileRemoteProtocolInformation)` | `file_query` with the remote protocol selector |
 | Set output-file timestamps or suppress automatic updates | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
 | Set an I/O priority hint | `SetFileInformationByHandle(FileIoPriorityHintInfo)` | `NtSetInformationFile(FileIoPriorityHintInformation)` | Guest open state |
