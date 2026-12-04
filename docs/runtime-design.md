@@ -170,7 +170,7 @@ path_info_at(directory:i32, kind:i32, path:i32, path_bytes:i32, info_out:i32) ->
 file_query(handle:i32, kind:i32, result_out:i32) -> i32
 volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
-file_delete_pending(handle:i32, pending:i32) -> i32
+file_delete_pending(handle:i32, mode:i32) -> i32
 file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
@@ -651,10 +651,13 @@ the native create call. Normal closure and session cleanup both release
 the host handle. Writes to temporary files count toward the same cumulative
 budget.
 
-`file_delete_pending` accepts 1 to mark the object for removal when the
-final handle closes, or 0 to clear that mark. The broker checks delete access
-on the supplied handle. Clearing the mark leaves the creation-time
-delete-on-close option in effect.
+`file_delete_pending` accepts mode 0 to clear the deletion mark, mode 1 to
+remove the name when the final open reference closes, and mode 2 to remove
+the name when the marked open and its duplicates have all closed. With
+mode 2, independent opens retain their access to the original object after
+its name becomes available for reuse. The broker checks delete access on the
+supplied handle. Clearing the mark leaves the creation-time delete-on-close
+option in effect.
 
 `file_rename` takes a nonempty relative UTF-8 path in the output grant. The
 broker checks delete access. The host resolves the existing destination parent

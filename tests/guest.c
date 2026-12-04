@@ -163,8 +163,9 @@ uint32_t wani_main(void)
         WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE, &disposable)) return 69;
     update.attributes |= WANI_FILE_ATTR_NORMAL;
     if (wani_set_file_basic(disposable, &update) != WANI_STATUS_INVALID_PARAMETER) return 70;
-    if (wani_set_file_delete_pending(second, 1) != WANI_STATUS_ACCESS_DENIED ||
-        wani_set_file_delete_pending(disposable, 2) != WANI_STATUS_INVALID_PARAMETER) return 76;
+    if (wani_set_file_delete_pending(second, WANI_DELETE_WHEN_UNUSED) != WANI_STATUS_ACCESS_DENIED ||
+        wani_set_file_delete_pending(second, WANI_DELETE_ON_OPEN_RELEASE) != WANI_STATUS_ACCESS_DENIED ||
+        wani_set_file_delete_pending(disposable, 3) != WANI_STATUS_INVALID_PARAMETER) return 76;
     if (wani_file_query(disposable, WANI_FILE_BASIC, &info) || (info.attributes & WANI_FILE_ATTR_HIDDEN) ||
         wani_close(disposable)) return 71;
     count = 77;

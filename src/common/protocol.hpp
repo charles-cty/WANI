@@ -305,7 +305,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_set_basic:
         return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_basic_update);
     case Operation::file_delete_pending:
-        return request.flags <= 1 && request.offset == 0 && request.length == 0;
+        return request.flags <= WANI_DELETE_ON_OPEN_RELEASE && request.offset == 0 && request.length == 0;
     case Operation::file_rename:
         return request.flags == 0 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::stream_write:

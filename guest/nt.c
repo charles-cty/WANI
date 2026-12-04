@@ -2739,19 +2739,26 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
             sizeof(FILE_DISPOSITION_INFORMATION_EX) : sizeof(FILE_DISPOSITION_INFORMATION);
         if (length < size) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!(handles[slot].file->access & DELETE)) return io->Status = STATUS_ACCESS_DENIED;
-        BOOL pending;
+        if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+        uint32_t mode;
         if (kind == FileDispositionInformationEx) {
             FILE_DISPOSITION_INFORMATION_EX disposition;
             memcpy(&disposition, buffer, sizeof(disposition));
-            if (disposition.Flags & ~FILE_DISPOSITION_DELETE) return io->Status = STATUS_NOT_SUPPORTED;
-            pending = disposition.Flags == FILE_DISPOSITION_DELETE;
+            switch (disposition.Flags) {
+            case 0: mode = WANI_DELETE_CLEAR; break;
+            case FILE_DISPOSITION_DELETE: mode = WANI_DELETE_WHEN_UNUSED; break;
+            case FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS:
+                mode = WANI_DELETE_ON_OPEN_RELEASE;
+                break;
+            default: return io->Status = STATUS_NOT_SUPPORTED;
+            }
         } else {
             FILE_DISPOSITION_INFORMATION disposition;
             memcpy(&disposition, buffer, sizeof(disposition));
-            pending = disposition.DoDeleteFile != 0;
+            mode = disposition.DoDeleteFile ? WANI_DELETE_WHEN_UNUSED : WANI_DELETE_CLEAR;
         }
-        const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(handles[slot].id, pending);
-        if (!status) handles[slot].file->delete_pending = pending;
+        const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(handles[slot].id, mode);
+        if (!status) handles[slot].file->delete_pending = mode != WANI_DELETE_CLEAR;
         return io->Status = status;
     }
     if (kind == FileBasicInformation) {

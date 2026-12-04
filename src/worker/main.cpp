@@ -1140,12 +1140,12 @@ const char* file_set_basic(GuestVm& vm, const std::uint64_t* arguments, std::uin
 const char* file_delete_pending(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
-    const auto pending = static_cast<std::uint32_t>(arguments[1]);
-    if (pending > 1) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    const auto mode = static_cast<std::uint32_t>(arguments[1]);
+    if (mode > WANI_DELETE_ON_OPEN_RELEASE) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     wani::Request request{};
     request.operation = wani::Operation::file_delete_pending;
     request.handle = handle;
-    request.flags = pending;
+    request.flags = mode;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     return complete(result_status, response.status);

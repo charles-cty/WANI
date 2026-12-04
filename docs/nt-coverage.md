@@ -170,10 +170,12 @@ checks the requested size against the extent limit and charges growth above
 the current allocation to the cumulative budget. The guest file position
 stays unchanged.
 
-`FileDispositionInformationEx` accepts `FILE_DISPOSITION_DELETE` or zero.
-These modes set or clear the same deletion mark as
-`FileDispositionInformation`. POSIX unlink, modification of the creation-time
-delete-on-close flag, and the bypass flags are unsupported.
+`FileDispositionInformationEx` accepts `FILE_DISPOSITION_DELETE` or zero
+to set or clear the same deletion mark as `FileDispositionInformation`.
+Combine delete with `FILE_DISPOSITION_POSIX_SEMANTICS` to release the name
+when the marked open and its duplicate handles close. Independent open
+handles retain access to the original object. Creation-time delete-on-close
+and read-only enforcement follow their existing rules.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
 host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
 for an already-open file or directory. The pair is suitable for identity
@@ -584,7 +586,7 @@ original implementations through the guest NT layer.
 | Read CPU accounting for the guest topology | `GetSystemTimes`, `QueryIdleProcessorCycleTime`, and `QueryIdleProcessorCycleTimeEx` | Processor performance and idle cycle classes of `NtQuerySystemInformation` and `NtQuerySystemInformationEx` | `process_times` and guest-local idle counters |
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
-| Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class and the supported flags | `open` with delete access and `file_delete_pending` |
+| Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class. The extended class also accepts delete with POSIX semantics | `open` with delete access and `file_delete_pending` |
 | Move a new output file to an unused path in the output grant | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
@@ -670,7 +672,7 @@ number of PAL operations needed.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path with progress and cancellation, delete-on-close, revocable deletion, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration with and without cursor updates, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
+| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path with progress and cancellation, delete-on-close, revocable deletion, name reuse while an independent handle is still open, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration with and without cursor updates, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat, LX stat, and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |

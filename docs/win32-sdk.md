@@ -169,6 +169,9 @@ For revocable deletion, add `DELETE` to the desired access when creating a
 new output file. Use `SetFileInformationByHandle(FileDispositionInfo)` to
 mark it for removal at final close or to clear the mark. With
 `FileDispositionInfoEx`, use the delete flag or zero for the same operations.
+Combine delete and POSIX semantics to free the name when the marked handle
+and its duplicates close. Independently opened handles can still access the
+original file with their existing rights.
 
 A new output file created with `DELETE` access can also be renamed through
 `SetFileInformationByHandle(FileRenameInfo)`, with `ReplaceIfExists` set to

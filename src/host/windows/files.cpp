@@ -650,11 +650,17 @@ FileResult File::lock_range(std::uint64_t offset, std::uint64_t length, std::uin
     return {static_cast<std::uint32_t>(status)};
 }
 
-FileResult File::set_delete_pending(bool pending) const
+FileResult File::set_delete_pending(std::uint32_t mode) const
 {
-    BOOLEAN disposition = pending;
+    const auto file = NativeAccess::get(object_);
     IO_STATUS_BLOCK io{};
-    const auto status = NtSetInformationFile(NativeAccess::get(object_), &io, &disposition, sizeof(disposition),
+    if (mode == WANI_DELETE_ON_OPEN_RELEASE) {
+        ULONG flags = 3; // FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS
+        return {static_cast<std::uint32_t>(NtSetInformationFile(file, &io, &flags, sizeof(flags),
+            static_cast<FILE_INFORMATION_CLASS>(64)))}; // FileDispositionInformationEx
+    }
+    BOOLEAN disposition = mode == WANI_DELETE_WHEN_UNUSED;
+    const auto status = NtSetInformationFile(file, &io, &disposition, sizeof(disposition),
         static_cast<FILE_INFORMATION_CLASS>(13)); // FileDispositionInformation
     return {static_cast<std::uint32_t>(status)};
 }

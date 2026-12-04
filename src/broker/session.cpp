@@ -139,7 +139,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::file_delete_pending:
-            result = files.set_delete_pending(request.handle, request.flags != 0);
+            result = files.set_delete_pending(request.handle, request.flags);
             break;
         case wani::Operation::file_rename:
             result = files.rename(request.handle,

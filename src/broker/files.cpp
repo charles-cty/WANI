@@ -392,12 +392,13 @@ FileResult Files::lock_range(std::uint32_t id, std::uint64_t offset, std::uint64
     return result;
 }
 
-FileResult Files::set_delete_pending(std::uint32_t id, bool pending)
+FileResult Files::set_delete_pending(std::uint32_t id, std::uint32_t mode)
 {
+    if (mode > WANI_DELETE_ON_OPEN_RELEASE) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.opened->file.set_delete_pending(pending);
+    return found->second.opened->file.set_delete_pending(mode);
 }
 
 FileResult Files::rename(std::uint32_t id, std::string_view path)

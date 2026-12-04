@@ -31,7 +31,7 @@ use Windows-local paths.
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
 | Complete WINE file, volume, memory, process, sync, and bcryptprimitives translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed patches |
-| Expanded NT file operations | `win32_application` and `wasm64_win32_application` compare file metadata, timestamp suppression across duplicate handles, seek, resize, flush, direct NT offsets, append, and file copy progress and cancellation with native Windows. `file_authority` checks resize rights and quota boundaries |
+| Expanded NT file operations | `win32_application` and `wasm64_win32_application` compare file metadata, timestamp suppression across duplicate handles, seek, resize, flush, direct NT offsets, append, POSIX deletion and name reuse, and file copy progress and cancellation with native Windows. `file_authority` checks resize rights and quota boundaries |
 | Volume capacity | `directory`: native, wasm32, and wasm64 volume queries check allocation geometry, caller and volume free-space fields, and short and oversized buffers |
 | Directory enumeration | `directory`: native, wasm32, and wasm64 direct NT comparisons, including queries that preserve a shared cursor. Native and wasm32 Win32 tests check the scanner against a filesystem listing. Guest policy tests check heap exhaustion and recovery and reparse denial |
 

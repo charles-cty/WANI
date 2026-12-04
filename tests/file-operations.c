@@ -143,6 +143,48 @@ static int check_timestamp_suppression(void)
     return 0;
 }
 
+static int check_unlink_on_close(void)
+{
+    const WCHAR path[] = L"output/unlink.tmp";
+    const HANDLE file = CreateFileW(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    const HANDLE observer = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(observer != INVALID_HANDLE_VALUE);
+    HANDLE duplicate;
+    const HANDLE process = GetCurrentProcess();
+    CHECK(DuplicateHandle(process, file, process, &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    DWORD written;
+    CHECK(WriteFile(file, "abc", 3, &written, NULL) && written == 3);
+
+    DWORD flags = 3; /* DELETE | POSIX_SEMANTICS */
+    CHECK(!SetFileInformationByHandle(observer, FileDispositionInfoEx, &flags, sizeof(flags)) &&
+        GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(SetFileInformationByHandle(file, FileDispositionInfoEx, &flags, sizeof(flags)));
+    FILE_STANDARD_INFO standard;
+    CHECK(GetFileInformationByHandleEx(duplicate, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);
+    FILE_DISPOSITION_INFO clear = {FALSE};
+    CHECK(SetFileInformationByHandle(duplicate, FileDispositionInfo, &clear, sizeof(clear)));
+    CHECK(GetFileInformationByHandleEx(file, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
+    CHECK(SetFileInformationByHandle(duplicate, FileDispositionInfoEx, &flags, sizeof(flags)));
+    CHECK(CloseHandle(file));
+    CHECK(GetFileInformationByHandleEx(duplicate, FileStandardInfo, &standard, sizeof(standard)) && standard.DeletePending);
+    CHECK(CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE);
+    CHECK(CloseHandle(duplicate));
+    CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
+
+    const HANDLE replacement = CreateFileW(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, NULL,
+        CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(replacement != INVALID_HANDLE_VALUE);
+    LARGE_INTEGER old_size, new_size;
+    CHECK(GetFileSizeEx(observer, &old_size) && old_size.QuadPart == 3);
+    CHECK(GetFileSizeEx(replacement, &new_size) && !new_size.QuadPart);
+    CHECK(CloseHandle(observer) && CloseHandle(replacement));
+    return 0;
+}
+
 static int check_process_heap(void)
 {
     HANDLE heap = GetProcessHeap();
@@ -659,6 +701,8 @@ int main(int argc, char** argv)
     if (reopen_error) return reopen_error;
     const int timestamp_error = check_timestamp_suppression();
     if (timestamp_error) return timestamp_error;
+    const int unlink_error = check_unlink_on_close();
+    if (unlink_error) return unlink_error;
     const int temporary_paths_error = check_temporary_paths();
     if (temporary_paths_error) return temporary_paths_error;
     int heap_error = check_process_heap();
@@ -955,7 +999,7 @@ int main(int argc, char** argv)
     CHECK(SetFileInformationByHandle(file_copy, FileDispositionInfoEx, &disposition_flags, sizeof(disposition_flags)));
     CHECK(GetFileInformationByHandleEx(removable, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
 #ifdef __wasm__
-    disposition_flags = 3; /* DELETE | POSIX_SEMANTICS */
+    disposition_flags = 0x11; /* DELETE | IGNORE_READONLY_ATTRIBUTE */
     CHECK(!SetFileInformationByHandle(removable, FileDispositionInfoEx, &disposition_flags, sizeof(disposition_flags)) &&
         GetLastError() == ERROR_NOT_SUPPORTED);
     CHECK(GetFileInformationByHandleEx(file_copy, FileStandardInfo, &standard, sizeof(standard)) && !standard.DeletePending);
