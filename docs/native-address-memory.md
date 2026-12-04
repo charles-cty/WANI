@@ -54,6 +54,13 @@ guest memory budget. The backing consumes this limit until its last
 view and handle close. Each mapped view also consumes the guest
 commitment budget while it is mapped.
 
+For a read-only file-backed section, the broker validates the file handle
+and requested extent. It creates a data section and duplicates only the
+map-read right into the worker. The worker receives the installed handle
+and length over the channel, then assigns a guest section ID. The broker
+charges the grants cumulatively because a worker can retain views after
+the section handle closes.
+
 The loader reserves a contiguous window for the module's linear-memory growth.
 `memory.size` reports the current size of that window in Wasm pages, including
 the inaccessible first page. `memory.grow` commits a suffix and returns the

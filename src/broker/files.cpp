@@ -131,6 +131,24 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
     return found->second.opened->file.read(offset, buffer, length);
 }
 
+FileResult Files::read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
+    host::Object& section) const
+{
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& entry = found->second;
+    if (entry.mode != WANI_OPEN_READ && entry.mode != WANI_CREATE_READ_WRITE) return {WANI_STATUS_ACCESS_DENIED};
+    const auto& file = entry.opened->file;
+    wani_file_info info{};
+    if (const auto queried = file.information(info); queried.status) return queried;
+    const auto bytes = requested ? requested : info.size;
+    if (!bytes || bytes > info.size) return {WANI_STATUS_INVALID_PARAMETER};
+    constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
+    if (bytes > (available & ~mask)) return {WANI_STATUS_QUOTA_EXCEEDED};
+    const auto status = file.read_only_section(bytes, section);
+    return {status, status ? 0 : static_cast<std::uint32_t>(bytes)};
+}
+
 FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length)
 {
     const auto found = files_.find(id);

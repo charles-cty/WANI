@@ -73,6 +73,9 @@ execution without returning.
 | `file_clear_sparse` | Clear sparse allocation on a newly created writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
+| `section_create` | Create an anonymous section or request a read-only section backed by an open file |
+| `section_map`, `section_unmap` | Map and release a view in the guest address space |
+| `section_close` | Release a guest section handle |
 | `flush` | Flush a writable file |
 | `file_flush_cache` | Flush data or data and metadata for a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
@@ -127,6 +130,10 @@ file_make_sparse(handle:i32) -> i32
 file_clear_sparse(handle:i32) -> i32
 file_zero_range(handle:i32, begin:i64, end:i64) -> i32
 file_allocated_ranges(handle:i32, offset:i64, length:i64, buffer:i32, capacity:i32, bytes_out:i32) -> i32
+section_create(bytes:i64, protect:i32, access:i32, file:i32, id_out:i32) -> i32
+section_map(id:i32, range:i32, offset:i64, protect:i32) -> i32
+section_unmap(address:i32) -> i32
+section_close(id:i32) -> i32
 flush(handle:i32) -> i32
 file_flush_cache(handle:i32, mode:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
@@ -141,6 +148,10 @@ clock_calendar(mode:i32, time:i32, zone:i32, time_out:i32) -> i32
 text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capacity:i32, bytes_out:i32) -> i32
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
+
+For the section imports, wasm64 uses `i64` for `id_out`, `range`, and
+`address`. The range record holds a little-endian 64-bit address and size
+in both guest widths. File ID zero selects anonymous backing.
 
 `file_duplicate` consumes one handle slot and issues a new ID. Both IDs
 share the underlying open file or directory, including the directory cursor.

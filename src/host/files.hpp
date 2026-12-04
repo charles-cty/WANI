@@ -30,6 +30,7 @@ public:
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
+    std::uint32_t read_only_section(std::uint64_t bytes, Object& result) const;
     std::uint32_t open_metadata(std::string_view path, File& result) const;
     FileResult stat(wani_file_stat& result) const;
     FileResult stat_lx(wani_file_stat_lx& result) const;

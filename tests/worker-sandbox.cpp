@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstdint>
 #include <windows.h>
 #include <winternl.h>
 
 namespace {
 struct ProbeRequest {
+    std::uint64_t section;
     DWORD broker_pid;
     wchar_t private_file[1024];
     wchar_t appcontainer_file[1024];
@@ -12,6 +14,7 @@ struct ProbeRequest {
 struct ProbeResult {
     NTSTATUS private_file, appcontainer_file, lpac_file, broker_process, reverse_pipe_write;
     NTSTATUS wasm32_vm, wasm64_vm;
+    NTSTATUS section_read, section_write, section_execute;
 };
 }
 
@@ -79,6 +82,18 @@ NTSTATUS check_vm(wani::host::GuestAddressWidth width)
     if (status < 0) return status;
     return *reinterpret_cast<volatile const char*>(base) ? static_cast<NTSTATUS>(0xc0000001) : 0;
 }
+
+NTSTATUS check_granted_section(std::uint64_t handle, ULONG protect)
+{
+    using namespace wani::host;
+    GuestVm vm(GuestAddressWidth::wasm64, host_page_bytes);
+    const auto initialized = vm.initialize();
+    if (initialized < 0) return initialized;
+    std::uintptr_t address = 0;
+    const auto status = vm.map(address, 1, reinterpret_cast<HANDLE>(handle), 0, protect);
+    if (status < 0) return status;
+    return *reinterpret_cast<volatile const char*>(address) == 'S' ? 0 : static_cast<NTSTATUS>(0xc0000001);
+}
 }
 
 extern "C" WANI_NOINLINE void worker_main()
@@ -93,12 +108,16 @@ extern "C" WANI_NOINLINE void worker_main()
         nullptr, nullptr, nullptr, &io, &byte, sizeof(byte), nullptr, nullptr);
     const ProbeResult result{open_file(request.private_file), open_file(request.appcontainer_file),
         open_file(request.lpac_file), open_broker(request.broker_pid), reverse_write,
-        check_vm(wani::host::GuestAddressWidth::wasm32), check_vm(wani::host::GuestAddressWidth::wasm64)};
+        check_vm(wani::host::GuestAddressWidth::wasm32), check_vm(wani::host::GuestAddressWidth::wasm64),
+        check_granted_section(request.section, PAGE_READONLY), check_granted_section(request.section, PAGE_READWRITE),
+        check_granted_section(request.section, PAGE_EXECUTE_READ)};
+    NtClose(reinterpret_cast<HANDLE>(request.section));
     const bool sent = channel.send(&result, sizeof(result));
     wani::host::destroy_worker();
     wani::host::exit_worker(sent ? 0 : 2);
 }
 #else
+#include "broker/files.hpp"
 #include "host/process.hpp"
 #include "host/windows/handle.hpp"
 #include <sddl.h>
@@ -125,6 +144,8 @@ void make_file(const fs::path& path, const wchar_t* sddl)
     LocalFree(descriptor);
     check(raw != INVALID_HANDLE_VALUE, "Cannot create test file");
     wani::UniqueHandle file(raw);
+    DWORD written = 0;
+    check(WriteFile(file.get(), "S", 1, &written, nullptr) && written == 1, "Cannot seed test file");
 }
 
 void expect(NTSTATUS actual, NTSTATUS expected, const char* operation)
@@ -158,6 +179,15 @@ int main()
             !wcscpy_s(request.lpac_file, lpac_file.c_str()), "Test path is too long");
 
         wani::host::Worker worker(5000);
+        {
+            wani::Files files(root, root, 1, 1);
+            const auto file = files.open(WANI_INPUT_DIRECTORY, "private", WANI_OPEN_READ);
+            check(!file.status, "Broker cannot open private file");
+            wani::host::Object section;
+            const auto mapped = files.read_only_section(file.value, 0, WANI_VM_PAGE_BYTES, section);
+            check(!mapped.status && !files.close(file.value).status &&
+                !worker.grant_read_only_section(section, request.section), "Cannot grant the private file section");
+        }
         ProbeResult result{};
         check(worker.send(&request, sizeof(request)) && worker.receive(&result, sizeof(result)) && worker.wait() == 0,
             "Native worker probe failed");
@@ -170,6 +200,9 @@ int main()
         expect(result.reverse_pipe_write, denied, "Write to read-only IPC handle");
         expect(result.wasm32_vm, 0, "Use the low address space in LPAC");
         expect(result.wasm64_vm, 0, "Use a wasm64 address above 4 GiB in LPAC");
+        expect(result.section_read, 0, "Read a broker-granted file view");
+        expect(result.section_write, denied, "Map a broker-granted file view writable");
+        expect(result.section_execute, denied, "Map a broker-granted file view executable");
         fs::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

@@ -3,6 +3,7 @@
 #include "common/protocol.hpp"
 #include "handle.hpp"
 #include "native_process.hpp"
+#include "native.hpp"
 #include "nt_io.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -459,6 +460,15 @@ bool Worker::receive(void* buffer, std::uint32_t length) const
 bool Worker::send(const void* buffer, std::uint32_t length) const
 {
     return wani::send(state_->response_write.get(), buffer, length);
+}
+std::uint32_t Worker::grant_read_only_section(const Object& section, std::uint64_t& worker_handle) const
+{
+    HANDLE handle = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), NativeAccess::get(section), state_->child->process.get(),
+        &handle, SECTION_MAP_READ, FALSE, 0))
+        return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
+    worker_handle = reinterpret_cast<std::uintptr_t>(handle);
+    return WANI_STATUS_SUCCESS;
 }
 bool Worker::expired() const noexcept { return state_->deadline->expired(); }
 std::uint32_t Worker::wait() const

@@ -2,6 +2,7 @@
 #include "broker/files.hpp"
 #include "common/protocol.hpp"
 #include "host/windows/handle.hpp"
+#include "host/windows/native.hpp"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -476,6 +477,24 @@ int main()
             wani_file_info info{};
             require(files.query_file(input.value, WANI_FILE_BASIC, &info).status == 0 && info.size == 8 && info.links > 0,
                 "Input metadata mismatch");
+            wani::host::Object section;
+            require(files.read_only_section(input.value, 0, WANI_VM_PAGE_BYTES - 1, section).status ==
+                WANI_STATUS_QUOTA_EXCEEDED, "File section accepted a partial page of quota");
+            require(files.read_only_section(input.value, info.size + 1, WANI_VM_PAGE_BYTES, section).status ==
+                WANI_STATUS_INVALID_PARAMETER, "File section grew the source");
+            require(files.read_only_section(output.value, 0, WANI_VM_PAGE_BYTES, section).status ==
+                WANI_STATUS_ACCESS_DENIED, "Write-only output acquired read mapping authority");
+            const auto mapped = files.read_only_section(input.value, 3, WANI_VM_PAGE_BYTES, section);
+            require(mapped.status == 0 && mapped.value == 3, "Read-only file section failed");
+            const auto native_section = wani::host::NativeAccess::get(section);
+            auto* view = MapViewOfFile(native_section, FILE_MAP_READ, 0, 0, 0);
+            require(view && UnmapViewOfFile(view), "Read-only section could not be mapped and unmapped");
+            view = MapViewOfFile(native_section, FILE_MAP_WRITE, 0, 0, 0);
+            if (view) UnmapViewOfFile(view);
+            require(!view, "Read-only section carries write permission");
+            view = MapViewOfFile(native_section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0);
+            if (view) UnmapViewOfFile(view);
+            require(!view, "Read-only section carries execute permission");
             require(files.resize(input.value, 0).status == WANI_STATUS_ACCESS_DENIED, "Input truncated");
             require(files.flush(input.value).status == WANI_STATUS_ACCESS_DENIED, "Read-only flush accepted");
             require(files.resize(output.value, UINT64_MAX).status == WANI_STATUS_INVALID_PARAMETER, "Negative size accepted");
@@ -505,7 +524,16 @@ int main()
         require(wani::valid_request(request, 1), "Volume attributes selector rejected");
         request.flags = UINT32_MAX;
         require(!wani::valid_request(request, 1), "Unknown volume selector accepted");
+        request.operation = wani::Operation::file_section;
+        request.flags = 0;
+        request.offset = WANI_MAX_MEMORY_BYTES;
+        require(wani::valid_request(request, 1), "Valid file section request rejected");
+        ++request.offset;
+        require(!wani::valid_request(request, 1), "Excessive file section request accepted");
         request.offset = 0;
+        request.flags = 1;
+        require(!wani::valid_request(request, 1), "File section request accepted authority flags");
+        request.flags = 0;
         require(!wani::valid_request(request, 2), "Wrong sequence accepted");
         fs::remove_all(root);
         std::cout << "File authority and protocol checks passed\n";

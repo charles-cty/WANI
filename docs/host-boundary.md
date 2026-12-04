@@ -32,8 +32,10 @@ common code and apply to every host implementation.
 
 The host implementation owns native file objects, secure relative path opening,
 directory cursors, synchronous I/O, channels, worker creation, deadlines, and
-native memory and process limits. Native handles, PEB access, job objects,
-Windows headers, and architecture-specific startup stay inside that implementation.
+native memory and process limits. The Windows backend installs limited section
+handles in the worker and transports their numeric values in broker responses.
+PEB access, job objects, Windows headers, and architecture-specific startup
+stay inside the Windows implementation.
 The Windows command-line entry point converts host paths and arguments before
 entering the common session code.
 

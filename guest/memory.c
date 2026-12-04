@@ -60,15 +60,18 @@ void WINAPI WakeByAddressAll(void* address)
 NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const LARGE_INTEGER* size, ULONG protect, ULONG type, HANDLE file)
 {
-    if (!section || !size || size->QuadPart <= 0) return STATUS_INVALID_PARAMETER;
+    if (!section) return STATUS_INVALID_PARAMETER;
     *section = NULL;
-    if (file || type != SEC_COMMIT) return STATUS_NOT_SUPPORTED;
+    if ((size && size->QuadPart < 0) || (!file && (!size || !size->QuadPart))) return STATUS_INVALID_PARAMETER;
+    if (type != SEC_COMMIT) return STATUS_NOT_SUPPORTED;
     if (attributes && (attributes->Length != sizeof(*attributes) || attributes->ObjectName ||
         attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
 
     uint32_t id;
-    const NTSTATUS status = (NTSTATUS)wani_section_create(size->QuadPart, protect, access, &id);
+    if ((uintptr_t)file >= WANI_LOCAL_HANDLE_BASE) return STATUS_INVALID_HANDLE;
+    const NTSTATUS status = (NTSTATUS)wani_section_create(size ? size->QuadPart : 0, protect, access,
+        HandleToULong(file), &id);
     if (!status) *section = (HANDLE)(uintptr_t)id;
     return status;
 }

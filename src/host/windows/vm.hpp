@@ -32,6 +32,8 @@ public:
     NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear = false);
     NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
     NTSTATUS create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id);
+    // On success the VM owns the incoming read-only section handle.
+    NTSTATUS adopt_read_only_section(HANDLE handle, std::uint64_t bytes, std::uint32_t& id);
     NTSTATUS map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes, std::uint64_t offset, ULONG protect);
     NTSTATUS close_section(std::uint32_t id);
     NTSTATUS commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear = false);
@@ -72,6 +74,8 @@ private:
     NTSTATUS map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
         ULONG protection, Section* owner);
     Section* find_section(std::uint32_t id) const;
+    bool can_add_section(std::uint64_t bytes) const;
+    void add_section(Section* storage, HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id);
     void release_section(Section* section);
     NTSTATUS split(Region* region, std::uintptr_t boundary);
     NTSTATUS restore(Region* region);

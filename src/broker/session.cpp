@@ -41,6 +41,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
     std::uint32_t sequence = 0;
     std::uint64_t stream_budget = config.write_bytes;
+    // A compromised worker can retain granted mappings until process exit.
+    auto remaining_section_bytes = config.memory_bytes;
+    auto remaining_sections = config.handles;
     for (;;) {
         wani::Request request{};
         const bool received = worker.receive(&request, sizeof(request));
@@ -66,6 +69,25 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         case wani::Operation::close: result = files.close(request.handle); break;
         case wani::Operation::file_duplicate: result = files.duplicate(request.handle); break;
         case wani::Operation::file_reopen: result = files.reopen(request.handle, request.flags); break;
+        case wani::Operation::file_section: {
+            if (!remaining_sections) {
+                result.status = WANI_STATUS_QUOTA_EXCEEDED;
+                break;
+            }
+            host::Object section;
+            const auto prepared = files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
+            result.status = prepared.status;
+            if (result.status) break;
+            FileSectionGrant grant{prepared.value, 0};
+            result.status = worker.grant_read_only_section(section, grant.worker_handle);
+            if (result.status) break;
+            constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
+            remaining_section_bytes -= (prepared.value + mask) & ~mask;
+            --remaining_sections;
+            payload_size = sizeof(grant);
+            memcpy(payload.data(), &grant, payload_size);
+            break;
+        }
         case wani::Operation::directory_query: {
             // The output shares the transport buffer, so retain the mask first.
             const std::vector<unsigned char> mask(payload.begin(), payload.begin() + request.length);

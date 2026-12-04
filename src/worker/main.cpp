@@ -64,6 +64,9 @@ bool exchange(wani::Request request, wani::Response& response)
                 fits != (response.status == WANI_STATUS_SUCCESS) ||
                 response.payload_bytes != (fits ? response.value : request.length)) return false;
         } else if (response.value || response.payload_bytes) return false;
+    } else if (request.operation == wani::Operation::file_section) {
+        if (response.value || response.payload_bytes != (response.status ? 0 : sizeof(wani::FileSectionGrant)))
+            return false;
     } else if (request.operation == wani::Operation::clock_zone) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_time_zone))) return false;
     } else if (request.operation == wani::Operation::clock_calendar) {
@@ -334,13 +337,56 @@ const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
+const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, ULONG protect,
+    ACCESS_MASK access, std::uint32_t& id, NTSTATUS& status)
+{
+    constexpr auto read_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ;
+    if (protect != PAGE_READONLY || !(access & SECTION_MAP_READ) || (access & ~read_access)) {
+        status = STATUS_ACCESS_DENIED;
+        return nullptr;
+    }
+    if (bytes > WANI_MAX_MEMORY_BYTES) {
+        status = STATUS_QUOTA_EXCEEDED;
+        return nullptr;
+    }
+    wani::Request request{};
+    request.operation = wani::Operation::file_section;
+    request.handle = file;
+    request.offset = bytes;
+    wani::FileSectionGrant grant{};
+    {
+        const BrokerCall locked;
+        wani::Response response{};
+        if (!exchange(request, response)) return failed_channel;
+        if (response.status) {
+            status = static_cast<NTSTATUS>(response.status);
+            return nullptr;
+        }
+        memcpy(&grant, channel.payload, sizeof(grant));
+    }
+    if (!grant.worker_handle || !grant.bytes || grant.bytes > WANI_MAX_MEMORY_BYTES ||
+        (bytes && grant.bytes != bytes)) return failed_channel;
+    const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
+    status = vm.adopt_read_only_section(handle, grant.bytes, id);
+    if (status < 0 && NtClose(handle) < 0) return failed_channel;
+    return nullptr;
+}
+
 const char* section_create(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
-    const auto output = arguments[3];
+    const auto bytes = arguments[0];
+    const auto protect = static_cast<ULONG>(arguments[1]);
+    const auto access = static_cast<ACCESS_MASK>(arguments[2]);
+    const auto file = static_cast<std::uint32_t>(arguments[3]);
+    const auto output = arguments[4];
     if (!vm.can_access(output, sizeof(std::uint32_t), true)) return invalid_memory;
     std::uint32_t id;
-    const auto result = vm.create_section(arguments[0], static_cast<ULONG>(arguments[1]),
-        static_cast<ACCESS_MASK>(arguments[2]), id);
+    NTSTATUS result;
+    if (file) {
+        if (const auto error = file_section(vm, file, bytes, protect, access, id, result)) return error;
+    } else {
+        result = vm.create_section(bytes, protect, access, id);
+    }
     if (result < 0) return complete(status, result);
     if (!write_word(vm, output, id)) {
         vm.close_section(id);
@@ -1141,7 +1187,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},
-        {"section_create", {"iIiip", section_create}},
+        {"section_create", {"iIiiip", section_create}},
         {"section_map", {"iipIi", section_map}},
         {"section_unmap", {"ip", section_unmap}},
         {"section_close", {"ii", section_close}},

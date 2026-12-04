@@ -68,6 +68,7 @@ LONG NTAPI handle_exception(EXCEPTION_POINTERS* exception)
     switch (record.ExceptionCode) {
     case STATUS_ACCESS_VIOLATION:
     case STATUS_GUARD_PAGE_VIOLATION:
+    case STATUS_IN_PAGE_ERROR:
         // A fault executing instructions is outside the guest data access path.
         if (record.NumberParameters < 2 || record.ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
         memory_fault = true;

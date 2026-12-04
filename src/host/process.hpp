@@ -6,6 +6,7 @@
 #include "common/guest_abi.h"
 
 namespace wani::host {
+class Object;
 struct CompiledGuest {
     std::uint32_t address_bits;
     std::vector<unsigned char> artifact;
@@ -27,6 +28,7 @@ public:
     Worker& operator=(const Worker&) = delete;
     bool receive(void* buffer, std::uint32_t length) const;
     bool send(const void* buffer, std::uint32_t length) const;
+    std::uint32_t grant_read_only_section(const Object& section, std::uint64_t& worker_handle) const;
     bool expired() const noexcept;
     std::uint32_t wait() const;
 private:

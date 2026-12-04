@@ -7,14 +7,14 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 6;
+constexpr std::uint32_t transport_version = 7;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_make_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -41,7 +41,14 @@ static_assert(sizeof(wani_volume_attributes) == 1056 && offsetof(wani_volume_att
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
     offsetof(wani_file_basic_update, attributes) == 32);
 
-// Fixed-width, little-endian records. No pointers or native handles cross IPC.
+// Fixed-width, little-endian records. Requests carry only guest object IDs.
+// A file_section response transfers a handle already installed in the worker.
+struct FileSectionGrant {
+    std::uint64_t bytes;
+    std::uint64_t worker_handle;
+};
+static_assert(sizeof(FileSectionGrant) == 16 && offsetof(FileSectionGrant, worker_handle) == 8);
+
 struct Request {
     std::uint32_t magic;
     std::uint32_t version;
@@ -253,6 +260,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.offset == 0 && valid_open(request.flags, request.length);
     case Operation::file_reopen:
         return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
+    case Operation::file_section:
+        return request.flags == 0 && request.length == 0 && request.offset <= WANI_MAX_MEMORY_BYTES;
     case Operation::path_info:
         return request.offset <= 1 && request.length <= WANI_MAX_PATH_BYTES &&
             metadata_size(request.operation, request.flags) != 0;

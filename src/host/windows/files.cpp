@@ -28,6 +28,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtSetInformationFile(HANDLE, PIO
     PVOID, ULONG, FILE_INFORMATION_CLASS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE, HANDLE, PIO_APC_ROUTINE,
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, BOOLEAN, PUNICODE_STRING, BOOLEAN);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+    PLARGE_INTEGER, ULONG, ULONG, HANDLE);
 
 namespace wani::host {
 namespace {
@@ -283,6 +285,24 @@ FileResult File::information(wani_file_info& info) const
         basic.created.QuadPart, basic.accessed.QuadPart, basic.written.QuadPart, basic.changed.QuadPart,
         basic.attributes, standard.links};
     return {};
+}
+
+std::uint32_t File::read_only_section(std::uint64_t bytes, Object& result) const
+{
+    const auto process = GetCurrentProcess();
+    HANDLE handle = nullptr;
+    if (!DuplicateHandle(process, NativeAccess::get(object_), process, &handle,
+        FILE_READ_DATA, FALSE, 0))
+        return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
+    UniqueHandle file(handle);
+    LARGE_INTEGER size{};
+    size.QuadPart = static_cast<LONGLONG>(bytes);
+    HANDLE section = nullptr;
+    const auto status = NtCreateSection(&section, SECTION_MAP_READ, nullptr, &size, PAGE_READONLY, SEC_COMMIT,
+        file.get());
+    if (status < 0) return static_cast<std::uint32_t>(status);
+    result = NativeAccess::adopt(section);
+    return WANI_STATUS_SUCCESS;
 }
 
 std::uint32_t File::open_metadata(std::string_view path, File& result) const

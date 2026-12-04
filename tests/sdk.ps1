@@ -104,5 +104,17 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
         & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- child
         if ($LASTEXITCODE -ne 73) { throw 'ExitProcess on a secondary thread failed' }
     }
+    $mapped = [byte[]]::new(65539)
+    $mapped[0] = 37
+    $mapped[65535] = 71
+    $mapped[65536] = 113
+    $mapped[65538] = 157
+    [IO.File]::WriteAllBytes("$root\input\mapped.bin", $mapped)
+    & $compile -SourceFiles "$source\tests\sdk-mapping.c" -OutputFile "$root\mapping.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output"
+    & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output" --handles 2 -- quota
+    if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\input\mapped.bin")) -ne [Convert]::ToHexString($mapped)) {
+        throw 'Read-only mapped input changed'
+    }
     'Build-output SDK compilation and Win32 execution passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

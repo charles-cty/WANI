@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <windows.h>
+#include <stdint.h>
+
+static HANDLE open_input(DWORD access)
+{
+    return CreateFileW(L"input\\mapped.bin", access, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+int main(int argc, char** argv)
+{
+    HANDLE file = open_input(GENERIC_READ);
+    if (file == INVALID_HANDLE_VALUE) return 1;
+    if (argc == 2 && argv[1][0] == 'q') {
+        for (unsigned count = 0; count < 2; ++count) {
+            HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+            if (!section || !CloseHandle(section)) return 2;
+        }
+        if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) ||
+            GetLastError() != ERROR_NOT_ENOUGH_QUOTA) return 3;
+        return CloseHandle(file) ? 0 : 4;
+    }
+    if (CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL) ||
+        GetLastError() != ERROR_ACCESS_DENIED) return 5;
+    if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 65540, NULL) ||
+        GetLastError() != ERROR_INVALID_PARAMETER) return 6;
+    HANDLE metadata = open_input(0);
+    if (metadata == INVALID_HANDLE_VALUE) return 7;
+    if (CreateFileMappingW(metadata, NULL, PAGE_READONLY, 0, 0, NULL) ||
+        GetLastError() != ERROR_ACCESS_DENIED || !CloseHandle(metadata)) return 8;
+
+    HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+    if (!section || !CloseHandle(file)) return 9;
+    if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) ||
+        GetLastError() != ERROR_INVALID_HANDLE) return 10;
+    if (MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0) ||
+        GetLastError() != ERROR_ACCESS_DENIED) return 11;
+    if (MapViewOfFile(section, FILE_MAP_READ, 0, 4096, 0) ||
+        GetLastError() != ERROR_MAPPED_ALIGNMENT) return 12;
+    const uintptr_t address = sizeof(void*) == 4 ? (uintptr_t)UINT32_C(0x40000000) : (uintptr_t)UINT64_C(0x300000000);
+    volatile const unsigned char* full = MapViewOfFileEx(section, FILE_MAP_READ, 0, 0, 0, (void*)address);
+    if ((uintptr_t)full != address) return 13;
+    volatile const unsigned char* suffix = MapViewOfFile(section, FILE_MAP_READ, 0, 65536, 3);
+    if (!suffix || !CloseHandle(section)) return 19;
+    if (full[0] != 37 || full[65535] != 71 || full[65536] != 113 || full[65538] != 157 ||
+        suffix[0] != 113 || suffix[2] != 157) return 14;
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery((void*)suffix, &info, sizeof(info)) || info.Protect != PAGE_READONLY ||
+        info.Type != MEM_MAPPED) return 15;
+    DWORD previous;
+    if (VirtualProtect((void*)suffix, 4096, PAGE_READWRITE, &previous)) return 16;
+    if (!UnmapViewOfFile((void*)full) || suffix[2] != 157 || !UnmapViewOfFile((void*)suffix)) return 17;
+    void* replacement = VirtualAlloc((void*)address, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if ((uintptr_t)replacement != address || *(volatile unsigned char*)replacement ||
+        !VirtualFree(replacement, 0, MEM_RELEASE)) return 18;
+    return 0;
+}

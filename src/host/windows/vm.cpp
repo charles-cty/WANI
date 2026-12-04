@@ -111,6 +111,7 @@ struct GuestVm::Section {
     Section* next;
     HANDLE handle;
     std::size_t bytes;
+    std::size_t charge;
     std::uint32_t id;
     std::uint32_t views;
     ACCESS_MASK access;
@@ -316,9 +317,12 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     ULONG protection, Section* owner)
 {
     if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
-    if (bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
+    constexpr auto mask = host_page_bytes - 1;
+    if (bytes > SIZE_MAX - mask) return STATUS_INVALID_PARAMETER;
+    const auto view_bytes = (bytes + mask) & ~mask;
+    if (view_bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
-    auto status = place(address, bytes, region);
+    auto status = place(address, view_bytes, region);
     if (status < 0) return status;
     auto* base = reinterpret_cast<void*>(region->base);
     LARGE_INTEGER section_offset{};
@@ -329,6 +333,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
         coalesce();
         return status;
     }
+    if (bytes != view_bytes) __fastfail(7);
     region->kind = Region::section_view;
     region->section = owner;
     region->charge = bytes;
@@ -346,9 +351,8 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
     if (access & ~allowed_access) return STATUS_ACCESS_DENIED;
     bytes = (bytes + mask) & ~mask;
     VmLock locked(lock_);
-    if (bytes > budget_ - section_bytes_ || next_section_id_ >= WANI_THREAD_HANDLE_BASE - WANI_SECTION_HANDLE_BASE)
-        return STATUS_QUOTA_EXCEEDED;
-    auto* storage = calloc(1, sizeof(Section));
+    if (!can_add_section(bytes)) return STATUS_QUOTA_EXCEEDED;
+    auto* storage = static_cast<Section*>(calloc(1, sizeof(Section)));
     if (!storage) return STATUS_NO_MEMORY;
     LARGE_INTEGER size{};
     size.QuadPart = bytes;
@@ -358,10 +362,36 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
         free(storage);
         return status;
     }
-    id = WANI_SECTION_HANDLE_BASE + next_section_id_++;
-    sections_ = ::new (storage) Section{sections_, handle, static_cast<std::size_t>(bytes), id, 0, access};
-    section_bytes_ += bytes;
+    add_section(storage, handle, bytes, access, id);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, std::uint32_t& id)
+{
+    if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
+    constexpr auto mask = host_page_bytes - 1;
+    const auto charge = (bytes + mask) & ~mask;
+    VmLock locked(lock_);
+    if (!can_add_section(charge)) return STATUS_QUOTA_EXCEEDED;
+    auto* storage = static_cast<Section*>(calloc(1, sizeof(Section)));
+    if (!storage) return STATUS_NO_MEMORY;
+    add_section(storage, handle, bytes, SECTION_MAP_READ, id);
+    return STATUS_SUCCESS;
+}
+
+bool GuestVm::can_add_section(std::uint64_t bytes) const
+{
+    return bytes <= budget_ - section_bytes_ && next_section_id_ < WANI_THREAD_HANDLE_BASE - WANI_SECTION_HANDLE_BASE;
+}
+
+void GuestVm::add_section(Section* storage, HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
+{
+    constexpr auto mask = host_page_bytes - 1;
+    const auto charge = (bytes + mask) & ~mask;
+    id = WANI_SECTION_HANDLE_BASE + next_section_id_++;
+    sections_ = ::new (storage) Section{sections_, handle, static_cast<std::size_t>(bytes),
+        static_cast<std::size_t>(charge), id, 0, access};
+    section_bytes_ += charge;
 }
 
 GuestVm::Section* GuestVm::find_section(std::uint32_t id) const
@@ -377,7 +407,7 @@ void GuestVm::release_section(Section* section)
     auto** link = &sections_;
     while (*link != section) link = &(*link)->next;
     *link = section->next;
-    section_bytes_ -= section->bytes;
+    section_bytes_ -= section->charge;
     free(section);
 }
 
@@ -392,11 +422,11 @@ NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::si
     if (!(section->access & access)) return STATUS_ACCESS_DENIED;
     if (offset % host_allocation_granularity || address % host_allocation_granularity) return STATUS_MAPPED_ALIGNMENT;
     if (offset >= section->bytes || bytes > section->bytes - offset) return STATUS_INVALID_VIEW_SIZE;
-    constexpr auto mask = host_page_bytes - 1;
-    const auto view_bytes = bytes ? (bytes + mask) & ~mask : section->bytes - offset;
+    const auto view_bytes = bytes ? bytes : section->bytes - offset;
     const auto status = map_locked(address, view_bytes, section->handle, offset, protect, section);
     if (status >= 0) {
-        bytes = view_bytes;
+        constexpr auto mask = host_page_bytes - 1;
+        bytes = (view_bytes + mask) & ~mask;
         ++section->views;
     }
     return status;

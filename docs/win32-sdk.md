@@ -62,6 +62,17 @@ Create an unnamed page-file section with `CreateFileMappingW` by passing
 the end of the section. Views share the backing pages and stay valid after
 the section handle closes. `UnmapViewOfFile` releases a view.
 
+To map an ordinary file, open it with read access and use `PAGE_READONLY`
+and `FILE_MAP_READ`. A zero section size uses the file's current length. A
+nonzero section size selects a prefix within the file. Use the normal
+broker file operations to write or extend files. The section and its
+views can outlive the guest file handle.
+
+The broker limits file section grants over the session to the
+`--handles` count and the `--memory-mib` total, rounded up per section
+to the host page size. Closing a section does not return the grant
+quota. The worker also charges each mapped view against its VM budget.
+
 ## Compile with Zig
 
 Pass a Windows-local path to `zig.exe`, or use `-ZigExecutable zig.exe` when

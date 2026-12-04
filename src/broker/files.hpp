@@ -15,6 +15,8 @@ public:
         std::uint32_t max_handles, std::uint64_t write_budget);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
+    FileResult read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
+        host::Object& section) const;
     FileResult write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length);
     FileResult close(std::uint32_t id);
     FileResult duplicate(std::uint32_t id);
