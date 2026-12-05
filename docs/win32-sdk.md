@@ -527,11 +527,17 @@ and system masks of 1, which identify the single guest processor.
 `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` report that
 processor as number 0 in group 0.
 
+`GetProcessWorkingSetSizeEx` and `SetProcessWorkingSetSizeEx` return `FALSE`
+with `ERROR_NOT_SUPPORTED`. The runtime sets its guest mapping quota at
+startup. The getter preserves the output arguments on failure.
+
 `GetSystemTimes` reports the worker's accumulated kernel and user time for the
 guest CPU and returns zero idle time. `QueryIdleProcessorCycleTime` and
 `QueryIdleProcessorCycleTimeEx` report one zero-valued 64-bit idle count. Use
-group 0 for the extended call and pass a zero byte count to query the buffer
-size.
+group 0 for the extended call. For `QueryIdleProcessorCycleTime`, pass a null
+buffer and a zero byte count to query the required size. A short non-null
+buffer returns `ERROR_INSUFFICIENT_BUFFER` and the required size. For the
+extended call, pass a zero byte count to query the buffer size.
 
 `GetProcessHeap` provides the default heap. `HeapCreate` creates a private
 heap. Use a zero maximum for a growing heap or a nonzero maximum for fixed

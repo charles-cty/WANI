@@ -306,7 +306,7 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
     }
     region->kind = linear ? Region::linear_memory : Region::private_memory;
     region->charge = cost;
-    charge_ += cost;
+    charge(cost);
     address = region->base;
     return STATUS_SUCCESS;
 }
@@ -341,7 +341,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     region->kind = Region::section_view;
     region->section = owner;
     region->charge = bytes;
-    charge_ += bytes;
+    charge(bytes);
     address = region->base;
     return STATUS_SUCCESS;
 }
@@ -488,7 +488,7 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, protection, nullptr, 0);
     if (status < 0) return status;
     region->charge += cost;
-    charge_ += cost;
+    charge(cost);
     return STATUS_SUCCESS;
 }
 
@@ -653,6 +653,18 @@ void GuestVm::usage(std::size_t& budget, std::size_t& committed)
     VmLock locked(lock_);
     budget = budget_;
     committed = charge_;
+}
+
+void GuestVm::charge(std::size_t bytes)
+{
+    charge_ += bytes;
+    if (charge_ > peak_charge_) peak_charge_ = charge_;
+}
+
+std::size_t GuestVm::peak_commitment()
+{
+    VmLock locked(lock_);
+    return peak_charge_;
 }
 
 NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t bytes)

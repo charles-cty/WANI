@@ -25,8 +25,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 74 `wani_v3` function imports.
-The C++ worker binds 66 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 75 `wani_v3` function imports.
+The C++ worker binds 67 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -59,6 +59,7 @@ encoded as an unsigned 32-bit value.
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
 | `process_cycles` | Read cumulative CPU cycles and the host cycle counter at the sample for the current guest process |
 | `memory_usage` | Read the session's linear-memory quota and backed bytes |
+| `memory_peak` | Read the maximum charge to guest mappings over the session |
 | `vm_allocate` | Reserve or commit pages in the guest address space |
 | `vm_free` | Decommit pages or release a reservation |
 | `vm_protect` | Change page protection and report the previous protection |
@@ -140,6 +141,7 @@ process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
 process_cycles(cycles_out:i32) -> i32
 memory_usage(usage_out:i32) -> i32
+memory_peak(bytes_out:i32) -> i32
 vm_allocate(range:i32, type:i32, protect:i32) -> i32
 vm_free(range:i32, type:i32) -> i32
 vm_protect(range:i32, protect:i32, previous_out:i32) -> i32
@@ -282,6 +284,10 @@ as it does after `wani_main` returns.
 `memory_usage` writes two little-endian 32-bit byte counts. The first is the
 session's commitment quota. The second is the number of bytes charged to
 guest mappings. The worker reads both from the VM manager.
+
+`memory_peak` writes one little-endian 32-bit count of bytes. The VM manager
+records the highest mapping charge when an operation increases it. Releasing
+or decommitting a mapping reduces the current charge and preserves the peak.
 
 `vm_copy` runs inside the worker. It requires a readable source and a writable
 destination in managed guest memory. It holds the VM lock for validation and

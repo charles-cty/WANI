@@ -764,11 +764,14 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
         memcpy(buffer, &info, sizeof(info));
     } else {
         const ULONG committed_pages = usage.committed_bytes / WANI_VM_PAGE_BYTES;
+        uint32_t peak_bytes;
+        const NTSTATUS peak_status = (NTSTATUS)wani_get_memory_peak(&peak_bytes);
+        if (peak_status) return peak_status;
         const SYSTEM_PERFORMANCE_INFORMATION info = {
             .AvailablePages = limit_pages - committed_pages,
             .TotalCommittedPages = committed_pages,
             .TotalCommitLimit = limit_pages,
-            .PeakCommitment = committed_pages
+            .PeakCommitment = peak_bytes / WANI_VM_PAGE_BYTES
         };
         memcpy(buffer, &info, sizeof(info));
     }
@@ -1797,10 +1800,13 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         wani_memory_usage usage;
         const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
         if (status) return status;
+        uint32_t peak_bytes;
+        const NTSTATUS peak_status = (NTSTATUS)wani_get_memory_peak(&peak_bytes);
+        if (peak_status) return peak_status;
         const VM_COUNTERS_EX info = {
             .PeakVirtualSize = usage.committed_bytes,
             .VirtualSize = usage.committed_bytes,
-            .PeakWorkingSetSize = usage.committed_bytes,
+            .PeakWorkingSetSize = peak_bytes,
             .WorkingSetSize = usage.committed_bytes,
             .PrivateUsage = usage.committed_bytes
         };

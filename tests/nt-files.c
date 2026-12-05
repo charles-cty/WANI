@@ -869,6 +869,14 @@ static int check_system_times(void)
 
     ULONG bytes = 0;
     CHECK(QueryIdleProcessorCycleTime(&bytes, NULL) && bytes && bytes % sizeof(ULONG64) == 0);
+    ULONG64 untouched = 123;
+    ULONG short_length = 1;
+    CHECK(QueryIdleProcessorCycleTime(&short_length, NULL) && short_length == 1);
+    CHECK(!QueryIdleProcessorCycleTime(&short_length, &untouched) && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        short_length == bytes && untouched == 123);
+    short_length = 0;
+    CHECK(!QueryIdleProcessorCycleTime(&short_length, &untouched) && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        short_length == bytes && untouched == 123);
     ULONG64* cycles = HeapAlloc(GetProcessHeap(), 0, bytes);
     CHECK(cycles);
     ULONG actual = bytes;

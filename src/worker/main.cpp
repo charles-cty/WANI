@@ -218,6 +218,12 @@ const char* memory_usage(GuestVm& vm, const std::uint64_t* arguments, std::uint3
     return complete(result_status, WANI_STATUS_SUCCESS);
 }
 
+const char* memory_peak(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+{
+    if (!write_word(vm, arguments[0], static_cast<std::uint32_t>(vm.peak_commitment()))) return invalid_memory;
+    return complete(result_status, WANI_STATUS_SUCCESS);
+}
+
 bool round_range(wani_vm_range& range, std::size_t alignment)
 {
     const auto address = range.address & ~(alignment - 1);
@@ -1246,6 +1252,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"process_cycles", {"ip", process_cycles}},
         {"thread_yield", {"i", thread_yield}},
         {"memory_usage", {"ip", memory_usage}},
+        {"memory_peak", {"ip", memory_peak}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},
         {"vm_protect", {"ipip", vm_protect}},

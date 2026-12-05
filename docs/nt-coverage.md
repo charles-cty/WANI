@@ -297,7 +297,9 @@ handles, plus available standard streams. Each duplicate counts separately. `Pro
 the worker's creation time and cumulative kernel and user CPU time, with
 zero for the exit time. `ProcessVmCounters` accepts `VM_COUNTERS` or
 `VM_COUNTERS_EX`. Its size and working-set fields report backed guest linear
-memory. The extended layout also reports that size as private usage.
+memory. `PeakWorkingSetSize` reports the maximum charge to guest mappings
+over the session in bytes. The extended layout reports the current charge as
+private usage.
 `ProcessCycleTime` returns the worker's accumulated CPU cycles and the
 platform cycle counter at the sample. These classes require their exact
 structure length.
@@ -397,7 +399,8 @@ Affinity settings apply to the guest topology only.
 lengths. The guest reports one logical processor, an unknown native processor
 architecture, and 4 KiB host pages. The address range follows the guest pointer
 width. The memory fields describe the commitment quota, committed pages, and
-the remaining quota. Other performance and VM counters are zero.
+the remaining quota. `PeakCommitment` reports the maximum charge to guest
+mappings over the session in pages. Other performance and VM counters are zero.
 
 `NtQuerySystemInformation` also accepts `SystemLogicalProcessorInformation`
 and `SystemNumaProcessorMap`. `NtQuerySystemInformationEx` accepts
@@ -692,7 +695,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 74
+The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 75
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.

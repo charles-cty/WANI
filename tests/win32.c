@@ -8,6 +8,41 @@
 #define CHECK(condition, code) do { if (!(condition)) return (code); } while (0)
 static unsigned char buffer[131077];
 
+#ifdef __wasm__
+static int check_memory_peaks(DWORD page_bytes)
+{
+    const HANDLE process = GetCurrentProcess();
+    SIZE_T minimum = 33, maximum = 66;
+    DWORD flags = 99;
+    CHECK(!GetProcessWorkingSetSizeEx(process, &minimum, &maximum, &flags) &&
+        GetLastError() == ERROR_NOT_SUPPORTED && minimum == 33 && maximum == 66 && flags == 99, 44);
+    CHECK(!SetProcessWorkingSetSizeEx(process, 512 * 1024, 1024 * 1024, 0) &&
+        GetLastError() == ERROR_NOT_SUPPORTED, 45);
+
+    VM_COUNTERS before, after;
+    SYSTEM_PERFORMANCE_INFORMATION system;
+    CHECK(!NtQueryInformationProcess(process, ProcessVmCounters, &before, sizeof(before), NULL), 46);
+    CHECK(!NtQuerySystemInformation(SystemPerformanceInformation, &system, sizeof(system), NULL), 47);
+    const SIZE_T pages = 32;
+    const SIZE_T bytes = pages * page_bytes;
+    CHECK(system.TotalCommittedPages * (SIZE_T)page_bytes == before.WorkingSetSize &&
+        system.PeakCommitment * (SIZE_T)page_bytes == before.PeakWorkingSetSize, 48);
+
+    void* allocation = VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_READWRITE);
+    CHECK(allocation && VirtualAlloc(allocation, bytes, MEM_COMMIT, PAGE_READWRITE) == allocation, 49);
+    CHECK(VirtualFree(allocation, 0, MEM_RELEASE), 50);
+    const SIZE_T reached = before.WorkingSetSize + bytes;
+    const SIZE_T peak = before.PeakWorkingSetSize > reached ? before.PeakWorkingSetSize : reached;
+    CHECK(!NtQueryInformationProcess(process, ProcessVmCounters, &after, sizeof(after), NULL) &&
+        after.WorkingSetSize == before.WorkingSetSize && after.PeakWorkingSetSize == peak &&
+        after.PeakWorkingSetSize > after.WorkingSetSize, 51);
+    CHECK(!NtQuerySystemInformation(SystemPerformanceInformation, &system, sizeof(system), NULL) &&
+        system.TotalCommittedPages * (SIZE_T)page_bytes == after.WorkingSetSize &&
+        system.PeakCommitment == peak / page_bytes, 52);
+    return 0;
+}
+#endif
+
 static int check_system_memory(void)
 {
     SYSTEM_INFO system = {0};
@@ -44,8 +79,10 @@ static int check_system_memory(void)
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &basic, sizeof(basic), NULL) == 0 &&
         basic.WorkingSetSize >= committed * 2 && __builtin_wasm_memory_size(0) * 65536u <= committed + 65536u, 42);
     CHECK(HeapFree(GetProcessHeap(), 0, allocation), 43);
-#endif
+    return check_memory_peaks(system.dwPageSize);
+#else
     return 0;
+#endif
 }
 
 int main(void)

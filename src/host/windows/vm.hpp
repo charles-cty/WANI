@@ -48,6 +48,7 @@ public:
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
     bool can_access(std::uintptr_t address, std::size_t bytes, bool write);
     void usage(std::size_t& budget, std::size_t& committed);
+    std::size_t peak_commitment();
     // Host buffers must be outside the guest mappings. These operations hold
     // the VM lock from validation through the final access.
     NTSTATUS read(std::uintptr_t address, void* output, std::size_t bytes);
@@ -85,6 +86,7 @@ private:
     NTSTATUS restore(Region* region);
     bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
     void coalesce();
+    void charge(std::size_t bytes);
 
     SRWLOCK lock_ = SRWLOCK_INIT;
     Region* regions_ = nullptr;
@@ -93,6 +95,7 @@ private:
     const GuestAddressWidth width_;
     const std::size_t budget_;
     std::size_t charge_ = 0;
+    std::size_t peak_charge_ = 0;
     std::size_t section_bytes_ = 0;
     std::uint32_t next_section_id_ = 1;
     bool initialized_ = false;

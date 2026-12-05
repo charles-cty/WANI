@@ -1,0 +1,41 @@
+diff --git a/dlls/kernelbase/sync.c b/dlls/kernelbase/sync.c
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -255,7 +255,11 @@ BOOL WINAPI QueryIdleProcessorCycleTime( ULONG *size, ULONG64 *times )
+ {
+     ULONG ret_size;
+-    NTSTATUS status = NtQuerySystemInformation( SystemProcessorIdleCycleTimeInformation, times, *size, &ret_size );
++    ULONG capacity = *size;
++    NTSTATUS status;
+-
++
+-    if (!*size || !status) *size = ret_size;
+-    return TRUE;
++    if (!times && capacity) return TRUE;
++    status = NtQuerySystemInformation( SystemProcessorIdleCycleTimeInformation, times, capacity, &ret_size );
++    if (!status || status == STATUS_BUFFER_TOO_SMALL) *size = ret_size;
++    if (!times && status == STATUS_BUFFER_TOO_SMALL) return TRUE;
++    return set_ntstatus( status );
+ }
+diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -997,9 +997,5 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetProcessWorkingSetSizeEx( HANDLE process, SIZE_T *minset,
+                                                           SIZE_T *maxset, DWORD *flags)
+ {
+-    FIXME( "(%p,%p,%p,%p): stub\n", process, minset, maxset, flags );
+-    /* 32 MB working set size */
+-    if (minset) *minset = 32*1024*1024;
+-    if (maxset) *maxset = 32*1024*1024;
+-    if (flags) *flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE;
+-    return TRUE;
++    SetLastError( ERROR_NOT_SUPPORTED );
++    return FALSE;
+ }
+@@ -1298,4 +1294,5 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetProcessWorkingSetSizeEx( HANDLE process, SIZE_T minset,
+                                                           SIZE_T maxset, DWORD flags )
+ {
+-    return TRUE;
++    SetLastError( ERROR_NOT_SUPPORTED );
++    return FALSE;
+ }
