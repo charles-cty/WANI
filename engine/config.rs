@@ -4,7 +4,7 @@ use wasmtime::{Config, ModuleVersionStrategy, Result};
 pub fn aot_config() -> Result<Config> {
     let mut config = Config::new();
     config.target("x86_64-pc-windows-msvc")?;
-    config.module_version(ModuleVersionStrategy::Custom("wani-native64-1".into()))?;
+    config.module_version(ModuleVersionStrategy::Custom("wani-native64-2".into()))?;
     config.wasm_memory64(true);
     config.wasm_custom_page_sizes(false);
     config.consume_fuel(true);

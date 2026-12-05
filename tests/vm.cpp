@@ -50,6 +50,36 @@ void require_retained(std::uintptr_t base, std::size_t bytes)
     require(!stolen, "A host allocation took a guest placeholder");
 }
 
+void bulk_boundaries()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 3 * page);
+    expect(vm.initialize(), 0, "Initialize bulk VM");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 3 * page, PAGE_READWRITE, true), 0, "Allocate bulk range");
+    const auto end = base + 3 * page;
+    expect(vm.copy(end, base, 0), 0, "Accept one-past destination");
+    expect(vm.copy(base, end, 0), 0, "Accept one-past source");
+    expect(vm.fill(end, 17, 0), 0, "Accept empty fill at end");
+    expect(vm.write(end, nullptr, 0), 0, "Accept empty initialization at end");
+    expect(vm.copy(end + 1, base, 0), STATUS_ACCESS_VIOLATION, "Reject empty destination beyond end");
+    expect(vm.copy(base, end + 1, 0), STATUS_ACCESS_VIOLATION, "Reject empty source beyond end");
+    expect(vm.fill(UINTPTR_MAX, 0, 0), STATUS_ACCESS_VIOLATION, "Reject arbitrary empty fill");
+    expect(vm.fill(UINTPTR_MAX - 1, 0, 4), STATUS_ACCESS_VIOLATION, "Reject wrapped fill");
+    expect(vm.copy(0, 0, 0), 0, "Accept empty null operation");
+    expect(vm.fill(0, 17, 1), STATUS_ACCESS_VIOLATION, "Reject nonempty null operation");
+    auto* bytes = reinterpret_cast<unsigned char*>(base);
+    bytes[page - 1] = 71;
+    bytes[2 * page] = 93;
+    ULONG old = 0;
+    expect(vm.protect(base + page, page, PAGE_NOACCESS, old), 0, "Protect middle page");
+    expect(vm.fill(base + page - 1, 17, 2), STATUS_ACCESS_VIOLATION, "Preflight fill across page boundary");
+    expect(vm.copy(base + page - 1, base + 2 * page, 2), STATUS_ACCESS_VIOLATION, "Preflight copy destination");
+    expect(vm.copy(base + 2 * page, base + page - 1, 2), STATUS_ACCESS_VIOLATION, "Preflight copy source");
+    require(bytes[page - 1] == 71 && bytes[2 * page] == 93, "Rejected bulk access changed bytes");
+    expect(vm.release(base), 0, "Release bulk allocation");
+    expect(vm.fill(base, 0, 0), STATUS_ACCESS_VIOLATION, "Reject released empty endpoint");
+}
+
 void private_ranges()
 {
     GuestVm vm(GuestAddressWidth::wasm64, 2 * page);
@@ -268,6 +298,7 @@ int main()
         section_handle_quota();
         concurrent_quota();
         address_waits();
+        bulk_boundaries();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

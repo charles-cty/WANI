@@ -680,6 +680,18 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
 {
     if (standard()) return address <= linear_size_ && bytes <= linear_size_ - address;
     if (bytes > UINTPTR_MAX - address) return false;
+    if (!bytes) {
+        if (address <= host_allocation_granularity) return true;
+        for (const auto* region = regions_; region; region = region->next) {
+            if (region->kind == Region::linear_memory) {
+                if (address <= region->base + region->charge) return true;
+                continue;
+            }
+            if (region->kind != Region::placeholder && address >= region->base &&
+                address - region->base <= region->bytes) return true;
+        }
+        return false;
+    }
     const auto end = address + bytes;
     auto* region = containing(address);
     while (address < end) {
@@ -712,11 +724,11 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
 
 NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
 {
-    if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
     if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
+    if (!bytes) return STATUS_SUCCESS;
     memcpy(output, reinterpret_cast<const void*>(host_address(address)), bytes);
     return STATUS_SUCCESS;
 }
@@ -752,23 +764,23 @@ std::size_t GuestVm::peak_commitment()
 
 NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t bytes)
 {
-    if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
     if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
+    if (!bytes) return STATUS_SUCCESS;
     memcpy(reinterpret_cast<void*>(host_address(address)), input, bytes);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes)
 {
-    if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
     if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool source_section = false, destination_section = false;
     if (!accessible(source, bytes, false, source_section) || !accessible(destination, bytes, true, destination_section))
         return STATUS_ACCESS_VIOLATION;
+    if (!bytes) return STATUS_SUCCESS;
     auto* output = reinterpret_cast<void*>(host_address(destination));
     auto* input = reinterpret_cast<const void*>(host_address(source));
     if (source_section && destination_section) {
@@ -787,11 +799,11 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
 
 NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::size_t bytes)
 {
-    if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
     if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(destination, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
+    if (!bytes) return STATUS_SUCCESS;
     memset(reinterpret_cast<void*>(host_address(destination)), value, bytes);
     return STATUS_SUCCESS;
 }

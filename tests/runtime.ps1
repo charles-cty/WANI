@@ -72,6 +72,12 @@ try {
     Invoke-Wani standard_shared_memory.wasm $true
     Invoke-Wani standard_zero.wasm $true
     Invoke-Wani standard_overflow.wasm $false -ExpectedError 'out of bounds memory access'
+    foreach ($width in @(32, 64)) {
+        foreach ($operation in @('copy', 'source', 'fill', 'init')) {
+            Invoke-Wani "empty_${operation}${width}.wasm" $true
+            Invoke-Wani "empty_${operation}_beyond${width}.wasm" $false -ExpectedError 'out of bounds memory access'
+        }
+    }
     Invoke-Wani native_vm64.wasm $true
     Invoke-Wani unknown_import.wasm $false -ExpectedError 'worker failed'
     # Structured malformed inputs cover parser boundaries, not arbitrary bytes.

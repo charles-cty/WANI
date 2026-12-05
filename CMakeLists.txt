@@ -270,6 +270,27 @@ if(WASI_SDK_DIR)
             LINK_OPTIONS --shared-memory --max-memory=1048576)
         wani_abi_guest(standard_zero tests/standard-zero.S 32)
         wani_abi_guest(standard_overflow tests/aot-offset.S 32)
+        foreach(width IN ITEMS 32 64)
+            foreach(operation IN ITEMS copy source fill init)
+                set(empty_defines -mbulk-memory)
+                set(empty_link_options)
+                if(operation STREQUAL source)
+                    list(APPEND empty_defines -DEMPTY_COPY_SOURCE)
+                elseif(operation STREQUAL fill)
+                    list(APPEND empty_defines -DEMPTY_FILL)
+                elseif(operation STREQUAL init)
+                    list(APPEND empty_defines -DEMPTY_INIT -matomics)
+                    # Shared linking emits a passive segment and DataCount.
+                    # Its start function initializes and drops that segment.
+                    list(APPEND empty_link_options --shared-memory --max-memory=1048576
+                        --export=payload --extra-features=atomics,bulk-memory)
+                endif()
+                wani_abi_guest(empty_${operation}${width} tests/memory-empty.S ${width} ${empty_defines}
+                    LINK_OPTIONS ${empty_link_options})
+                wani_abi_guest(empty_${operation}_beyond${width} tests/memory-empty.S ${width}
+                    ${empty_defines} -DEMPTY_BEYOND LINK_OPTIONS ${empty_link_options})
+            endforeach()
+        endforeach()
         wani_abi_guest(native_vm64 tests/guest.c 64 -DWANI_TEST_NATIVE_VM)
         wani_abi_guest(unknown_import tests/guest.c 32 -DWANI_TEST_UNKNOWN_IMPORT)
         add_executable(wani_unprivileged_tests tests/unprivileged.cpp)
