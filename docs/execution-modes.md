@@ -3,6 +3,10 @@
 WANI supports exactly two combinations. The module's memory address width
 selects its execution mode. There is no mode override or fallback.
 
+wasm32 preserves standard Wasm instruction semantics. wasm64 extends the memory
+semantics while retaining compatibility and performance as goals. See
+[Wasm semantics and native memory](wasm-semantics.md) for the differences.
+
 | Property | wasm32: standard linear memory | wasm64: native addresses |
 | --- | --- | --- |
 | Engine | Upstream Wasmtime | WANI Wasmtime fork |

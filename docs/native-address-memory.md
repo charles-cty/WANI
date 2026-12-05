@@ -2,6 +2,8 @@
 
 This contract applies only to wasm64. wasm32 uses
 [standard linear memory](execution-modes.md).
+The [semantic differences](wasm-semantics.md) define compatibility limits and
+the rules for optimization, empty accesses, and host memory faults.
 
 The `aot_worker` integration test exercises direct accesses through the
 Wasmtime fork in an NT-only LPAC worker. The test maps fixtures at fixed guest
@@ -66,6 +68,9 @@ worker process independently of guest accounting.
 
 For bulk memory operations, check byte-length arithmetic and source and
 destination access before copying or filling. `memory.copy` allows overlap.
+Zero-length operations still validate both endpoints. The linear window and
+live native allocations include their one-past-end address for this check.
+Same-view copies use `memmove`; potentially aliased views use a source snapshot.
 Section views can alias the same bytes. Code generation and optimization must
 preserve observable effects across these aliases and the guest memory order.
 
@@ -111,3 +116,9 @@ guest instruction follow the guest fault path. Unknown faults follow host
 exception handling. A handler may resume at the faulting instruction only
 after resolving the cause. Otherwise the worker transfers control to the trap
 path. Guest SEH dispatch is a later extension.
+
+Host copy, fill, and wait-word helpers have local SEH boundaries. They convert
+faults in the specified guest operands to access errors without unwinding
+through Rust or protected caller frames. Faults outside those operands continue
+through host exception handling. A late mapped-file I/O fault can leave partial
+writes. These helpers do not retry or create backing storage.

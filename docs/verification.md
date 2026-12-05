@@ -12,6 +12,19 @@ imported shared memory, concurrent host allocation and guest growth, and rejecti
 of native-only VM operations.
 `wasm64_guest_sdk` and `aot_worker` check native mappings and page faults.
 
+The [semantic contract](wasm-semantics.md) has additional boundary checks:
+
+- `runtime` executes the same zero-length `memory.copy`, `memory.fill`, and
+  `memory.init` fixtures in both widths, at the linear end and one byte beyond.
+- `native_virtual_memory` checks empty native endpoints, released storage,
+  arithmetic overflow, and source/destination preflight failures. A matrix of
+  overlap directions, offsets, and lengths compares same-view and aliased-view
+  copies with an independent source-snapshot model.
+- `native_virtual_memory` checks helper access faults and guard faults, and
+  confirms that host output faults propagate. `aot_worker` checks the helper
+  fault boundary in the NT-only worker and alias visibility in raw Wasm under
+  the optimizing compiler.
+
 | Requirement | Implementation and tests |
 | --- | --- |
 | wasm32 and wasm64 execution | `runtime`: compiled guests in both widths, checked entry signature, malformed headers/sections, unknown imports |
