@@ -41,7 +41,10 @@ NTSTATUS WINAPI BCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, UCHAR* buffer, ULON
  * payload page is already decommitted; merging blocks clears that guarantee. */
 #define HEAP_BLOCK_SPARSE 1u
 #define HEAP_BLOCK_TRIMMED 2u
+#define HEAP_BLOCK_REUSED 4u
+#define HEAP_BLOCK_USED 8u
 #define HEAP_CACHE_BYTES (256u * 1024u)
+#define HEAP_REUSE_CACHE_MAX_BYTES (8u * 1024u * 1024u)
 #define HEAP_SPARSE_CACHE_BYTES (32u * 1024u * 1024u)
 #define HEAP_SPARSE_CACHE_COUNT 32u
 #define HEAP_TRIM_BATCH_BYTES (64u * 1024u)
@@ -62,6 +65,7 @@ static HeapBlock* blocks;
 static PrivateHeap* private_heaps;
 static WaniMutex heap_mutex;
 static SIZE_T pending_trim_bytes;
+static SIZE_T reuse_cache_limit;
 _Static_assert(sizeof(HeapBlock) % 16 == 0, "Heap block alignment");
 
 void wani_mutex_lock(WaniMutex* mutex)
@@ -115,7 +119,13 @@ static void trim_heap(BOOL pressure)
 {
     if (sizeof(void*) == 4) return;
     pending_trim_bytes = 0;
+    if (!reuse_cache_limit) {
+        wani_memory_usage usage;
+        if (wani_get_memory_usage(&usage)) __builtin_trap();
+        reuse_cache_limit = min(usage.limit_bytes / 8, HEAP_REUSE_CACHE_MAX_BYTES);
+    }
     SIZE_T cache = pressure ? 0 : HEAP_CACHE_BYTES;
+    SIZE_T reuse_cache = pressure ? 0 : reuse_cache_limit;
     SIZE_T sparse_bytes = pressure ? 0 : HEAP_SPARSE_CACHE_BYTES;
     unsigned sparse_count = pressure ? 0 : HEAP_SPARSE_CACHE_COUNT;
     HeapBlock** link = &blocks;
@@ -134,6 +144,9 @@ static void trim_heap(BOOL pressure)
             (end > start ? end - start : 0);
         if (!(block->flags & HEAP_BLOCK_SPARSE) && reclaimable <= cache) {
             cache -= reclaimable;
+        } else if (!block->owner && (block->flags & HEAP_BLOCK_REUSED) &&
+            !(block->flags & HEAP_BLOCK_SPARSE) && reclaimable <= reuse_cache) {
+            reuse_cache -= reclaimable;
         } else if (whole_arena && (!sparse_count || reclaimable > sparse_bytes)) {
             HeapBlock* next = block->next;
             wani_vm_range range = {(uintptr_t)block, 0};
@@ -148,7 +161,7 @@ static void trim_heap(BOOL pressure)
             if (end > start && !(block->flags & HEAP_BLOCK_TRIMMED)) {
                 wani_vm_range range = {start, end - start};
                 if (wani_vm_free(&range, MEM_DECOMMIT)) __builtin_trap();
-                block->flags = HEAP_BLOCK_SPARSE | HEAP_BLOCK_TRIMMED;
+                block->flags = (block->flags & HEAP_BLOCK_USED) | HEAP_BLOCK_SPARSE | HEAP_BLOCK_TRIMMED;
             }
         }
         link = &block->next;
@@ -197,11 +210,12 @@ static BOOL grow_block_in_place(HeapBlock* block, uint32_t capacity)
             if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) return FALSE;
         }
     }
+    const uint32_t live_flags = block->flags & (HEAP_BLOCK_USED | HEAP_BLOCK_REUSED);
     block->capacity = combined;
     block->flags = next->flags;
     block->next = next->next;
     if (split_block(block, capacity)) block->next->owner = free_owner;
-    block->flags = 0;
+    block->flags = live_flags;
     return TRUE;
 }
 
@@ -224,6 +238,7 @@ static HeapBlock* try_allocate_block(HANDLE heap, SIZE_T size)
     }
     if (!selected && private_heap && !private_heap->growable) return NULL;
     if (!selected) selected = shared;
+    const BOOL reused = selected && (selected->flags & HEAP_BLOCK_USED);
     if (!selected) {
         wani_vm_range range = {0, capacity + sizeof(HeapBlock)};
         if (wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return NULL;
@@ -238,14 +253,22 @@ static HeapBlock* try_allocate_block(HANDLE heap, SIZE_T size)
     }
     const BOOL split = selected->capacity >= capacity + sizeof(HeapBlock) + 16;
     if (selected->flags & HEAP_BLOCK_SPARSE) {
-        /* Commit the live payload and the next block header, leaving the rest
-         * of a sparse free block uncommitted. The import rounds to host pages. */
+        /* Commit the live payload and the next block header. Include a small
+         * trailing remainder so a nearly exact reuse stays fully committed
+         * and can enter the bounded reuse cache on its next free. */
+        const BOOL complete = selected->capacity - capacity <= 65536;
         wani_vm_range range = {(uintptr_t)(selected + 1),
-            split ? capacity + sizeof(HeapBlock) : selected->capacity};
-        if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) return NULL;
+            split && !complete ? capacity + sizeof(HeapBlock) : selected->capacity};
+        if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) {
+            /* Spare backing is optional. A request that fits the quota must
+             * still succeed when the trailing cache remainder does not fit. */
+            if (!complete || !split) return NULL;
+            range = (wani_vm_range){(uintptr_t)(selected + 1), capacity + sizeof(HeapBlock)};
+            if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) return NULL;
+        } else if (complete) selected->flags &= HEAP_BLOCK_USED | HEAP_BLOCK_REUSED;
     }
     split_block(selected, capacity);
-    selected->flags = 0;
+    selected->flags = HEAP_BLOCK_USED | (reused ? HEAP_BLOCK_REUSED : 0);
     selected->owner = heap;
     selected->size = size;
     return selected;
@@ -282,7 +305,8 @@ static void coalesce_free_successors(HeapBlock* block)
             block->capacity += sizeof(HeapBlock) + next->capacity;
             /* The removed header can now be reclaimed too. Existing holes
              * still require commitment before this block is reused. */
-            block->flags = (block->flags | next->flags) & HEAP_BLOCK_SPARSE;
+            block->flags = (block->flags | next->flags) &
+                (HEAP_BLOCK_SPARSE | HEAP_BLOCK_REUSED | HEAP_BLOCK_USED);
             block->next = next->next;
         } else break;
     }

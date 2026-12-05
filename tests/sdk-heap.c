@@ -43,9 +43,10 @@ static int release_and_shrink(void)
         CHECK(committed_bytes() < baseline + MIB);
         CHECK(__builtin_wasm_memory_size(0) == linear);
     }
-    data = HeapAlloc(heap, 0, 4 * MIB);
+    /* The oversized tail exceeds the reuse cache even after a second use. */
+    data = HeapAlloc(heap, 0, 12 * MIB);
     CHECK(data);
-    mark(data, 4 * MIB, 93);
+    mark(data, 12 * MIB, 93);
     const size_t high_water = __builtin_wasm_memory_size(0);
     CHECK(HeapReAlloc(heap, HEAP_REALLOC_IN_PLACE_ONLY, data, 4097) == data);
     CHECK(HeapSize(heap, 0, data) == 4097 && data[0] == 93 && data[4096] == 93);
@@ -223,12 +224,12 @@ static int bounded_sparse_cache(void)
             CHECK(allocations[i][0] == i + 11 && allocations[i][MIB - 1] == i + 19);
             CHECK(HeapFree(heap, 0, allocations[i]));
         }
-        CHECK(committed_bytes() < baseline + MIB);
+        CHECK(committed_bytes() < baseline + 9 * MIB);
         unsigned retained = 0, released = 0;
         for (unsigned i = 0; i < ARRAYSIZE(addresses); ++i) {
             MEMORY_BASIC_INFORMATION info;
             CHECK(VirtualQuery((void*)(addresses[i] + 65536), &info, sizeof(info)));
-            if (info.State == MEM_RESERVE) ++retained;
+            if (info.State == MEM_RESERVE || info.State == MEM_COMMIT) ++retained;
             else if (info.State == MEM_FREE) ++released;
             else CHECK(FALSE);
         }
@@ -240,9 +241,74 @@ static int bounded_sparse_cache(void)
     return 0;
 }
 
+static int reused_backing(void)
+{
+    if (sizeof(void*) == 4) return 0;
+    MEMORYSTATUSEX memory = {.dwLength = sizeof(memory)};
+    CHECK(GlobalMemoryStatusEx(&memory));
+    const SIZE_T limit = (SIZE_T)memory.ullTotalPhys;
+    const SIZE_T cache_bound = limit / 8 < 8 * MIB ? limit / 8 : 8 * MIB;
+    const SIZE_T bytes = limit / 32 < 2 * MIB ? limit / 32 : 2 * MIB;
+    const SIZE_T baseline = committed_bytes();
+    HANDLE heap = GetProcessHeap();
+    unsigned char* blocks[12];
+    for (unsigned cycle = 0; cycle < 4; ++cycle) {
+        for (unsigned i = 0; i < ARRAYSIZE(blocks); ++i) {
+            blocks[i] = HeapAlloc(heap, HEAP_ZERO_MEMORY, bytes);
+            CHECK(blocks[i]);
+            for (SIZE_T offset = 0; offset < bytes; offset += 4096) CHECK(!blocks[i][offset]);
+            CHECK(!blocks[i][bytes - 1]);
+            mark(blocks[i], bytes, i + 71);
+        }
+        for (unsigned i = 0; i < ARRAYSIZE(blocks); ++i) {
+            CHECK(preserved(blocks[i], bytes, bytes, i + 71));
+            CHECK(HeapFree(heap, 0, blocks[i]));
+        }
+        const SIZE_T retained = committed_bytes();
+        CHECK(retained < baseline + cache_bound + MIB);
+        if (!cycle) CHECK(retained < baseline + MIB);
+        else CHECK(retained > baseline + bytes);
+    }
+    CHECK(HeapValidate(heap, 0, NULL));
+    /* Fill the remaining quota outside the heap. A larger request cannot fit
+     * any cached block and must release warm backing before it can succeed. */
+    CHECK(GlobalMemoryStatusEx(&memory));
+    /* GlobalMemoryStatusEx can cache its sample; use current VM counters. */
+    const SIZE_T available = (limit - committed_bytes()) & ~(SIZE_T)65535;
+    void* blocker = VirtualAlloc(NULL, available, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(blocker);
+    const SIZE_T requested = bytes + bytes / 2;
+    unsigned char* recovered = HeapAlloc(heap, HEAP_ZERO_MEMORY, requested);
+    CHECK(recovered && !recovered[0] && !recovered[requested - 1]);
+    CHECK(HeapFree(heap, 0, recovered) && VirtualFree(blocker, 0, MEM_RELEASE));
+    return 0;
+}
+
+static int exact_commit_budget(void)
+{
+    HANDLE heap = GetProcessHeap();
+    unsigned char* data = HeapAlloc(heap, 0, 4 * MIB);
+    CHECK(data && HeapFree(heap, 0, data));
+    MEMORYSTATUSEX memory = {.dwLength = sizeof(memory)};
+    CHECK(GlobalMemoryStatusEx(&memory));
+    const SIZE_T available = (SIZE_T)memory.ullTotalPhys - committed_bytes();
+    const SIZE_T leave = 4 * MIB + 5 * 4096;
+    CHECK(available > leave);
+    void* blocker = VirtualAlloc(NULL, available, MEM_RESERVE, PAGE_READWRITE);
+    CHECK(blocker && VirtualAlloc(blocker, available - leave, MEM_COMMIT, PAGE_READWRITE) == blocker);
+    /* The requested payload and new header fit. Committing the entire spare
+     * arena tail would exceed the remaining budget. */
+    data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 4 * MIB + 4 * 4096);
+    CHECK(data && !data[0] && !data[4 * MIB + 4 * 4096 - 1]);
+    CHECK(HeapFree(heap, 0, data) && VirtualFree(blocker, 0, MEM_RELEASE));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') return quota_recovery();
+    if (argc == 2 && argv[1][0] == 'r') return reused_backing();
+    if (argc == 2 && argv[1][0] == 'e') return exact_commit_budget();
     int error = release_and_shrink();
     if (!error) error = fixed_capacity();
     if (!error) error = shared_arena();
