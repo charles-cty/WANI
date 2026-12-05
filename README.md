@@ -1,12 +1,41 @@
 # WANI
 
-WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. A session broker owns file access and resource policy. An NT-only worker executes the guest and forwards permitted operations to the broker.
+WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. A session broker owns file access and resource policy. An isolated worker executes the guest and forwards permitted operations to the broker.
 
 WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, CheerpX, and Drawbridge. The guest SDK runs simple Win32 C file programs through WINE functions compiled to WebAssembly. See the [Win32 SDK guide](docs/win32-sdk.md) to compile your own program.
 
 The [host boundary](docs/host-boundary.md) sits half a level above NTAPI. It reuses
 NT semantics, status values, and records while separating session policy from
 Windows execution mechanisms. Windows x64 is the current host implementation.
+
+## Execution modes
+
+WANI supports exactly two combinations. The module's memory address width
+selects the compiler configuration and worker. There is no independent mode
+option or fallback.
+
+| Guest | Memory model | Runtime | Worker |
+| --- | --- | --- | --- |
+| wasm32 | Standard Wasm linear memory; pointers are offsets | Unmodified upstream Wasmtime | `wani-worker32.exe` |
+| wasm64 | Native addresses; pointers are guest process virtual addresses | WANI Wasmtime fork | `wani-worker.exe` |
+
+wasm32 supports automatic read-write allocation, memory growth, release for
+reuse, queries, and checked copies. Release preserves the linear memory length
+and access to the released bytes. Fixed addresses, separate reservation and
+commitment, page protection, decommit, reset, page locking, and section mappings
+are unsupported. wasm64 retains these native memory operations within the
+supported NT subset.
+
+Both combinations support basic Win32 threading. SDK programs require shared
+memory, atomics, and bulk memory. The SDK defaults to wasm32; pass
+`-AddressBits 64` to the application build script for wasm64.
+
+To support wasm32 WANI programs on a new kernel, a host can use a standard
+runtime with these Wasm features and implement the WANI imports, thread
+integration, and resource rules. No changes to Wasm instruction execution are
+required. wasm64 requires the native-address runtime extension and the host's
+memory mapping and fault services. See [execution modes](docs/execution-modes.md)
+for the complete contract.
 
 ## Run a program
 
@@ -28,7 +57,7 @@ wani --version
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--memory-mib` | 16 | Guest committed memory limit, up to 256 MiB |
+| `--memory-mib` | 16 | Total linear memory limit for wasm32; guest mapping commitment limit for wasm64; up to 256 MiB |
 | `--handles` | 64 | Separate limits for open guest file handles and outstanding range locks, each up to 4,096 |
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Engine-weighted execution budget |
@@ -48,8 +77,7 @@ adapter to the broker. Application paths use the `input/` and `output/` grant
 prefixes. The input grant permits reads. The output grant permits file creation,
 mutation, and removal. Both grants permit directory enumeration.
 
-The SDK targets wasm32 and wasm64 C code and supports basic Win32 threading,
-anonymous shared mappings, and read-only and copy-on-write file mappings. It links functions
+The SDK links functions
 from the complete WINE file, volume, memory, process, synchronization, and
 bcryptprimitives translation units. See the [NT coverage guide](docs/nt-coverage.md)
 for supported entry points and modes, and the [runtime contract](docs/runtime-design.md)
@@ -67,6 +95,11 @@ Keep the source and build directories on a Windows filesystem. From the source c
 
 Initialize the WINE and Wasmtime submodules with `git submodule update --init` before building. The AOT compiler and worker use Rust 1.95 or later for `x86_64-pc-windows-msvc`. The build script discovers Visual Studio, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. Use `-WineDirectory` to select an unmodified checkout at the pinned revision. Build and run WANI from a Windows-local directory.
 
+The build produces both workers and an AOT compiler that selects the matching
+engine for each module. Cargo obtains upstream Wasmtime for wasm32; the
+Wasmtime submodule supplies the wasm64 fork. AOT artifacts are specific to the
+engine and host target. Recompile the source Wasm on the destination host.
+
 For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
 
 ## Isolation model
@@ -77,7 +110,10 @@ assumes the worker can be compromised. The broker validates requests before
 using its resource grants. Windows objects granted to all restricted application
 packages are part of the LPAC environment.
 
-The worker loads only its image and `ntdll.dll`. The broker duplicates only the two channel handles into the worker, applies process memory and lifetime limits, and cleans up owned file handles when a session ends. Each session has its own broker and worker.
+The wasm64 worker loads only its image and `ntdll.dll`. The wasm32 worker also
+loads the Windows libraries required by upstream Wasmtime. The broker duplicates
+only the two channel handles into either worker, applies process memory and
+lifetime limits, and cleans up owned file handles when a session ends.
 
 ## Project direction
 

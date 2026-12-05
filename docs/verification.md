@@ -5,19 +5,26 @@ PowerShell 7.4 or later, and Windows WASI SDK 34. Dependency revisions are pinne
 in CMake and the build script. Source, build, and dependency directories must
 use Windows-local paths.
 
+The [execution modes](execution-modes.md) define separate memory contracts.
+`runtime` checks unshared and module-defined shared memory allocation, growth, reuse, offset
+overflow and access to offset zero on upstream Wasmtime. `guest_sdk` checks
+imported shared memory, concurrent host allocation and guest growth, and rejection
+of native-only VM operations.
+`wasm64_guest_sdk` and `aot_worker` check native mappings and page faults.
+
 | Requirement | Implementation and tests |
 | --- | --- |
 | wasm32 and wasm64 execution | `runtime`: compiled guests in both widths, checked entry signature, malformed headers/sections, unknown imports |
-| AOT native address execution | `aot_worker`: separate compiler, fixed low and high addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
+| AOT native address execution | `aot_worker`: separate compiler, fixed native addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | NT-only AOT worker | `aot_worker_dependencies`: only NTDLL imports, link-map checks, and PE protection flags |
-| Native address management | `native_virtual_memory`: reservation conflicts, placeholder reuse, decommit and recommit, protection, section aliases, and concurrent commitment quota. `win32_application` and `wasm64_win32_application`: lock and unlock page ranges, including invalid ranges and repeated locks |
-| Process sandbox | `worker_sandbox`: LPAC file, process, and handle access checks, low and high mappings, and map-read only access to a broker-granted private file section |
+| Native address management | `native_virtual_memory`: reservation conflicts, placeholder reuse, decommit and recommit, protection, section aliases, and concurrent commitment quota. `wasm64_win32_application`: native VM operations, lock and unlock page ranges, including invalid ranges and repeated locks |
+| Process sandbox | `worker_sandbox`: LPAC file, process, and handle access checks in both worker launch paths, automatic and fixed mappings, and map-read only access to a broker-granted private file section |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
 | Internal guest ABI | `wani_v3`, width-specific guest pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
 | File capabilities | `file_authority`: rights, output share limits, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, rejected-query cursor preservation, and range-lock quota and lifetime |
-| Section views and metadata | `file_authority`: file extent, page quota, and native section rights. `guest_sdk` and `wasm64_guest_sdk`: fixed addresses, partial tail pages, alias lifetime, copy-on-write isolation, protection, placeholder reuse, section query rights and lengths, anonymous and file view flushes, and broker grant limits |
+| Section views and metadata | `file_authority`: file extent, page quota, and native section rights. `wasm64_guest_sdk`: fixed addresses, partial tail pages, alias lifetime, copy-on-write isolation, protection, placeholder reuse, section query rights and lengths, anonymous and file view flushes, and broker grant limits |
 | Guest threads and synchronization | `guest_sdk` and `wasm64_guest_sdk`: NT and Win32 creation, process access checks, thread IDs and exit codes, exact query buffer sizes, affinity validation, scheduler yields, timed waits, TEB and TLS isolation, critical sections, concurrent heap use and writes through duplicate file handles, and process exit from a secondary thread. `aot_worker`: Wasm atomic wait and notify across threads |
 | Memory and execution bounds | `runtime`: invalid pointers, exact memory-growth boundary, gas exhaustion, wall-clock timeout during execution and indefinite sleep |
 | Resource accounting | Handle count, cumulative writes and file extent checked in `file_authority`; worker has one-process and 512 MiB job limits |
