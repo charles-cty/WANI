@@ -7,6 +7,8 @@ use wasmtime::wasmparser::{DataKind, ExternalKind, Parser, Payload, TypeRef};
 
 #[path = "../config.rs"]
 mod config;
+#[path = "../standard_config.rs"]
+mod standard_config;
 
 const MAX_MODULE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -71,8 +73,13 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
     }
 
     let address_bits = address_bits(&module)?;
-    let engine = Engine::new(&config::aot_config()?)?;
-    let artifact = engine.precompile_module(&module)?;
+    let artifact = if address_bits == 32 {
+        let engine = wasmtime_standard::Engine::new(&standard_config::aot_config()?)?;
+        engine.precompile_module(&module)?
+    } else {
+        let engine = Engine::new(&config::aot_config()?)?;
+        engine.precompile_module(&module)?
+    };
 
     let mut output = io::stdout().lock();
     output.write_all(&address_bits.to_le_bytes())?;

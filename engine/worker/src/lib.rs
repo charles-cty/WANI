@@ -1,34 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-#![no_std]
+#![cfg_attr(feature = "native", no_std)]
+
+#[cfg(all(feature = "native", feature = "standard"))]
+compile_error!("Select exactly one WANI execution mode");
+#[cfg(feature = "standard")]
+extern crate wasmtime_standard as wasmtime;
 
 extern crate alloc;
 
 use alloc::{collections::BTreeSet, sync::Arc};
+#[cfg(feature = "native")]
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::{CStr, c_char, c_void};
 use core::fmt::{self, Write};
-use core::{panic::PanicInfo, ptr, slice};
+use core::slice;
+#[cfg(feature = "native")]
+use core::{panic::PanicInfo, ptr};
 use wasmtime::{
     Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder, Val,
     ValType,
 };
 
-#[path = "../../config.rs"]
+#[cfg_attr(feature = "native", path = "../../config.rs")]
+#[cfg_attr(feature = "standard", path = "../../standard_config.rs")]
 mod config;
+#[cfg_attr(feature = "standard", path = "standard_memory.rs")]
 mod memory;
 mod threads;
 
+#[cfg(feature = "native")]
 unsafe extern "C" {
     fn wani_engine_alloc(bytes: usize) -> *mut u8;
     fn wani_engine_free(base: *mut u8);
     fn wani_engine_abort() -> !;
 }
 
+#[cfg(feature = "native")]
 struct WorkerAllocator;
 
 #[global_allocator]
+#[cfg(feature = "native")]
 static ALLOCATOR: WorkerAllocator = WorkerAllocator;
 
+#[cfg(feature = "native")]
 unsafe impl GlobalAlloc for WorkerAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // The NT heap aligns each allocation to 16 bytes on x64.
@@ -59,17 +73,20 @@ unsafe impl GlobalAlloc for WorkerAllocator {
 }
 
 #[panic_handler]
+#[cfg(feature = "native")]
 fn panic(_info: &PanicInfo<'_>) -> ! {
     unsafe { wani_engine_abort() }
 }
 
 // LLVM lowers floating-point remainder operations to these platform symbols.
 #[unsafe(no_mangle)]
+#[cfg(feature = "native")]
 extern "C" fn fmod(x: f64, y: f64) -> f64 {
     libm::fmod(x, y)
 }
 
 #[unsafe(no_mangle)]
+#[cfg(feature = "native")]
 extern "C" fn fmodf(x: f32, y: f32) -> f32 {
     libm::fmodf(x, y)
 }
@@ -119,7 +136,11 @@ fn link_imports(
                 name == "memory" && ty.is_shared() && ty.is_64() == (address_bits == 64),
                 "invalid WANI shared memory import"
             );
+            #[cfg(feature = "standard")]
+            let ty = memory::shared_type(ty, space.logical_limit)?;
             let memory = wasmtime::SharedMemory::new(engine, ty)?;
+            #[cfg(feature = "standard")]
+            memory::attach_shared(space, memory.clone());
             linker.define(store, "wani_v3", name, memory)?;
             continue;
         }
@@ -142,7 +163,9 @@ fn link_imports(
             returns.then_some(ValType::I32),
         );
         let call = binding.call;
-        linker.func_new("wani_v3", name, ty, move |_caller, params, results| {
+        linker.func_new("wani_v3", name, ty, move |mut _caller, params, results| {
+            #[cfg(feature = "standard")]
+            let _binding = memory::bind_caller(space, &mut _caller)?;
             let mut words = [0u64; 7];
             for (word, param) in words.iter_mut().zip(params) {
                 *word = match param {
@@ -201,9 +224,18 @@ fn execute(
     vm: *mut c_void,
     find_import: Option<ImportLookup>,
 ) -> wasmtime::Result<u32> {
+    wasmtime::ensure!(
+        address_bits == if cfg!(feature = "standard") { 32 } else { 64 },
+        "unexpected guest execution mode"
+    );
     let space = memory::AddressSpace::new(vm, memory_bytes)?;
-    let mut config = config::aot_config()?;
-    config.with_wani_address_space(Arc::new(space));
+    let config = config::aot_config()?;
+    #[cfg(feature = "native")]
+    let config = {
+        let mut config = config;
+        config.with_wani_address_space(Arc::new(space));
+        config
+    };
     let engine = Engine::new(&config)?;
 
     // The launcher sends the bytes produced by the pinned WANI compiler.
@@ -212,9 +244,29 @@ fn execute(
         .get_export("memory")
         .and_then(|export| export.memory().cloned());
     wasmtime::ensure!(
-        memory.is_some_and(|memory| memory.is_64() == (address_bits == 64)),
+        memory
+            .as_ref()
+            .is_some_and(|memory| memory.is_64() == (address_bits == 64)),
         "unexpected guest address width"
     );
+    #[cfg(feature = "standard")]
+    let space = {
+        let mut space = space;
+        space.imported_shared = module
+            .imports()
+            .any(|import| matches!(import.ty(), ExternType::Memory(_)));
+        let memory = memory.unwrap();
+        // Upstream store limiters do not intercept shared memory growth.
+        // Imported memories are clamped before creation; module-defined shared
+        // memories must declare a maximum within the session budget.
+        wasmtime::ensure!(
+            space.imported_shared
+                || !memory.is_shared()
+                || memory.maximum().unwrap() <= (space.logical_limit / 65536) as u64,
+            "shared memory maximum exceeds the session limit"
+        );
+        space
+    };
     let mut store = new_store(&engine, space, 1, fuel)?;
     let linker = link_imports(&store, &engine, &module, address_bits, space, find_import)?;
     let pre = linker.instantiate_pre(&module)?;

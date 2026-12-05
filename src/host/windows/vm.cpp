@@ -31,7 +31,6 @@ __declspec(dllimport) BOOLEAN NTAPI RtlQueryUnbiasedInterruptTime(PULONGLONG);
 
 namespace wani::host {
 namespace {
-constexpr std::uintptr_t wasm32_limit = 0x100000000ull;
 HANDLE current_process() { return reinterpret_cast<HANDLE>(-1); }
 
 class VmLock {
@@ -158,7 +157,7 @@ GuestVm::~GuestVm()
     while (regions_) {
         auto* region = regions_;
         regions_ = region->next;
-        const auto status = region->kind == Region::section_view
+        const auto status = standard() ? STATUS_SUCCESS : region->kind == Region::section_view
             ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), 0)
             : free_range(region->base, 0, MEM_RELEASE);
         if (status < 0) __fastfail(7);
@@ -170,22 +169,70 @@ GuestVm::~GuestVm()
         if (section->handle && NtClose(section->handle) < 0) __fastfail(7);
         free(section);
     }
-    if (initialized_ && width_ == GuestAddressWidth::wasm32 && free_range(wasm32_limit, 0, MEM_RELEASE) < 0)
-        __fastfail(7);
+    if (linear_release_) linear_release_(linear_context_);
 }
 
 NTSTATUS GuestVm::initialize()
 {
     VmLock locked(lock_);
     if (initialized_) return STATUS_INVALID_PARAMETER;
-    if (width_ == GuestAddressWidth::wasm32) {
-        auto* base = reinterpret_cast<void*>(wasm32_limit);
-        std::size_t bytes = host_allocation_granularity;
-        const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
-            MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
-        if (status < 0) return status;
-    }
     initialized_ = true;
+    return STATUS_SUCCESS;
+}
+
+void GuestVm::attach_linear(void* context, LinearAccess access, LinearRelease release)
+{
+    VmLock locked(lock_);
+    if (!standard() || linear_release_) __fastfail(7);
+    linear_context_ = context;
+    linear_access_ = access;
+    linear_release_ = release;
+    if (access && !refresh_linear()) __fastfail(7);
+}
+
+bool GuestVm::refresh_linear(std::size_t additional, std::size_t* previous)
+{
+    if (!linear_access_ || additional > budget_) return false;
+    std::size_t ignored = 0;
+    const auto success = linear_access_(linear_context_, additional, &linear_data_, &linear_size_, previous ? previous : &ignored);
+    if (linear_size_ > budget_) __fastfail(7);
+    charge_ = linear_size_;
+    if (charge_ > peak_charge_) peak_charge_ = charge_;
+    return success;
+}
+
+std::uintptr_t GuestVm::host_address(std::uintptr_t address) const
+{
+    return standard() ? reinterpret_cast<std::uintptr_t>(linear_data_) + address : address;
+}
+
+NTSTATUS GuestVm::reserve_standard(std::uintptr_t& address, std::size_t bytes, ULONG protection)
+{
+    if (protection != PAGE_READWRITE || address) return STATUS_NOT_SUPPORTED;
+    if (!page_range(0, bytes) || !refresh_linear()) return STATUS_INVALID_PARAMETER;
+    bytes = (bytes + host_allocation_granularity - 1) & ~(host_allocation_granularity - 1);
+    for (auto* region = regions_; region; region = region->next) {
+        if (region->kind == Region::placeholder && region->bytes >= bytes) {
+            region->kind = Region::private_memory;
+            memset(reinterpret_cast<void*>(host_address(region->base)), 0, region->bytes);
+            address = region->base;
+            return STATUS_SUCCESS;
+        }
+    }
+    if (bytes > budget_ - linear_size_) return STATUS_QUOTA_EXCEEDED;
+    auto* storage = calloc(1, sizeof(Region));
+    if (!storage) return STATUS_NO_MEMORY;
+    // memory.grow returns the previous length atomically. Use that return
+    // value so a concurrent guest growth cannot claim the same range.
+    std::size_t start = 0;
+    if (!refresh_linear(bytes, &start)) {
+        free(storage);
+        return STATUS_QUOTA_EXCEEDED;
+    }
+    auto** link = &regions_;
+    while (*link) link = &(*link)->next;
+    *link = ::new (storage) Region{nullptr, start, bytes, bytes, Region::private_memory};
+    address = start;
     return STATUS_SUCCESS;
 }
 
@@ -237,8 +284,6 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
 {
     if (!initialized_ || !page_range(address, bytes) || address % host_allocation_granularity)
         return STATUS_INVALID_PARAMETER;
-    if (width_ == GuestAddressWidth::wasm32 &&
-        (address >= wasm32_limit || bytes > wasm32_limit - address)) return STATUS_CONFLICTING_ADDRESSES;
     if (address && address < host_allocation_granularity) return STATUS_CONFLICTING_ADDRESSES;
 
     for (auto* candidate = regions_; candidate; candidate = candidate->next) {
@@ -267,15 +312,9 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
 
     auto* storage = calloc(1, sizeof(Region));
     if (!storage) return STATUS_NO_MEMORY;
-    MEM_ADDRESS_REQUIREMENTS bounds{reinterpret_cast<void*>(host_allocation_granularity),
-        reinterpret_cast<void*>(wasm32_limit - 1), 0};
-    MEM_EXTENDED_PARAMETER parameter{};
-    parameter.Type = MemExtendedParameterAddressRequirements;
-    parameter.Pointer = &bounds;
-    const bool use_bounds = width_ == GuestAddressWidth::wasm32 && !address;
     auto* base = reinterpret_cast<void*>(address);
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
-        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, use_bounds ? &parameter : nullptr, use_bounds ? 1 : 0);
+        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
     if (status < 0) {
         free(storage);
         return status;
@@ -292,6 +331,7 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
 NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear)
 {
     VmLock locked(lock_);
+    if (standard()) return committed && !linear ? reserve_standard(address, bytes, protection) : STATUS_NOT_SUPPORTED;
     const auto cost = committed ? bytes : 0;
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
@@ -313,6 +353,7 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
 
 NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     return map_locked(address, bytes, section, offset, protection, nullptr);
 }
@@ -348,6 +389,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
 
 NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     constexpr auto mask = host_page_bytes - 1;
     constexpr auto allowed_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
     if (!bytes || bytes > INT64_MAX - mask) return STATUS_INVALID_PARAMETER;
@@ -372,6 +414,7 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
 
 NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
     const auto charge = (bytes + mask) & ~mask;
@@ -420,6 +463,7 @@ void GuestVm::release_section(Section* section)
 NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes,
     std::uint64_t offset, ULONG protect)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -441,6 +485,7 @@ NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::si
 
 NTSTATUS GuestVm::close_section(std::uint32_t id)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -453,6 +498,7 @@ NTSTATUS GuestVm::close_section(std::uint32_t id)
 
 NTSTATUS GuestVm::query_section(std::uint32_t id, wani_section_info& info)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     const auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -463,6 +509,7 @@ NTSTATUS GuestVm::query_section(std::uint32_t id, wani_section_info& info)
 
 NTSTATUS GuestVm::flush_view(std::uintptr_t address, std::size_t bytes)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     if (bytes > UINTPTR_MAX - address) return STATUS_INVALID_PARAMETER;
     VmLock locked(lock_);
     const auto* region = containing(address);
@@ -476,6 +523,7 @@ NTSTATUS GuestVm::flush_view(std::uintptr_t address, std::size_t bytes)
 
 NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protection, bool linear)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* region = containing(address);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
@@ -494,6 +542,7 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
 
 NTSTATUS GuestVm::decommit(std::uintptr_t address, std::size_t bytes)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* region = containing(address);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
@@ -509,6 +558,7 @@ NTSTATUS GuestVm::decommit(std::uintptr_t address, std::size_t bytes)
 
 NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG protection, ULONG& previous)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     const auto* region = containing(address);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
@@ -520,6 +570,7 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
 
 NTSTATUS GuestVm::pin(std::uintptr_t address, std::size_t bytes, bool lock)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
     VmLock locked(lock_);
     bool section = false;
@@ -537,11 +588,16 @@ NTSTATUS GuestVm::release(std::uintptr_t address, bool linear)
     if (!region || region->kind != (linear ? Region::linear_memory : Region::private_memory))
         return STATUS_MEMORY_NOT_ALLOCATED;
     if (region->base != address) return STATUS_FREE_VM_NOT_AT_BASE;
+    if (standard()) {
+        region->kind = Region::placeholder;
+        return STATUS_SUCCESS;
+    }
     return restore(region);
 }
 
 NTSTATUS GuestVm::reset(std::uintptr_t address, std::size_t bytes, bool discard)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
     const auto* region = containing(address);
@@ -554,6 +610,7 @@ NTSTATUS GuestVm::reset(std::uintptr_t address, std::size_t bytes, bool discard)
 
 NTSTATUS GuestVm::unmap(std::uintptr_t address)
 {
+    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* region = containing(address);
     if (!region || region->kind != Region::section_view) return STATUS_NOT_MAPPED_VIEW;
@@ -581,6 +638,27 @@ NTSTATUS GuestVm::restore(Region* region)
 NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
 {
     VmLock locked(lock_);
+    if (standard()) {
+        if (!refresh_linear() || address >= linear_size_) return STATUS_MEMORY_NOT_ALLOCATED;
+        const auto* region = containing(address);
+        VmRegion info{};
+        std::uintptr_t base = region ? region->base : 0;
+        auto end = region ? region->base + region->bytes : linear_size_;
+        if (!region) {
+            for (const auto* allocation = regions_; allocation; allocation = allocation->next) {
+                if (allocation->base > address) { end = allocation->base; break; }
+                base = allocation->base + allocation->bytes;
+            }
+        }
+        info.pages.BaseAddress = info.pages.AllocationBase = reinterpret_cast<void*>(base);
+        info.pages.RegionSize = end - base;
+        info.pages.State = MEM_COMMIT;
+        info.pages.Protect = info.pages.AllocationProtect = PAGE_READWRITE;
+        info.pages.Type = MEM_PRIVATE;
+        info.allocation_bytes = info.charged_bytes = info.pages.RegionSize;
+        result = info;
+        return STATUS_SUCCESS;
+    }
     const auto* region = containing(address);
     if (!region) return STATUS_MEMORY_NOT_ALLOCATED;
     VmRegion info{};
@@ -600,6 +678,7 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
 
 bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const
 {
+    if (standard()) return address <= linear_size_ && bytes <= linear_size_ - address;
     if (bytes > UINTPTR_MAX - address) return false;
     const auto end = address + bytes;
     auto* region = containing(address);
@@ -635,15 +714,17 @@ NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
 {
     if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
-    memcpy(output, reinterpret_cast<const void*>(address), bytes);
+    memcpy(output, reinterpret_cast<const void*>(host_address(address)), bytes);
     return STATUS_SUCCESS;
 }
 
 bool GuestVm::can_access(std::uintptr_t address, std::size_t bytes, bool write)
 {
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return false;
     bool section = false;
     return accessible(address, bytes, write, section);
 }
@@ -651,6 +732,7 @@ bool GuestVm::can_access(std::uintptr_t address, std::size_t bytes, bool write)
 void GuestVm::usage(std::size_t& budget, std::size_t& committed)
 {
     VmLock locked(lock_);
+    if (standard()) refresh_linear();
     budget = budget_;
     committed = charge_;
 }
@@ -664,6 +746,7 @@ void GuestVm::charge(std::size_t bytes)
 std::size_t GuestVm::peak_commitment()
 {
     VmLock locked(lock_);
+    if (standard()) refresh_linear();
     return peak_charge_;
 }
 
@@ -671,9 +754,10 @@ NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t b
 {
     if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
-    memcpy(reinterpret_cast<void*>(address), input, bytes);
+    memcpy(reinterpret_cast<void*>(host_address(address)), input, bytes);
     return STATUS_SUCCESS;
 }
 
@@ -681,11 +765,12 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
 {
     if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool source_section = false, destination_section = false;
     if (!accessible(source, bytes, false, source_section) || !accessible(destination, bytes, true, destination_section))
         return STATUS_ACCESS_VIOLATION;
-    auto* output = reinterpret_cast<void*>(destination);
-    auto* input = reinterpret_cast<const void*>(source);
+    auto* output = reinterpret_cast<void*>(host_address(destination));
+    auto* input = reinterpret_cast<const void*>(host_address(source));
     if (source_section && destination_section) {
         // Distinct virtual views can overlap in the section's backing store.
         // Snapshot before any write, since address order cannot resolve that overlap.
@@ -704,9 +789,10 @@ NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::siz
 {
     if (!bytes) return STATUS_SUCCESS;
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(destination, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
-    memset(reinterpret_cast<void*>(destination), value, bytes);
+    memset(reinterpret_cast<void*>(host_address(destination)), value, bytes);
     return STATUS_SUCCESS;
 }
 
@@ -717,9 +803,10 @@ NTSTATUS GuestVm::wait(std::uintptr_t address, std::uint64_t expected, std::uint
         return STATUS_INVALID_PARAMETER;
 
     VmLock locked(lock_);
+    if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
-    if (!matches_word(address, expected, bytes)) {
+    if (!matches_word(host_address(address), expected, bytes)) {
         outcome = WANI_WAIT_MISMATCH;
         return STATUS_SUCCESS;
     }

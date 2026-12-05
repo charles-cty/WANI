@@ -31,17 +31,28 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasmtime/crates/wasmtime/
     message(FATAL_ERROR "Initialize the Wasmtime fork with git submodule update --init")
 endif()
 set(WANI_AOT_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker/release/wani_aot_worker.lib")
+set(WANI_STANDARD_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/cargo-standard/release/wani_aot_worker.lib")
 set(WANI_AOT_COMPILER "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot/release/wani-aot.exe")
 add_custom_target(wani_aot_tools
     COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
         "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-worker"
     COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --manifest-path
         "${CMAKE_CURRENT_SOURCE_DIR}/engine/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-aot"
+    COMMAND "${CARGO_EXECUTABLE}" build --locked --release -j 4 --no-default-features --features standard --manifest-path
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-standard"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${WANI_AOT_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe"
-    BYPRODUCTS "${WANI_AOT_LIBRARY}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe" VERBATIM)
+    BYPRODUCTS "${WANI_AOT_LIBRARY}" "${WANI_STANDARD_LIBRARY}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe" VERBATIM)
 target_sources(wani-worker PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
 target_link_libraries(wani-worker PRIVATE "${WANI_AOT_LIBRARY}")
 add_dependencies(wani-worker wani_aot_tools)
+add_executable(wani-worker32 src/worker/main.cpp src/host/windows/standard_startup.cpp
+    src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+target_include_directories(wani-worker32 PRIVATE src)
+target_compile_definitions(wani-worker32 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME "WANI_NOINLINE=__declspec(noinline)")
+target_compile_options(wani-worker32 PRIVATE /O2 /utf-8)
+target_link_libraries(wani-worker32 PRIVATE "${WANI_STANDARD_LIBRARY}" ntdll ws2_32 userenv bcrypt)
+target_link_options(wani-worker32 PRIVATE /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+add_dependencies(wani-worker32 wani_aot_tools)
 add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -52,7 +63,7 @@ add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_options(wani PRIVATE /LTCG)
-add_dependencies(wani wani-worker)
+add_dependencies(wani wani-worker wani-worker32)
 include(CTest)
 option(WANI_BUILD_BENCHMARKS "Build native comparison and process-tree measurement tools" OFF)
 if(WANI_BUILD_BENCHMARKS)

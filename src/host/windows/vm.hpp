@@ -27,6 +27,10 @@ public:
 
     // Establish the address contract before exposing any mappings to the guest.
     NTSTATUS initialize();
+    bool standard() const { return width_ == GuestAddressWidth::wasm32; }
+    using LinearAccess = bool (*)(void*, std::size_t, unsigned char**, std::size_t*, std::size_t*);
+    using LinearRelease = void (*)(void*);
+    void attach_linear(void* context, LinearAccess access, LinearRelease release);
     // A zero address requests placement. Otherwise, use the exact address.
     // Sizes use host pages. Reservation bases and section offsets use the allocation granularity.
     NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear = false);
@@ -87,6 +91,9 @@ private:
     bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
     void coalesce();
     void charge(std::size_t bytes);
+    bool refresh_linear(std::size_t additional = 0, std::size_t* previous = nullptr);
+    std::uintptr_t host_address(std::uintptr_t address) const;
+    NTSTATUS reserve_standard(std::uintptr_t& address, std::size_t bytes, ULONG protection);
 
     SRWLOCK lock_ = SRWLOCK_INIT;
     Region* regions_ = nullptr;
@@ -99,5 +106,10 @@ private:
     std::size_t section_bytes_ = 0;
     std::uint32_t next_section_id_ = 1;
     bool initialized_ = false;
+    unsigned char* linear_data_ = nullptr;
+    std::size_t linear_size_ = 0;
+    void* linear_context_ = nullptr;
+    LinearAccess linear_access_ = nullptr;
+    LinearRelease linear_release_ = nullptr;
 };
 }

@@ -72,11 +72,19 @@ namespace wani::host {
 bool initialize_worker(Channel& channel)
 {
     const auto peb = reinterpret_cast<PEB*>(__readgsqword(0x60));
-    return native_modules_only(peb) && parse_handles(peb->ProcessParameters->CommandLine, channel) && initialize_heap();
+#ifndef WANI_STANDARD_RUNTIME
+    if (!native_modules_only(peb)) return false;
+#endif
+    return parse_handles(peb->ProcessParameters->CommandLine, channel) && initialize_heap();
 }
 bool worker_modules_valid()
 {
+#ifdef WANI_STANDARD_RUNTIME
+    // The standard worker permits the dependencies of upstream Wasmtime.
+    return true;
+#else
     return native_modules_only(reinterpret_cast<PEB*>(__readgsqword(0x60)));
+#endif
 }
 
 std::uint32_t current_process_id(std::uint32_t& id)

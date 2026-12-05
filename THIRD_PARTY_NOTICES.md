@@ -2,9 +2,10 @@
 
 WANI's original source is licensed under Apache-2.0. See `LICENSE`.
 
-The AOT compiler and runtime embed the Wasmtime and Cranelift fork under the
-Apache-2.0 license with LLVM exception. See `third_party/wasmtime/LICENSE` and
-the pinned Cargo lockfiles under `engine` for its Rust dependencies.
+The wasm32 compiler and runtime embed upstream Wasmtime and Cranelift. The
+wasm64 path embeds the WANI fork. Both use the Apache-2.0 license with LLVM
+exception. See `third_party/wasmtime/LICENSE` and the pinned Cargo lockfiles
+under `engine` for versions, sources and Rust dependencies.
 
 The Win32 guest library and Win32 example contain WINE code from revision `7384c8babcaa411a0014bf223068a633d7bfa899`, under LGPL-2.1-or-later. The complete `dlls/kernelbase/file.c` translation unit is compiled, with unreachable functions removed by the linker. Its copyright holders include John Burton, Alexandre Julliard, and Jeff Zaroyko. WINE headers and generated IDL headers retain their individual copyright and license notices. The license is at `third_party/wine/COPYING.LIB`.
 

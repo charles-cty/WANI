@@ -12,7 +12,13 @@ doctest = false
 
 [dependencies]
 libm = { version = "0.2.16", default-features = false }
-wasmtime = { path = "../../third_party/wasmtime/crates/wasmtime", default-features = false, features = ["runtime", "custom-virtual-memory", "custom-native-signals", "custom-sync-primitives"] }
+wasmtime = { path = "../../third_party/wasmtime/crates/wasmtime", optional = true, default-features = false, features = ["runtime", "custom-virtual-memory", "custom-native-signals", "custom-sync-primitives"] }
+wasmtime_standard = { package = "wasmtime", version = "=48.0.10", optional = true, default-features = false, features = ["runtime", "std", "threads"] }
+
+[features]
+default = ["native"]
+native = ["dep:wasmtime"]
+standard = ["dep:wasmtime_standard"]
 
 [profile.dev]
 panic = "abort"

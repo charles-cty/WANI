@@ -22,10 +22,10 @@ if ($OutputFile.StartsWith('\\') -or $SdkDirectory.StartsWith('\\') -or $WasiSdk
 $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
-# The runtime caps the shared memory at the session budget plus the low 64 KiB guard.
-# Place static data and the stack above that guard.
+# wasm32 uses standard linear memory; wasm64 includes an inaccessible low page.
+$maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
-    '--shared-memory', '--import-memory=wani_v3,memory', '--max-memory=268500992',
+    '--shared-memory', '--import-memory=wani_v3,memory', "--max-memory=$maximumMemory",
     '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
     '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')

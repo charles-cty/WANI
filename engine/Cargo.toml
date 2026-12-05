@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 wasmtime = { path = "../third_party/wasmtime/crates/wasmtime", default-features = false, features = ["cranelift", "reexport-wasmparser", "std"] }
+wasmtime_standard = { package = "wasmtime", version = "=48.0.10", default-features = false, features = ["cranelift", "std", "threads"] }

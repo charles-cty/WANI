@@ -50,6 +50,10 @@ impl AddressSpace {
         core::ptr::with_exposed_provenance_mut(self.vm)
     }
 
+    pub(crate) fn write(&self, address: usize, input: &[u8]) -> Result<()> {
+        WaniAddressSpace::write(self, address, input)
+    }
+
     pub(crate) fn check_writable(&self, address: usize, bytes: usize) -> Result<()> {
         if !unsafe { wani_vm_can_write(self.vm(), address, bytes) } {
             return Err(Trap::MemoryOutOfBounds.into());

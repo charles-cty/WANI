@@ -14,15 +14,19 @@ struct TrapContinuation {
 using TrapHandler = bool (*)(std::uintptr_t, std::uintptr_t, bool, std::uintptr_t, TrapContinuation*);
 
 extern "C" {
+#ifndef WANI_STANDARD_RUNTIME
 int _fltused = 0x9875;
+#endif
 [[noreturn]] void wani_engine_abort();
 
 // Prebuilt Rust core and alloc carry MSVC unwind records. The worker uses
 // panic=abort, and a native exception reaching these frames is fatal.
+#ifndef WANI_STANDARD_RUNTIME
 EXCEPTION_DISPOSITION __cdecl __CxxFrameHandler3(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*)
 {
     wani_engine_abort();
 }
+#endif
 
 __declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
@@ -95,7 +99,17 @@ LONG NTAPI handle_exception(EXCEPTION_POINTERS* exception)
 
 bool wani::host::initialize_aot_platform()
 {
+#ifdef WANI_STANDARD_RUNTIME
+    return true;
+#else
     return RtlFlsAlloc(nullptr, &tls_slot) >= 0;
+#endif
+}
+
+extern "C" void wani_linear_attach(wani::host::GuestVm* vm, void* context,
+    wani::host::GuestVm::LinearAccess access, wani::host::GuestVm::LinearRelease release)
+{
+    vm->attach_linear(context, access, release);
 }
 
 extern "C" NTSTATUS wani_vm_reserve_linear(wani::host::GuestVm* vm, std::uintptr_t address, std::size_t bytes)
@@ -111,12 +125,13 @@ extern "C" NTSTATUS wani_vm_commit(wani::host::GuestVm* vm, std::uintptr_t addre
 extern "C" NTSTATUS wani_thread_stack(wani::host::GuestVm* vm, std::size_t bytes,
     std::uintptr_t* base, std::uintptr_t* limit, std::uintptr_t* top)
 {
-    constexpr auto guard = wani::host::host_page_bytes;
-    const auto committed_bytes = (bytes + guard - 1) & ~(guard - 1);
+    const auto guard = vm->standard() ? 0 : wani::host::host_page_bytes;
+    constexpr auto page = wani::host::host_page_bytes;
+    const auto committed_bytes = (bytes + page - 1) & ~(page - 1);
     std::uintptr_t address = 0;
-    const auto reserved = vm->reserve(address, committed_bytes + guard, PAGE_READWRITE, false);
+    const auto reserved = vm->reserve(address, committed_bytes + guard, PAGE_READWRITE, vm->standard());
     if (reserved < 0) return reserved;
-    const auto committed = vm->commit(address + guard, committed_bytes, PAGE_READWRITE);
+    const auto committed = vm->standard() ? STATUS_SUCCESS : vm->commit(address + guard, committed_bytes, PAGE_READWRITE);
     if (committed < 0) {
         if (vm->release(address) < 0) wani_engine_abort();
         return committed;
@@ -200,6 +215,7 @@ extern "C" NTSTATUS wani_vm_notify(wani::host::GuestVm* vm, std::uintptr_t addre
     return vm->notify(address, count, *woken);
 }
 
+#ifndef WANI_STANDARD_RUNTIME
 extern "C" std::int32_t wasmtime_mmap_new(std::size_t size, unsigned flags, void** result)
 {
     void* base = nullptr;
@@ -277,6 +293,7 @@ extern "C" void wasmtime_tls_set(std::size_t, void* value)
 {
     if (RtlFlsSetValue(tls_slot, value) < 0) __fastfail(7);
 }
+#endif
 
 extern "C" void wasmtime_sync_lock_free(SRWLOCK*) {}
 extern "C" void wasmtime_sync_lock_acquire(SRWLOCK* lock) { RtlAcquireSRWLockExclusive(lock); }

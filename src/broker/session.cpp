@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <stdexcept>
 #include <cstring>
 
@@ -29,15 +30,17 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     check(static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), length)), "Cannot read WASM module");
     const auto compiled = host::compile_aot(bytes, 30000);
     wani::Files files(input, output, config.handles, config.write_bytes);
-    host::Worker worker(config.timeout_ms);
+    host::Worker worker(config.timeout_ms, compiled.address_bits);
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
         static_cast<std::uint32_t>(compiled.artifact.size()), config.memory_bytes, config.gas,
         arguments.count, static_cast<std::uint32_t>(arguments.bytes.size()),
         static_cast<std::uint32_t>(environment.size()), compiled.address_bits};
-    check(worker.send(&startup, sizeof(startup)) &&
+    if (!(worker.send(&startup, sizeof(startup)) &&
         worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
-        worker.send(environment.data(), startup.environment_bytes), "Worker disconnected during startup");
+        worker.send(environment.data(), startup.environment_bytes)))
+        throw std::runtime_error("Worker disconnected during startup (exit " +
+            std::to_string(worker.wait()) + ")");
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
     std::uint32_t sequence = 0;
     std::uint64_t stream_budget = config.write_bytes;

@@ -257,6 +257,8 @@ const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         return invalid_memory;
     if (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT))
         return complete(status, STATUS_NOT_SUPPORTED);
+    if (vm.standard() && (type != (MEM_RESERVE | MEM_COMMIT) || range.address))
+        return complete(status, STATUS_NOT_SUPPORTED);
     if (!vm_protection(protect)) return complete(status, STATUS_INVALID_PAGE_PROTECTION);
     const bool reserve = (type & MEM_RESERVE) != 0 || !range.address;
     if (!round_range(range, reserve ? wani::host::host_allocation_granularity : wani::host::host_page_bytes))
@@ -266,6 +268,11 @@ const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         vm.commit(address, range.bytes, protect);
     if (result < 0) return complete(status, result == STATUS_QUOTA_EXCEEDED ? STATUS_NO_MEMORY : result);
     range.address = address;
+    if (vm.standard()) {
+        wani::host::VmRegion info;
+        if (vm.query(address, info) < 0) return invalid_memory;
+        range.bytes = info.allocation_bytes;
+    }
     if (vm.write(record, &range, sizeof(range)) < 0) return invalid_memory;
     return complete(status, STATUS_SUCCESS);
 }
@@ -401,6 +408,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
 
 const char* section_create(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
+    if (vm.standard()) return complete(status, STATUS_NOT_SUPPORTED);
     const auto bytes = arguments[0];
     const auto protect = static_cast<ULONG>(arguments[1]);
     const auto access = static_cast<ACCESS_MASK>(arguments[2]);
@@ -1341,7 +1349,7 @@ std::uint32_t execute()
         wani::host::GuestAddressWidth::wasm32 : wani::host::GuestAddressWidth::wasm64;
     GuestVm vm(width, startup.memory_bytes);
     if (vm.initialize() < 0) {
-        constexpr char message[] = "Cannot reserve the wasm32 address guard";
+        constexpr char message[] = "Cannot initialize the guest address space";
         memcpy(diagnostic, message, sizeof(message));
         free(bytes);
         return 11;

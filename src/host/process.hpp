@@ -22,7 +22,7 @@ std::uint32_t convert_code_page(std::uint32_t encoding, const void* source, std:
 // Owns the worker, its channels, resource limits, and deadline cancellation.
 class Worker {
 public:
-    explicit Worker(std::uint32_t timeout_ms);
+    explicit Worker(std::uint32_t timeout_ms, std::uint32_t address_bits = 64);
     ~Worker();
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;

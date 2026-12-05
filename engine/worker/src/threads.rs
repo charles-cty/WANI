@@ -453,7 +453,7 @@ unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
 }
 
 fn write_u32(space: AddressSpace, address: usize, value: u32) -> Result<()> {
-    wasmtime::WaniAddressSpace::write(&space, address, &value.to_le_bytes())
+    space.write(address, &value.to_le_bytes())
 }
 
 fn refund_fuel(caller: &mut Caller<'_, Session>, unused: u64) -> Result<()> {
@@ -496,6 +496,10 @@ pub(crate) fn link(
         "thread_stack_bounds" => {
             let ty = FuncType::new(linker.engine(), [pointer()], []);
             linker.func_new("wani_v3", name, ty, move |caller, args, _| {
+                #[cfg(feature = "standard")]
+                let mut caller = caller;
+                #[cfg(feature = "standard")]
+                let _binding = crate::memory::bind_caller(space, &mut caller)?;
                 let mut bytes = [0; 24];
                 if let Some(bounds) = caller.data().stack {
                     for (word, value) in
@@ -506,7 +510,7 @@ pub(crate) fn link(
                         word.copy_from_slice(&(value as u64).to_le_bytes());
                     }
                 }
-                wasmtime::WaniAddressSpace::write(&space, address(&args[0]) as usize, &bytes)
+                space.write(address(&args[0]) as usize, &bytes)
             })?;
             return Ok(true);
         }

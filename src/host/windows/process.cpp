@@ -85,7 +85,7 @@ UniqueHandle lowbox_token(PSID sid)
     UniqueHandle source(raw);
     OBJECT_ATTRIBUTES attributes{};
     attributes.Length = sizeof(attributes);
-    const auto status = NtCreateLowBoxToken(&raw, source.get(), TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY,
+    const auto status = NtCreateLowBoxToken(&raw, source.get(), TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_DUPLICATE,
         &attributes, sid, 0, nullptr, 0, nullptr);
     check(status >= 0, "Cannot create worker AppContainer token");
     return UniqueHandle(raw);
@@ -134,54 +134,96 @@ void verify_lpac_token(HANDLE process, PSID sid)
         "Unexpected AppContainer integrity level");
 }
 
-Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job)
+class LaunchAttributes {
+public:
+    explicit LaunchAttributes(DWORD count)
+    {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, count, 0, &size);
+        check(size != 0, "Cannot size process attributes");
+        storage_ = std::make_unique<unsigned char[]>(size);
+        check(InitializeProcThreadAttributeList(get(), count, 0, &size) != 0, "Cannot initialize process attributes");
+    }
+    ~LaunchAttributes() { DeleteProcThreadAttributeList(get()); }
+    LPPROC_THREAD_ATTRIBUTE_LIST get() const { return reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.get()); }
+    void set(DWORD_PTR attribute, void* value, std::size_t size)
+    {
+        check(UpdateProcThreadAttribute(get(), 0, attribute, value, size, nullptr, nullptr) != 0,
+            "Cannot set process attribute");
+    }
+private:
+    std::unique_ptr<unsigned char[]> storage_;
+};
+
+Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job, bool standard)
 {
     const auto package = new_package_sid();
-    const auto token = lowbox_token(package.get());
     wchar_t system_directory[MAX_PATH];
     const auto system_path_size = GetSystemDirectoryW(system_directory, MAX_PATH);
     check(system_path_size && system_path_size < MAX_PATH, "Cannot locate system directory");
     UNICODE_STRING directory{};
     RtlInitUnicodeString(&directory, system_directory);
     wchar_t environment[2]{};
-    UNICODE_STRING image{};
-    check(RtlDosPathNameToNtPathName_U(executable.c_str(), &image, nullptr, nullptr) != 0,
-        "Cannot convert worker path");
     // Reserve fixed-width handle fields. Only these two handles are duplicated
     // into the suspended child; no ambient inheritable handles are propagated.
-    const std::wstring command = L"00000000000000000000 00000000000000000000 00000000000000000000";
-    UNICODE_STRING arguments{};
-    arguments.Buffer = const_cast<wchar_t*>(command.data());
-    arguments.Length = static_cast<USHORT>(command.size() * sizeof(wchar_t));
-    arguments.MaximumLength = arguments.Length;
-    PRTL_USER_PROCESS_PARAMETERS parameters = nullptr;
-    auto status = RtlCreateProcessParametersEx(&parameters, &image, nullptr, &directory, &arguments,
-        environment, nullptr, nullptr, nullptr, nullptr, 1);
-    wani::CreateInfo information{};
-    information.size = sizeof(information);
-    wani::ProcessAttributes process_attributes{};
-    process_attributes.size = sizeof(process_attributes);
-    process_attributes.attributes[0] = {0x20005 /* image name */, image.Length, image.Buffer, nullptr};
-    process_attributes.attributes[1] = {0x20013 /* job list */, sizeof(job), &job, nullptr};
-    process_attributes.attributes[2] = {0x60002 /* token */, sizeof(HANDLE), token.get(), nullptr};
-    ULONG package_policy = 1; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
-    process_attributes.attributes[3] = {0x20015 /* all application packages policy */,
-        sizeof(package_policy), &package_policy, nullptr};
-    HANDLE process_handle = nullptr, thread_handle = nullptr;
-    if (status >= 0) {
-        status = NtCreateUserProcess(&process_handle, &thread_handle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
-            nullptr, nullptr, 0 /* no inheritance */, 1 /* suspended */, parameters, &information, &process_attributes);
-        RtlDestroyProcessParameters(parameters);
-    }
-    RtlFreeUnicodeString(&image);
-    // Native creation returns image handles even on some failure paths.
-    if (information.state == 6) {
-        UniqueHandle file(information.success.file), section(information.success.section);
-    } else if (information.state == 2 || information.state == 5) {
-        UniqueHandle failed_image(information.failure_handle);
-    }
-    Child child{UniqueHandle(process_handle), UniqueHandle(thread_handle)};
-    check(status >= 0, "Cannot create native worker");
+    std::wstring command = L"00000000000000000000 00000000000000000000 00000000000000000000";
+    auto create = [&]() -> Child {
+        if (standard) {
+            const auto token = lowbox_token(package.get());
+            DWORD policy = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+            LaunchAttributes attributes(2);
+            attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &policy, sizeof(policy));
+            attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job));
+            STARTUPINFOEXW startup{};
+            startup.StartupInfo.cb = sizeof(startup);
+            startup.lpAttributeList = attributes.get();
+            PROCESS_INFORMATION process{};
+            if (!CreateProcessAsUserW(token.get(), executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                environment, system_directory, &startup.StartupInfo, &process))
+                throw std::runtime_error("Cannot create standard worker (Windows error " +
+                    std::to_string(GetLastError()) + ")");
+            return Child{UniqueHandle(process.hProcess), UniqueHandle(process.hThread)};
+        }
+        const auto token = lowbox_token(package.get());
+        UNICODE_STRING image{};
+        check(RtlDosPathNameToNtPathName_U(executable.c_str(), &image, nullptr, nullptr) != 0,
+            "Cannot convert worker path");
+        UNICODE_STRING arguments{};
+        arguments.Buffer = const_cast<wchar_t*>(command.data());
+        arguments.Length = static_cast<USHORT>(command.size() * sizeof(wchar_t));
+        arguments.MaximumLength = arguments.Length;
+        PRTL_USER_PROCESS_PARAMETERS parameters = nullptr;
+        auto status = RtlCreateProcessParametersEx(&parameters, &image, nullptr, &directory, &arguments,
+            environment, nullptr, nullptr, nullptr, nullptr, 1);
+        wani::CreateInfo information{};
+        information.size = sizeof(information);
+        wani::ProcessAttributes process_attributes{};
+        process_attributes.size = sizeof(process_attributes);
+        process_attributes.attributes[0] = {0x20005 /* image name */, image.Length, image.Buffer, nullptr};
+        process_attributes.attributes[1] = {0x20013 /* job list */, sizeof(job), &job, nullptr};
+        process_attributes.attributes[2] = {0x60002 /* token */, sizeof(HANDLE), token.get(), nullptr};
+        ULONG package_policy = 1; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
+        process_attributes.attributes[3] = {0x20015 /* all application packages policy */,
+            sizeof(package_policy), &package_policy, nullptr};
+        HANDLE process_handle = nullptr, thread_handle = nullptr;
+        if (status >= 0) {
+            status = NtCreateUserProcess(&process_handle, &thread_handle, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
+                nullptr, nullptr, 0 /* no inheritance */, 1 /* suspended */, parameters, &information, &process_attributes);
+            RtlDestroyProcessParameters(parameters);
+        }
+        RtlFreeUnicodeString(&image);
+        // Native creation returns image handles even on some failure paths.
+        if (information.state == 6) {
+            UniqueHandle file(information.success.file), section(information.success.section);
+        } else if (information.state == 2 || information.state == 5) {
+            UniqueHandle failed_image(information.failure_handle);
+        }
+        Child child{UniqueHandle(process_handle), UniqueHandle(thread_handle)};
+        check(status >= 0, "Cannot create native worker");
+        return child;
+    };
+    auto child = create();
     verify_lpac_token(child.process.get(), package.get());
     HANDLE remote_input = nullptr, remote_output = nullptr;
     check(DuplicateHandle(GetCurrentProcess(), input, child.process.get(), &remote_input, FILE_READ_DATA | SYNCHRONIZE, FALSE, 0) != 0,
@@ -213,7 +255,7 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
     check(remote_parameters.CommandLine.Length == bytes, "Unexpected worker command buffer");
     check(WriteProcessMemory(child.process.get(), remote_parameters.CommandLine.Buffer, handles.data(), bytes, &transferred) != 0 &&
         transferred == bytes, "Cannot initialize worker channel");
-    return Child{UniqueHandle(child.process.release()), UniqueHandle(child.thread.release())};
+    return child;
 }
 
 class Deadline {
@@ -284,28 +326,6 @@ struct Pipe {
     }
 };
 
-class CompilerAttributes {
-public:
-    CompilerAttributes()
-    {
-        constexpr DWORD count = 2;
-        SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, count, 0, &size);
-        check(size != 0, "Cannot size compiler process attributes");
-        storage_ = std::make_unique<unsigned char[]>(size);
-        check(InitializeProcThreadAttributeList(get(), count, 0, &size) != 0, "Cannot initialize compiler process attributes");
-    }
-    ~CompilerAttributes() { DeleteProcThreadAttributeList(get()); }
-    LPPROC_THREAD_ATTRIBUTE_LIST get() const { return reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.get()); }
-    void set(DWORD_PTR attribute, void* value, std::size_t size)
-    {
-        check(UpdateProcThreadAttribute(get(), 0, attribute, value, size, nullptr, nullptr) != 0,
-            "Cannot set compiler process attribute");
-    }
-private:
-    std::unique_ptr<unsigned char[]> storage_;
-};
-
 }
 
 namespace wani::host {
@@ -324,7 +344,7 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
 
     HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
     HANDLE job_handle = job.get();
-    CompilerAttributes launch_attributes;
+    LaunchAttributes launch_attributes(2);
     launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
     launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
     STARTUPINFOEXW startup{};
@@ -428,7 +448,7 @@ struct Worker::State {
     std::optional<Child> child;
     // Destroy cancellation before the child and its job, including on errors.
     std::optional<Deadline> deadline;
-    explicit State(std::uint32_t timeout_ms)
+    explicit State(std::uint32_t timeout_ms, std::uint32_t address_bits)
     {
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, FALSE};
         HANDLE first = nullptr, second = nullptr;
@@ -441,8 +461,8 @@ struct Worker::State {
         response_write.reset(second);
         check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
         job = limited_job(512 * 1024 * 1024);
-        child.emplace(launch(sibling(L"wani-worker.exe").wstring(),
-            response_read.get(), request_write.get(), job.get()));
+        child.emplace(launch(sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe").wstring(),
+            response_read.get(), request_write.get(), job.get(), address_bits == 32));
         request_write.reset();
         response_read.reset();
         deadline.emplace(job.get(), timeout_ms);
@@ -451,7 +471,7 @@ struct Worker::State {
     }
 };
 
-Worker::Worker(std::uint32_t timeout_ms) : state_(std::make_unique<State>(timeout_ms)) {}
+Worker::Worker(std::uint32_t timeout_ms, std::uint32_t address_bits) : state_(std::make_unique<State>(timeout_ms, address_bits)) {}
 Worker::~Worker() = default;
 bool Worker::receive(void* buffer, std::uint32_t length) const
 {
