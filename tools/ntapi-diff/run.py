@@ -20,8 +20,10 @@ CASE_KEYS = {
     "sources", "main", "arguments", "input", "stdin", "native_flags", "guest_flags",
     "native_libraries", "ignore_ntapi", "ignore_streams", "text_streams", "environment",
 }
-GUEST_RECORD = re.compile(rb"\x1eWANI-NT ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8})!\n")
-NATIVE_RECORD = re.compile(r"(\d+) (begin|end|return) (\d+)(?: (Nt\w+) ([0-9a-fA-F]{8}))?")
+GUEST_RECORD = re.compile(rb"\x1eWANI-NT ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8})!([MER])\n")
+NATIVE_RECORD = re.compile(r"(\d+) (begin|end|entry|return) (\d+)(?: (Nt\w+)(?: ([0-9a-fA-F]{8}))?)?")
+CONTEXT_TRANSFERS = {"NtContinue", "NtContinueEx"}
+THREAD_TERMINATORS = {"NtTerminateThread", "NtTerminateProcess"}
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,24 @@ class Call:
     thread: int
     name: str
     status: str
+    parents: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Event:
+    kind: str
+    thread: int
+    name: str | None = None
+    status: str | None = None
+
+
+@dataclass
+class Trace:
+    main: int
+    events: list[Event]
+    calls: list[Call]
+    unpaired: list[Event]
+    incomplete: bool
 
 
 def execute(argv, cwd, **kwargs):
@@ -176,6 +196,40 @@ def build_workload(args, case):
     return executable, module, traced, events, native_names
 
 
+def pair_trace(records, *, native=False):
+    markers = [(index, event) for index, event in enumerate(records) if event.kind in {"begin", "end"}]
+    if (len(markers) != 2 or [event.kind for _, event in markers] != ["begin", "end"]
+            or markers[0][1].thread != markers[1][1].thread):
+        raise ValueError("application main did not produce one complete trace scope")
+    (first, begin), (last, _) = markers
+    events = records[first + 1:last]
+    stacks = defaultdict(list)
+    calls, unpaired = [], []
+    incomplete = False
+    for event in events:
+        stack = stacks[event.thread]
+        if native and event.name in CONTEXT_TRANSFERS:
+            # A successful context transfer can resume user code without a return probe.
+            unpaired.append(event)
+        elif event.kind == "entry":
+            stack.append(event)
+        elif stack and event.name == stack[-1].name:
+            stack.pop()
+            calls.append(Call(event.thread, event.name, event.status, tuple(item.name for item in stack)))
+        else:
+            # Keep ambiguous events. A mismatched return cannot safely classify
+            # later calls on this thread, so discard the pending pairing state.
+            unpaired.extend(stack)
+            unpaired.append(event)
+            stack.clear()
+            incomplete = True
+    for stack in stacks.values():
+        unpaired.extend(stack)
+        if any(not native or event.name not in THREAD_TERMINATORS for event in stack):
+            incomplete = True
+    return Trace(begin.thread, events, calls, unpaired, incomplete)
+
+
 def native_trace(raw):
     records = []
     for line in raw.splitlines():
@@ -185,32 +239,31 @@ def native_trace(raw):
         if not match:
             raise ValueError(f"unexpected DTrace record {line!r}")
         tick, kind, thread, name, status = match.groups()
-        if (kind == "return") != (name is not None):
+        if ((kind in {"entry", "return"}) != (name is not None)
+                or (kind == "return") != (status is not None)):
             raise ValueError(f"unexpected DTrace record {line!r}")
-        records.append((int(tick), kind, int(thread), name, status))
+        records.append((int(tick), Event(kind, int(thread), name, status.lower() if status else None)))
     records.sort(key=lambda record: record[0])
-    bounds = [record for record in records if record[1] != "return"]
-    if len(bounds) != 2 or [item[1] for item in bounds] != ["begin", "end"] or bounds[0][2] != bounds[1][2]:
-        raise ValueError("native main did not produce one complete trace scope")
-    calls = [
-        Call(thread, name, status.lower())
-        for tick, kind, thread, name, status in records
-        if kind == "return" and bounds[0][0] < tick < bounds[1][0]
-    ]
-    return bounds[0][2], calls
+    return pair_trace([event for _, event in records], native=True)
 
 
 def guest_trace(raw, events):
-    records = [tuple(int(field, 16) for field in item.groups()) for item in GUEST_RECORD.finditer(raw)]
+    records = []
+    for item in GUEST_RECORD.finditer(raw):
+        tid, event, status = (int(field, 16) for field in item.groups()[:3])
+        kind = item[4]
+        if kind == b"M" and event in (0, 1) and status == 0:
+            records.append(Event(("begin", "end")[event], tid))
+        elif event in events and kind == b"E" and status == 0:
+            records.append(Event("entry", tid, events[event]))
+        elif event in events and kind == b"R":
+            records.append(Event("return", tid, events[event], f"{status:08x}"))
+        else:
+            raise ValueError("invalid guest trace event")
     application_stderr = GUEST_RECORD.sub(b"", raw)
     if b"\x1eWANI-NT " in application_stderr:
         raise ValueError("invalid guest trace record")
-    markers = [(index, thread, event) for index, (thread, event, _) in enumerate(records) if event < 2]
-    if len(markers) != 2 or [item[2] for item in markers] != [0, 1] or markers[0][1] != markers[1][1]:
-        raise ValueError("guest main did not produce one complete trace scope")
-    first, last = markers
-    return first[1], [Call(tid, events[event], f"{status:08x}")
-                      for tid, event, status in records[first[0] + 1:last[0]]], application_stderr
+    return pair_trace(records), application_stderr
 
 
 def prepare_workload(directory, args, case):
@@ -257,10 +310,10 @@ def capture_native(args, case, executable, directory):
     process = json.loads((directory / "process.json").read_text(encoding="utf-8"))
     if process["timed_out"]:
         raise ValueError("native workload timed out")
-    main, calls = native_trace((directory / "trace.txt").read_text(encoding="ascii"))
+    trace = native_trace((directory / "trace.txt").read_text(encoding="ascii"))
     observed = observation(directory, process["exit_code"], (directory / "stderr.bin").read_bytes(), case)
-    save_calls(directory, main, calls)
-    return main, calls, observed
+    save_calls(directory, trace)
+    return trace, observed
 
 
 def capture_guest(args, case, module, directory, events=None):
@@ -280,24 +333,24 @@ def capture_guest(args, case, module, directory, events=None):
     stderr = (directory / "stderr.bin").read_bytes()
     if events is None:
         return observation(directory, result.returncode, stderr, case)
-    main, calls, app_stderr = guest_trace(stderr, events)
+    trace, app_stderr = guest_trace(stderr, events)
     (directory / "application-stderr.bin").write_bytes(app_stderr)
-    save_calls(directory, main, calls)
-    return main, calls, observation(directory, result.returncode, app_stderr, case)
+    save_calls(directory, trace)
+    return trace, observation(directory, result.returncode, app_stderr, case)
 
 
-def save_calls(directory, main, calls):
-    write_json(directory / "calls.json", {"main_thread": main, "calls": [asdict(call) for call in calls]})
+def save_calls(directory, trace):
+    write_json(directory / "calls.json", asdict(trace))
 
 
-def signatures(main, calls, skipped):
+def signatures(trace, skipped, *, outer):
     """Keep main-thread ordering and disregard scheduling between worker threads."""
     by_api = defaultdict(list)
     workers = defaultdict(Counter)
-    for call in calls:
-        if call.name in skipped:
+    for call in trace.calls:
+        if call.name in skipped or (outer and call.parents):
             continue
-        if call.thread == main:
+        if call.thread == trace.main:
             by_api[call.name].append(call.status)
         else:
             workers[call.name][call.status] += 1
@@ -314,9 +367,7 @@ def same_call_counts(left, right):
             and sum(left["workers"].values()) == sum(right["workers"].values()))
 
 
-def compare(native, guest, plain, events, native_probes, skipped):
-    native_signatures = [signatures(main, calls, skipped) for main, calls, _ in native]
-    guest_signatures = [signatures(main, calls, skipped) for main, calls, _ in guest]
+def compare_calls(native_signatures, guest_signatures, events, native_probes):
     native_seen = set().union(*(run.keys() for run in native_signatures))
     guest_seen = set().union(*(run.keys() for run in guest_signatures))
     comparable = native_probes & set(events.values()) & (native_seen | guest_seen)
@@ -337,10 +388,26 @@ def compare(native, guest, plain, events, native_probes, skipped):
         traces[name] = {"verdict": verdict, "native": left if not stable(left) else left[0],
                         "guest": right if not stable(right) else right[0]}
 
+    return traces, native_seen, guest_seen
+
+
+def compare(native, guest, plain, events, native_probes, skipped):
+    traces, native_seen, guest_seen = compare_calls(
+        [signatures(trace, skipped, outer=True) for trace, _ in native],
+        [signatures(trace, skipped, outer=True) for trace, _ in guest],
+        events, native_probes,
+    )
+    full_traces, full_native_seen, full_guest_seen = compare_calls(
+        [signatures(trace, skipped, outer=False) for trace, _ in native],
+        [signatures(trace, skipped, outer=False) for trace, _ in guest],
+        events, native_probes,
+    )
+    incomplete = any(trace.incomplete for runs in (native, guest) for trace, _ in runs)
+
     effects = {}
     for key in plain[0]:
-        left = [observed[key] for _, _, observed in native]
-        right = [observed[key] for _, _, observed in guest]
+        left = [observed[key] for _, observed in native]
+        right = [observed[key] for _, observed in guest]
         control = [observed[key] for observed in plain]
         if not (stable(control) and stable(right) and stable(left)):
             verdict = "unstable"
@@ -355,20 +422,39 @@ def compare(native, guest, plain, events, native_probes, skipped):
 
     effect_verdicts = {record["verdict"] for record in effects.values()}
     trace_verdicts = {record["verdict"] for record in traces.values()}
+    nested_native_only = full_native_seen - native_seen - full_guest_seen
+    nested_guest_only = full_guest_seen - guest_seen - full_native_seen
+    all_depth_verdicts = {record["verdict"] for record in full_traces.values()}
+    nested_difference = (
+        bool(nested_native_only or (nested_guest_only & native_probes))
+        or bool(all_depth_verdicts & {"count_difference", "path_difference", "status_difference"})
+    )
     if "instrumentation_difference" in effect_verdicts:
         outcome = "inconclusive"
-    elif "difference" in effect_verdicts or "status_difference" in trace_verdicts:
+    elif "difference" in effect_verdicts:
         outcome = "difference"
-    elif not comparable or "unstable" in trace_verdicts | effect_verdicts:
+    elif incomplete:
+        outcome = "inconclusive"
+    elif "status_difference" in trace_verdicts:
+        outcome = "difference"
+    elif not traces or "unstable" in trace_verdicts | effect_verdicts:
         outcome = "inconclusive"
     elif {"path_difference", "count_difference"} & trace_verdicts:
         outcome = "path_difference"
+    elif "unstable" in all_depth_verdicts:
+        outcome = "inconclusive"
+    elif nested_difference:
+        outcome = "nested_difference"
     else:
         outcome = "match"
     return {
         "outcome": outcome,
         "ntapi": traces,
+        "ntapi_all_depths": full_traces,
+        "trace_incomplete": incomplete,
         "observations": effects,
+        "nested_native_only": sorted(nested_native_only),
+        "nested_guest_only": sorted(nested_guest_only),
         "native_without_guest_probe": sorted(native_seen - set(events.values())),
         "guest_without_native_probe": sorted(guest_seen - native_probes),
         "ignored_ntapi": sorted(skipped),
@@ -413,7 +499,8 @@ def main():
     report.update(address_bits=args.bits, repetitions=args.repeats, case=str(args.case))
     write_json(args.output / "report.json", report)
     print(f"{args.case.stem} ({args.bits}-bit): {report['outcome']} - {args.output / 'report.json'}")
-    return {"match": 0, "difference": 1, "path_difference": 2, "inconclusive": 2}[report["outcome"]]
+    return {"match": 0, "difference": 1, "path_difference": 2,
+            "nested_difference": 2, "inconclusive": 2}[report["outcome"]]
 
 
 if __name__ == "__main__":

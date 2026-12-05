@@ -180,8 +180,11 @@ impl Reencode for Instrumentation {
             let mut function = Function::new([(1, ValType::I32)]);
             match wrapper.event {
                 Event::Main => self.emit_marker(&mut function, 0),
-                Event::Nt(_) => {
-                    function.instruction(&Instruction::Call(self.enter));
+                Event::Nt(event) => {
+                    function
+                        .instructions()
+                        .i32_const(event as i32)
+                        .call(self.enter);
                 }
             }
             for parameter in 0..wrapper.parameters {
@@ -213,7 +216,7 @@ fn instrument(input: &[u8], candidates: &str) -> Result<(Vec<u8>, String)> {
     let mut plan = Instrumentation::read(input)?;
     let i32_type = wasmparser::ValType::I32;
     plan.emit = plan.helper("wani_diff_emit", &[i32_type, i32_type])?;
-    plan.enter = plan.helper("wani_diff_enter", &[])?;
+    plan.enter = plan.helper("wani_diff_enter", &[i32_type])?;
     plan.leave = plan.helper("wani_diff_leave", &[i32_type, i32_type])?;
     let main = ["__main_argc_argv", "__main_void"]
         .into_iter()
@@ -275,7 +278,7 @@ mod tests {
             r#"(module
                 (type $nt (func (param i64) (result i32)))
                 (func (export "wani_diff_emit") (param i32 i32))
-                (func (export "wani_diff_enter"))
+                (func (export "wani_diff_enter") (param i32))
                 (func (export "wani_diff_leave") (param i32 i32))
                 (func $NtExample (type $nt) i32.const -7)
                 (func $main (export "__main_void") (result i32)

@@ -80,7 +80,8 @@ addresses, file names, or other machine-dependent values.
 - `report.json` contains the verdict, NT return values as eight hexadecimal
   digits, and SHA-256 digests of the application output.
 - `native-N/trace.txt` contains the DTrace records.
-  `native-N/calls.json` gives the records in timestamp order.
+  `native-N/calls.json` gives the scope events in timestamp order and lists
+  paired calls with their parent chain and events without a usable pair.
 - `guest-N/stderr.bin` contains the guest trace and application stderr.
   `guest-N/calls.json` and `guest-N/application-stderr.bin` contain the
   decoded trace and the original application stderr, respectively.
@@ -90,9 +91,9 @@ addresses, file names, or other machine-dependent values.
 
 | Exit code | Result |
 | --- | --- |
-| 0 | At least one comparable NT API matched, and the recorded application output matched. |
-| 1 | A stable difference in a comparable NT return value or observable application output. |
-| 2 | A call-path or count difference, unstable results, no common trace evidence, or evidence that instrumentation altered the application result. |
+| 0 | The comparable NT returns and recorded application output matched. |
+| 1 | A stable difference in an outer NT return value or observable application output. |
+| 2 | A call-path, count, or nested-call difference, unstable results, incomplete pairing, no common trace evidence, or evidence that instrumentation altered the application result. |
 | 3 | Build or capture error. |
 
 The comparison uses the return sequence per API on the main thread and
@@ -113,15 +114,30 @@ function table. A change to the probe list requires no hand-written probe
 for a new API. Non-syscall guest functions with a matching signature may
 appear as guest-only evidence.
 
-Both sides capture calls between entry to and return from application
-main. They use thread-local depth to record outer calls. This filters, for
-example, the token calls made during a Windows `NtReadFile`. The native
-scope uses two reserved invalid `NtClose` handles and DTrace excludes the
-marker calls. DTrace records syscall results on the native side. The
-instrumented guest records SDK results from inside the worker using the
-existing broker stderr stream.
+Both sides capture NT entry and return events between entry to and return
+from application main. The native scope uses two reserved invalid
+`NtClose` handles. DTrace excludes the marker calls. The instrumented
+guest sends SDK events from inside the worker over the broker stderr stream.
 
-The harness compares 32-bit return values and application output. Raw pointers, handles, arguments, output buffer layouts, timestamps,
+The report uses paired outer calls for `ntapi` and compares all paired
+calls in `ntapi_all_depths`. A difference confined to the all-depth view
+can reflect a different implementation or a real behavior difference.
+For example, Windows can make token calls during `NtReadFile`. Depth
+shows the order of the events. It does not identify kernel work or tell
+whether an application callback made the nested call. Use the parent
+chains in `calls.json` to examine these events. An outer match with evidence
+of a nested difference yields `nested_difference`.
+
+Native `NtContinue` and `NtContinueEx` events are kept outside the pairing
+stack because a context transfer can reach user code without returning
+through the probe. In-flight calls and mismatched returns remain visible
+as unpaired evidence. Unexpected unpaired events set `trace_incomplete`.
+An incomplete trace can support inspection. A stable difference in program
+output can still be reported.
+
+The harness compares 32-bit return values and application output.
+Raw pointers, handles, arguments, output buffer layouts, timestamps,
 child processes, and user-mode ntdll functions without a syscall probe
-are outside this comparison. Scope covers only calls that return between the
-markers. The WANI SDK and broker grants determine which workloads can run.
+are outside this comparison. A comparable return must pair with an entry
+inside the scope. The WANI SDK and broker grants determine which workloads
+can run.

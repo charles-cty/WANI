@@ -21,24 +21,16 @@ syscall::NtClose:entry
     printf("%llu end %u\n", timestamp, tid);
 }
 
-/* NtContinue transfers control to user code without a return probe on
- * Windows. Keep tracing the subsequent calls on newly started threads. */
 syscall::Nt*:entry
-/pid == $1 && active && !self->marker && probefunc != "NtContinue" && probefunc != "NtContinueEx"/
+/pid == $1 && active && !self->marker/
 {
-    self->depth++;
+    printf("%llu entry %u %s\n", timestamp, tid, probefunc);
 }
 
 syscall::Nt*:return
-/pid == $1 && self->depth == 1 && !self->marker && probefunc != "NtContinue" && probefunc != "NtContinueEx"/
+/pid == $1 && active && !self->marker/
 {
     printf("%llu return %u %s %08x\n", timestamp, tid, probefunc, (uint32_t)arg0);
-}
-
-syscall::Nt*:return
-/pid == $1 && self->depth && !self->marker && probefunc != "NtContinue" && probefunc != "NtContinueEx"/
-{
-    self->depth--;
 }
 
 syscall::NtClose:return
