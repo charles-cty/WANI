@@ -153,17 +153,25 @@ inline bool valid_open_mode(std::uint32_t open_mode)
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const auto flags = open_mode & WANI_OPEN_FLAGS;
+    const auto disposition = flags & WANI_OUTPUT_DISPOSITION_MASK;
     switch (mode) {
     case WANI_OPEN_READ:
     case WANI_OPEN_METADATA:
     case WANI_OPEN_DIRECTORY_METADATA: {
         const auto sharing = flags & WANI_OPEN_SHARE_FLAGS;
         if (mode == WANI_OPEN_DIRECTORY_METADATA && (flags & WANI_OPEN_IO_FLAGS)) return false;
-        return !(flags & WANI_CREATE_FLAGS) && (!sharing || (sharing & WANI_OPEN_SHARING));
+        return !(flags & WANI_CREATE_FLAGS) &&
+            (!disposition || (mode == WANI_OPEN_READ && disposition == WANI_OPEN_OR_CREATE_OUTPUT)) &&
+            (!sharing || (sharing & WANI_OPEN_SHARING));
     }
     case WANI_CREATE_NEW:
     case WANI_CREATE_READ_WRITE:
-        return !(flags & WANI_OPEN_SHARE_FLAGS);
+        return !(flags & WANI_OPEN_SHARE_FLAGS) && disposition <= WANI_TRUNCATE_OUTPUT &&
+            (disposition < WANI_OVERWRITE_OUTPUT || !(flags & WANI_CREATE_APPEND_ONLY));
+    case WANI_OPEN_DELETE_FILE:
+        return !(flags & ~WANI_CREATE_DELETE_ON_CLOSE);
+    case WANI_OPEN_DELETE_DIRECTORY:
+    case WANI_OPEN_DELETE_PATH:
     case WANI_OPEN_DIRECTORY:
     case WANI_CREATE_DIRECTORY:
         return !flags;
@@ -179,7 +187,8 @@ inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
 inline bool valid_reopen_mode(std::uint32_t open_mode)
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
-    return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) && valid_open_mode(open_mode);
+    return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) &&
+        !(open_mode & WANI_OUTPUT_DISPOSITION_MASK) && valid_open_mode(open_mode);
 }
 inline bool valid_lock_mode(std::uint32_t mode)
 {
@@ -224,6 +233,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_EA_SIZE: return sizeof(std::uint32_t);
         case WANI_FILE_REMOTE_PROTOCOL: return sizeof(wani_file_remote_protocol);
         case WANI_FILE_STANDARD: return sizeof(wani_file_standard);
+        case WANI_FILE_POSITION: return sizeof(std::uint64_t);
         }
     } else if (operation == Operation::volume_query) {
         switch (kind) {
@@ -329,7 +339,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_delete_pending:
         return request.flags <= WANI_DELETE_ON_OPEN_RELEASE && request.offset == 0 && request.length == 0;
     case Operation::file_rename:
-        return request.flags == 0 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
+        return request.flags <= 1 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
     case Operation::stream_write:
         return (request.handle == 1 || request.handle == 2) && request.offset == 0 &&
             valid_stream_transfer(request.flags, request.length);

@@ -94,7 +94,10 @@ statuses, and buffer boundaries follow the [directory contract](directory-enumer
 Each host must resolve requests from an authorized root, reject link traversal,
 and preserve the authority of an opened object during use. Path validation and
 opening form one host operation; checking a string and reopening it later is
-insufficient. Guest policy also requires exclusive creation of output files.
+insufficient. The output grant permits creation, mutation, and removal of
+ordinary objects inside the root. The Windows backend checks the link count
+of an existing file before granting a data-write open. Select a trusted output
+directory whose objects other host principals cannot relink during execution.
 
 The current Windows implementation retains ancestors without delete sharing.
 It blocks their rename and excludes external writers to output files. Another

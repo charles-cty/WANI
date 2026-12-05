@@ -60,7 +60,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 std::string_view(reinterpret_cast<char*>(payload.data()), request.length), request.flags);
             break;
         case wani::Operation::read:
-            result = files.read(request.handle, request.offset, payload.data(), request.length);
+            result = request.handle == WANI_DISK_STDIN
+                ? host::read_stdin_at(config.stdin_enabled, request.offset, payload.data(), request.length)
+                : files.read(request.handle, request.offset, payload.data(), request.length);
             payload_size = result.value;
             break;
         case wani::Operation::write:
@@ -81,7 +83,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 break;
             }
             host::Object section;
-            const auto prepared = files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
+            const auto prepared = request.handle == WANI_DISK_STDIN
+                ? host::stdin_read_only_section(config.stdin_enabled, request.offset, remaining_section_bytes, section)
+                : files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
             result.status = prepared.status;
             if (result.status) break;
             FileSectionGrant grant{prepared.value, 0};
@@ -115,6 +119,8 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 result = files.query_volume(request.handle, request.flags, payload.data());
             else if (!request.handle && request.flags == WANI_FILE_STANDARD)
                 result = host::stdin_file_standard(config.stdin_enabled, payload.data());
+            else if (!request.handle && request.flags == WANI_FILE_POSITION)
+                result = host::stdin_file_position(config.stdin_enabled, payload.data());
             else
                 result = files.query_file(request.handle, request.flags, payload.data());
             if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
@@ -152,7 +158,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         case wani::Operation::file_rename:
             result = files.rename(request.handle,
-                std::string_view(reinterpret_cast<const char*>(payload.data()), request.length));
+                std::string_view(reinterpret_cast<const char*>(payload.data()), request.length), request.flags != 0);
             break;
         case wani::Operation::file_set_basic: {
             wani_file_basic_update update{};

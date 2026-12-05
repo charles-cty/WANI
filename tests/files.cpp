@@ -386,7 +386,6 @@ int main()
                 require(files.open(1, path, 1).status != 0, "Invalid path accepted");
             require(files.open(1, "data", 2).status == WANI_STATUS_ACCESS_DENIED, "Input write accepted");
             require(files.open(1, "new", WANI_CREATE_READ_WRITE).status == WANI_STATUS_ACCESS_DENIED, "Input read-write creation accepted");
-            require(files.open(2, "data", 1).status == WANI_STATUS_ACCESS_DENIED, "Output read accepted");
             const auto input = files.open(1, "nested/data", 1);
             require(input.status == 0, "Nested input open failed");
             char buffer[8]{};
@@ -435,6 +434,8 @@ int main()
             require(files.open(2, "result", 2).status != 0, "Existing output overwritten");
             require(CreateHardLinkW((root / "output" / "alias").c_str(), (root / "outside").c_str(), nullptr) != 0,
                 "Could not set up hard-link test");
+            require(files.open(2, "alias", WANI_CREATE_NEW | WANI_OVERWRITE_OUTPUT).status == WANI_STATUS_ACCESS_DENIED &&
+                fs::file_size(root / "outside") == 7, "Overwrite changed a hard-linked file");
             require(files.open(2, "alias", 2).status != 0, "Output hard link overwritten");
             require(files.open(2, "alias", WANI_CREATE_READ_WRITE).status != 0, "Output hard link opened for read-write");
             require(files.open(2, "alias", WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE).status != 0,

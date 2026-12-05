@@ -103,19 +103,22 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     }
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const bool create = writable_output(mode) || mode == WANI_CREATE_DIRECTORY;
-    if ((grant == WANI_INPUT_DIRECTORY && create) || (grant == WANI_OUTPUT_DIRECTORY && mode == WANI_OPEN_READ))
+    const bool remove = mode == WANI_OPEN_DELETE_FILE || mode == WANI_OPEN_DELETE_DIRECTORY ||
+        mode == WANI_OPEN_DELETE_PATH;
+    if (grant == WANI_INPUT_DIRECTORY && (create || remove || (open_mode & WANI_OUTPUT_DISPOSITION_MASK)))
         return {WANI_STATUS_ACCESS_DENIED};
     if (files_.size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
-    const auto status = root ? host::File::open_at(std::move(root), path, open_mode, file)
-                             : (grant == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file);
+    bool created = false;
+    const auto status = root ? host::File::open_at(std::move(root), path, open_mode, file, &created)
+                             : (grant == WANI_INPUT_DIRECTORY ? input_ : output_).open(path, open_mode, file, &created);
     if (status) return {status};
     const auto id = next_id_++;
     files_.emplace(id, File{std::make_shared<OpenFile>(OpenFile{std::move(file)}), grant,
         mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
-        (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0,
+        remove || (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0,
         (open_mode & WANI_CREATE_APPEND_ONLY) != 0, path_bytes});
-    return {WANI_STATUS_SUCCESS, id};
+    return {WANI_STATUS_SUCCESS, id | (created && (open_mode & WANI_OUTPUT_DISPOSITION_MASK) ? WANI_OUTPUT_CREATED : 0)};
 }
 
 FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length)
@@ -421,12 +424,12 @@ FileResult Files::set_delete_pending(std::uint32_t id, std::uint32_t mode)
     return found->second.opened->file.set_delete_pending(mode);
 }
 
-FileResult Files::rename(std::uint32_t id, std::string_view path)
+FileResult Files::rename(std::uint32_t id, std::string_view path, bool replace)
 {
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
-    return found->second.opened->file.rename(output_, path);
+    return found->second.opened->file.rename(output_, path, replace);
 }
 
 FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& update)

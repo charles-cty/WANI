@@ -17,7 +17,7 @@ is accepted without adding authority. Sharing can be read-only or all three
 share bits. The broker uses stricter read sharing and holds ancestors without
 delete sharing for the opened handle's lifetime.
 
-Both grants permit listing. The output grant permits exclusive creation of
+Both grants permit listing. The output grant permits creation of
 new files and directories. Each opened directory has its own
 host cursor, including repeated opens of a grant root. Directory handles count
 toward the session handle limit. Close or session exit releases the cursor and

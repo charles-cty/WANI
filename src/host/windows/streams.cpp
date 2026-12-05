@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/channel.hpp"
+#include "native.hpp"
 #include <windows.h>
 #include <winternl.h>
 #include <cstddef>
@@ -122,6 +123,43 @@ FileResult stdin_file_standard(bool redirected, void* buffer)
         static_cast<std::uint64_t>(native.size.QuadPart), native.links, native.deleted, native.directory, {}};
     std::memcpy(buffer, &result, sizeof(result));
     return {};
+}
+
+FileResult stdin_file_position(bool redirected, void* buffer)
+{
+    if (stdin_kind(redirected, false).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
+    LARGE_INTEGER zero{}, position{};
+    if (!SetFilePointerEx(standard_handle(0), zero, &position, FILE_CURRENT)) return {terminal_error()};
+    std::memcpy(buffer, &position.QuadPart, sizeof(position.QuadPart));
+    return {};
+}
+
+FileResult read_stdin_at(bool redirected, std::uint64_t offset, void* buffer, std::uint32_t length)
+{
+    if (stdin_kind(redirected, false).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
+    if (!length) return {};
+    const HANDLE input = standard_handle(0);
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    if (!SetFilePointerEx(input, position, nullptr, FILE_BEGIN)) return {terminal_error()};
+    DWORD count;
+    if (!ReadFile(input, buffer, length, &count, nullptr)) {
+        if (GetLastError() == ERROR_HANDLE_EOF) return {WANI_STATUS_END_OF_FILE};
+        return {terminal_error()};
+    }
+    return count ? FileResult{WANI_STATUS_SUCCESS, count} : FileResult{WANI_STATUS_END_OF_FILE};
+}
+
+FileResult stdin_read_only_section(bool redirected, std::uint64_t requested, std::uint32_t available, Object& section)
+{
+    wani_file_standard info{};
+    if (const auto queried = stdin_file_standard(redirected, &info); queried.status) return queried;
+    const auto bytes = requested ? requested : info.size;
+    if (!bytes || bytes > info.size) return {WANI_STATUS_INVALID_PARAMETER};
+    constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
+    if (bytes > (available & ~mask)) return {WANI_STATUS_QUOTA_EXCEEDED};
+    const auto status = read_only_file_section(standard_handle(0), bytes, section);
+    return {status, status ? 0 : static_cast<std::uint32_t>(bytes)};
 }
 
 static FileResult read_terminal_events(HANDLE handle, void* buffer, std::uint32_t capacity, std::uint32_t mode)

@@ -76,7 +76,7 @@ int main(int argc, char** argv)
         return CloseHandle(file) ? 0 : 4;
     }
     if (CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL) ||
-        GetLastError() != ERROR_ACCESS_DENIED) return 5;
+        GetLastError() != ERROR_NOT_SUPPORTED) return 5;
     if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 65540, NULL) ||
         GetLastError() != ERROR_INVALID_PARAMETER) return 6;
     HANDLE metadata = open_input(0);

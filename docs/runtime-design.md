@@ -44,7 +44,7 @@ encoded as an unsigned 32-bit value.
 
 | Import | Authority and behavior |
 | --- | --- |
-| `open` | Open a relative UTF-8 path from a grant or a directory listing handle for input data, metadata, directory listing, or exclusive output creation |
+| `open` | Open a relative UTF-8 path from a grant or a directory listing handle with the selected access and disposition |
 | `read` | Read at an explicit unsigned byte offset into a validated guest buffer |
 | `write` | Write from an owned copy of a validated guest buffer at an explicit offset |
 | `file_copy_range` | Copy a byte range between authorized file handles at explicit offsets |
@@ -92,12 +92,12 @@ encoded as an unsigned 32-bit value.
 | `file_query` | Query fixed-size metadata for an open file or directory |
 | `volume_query` | Query fixed-size metadata for the volume of an open file or directory |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
-| `file_delete_pending` | Set or clear a deletion mark on a newly created output file with delete access |
-| `file_rename` | Move a newly created output file with delete access to an unused path in the output grant |
+| `file_delete_pending` | Set or clear a deletion mark on an output object with delete access |
+| `file_rename` | Move an output object with delete access within the output grant |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `file_allocate` | Change a writable file's storage allocation within the session quota |
-| `file_make_sparse` | Enable sparse allocation on a newly created writable output file |
-| `file_clear_sparse` | Clear sparse allocation on a newly created writable output file |
+| `file_make_sparse` | Enable sparse allocation on a writable output file |
+| `file_clear_sparse` | Clear sparse allocation on a writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
 | `section_create` | Create an anonymous section or request a map-read capability backed by an open file |
@@ -175,7 +175,7 @@ file_query(handle:i32, kind:i32, result_out:i32) -> i32
 volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
 file_delete_pending(handle:i32, mode:i32) -> i32
-file_rename(handle:i32, path:i32, path_bytes:i32) -> i32
+file_rename(handle:i32, path:i32, length_and_flags:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
 file_make_sparse(handle:i32) -> i32
@@ -337,6 +337,10 @@ a pipe. Standard input requires the same grant and handle type as
 It requires the redirected input grant and writes a fixed record with file
 size, allocation size, link count, and standard flags. The query operates on
 the inherited handle and leaves its read position unchanged.
+`WANI_FILE_POSITION` queries the initial position. The NT adapter keeps the
+position for subsequent operations. `read` and `section_create` accept
+`WANI_DISK_STDIN` for the same disk input grant. The broker verifies the grant
+and stream type for each request.
 
 The Win32 standard-handle slots belong to the guest. The guest checks the
 input grant on first use and keeps the result for the session. Changing a
@@ -479,7 +483,7 @@ control. On a sparse file, the broker charges the logical file length before
 dispatch because the filesystem can allocate storage for its holes. The charge
 is in logical bytes and applies even if the native call fails. An empty or
 already dense file consumes no quota. Clearing preserves EOF and the guest
-file position. Both operations require a newly created output file with full
+file position. Both operations require an output file with full
 write access.
 
 `file_zero_range` takes inclusive start and exclusive end byte
@@ -632,7 +636,12 @@ mappings. An empty buffer performs no access. Invalid ranges trap before file
 dispatch, including invalid result pointers on operations that would otherwise
 fail.
 
-Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an existing input file; mode 2 creates a new output file. Parent directories must exist. Opens are case-insensitive and default to read sharing.
+Paths contain exactly `path_bytes` UTF-8 bytes, without a terminator. Embedded
+NUL bytes are rejected. Both slash forms separate components. Mode 1 opens an
+ordinary file for reading under either grant. It can create an empty output
+file with the open-or-create disposition. Mode 2 grants write access to an
+output file. Parent directories must exist. Opens are case-insensitive and
+default to read sharing.
 
 Mode 4 opens an existing file under either grant for metadata queries. The
 resulting handle cannot read or write file contents. This mode requires a
@@ -651,8 +660,17 @@ path selects the grant root. Mode 6 also accepts the explicit sharing mask
 described for modes 1 and 4. The handle can query file and volume metadata.
 Enumeration requires mode 3 or a newly created directory handle.
 
-Mode 7 exclusively creates a new output file with read and write access on
-the returned handle. The same write budget and extent limit as mode 2 apply.
+Mode 7 grants read and write access. Modes 2 and 7 create exclusively when
+the disposition field is zero. The other dispositions open an existing file,
+open or create, create or truncate, or truncate an existing file. An explicit
+disposition sets the high bit of the returned handle word when it creates a
+file. Mask the bit before using the ID. All writable output handles use the
+same write budget and extent limit.
+
+Modes 8, 9, and 10 open an existing output file, directory, or either object
+type for deletion or rename. They require a nonempty path. Mode 8 also
+accepts delete-on-close. The highest bit of `file_rename`'s last argument
+permits replacing a destination entry. The remaining bits give the path length.
 
 Modes 2 and 7 accept `WANI_CREATE_APPEND_ONLY` (bit 27). The Windows handle
 has append access. For a nonempty PAL write, the requested offset must equal
@@ -675,7 +693,7 @@ NT attribute bits left by 16. On Windows, the broker applies these flags in
 the native create call. Normal closure and session cleanup both release
 the host handle. Writes to temporary files count toward the same cumulative
 budget.
-The guest NT adapter accepts all three share flags for newly created files.
+The guest NT adapter accepts all three share flags for writable output files.
 It selects zero sharing or read sharing at the PAL according to the caller's
 `FILE_SHARE_READ` bit. The broker excludes other writers and delete opens.
 

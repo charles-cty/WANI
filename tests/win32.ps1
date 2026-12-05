@@ -30,6 +30,7 @@ try {
             for ($index = 0; $index -lt $large.Length; ++$index) { $large[$index] = ($index * 29 + 7) % 256 }
             [IO.File]::WriteAllBytes("$directory\input\large.bin", $large)
             if ($case -eq 'file-operations') {
+                [IO.File]::WriteAllText("$directory\output\lifecycle.bin", 'before')
                 [IO.File]::SetLastWriteTimeUtc("$directory\input\large.bin",
                     [DateTime]::new(2021, 7, 9, 0, 0, 0, [DateTimeKind]::Utc))
                 [IO.File]::SetAttributes("$directory\input\large.bin", 'Hidden, Archive')
@@ -136,6 +137,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $boundaryDirectory ('a' * 86)), 'X')
     Invoke-Application $Runtime @('run', "$BuildDirectory\win32-policy.wasm", "$policy\input", "$policy\output") $policy
     if (@(Get-ChildItem "$policy\output" -File).Count) { throw 'Denied operation created output' }
+    if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$policy\input\input.bin")) -cne '6142007AFF') {
+        throw 'Denied operation changed input'
+    }
     $quota = Join-Path $root 'quota'
     New-Item -ItemType Directory "$quota\input", "$quota\output" | Out-Null
     [IO.File]::WriteAllBytes("$quota\input\large.bin", [byte[]]::new(1MB + 1))

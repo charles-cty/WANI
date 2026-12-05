@@ -13,6 +13,37 @@ typedef struct CopyProgress {
     const BOOL* cancel;
 } CopyProgress;
 
+BOOL WINAPI MoveFileW(const WCHAR* source, const WCHAR* destination)
+{
+    return MoveFileExW(source, destination, MOVEFILE_COPY_ALLOWED);
+}
+
+BOOL WINAPI MoveFileWithProgressA(const char* source, const char* destination, LPPROGRESS_ROUTINE progress,
+    void* context, DWORD flags)
+{
+    WCHAR* wide_source = file_name_AtoW(source, TRUE);
+    if (!wide_source) return FALSE;
+    WCHAR* wide_destination = destination ? file_name_AtoW(destination, TRUE) : NULL;
+    const BOOL moved = (!destination || wide_destination) &&
+        MoveFileWithProgressW(wide_source, wide_destination, progress, context, flags);
+    const DWORD error = GetLastError();
+    HANDLE heap = GetProcessHeap();
+    if (wide_destination) HeapFree(heap, 0, wide_destination);
+    HeapFree(heap, 0, wide_source);
+    SetLastError(error);
+    return moved;
+}
+
+BOOL WINAPI MoveFileExA(const char* source, const char* destination, DWORD flags)
+{
+    return MoveFileWithProgressA(source, destination, NULL, NULL, flags);
+}
+
+BOOL WINAPI MoveFileA(const char* source, const char* destination)
+{
+    return MoveFileExA(source, destination, MOVEFILE_COPY_ALLOWED);
+}
+
 static DWORD report_copy(CopyProgress* progress, const COPYFILE2_MESSAGE* message, LARGE_INTEGER size,
     LARGE_INTEGER transferred, HANDLE input, HANDLE output)
 {

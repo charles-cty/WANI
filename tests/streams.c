@@ -24,6 +24,17 @@ static int check_disk_input(HANDLE input)
     DWORD count;
     if (!ReadFile(input, block, sizeof(block), &count, NULL) || count != 5 || block[0] != 0 || block[4] != 255 ||
         !GetFileSizeEx(input, &size) || size.QuadPart != 5) return 134;
+    const LARGE_INTEGER back = {.QuadPart = -2};
+    LARGE_INTEGER position;
+    if (!SetFilePointerEx(input, back, &position, FILE_CURRENT) || position.QuadPart != 3 ||
+        !ReadFile(input, block, 1, &count, NULL) || count != 1 || block[0] != 3) return 136;
+    HANDLE section = CreateFileMappingW(input, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+    if (!section) return 137;
+    volatile BYTE* view = MapViewOfFile(section, FILE_MAP_COPY, 0, 0, 0);
+    if (!view || !CloseHandle(section) || view[4] != 255) return 138;
+    view[4] = 10;
+    if (!ReadFile(input, block, 1, &count, NULL) || count != 1 || block[0] != 255 ||
+        !UnmapViewOfFile((void*)view)) return 139;
     if (!CloseHandle(input) || GetFileSizeEx(input, &size) || GetLastError() != ERROR_INVALID_HANDLE) return 135;
     return 0;
 }
@@ -168,6 +179,12 @@ int main(int argc, char** argv)
         DWORD expected = argv[1][0] == 'd' ? FILE_TYPE_DISK : FILE_TYPE_PIPE;
         if (GetFileType(input) != expected ||
             GetFileType((HANDLE)(ULONG_PTR)STD_INPUT_HANDLE) != expected) return 38;
+#ifdef __wasm__
+        LARGE_INTEGER position = {0};
+        if (expected == FILE_TYPE_PIPE &&
+            (SetFilePointerEx(input, position, NULL, FILE_BEGIN) || GetLastError() != ERROR_NOT_SUPPORTED))
+            return 140;
+#endif
         HANDLE previous;
         if (!SetStdHandleEx(STD_INPUT_HANDLE, NULL, &previous) || previous != input ||
             GetStdHandle(STD_INPUT_HANDLE) || GetFileType(input) != expected) return 47;

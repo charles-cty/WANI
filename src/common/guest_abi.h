@@ -22,6 +22,8 @@
 #define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
 #define WANI_INPUT_DIRECTORY 1u
 #define WANI_OUTPUT_DIRECTORY 2u
+/* Read-only disk stdin capability for read and section_create. */
+#define WANI_DISK_STDIN UINT32_MAX
 #define WANI_OPEN_READ 1u
 #define WANI_CREATE_NEW 2u
 #define WANI_OPEN_DIRECTORY 3u
@@ -29,6 +31,16 @@
 #define WANI_CREATE_DIRECTORY 5u
 #define WANI_OPEN_DIRECTORY_METADATA 6u
 #define WANI_CREATE_READ_WRITE 7u
+#define WANI_OPEN_DELETE_FILE 8u
+#define WANI_OPEN_DELETE_DIRECTORY 9u
+#define WANI_OPEN_DELETE_PATH 10u
+#define WANI_OPEN_EXISTING_OUTPUT 0x10000000u
+#define WANI_OPEN_OR_CREATE_OUTPUT 0x20000000u
+#define WANI_OVERWRITE_OUTPUT 0x30000000u
+#define WANI_TRUNCATE_OUTPUT 0x40000000u
+#define WANI_OUTPUT_DISPOSITION_MASK 0x70000000u
+/* Output opens with an explicit disposition set this bit when they create a file. */
+#define WANI_OUTPUT_CREATED WANI_LOCAL_HANDLE_BASE
 /* File attribute subset using NT bit values. */
 #define WANI_FILE_ATTR_READONLY 0x0001u
 #define WANI_FILE_ATTR_HIDDEN 0x0002u
@@ -58,7 +70,7 @@
 #define WANI_OPEN_SEQUENTIAL 0x02000000u
 #define WANI_OPEN_RANDOM 0x04000000u
 #define WANI_OPEN_IO_FLAGS (WANI_OPEN_WRITE_THROUGH | WANI_OPEN_SEQUENTIAL | WANI_OPEN_RANDOM)
-#define WANI_OPEN_FLAGS (WANI_CREATE_FLAGS | WANI_OPEN_SHARE_FLAGS | WANI_OPEN_IO_FLAGS)
+#define WANI_OPEN_FLAGS (WANI_CREATE_FLAGS | WANI_OPEN_SHARE_FLAGS | WANI_OPEN_IO_FLAGS | WANI_OUTPUT_DISPOSITION_MASK)
 #define WANI_LOCK_SHARED 1u
 #define WANI_LOCK_EXCLUSIVE 2u
 #define WANI_UNLOCK 3u
@@ -136,6 +148,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_EA_SIZE 13u
 #define WANI_FILE_REMOTE_PROTOCOL 14u
 #define WANI_FILE_STANDARD 15u
+#define WANI_FILE_POSITION 16u
 #define WANI_PATH_BASIC 0u
 #define WANI_PATH_QUERY_SHIFT 16u
 #define WANI_PATH_GRANT_MASK UINT32_C(0xffff)
@@ -308,7 +321,7 @@ typedef struct wani_file_remote_protocol {
     uint16_t version, major, minor, revision;
     uint32_t server_capabilities, share_capabilities, share_flags;
 } wani_file_remote_protocol;
-/* Handle 0 with WANI_FILE_STANDARD queries granted disk standard input. */
+/* Handle 0 queries granted disk stdin with WANI_FILE_STANDARD or WANI_FILE_POSITION. */
 WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. Access and write accept -1 to suppress
  * automatic updates for this open file. */
@@ -321,7 +334,8 @@ WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, cons
 #define WANI_DELETE_WHEN_UNUSED 1u
 #define WANI_DELETE_ON_OPEN_RELEASE 2u
 WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t mode);
-WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t path_bytes);
+#define WANI_RENAME_REPLACE UINT32_C(0x80000000)
+WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t length_and_flags);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_make_sparse") uint32_t wani_file_make_sparse(uint32_t handle);

@@ -82,6 +82,9 @@ nonzero section size selects a prefix within the file. Use the normal
 broker file operations to write or extend files. The section and its
 views can outlive the guest file handle.
 
+A disk stdin handle granted by `--stdin` supports the same mapping modes.
+Shared writable file mappings return `ERROR_NOT_SUPPORTED`.
+
 `FlushViewOfFile` accepts a range within a single live view. A zero size
 selects the remainder of the view. A flush succeeds on an anonymous view
 and keeps its shared contents. A read-only file view uses the host's mapped
@@ -139,12 +142,15 @@ Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREA
 
 Use `GENERIC_READ | GENERIC_WRITE` with `CREATE_NEW` to read and write a
 new output file through the same handle. Creation fails if the name exists.
-With `OPEN_ALWAYS` or `CREATE_ALWAYS`, an absent output file is created
-and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
+In the output grant, `OPEN_EXISTING` opens an existing file and `OPEN_ALWAYS`
+opens or creates one. With write access, `CREATE_ALWAYS` creates or truncates,
+and `TRUNCATE_EXISTING` truncates an existing file. The latter two truncate
+the securely opened file after validation. For an existing file, the two
+always modes succeed and set last error to `ERROR_ALREADY_EXISTS`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
-For new output files, share flags can include `FILE_SHARE_WRITE` and
+For writable output files, share flags can include `FILE_SHARE_WRITE` and
 `FILE_SHARE_DELETE`. WANI permits concurrent readers when `FILE_SHARE_READ`
 is set and retains exclusive control of writes and deletion while the output
 handle is open.
@@ -159,8 +165,8 @@ and `FILE_FLAG_RANDOM_ACCESS` on creation, open, and reopen. The broker passes
 these flags to the host open. A request with `FILE_FLAG_OPEN_REPARSE_POINT`
 still rejects reparse points under the directory grants.
 
-`CopyFileW/A`, `CopyFileExW/A`, and `CopyFile2` copy an ordinary input file to
-an absent output path. They copy the file data, basic timestamps, and the
+`CopyFileW/A`, `CopyFileExW/A`, and `CopyFile2` copy an ordinary file to
+the output grant. They copy the file data, basic timestamps, and the
 supported attributes. The narrow paths use the selected ANSI or OEM code page.
 Copies without progress or cancellation use `NtCopyFileChunk` to move data
 between the authorized handles in the broker.
@@ -171,7 +177,8 @@ A callback can continue, suppress later callbacks, stop and retain the output,
 or cancel and mark the new output for deletion. `CopyFile2` also accepts pause
 as a stop with `ERROR_REQUEST_PAUSED`. The optional cancellation flag is
 checked before opening the output and after transfers. Cancellation reports
-`ERROR_REQUEST_ABORTED` when cleanup succeeds. An existing output is rejected.
+`ERROR_REQUEST_ABORTED` when cleanup succeeds. Set `COPY_FILE_FAIL_IF_EXISTS`
+or pass true to the `CopyFile` fail-if-exists argument to preserve an existing output.
 An I/O failure can leave partial output from earlier successful transfers.
 
 For revocable deletion, add `DELETE` to the desired access when creating a
@@ -182,12 +189,14 @@ Combine delete and POSIX semantics to free the name when the marked handle
 and its duplicates close. Independently opened handles can still access the
 original file with their existing rights.
 
-A new output file created with `DELETE` access can also be renamed through
-`SetFileInformationByHandle(FileRenameInfo)`, with `ReplaceIfExists` set to
-false. `FileRenameInfoEx` accepts zero flags. Supply a counted DOS path to an
-unused name under the output grant and a null root-directory handle. The
-destination directory must exist. The original handle and its duplicates
-remain usable and report the new guest name.
+Use `MoveFileW/A` or `MoveFileExW/A` to rename a file or directory within the
+output grant. For a file move, `MOVEFILE_REPLACE_EXISTING` permits an existing
+destination. An open handle with `DELETE` access can also use
+`SetFileInformationByHandle(FileRenameInfo)` with `ReplaceIfExists`, or
+`FileRenameInfoEx` with zero flags or `FILE_RENAME_REPLACE_IF_EXISTS`.
+Supply a counted DOS path and a null root-directory handle. The destination
+parent must exist. Open handles and their duplicates remain usable after a move.
+`DeleteFileW/A` and `RemoveDirectoryW/A` remove an output file or empty directory by path.
 
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and

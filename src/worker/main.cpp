@@ -369,7 +369,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
     constexpr auto read_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ;
     if ((protect != PAGE_READONLY && protect != PAGE_WRITECOPY) || !(access & SECTION_MAP_READ) ||
         (access & ~read_access)) {
-        status = STATUS_ACCESS_DENIED;
+        status = STATUS_NOT_SUPPORTED;
         return nullptr;
     }
     if (bytes > WANI_MAX_MEMORY_BYTES) {
@@ -1183,13 +1183,15 @@ const char* file_rename(GuestVm& vm, const std::uint64_t* arguments, std::uint32
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
     const auto path = arguments[1];
-    const auto length = static_cast<std::uint32_t>(arguments[2]);
+    const auto length_and_flags = static_cast<std::uint32_t>(arguments[2]);
+    const auto length = length_and_flags & ~WANI_RENAME_REPLACE;
     if (!vm.can_access(path, length, false)) return invalid_memory;
     if (!length || length > WANI_MAX_PATH_BYTES) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     if (vm.read(path, channel.payload, length) < 0) return invalid_memory;
     wani::Request request{};
     request.operation = wani::Operation::file_rename;
     request.handle = handle;
+    request.flags = (length_and_flags & WANI_RENAME_REPLACE) != 0;
     request.length = length;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;

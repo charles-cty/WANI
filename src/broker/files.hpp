@@ -39,7 +39,7 @@ public:
     FileResult lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode);
     FileResult set_basic(std::uint32_t id, const wani_file_basic_update& update);
     FileResult set_delete_pending(std::uint32_t id, std::uint32_t mode);
-    FileResult rename(std::uint32_t id, std::string_view path);
+    FileResult rename(std::uint32_t id, std::string_view path, bool replace = false);
     FileResult query_directory(std::uint32_t id, std::uint32_t options,
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size(); }

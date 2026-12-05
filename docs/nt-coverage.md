@@ -15,7 +15,7 @@ supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Read an existing input file, open a file for metadata, open a directory, or exclusively create an output file or directory by grant path or by name relative to a directory listing handle |
+| `NtCreateFile` | Open a file or directory under a grant, including output creation, writable opens, truncation, and opens with delete access |
 | `NtOpenFile` | Open existing files and directories by grant path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
@@ -79,11 +79,11 @@ directory and its volume. Enumeration requires a separate listing handle.
 Backup-intent mode can also open an ordinary file for metadata. A trailing
 separator requires a directory.
 
-Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
-same handle needs both operations. The broker still uses exclusive creation.
-`FILE_OPEN_IF` and `FILE_OVERWRITE_IF` can create an absent output file.
-They return `STATUS_ACCESS_DENIED` on an existing-file name collision.
-New output files accept any combination of the three NT share flags. The
+Use `GENERIC_READ | GENERIC_WRITE` for an output file when the same handle
+needs both operations. The output grant supports `FILE_CREATE`, writable
+`FILE_OPEN`, `FILE_OPEN_IF`, `FILE_OVERWRITE_IF`, and `FILE_OVERWRITE`.
+Output mutation is limited to the output grant. Writable output files accept
+any combination of the three NT share flags. The
 broker permits concurrent readers only when `FILE_SHARE_READ` is set. It
 excludes concurrent writers and delete opens. New files support the read-only,
 hidden, system, archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE`
@@ -143,6 +143,9 @@ Pass null event and key pointers and set flags to zero.
 `NtQueryInformationFile(FileStandardInformation)` also accepts a live disk
 stdin handle granted by `--stdin`. It reports the underlying file's EOF,
 allocation size, and standard metadata without consuming input.
+`FilePositionInformation` queries or sets the position on the same handle.
+Disk stdin accepts explicit-offset reads and read-only or copy-on-write
+section creation.
 
 The guest treats synchronous file and directory handles as signaled because
 their operations complete before control returns to the caller. The wait uses
@@ -215,9 +218,8 @@ of the backing open file. Local files return `STATUS_INVALID_PARAMETER`.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
-are rejected. Deletion by path, directory rename, overwrite of existing output
-files, writable ordinary file mapping, asynchronous I/O, process creation, registry access, and
-named synchronization objects are outside this implementation.
+are rejected. Shared writable file mappings, asynchronous I/O, process creation,
+registry access, and named synchronization objects are outside this implementation.
 
 ## Handle attributes
 
@@ -581,8 +583,8 @@ original implementations through the guest NT layer.
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Transfer data at an explicit offset on a synchronous file | `ReadFile` and `WriteFile` with `OVERLAPPED` and a null event, `GetOverlappedResult`, and `GetOverlappedResultEx` | `NtReadFile` and `NtWriteFile` complete the status block inline. `NtWaitForSingleObject` reports the idle handle as signaled | `read` and `write` for data and guest handle state for the wait |
 | Append to a newly created output | `CreateFileW/A` or `CreateFile2` with `FILE_APPEND_DATA` and optional `GENERIC_READ` | `NtCreateFile` with append-only access, then `NtWriteFile` at EOF | `open` with append access and the existing `write` |
-| Create an absent output file | `CreateFileW` or `CreateFile2` with `OPEN_ALWAYS` or `CREATE_ALWAYS` | `NtCreateFile` with `FILE_OPEN_IF` or `FILE_OVERWRITE_IF` under the exclusive creation policy | `open` in the existing creation modes |
-| Copy an ordinary input file to an absent output path | `CopyFileW/A`, `CopyFileExW/A`, or `CopyFile2`, with progress and cancellation on the extended calls | `NtCopyFileChunk` for copies without progress or cancellation. Calls with either use synchronous reads and writes and can set file disposition | `file_copy_range` or `read` and `write`, plus metadata services |
+| Open, create, or truncate an output file | `CreateFileW/A` or `CreateFile2` with the selected disposition | `NtCreateFile` under the output grant | `open` in the corresponding output mode |
+| Copy an ordinary file to the output grant | `CopyFileW/A`, `CopyFileExW/A`, or `CopyFile2`, with progress and cancellation on the extended calls | `NtCopyFileChunk` for copies without progress or cancellation. Calls with either use synchronous reads and writes and can set file disposition | `file_copy_range` or `read` and `write`, plus metadata services |
 | Duplicate or move a file or directory handle | `DuplicateHandle` with `DUPLICATE_SAME_ACCESS` and optional `DUPLICATE_CLOSE_SOURCE` | `NtDuplicateObject` validates process rights and shares the open file state | `file_duplicate` and `close` |
 | Convert the current process pseudohandle to a regular handle | `DuplicateHandle` with `GetCurrentProcess()` as the source handle | `NtDuplicateObject` creates a guest process handle with the selected access | Guest handle state |
 | Compare two handles | `CompareObjectHandles` | `NtCompareObjects` compares the identity of the objects referenced by the handles | Guest handle state |
@@ -615,7 +617,7 @@ original implementations through the guest NT layer.
 | Exit the current process | `ExitProcess` and `TerminateProcess` on the current process | `RtlExitUserProcess` and `NtTerminateProcess` | `process_exit` |
 | Create a disposable output file | `CreateFileW` or `CreateFile2` with `CREATE_NEW` and `FILE_FLAG_DELETE_ON_CLOSE` | `NtCreateFile` with `FILE_CREATE` and `FILE_DELETE_ON_CLOSE` | `open` with the delete-on-close option |
 | Mark or unmark a new output for deletion | `SetFileInformationByHandle` with `FileDispositionInfo` or `FileDispositionInfoEx` | `NtSetInformationFile` with either disposition class. The extended class also accepts delete with POSIX semantics | `open` with delete access and `file_delete_pending` |
-| Move a new output file to an unused path in the output grant | `SetFileInformationByHandle(FileRenameInfo)` or `FileRenameInfoEx` with zero flags | `NtSetInformationFile` with `FileRenameInformation` or `FileRenameInformationEx` | `open` with delete access and `file_rename` |
+| Rename or remove an object in the output grant | `MoveFileW/A`, `MoveFileExW/A` with optional replacement, `DeleteFileW/A`, and `RemoveDirectoryW/A` | `NtOpenFile` or `NtCreateFile` with delete access, followed by rename, disposition, or close | `open`, `file_rename`, and `file_delete_pending` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
 | Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, `FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat, LX stat, or case sensitivity selector |
@@ -702,7 +704,7 @@ number of PAL operations needed.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O with sequential and explicit-offset transfers, file completion queries, metadata-only opens, exclusive creation, append-only output, file copy to an absent output path with progress and cancellation, delete-on-close, revocable deletion, name reuse while an independent handle is still open, cross-directory rename for new files, seek, resize, enabling and clearing sparse allocation, copy by allocated ranges, range zeroing, directory enumeration with and without cursor updates, and immediate byte-range locks under grants | Replacing existing outputs, directory rename, removal by path, and asynchronous I/O |
+| File and directory access | Native and WASM tests cover synchronous I/O, output creation and truncation, rename with optional replacement, deletion of files and empty directories by path, and synchronous copy with progress and cancellation. The broker suite also checks grant boundaries and rejects writable opens of existing hard-linked files | Asynchronous I/O, `ReplaceFile` backup and metadata merge semantics |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat, LX stat, and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |

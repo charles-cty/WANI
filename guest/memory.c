@@ -98,10 +98,13 @@ NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJEC
         attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
 
-    uint32_t id;
-    if ((uintptr_t)file >= WANI_LOCAL_HANDLE_BASE) return STATUS_INVALID_HANDLE;
+    uint32_t id, file_id = 0;
+    if (file) {
+        const NTSTATUS status = wani_section_file_id(file, &file_id);
+        if (status) return status;
+    }
     const NTSTATUS status = (NTSTATUS)wani_section_create(size ? size->QuadPart : 0, protect, access,
-        HandleToULong(file), &id);
+        file_id, &id);
     if (!status) *section = (HANDLE)(uintptr_t)id;
     return status;
 }

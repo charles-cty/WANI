@@ -85,11 +85,17 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
 }
 
 NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mode, ULONG type_options,
-    UniqueHandle& result, std::uint32_t open_flags = 0, ACCESS_MASK metadata_access = 0)
+    UniqueHandle& result, std::uint32_t open_flags = 0, ACCESS_MASK metadata_access = 0, bool* created = nullptr)
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
     const bool writable = mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
-    const bool create = writable || mode == WANI_CREATE_DIRECTORY;
+    const auto disposition = open_flags & WANI_OUTPUT_DISPOSITION_MASK;
+    const bool remove = mode == WANI_OPEN_DELETE_FILE || mode == WANI_OPEN_DELETE_DIRECTORY ||
+        mode == WANI_OPEN_DELETE_PATH;
+    ULONG native_disposition = writable || mode == WANI_CREATE_DIRECTORY ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */;
+    if (disposition == WANI_OPEN_EXISTING_OUTPUT || disposition == WANI_TRUNCATE_OUTPUT) native_disposition = 1;
+    if (disposition == WANI_OPEN_OR_CREATE_OUTPUT || disposition == WANI_OVERWRITE_OUTPUT)
+        native_disposition = 3; // FILE_OPEN_IF. Validate the object before truncating.
     UNICODE_STRING string{};
     string.Buffer = const_cast<PWSTR>(name.data());
     string.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
@@ -103,15 +109,16 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     if (writable) access |= (open_flags & WANI_CREATE_APPEND_ONLY) ? FILE_APPEND_DATA : FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     ULONG options = synchronous_nonalert | open_reparse_point | type_options;
-    if (open_flags & WANI_CREATE_DELETE_ON_CLOSE) options |= delete_on_close;
+    if (native_disposition == 2 && (open_flags & WANI_CREATE_DELETE_ON_CLOSE)) options |= delete_on_close;
     if (open_flags & WANI_OPEN_WRITE_THROUGH) options |= FILE_WRITE_THROUGH;
     if (open_flags & WANI_OPEN_SEQUENTIAL) options |= FILE_SEQUENTIAL_ONLY;
     if (open_flags & WANI_OPEN_RANDOM) options |= FILE_RANDOM_ACCESS;
-    if (open_flags & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) access |= DELETE;
+    if (remove || (open_flags & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE))) access |= DELETE;
     ULONG file_attributes = (open_flags >> WANI_CREATE_ATTR_SHIFT) & WANI_CREATE_ATTRIBUTES;
     if (open_flags & WANI_CREATE_TEMPORARY) file_attributes |= FILE_ATTRIBUTE_TEMPORARY;
     if (!file_attributes) file_attributes = FILE_ATTRIBUTE_NORMAL;
     ULONG sharing = (open_flags & WANI_CREATE_NO_SHARING) ? 0 : FILE_SHARE_READ;
+    if (remove) sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     if (open_flags & WANI_OPEN_SHARING) {
         sharing = 0;
         if (open_flags & WANI_OPEN_SHARE_READ) sharing |= FILE_SHARE_READ;
@@ -119,15 +126,34 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
         if (open_flags & WANI_OPEN_SHARE_DELETE) sharing |= FILE_SHARE_DELETE;
     }
     const auto status = NtCreateFile(&opened, access, &attributes, &io, nullptr,
-        file_attributes, sharing, create ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */, options, nullptr, 0);
+        file_attributes, sharing, native_disposition, options, nullptr, 0);
     if (status < 0) return status;
-    result.reset(opened);
+    UniqueHandle file(opened);
     FILE_ATTRIBUTE_TAG_INFO tag{};
     if (!GetFileInformationByHandleEx(opened, FileAttributeTagInfo, &tag, sizeof(tag)) ||
         (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || GetFileType(opened) != FILE_TYPE_DISK) {
-        result.reset();
         return static_cast<NTSTATUS>(WANI_STATUS_ACCESS_DENIED);
     }
+    const bool new_file = io.Information == 2; // FILE_CREATED
+    if (writable && !new_file) {
+        FILE_STANDARD_INFO standard{};
+        if (!GetFileInformationByHandleEx(opened, FileStandardInfo, &standard, sizeof(standard)))
+            return static_cast<NTSTATUS>(WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX));
+        if (standard.NumberOfLinks != 1) return static_cast<NTSTATUS>(WANI_STATUS_ACCESS_DENIED);
+    }
+    if ((disposition == WANI_OVERWRITE_OUTPUT || disposition == WANI_TRUNCATE_OUTPUT) && !new_file) {
+        FILE_END_OF_FILE_INFO end{};
+        if (!SetFileInformationByHandle(opened, FileEndOfFileInfo, &end, sizeof(end)))
+            return static_cast<NTSTATUS>(WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX));
+    }
+    if (native_disposition != 2 && (open_flags & WANI_CREATE_DELETE_ON_CLOSE)) {
+        BOOLEAN remove_on_close = TRUE;
+        const auto marked = NtSetInformationFile(opened, &io, &remove_on_close, sizeof(remove_on_close),
+            static_cast<FILE_INFORMATION_CLASS>(13)); // FileDispositionInformation
+        if (marked < 0) return marked;
+    }
+    if (created) *created = new_file;
+    result = std::move(file);
     return 0;
 }
 
@@ -166,28 +192,30 @@ File File::grant(const std::filesystem::path& path)
     return result;
 }
 
-std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result) const
+std::uint32_t File::open(std::string_view path, std::uint32_t mode, File& result, bool* created) const
 {
-    return open_path(path, mode, result, false);
+    return open_path(path, mode, result, false, created);
 }
 
 std::uint32_t File::open_at(std::shared_ptr<const File> directory, std::string_view path,
-    std::uint32_t mode, File& result)
+    std::uint32_t mode, File& result, bool* created)
 {
-    const auto status = directory->open(path, mode, result);
+    const auto status = directory->open(path, mode, result, created);
     if (!status) result.root_ = std::move(directory);
     return status;
 }
 
-std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, File& result, bool path_query) const
+std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, File& result, bool path_query,
+    bool* created) const
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const bool trailing_separator = path_query && path.size() > 1 && (path.back() == '/' || path.back() == '\\');
     if (trailing_separator) path.remove_suffix(1);
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY ||
-        mode == WANI_OPEN_DIRECTORY_METADATA;
+        mode == WANI_OPEN_DIRECTORY_METADATA || mode == WANI_OPEN_DELETE_DIRECTORY;
     const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA || path_query);
-    const ULONG type_options = directory || root || trailing_separator ? directory_file : path_query ? 0 : non_directory_file;
+    const ULONG type_options = directory || root || trailing_separator ? directory_file :
+        path_query || mode == WANI_OPEN_DELETE_PATH ? 0 : non_directory_file;
     std::vector<std::wstring> parts;
     if (!root && !components(path, parts)) return WANI_STATUS_INVALID_PARAMETER;
     HANDLE parent = NativeAccess::get(object_);
@@ -195,7 +223,7 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     if (const auto status = open_parent(parent, parts, ancestors)) return status;
     UniqueHandle file;
     const auto status = relative_open(parent, parts.empty() ? L"" : parts.back(), mode, type_options, file,
-        open_mode & WANI_OPEN_FLAGS);
+        open_mode & WANI_OPEN_FLAGS, 0, created);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
     result.ancestors_ = ancestors.empty() ? nullptr : std::make_shared<const std::vector<Object>>(std::move(ancestors));
@@ -216,7 +244,7 @@ std::uint32_t File::reopen(std::uint32_t open_mode, File& result) const
     return WANI_STATUS_SUCCESS;
 }
 
-FileResult File::rename(const File& grant, std::string_view path)
+FileResult File::rename(const File& grant, std::string_view path, bool replace)
 {
     std::vector<std::wstring> parts;
     if (!components(path, parts)) return {WANI_STATUS_INVALID_PARAMETER};
@@ -237,6 +265,7 @@ FileResult File::rename(const File& grant, std::string_view path)
         WCHAR name[255];
     } info{};
     static_assert(offsetof(Rename, name) == offsetof(FILE_RENAME_INFO, FileName));
+    info.replace = replace;
     info.root = moving ? parent : nullptr;
     info.name_bytes = static_cast<ULONG>(parts.back().size() * sizeof(WCHAR));
     memcpy(info.name, parts.back().data(), info.name_bytes);
@@ -305,17 +334,16 @@ FileResult File::information(wani_file_info& info) const
 
 std::uint32_t File::read_only_section(std::uint64_t bytes, Object& result) const
 {
-    const auto process = GetCurrentProcess();
-    HANDLE handle = nullptr;
-    if (!DuplicateHandle(process, NativeAccess::get(object_), process, &handle,
-        FILE_READ_DATA, FALSE, 0))
-        return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
-    UniqueHandle file(handle);
+    return read_only_file_section(NativeAccess::get(object_), bytes, result);
+}
+
+std::uint32_t read_only_file_section(HANDLE source, std::uint64_t bytes, Object& result)
+{
     LARGE_INTEGER size{};
     size.QuadPart = static_cast<LONGLONG>(bytes);
     HANDLE section = nullptr;
     const auto status = NtCreateSection(&section, SECTION_MAP_READ, nullptr, &size, PAGE_READONLY, SEC_COMMIT,
-        file.get());
+        source);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result = NativeAccess::adopt(section);
     return WANI_STATUS_SUCCESS;

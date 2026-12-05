@@ -25,14 +25,14 @@ use Windows-local paths.
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
 | Win32 application | `win32_application` and `wasm64_win32_application`: native and WASM builds of identical sources, including file I/O, policy, heap, virtual memory, and guest CPU accounting |
-| Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, disk stdin size queries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
+| Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, disk stdin queries, seeking and copy-on-write mapping, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | Process image name | `win32_application` and `wasm64_win32_application` compare `ProcessImageFileName` buffer sizing, query rights, and `UNICODE_STRING` layout with native Windows |
 | Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
 | Complete WINE file, volume, memory, process, sync, and bcryptprimitives translation units | `prepare-wine.ps1` copies the full pinned sources and applies the reviewed patches |
-| Expanded NT file operations | `win32_application` and `wasm64_win32_application` compare file metadata, timestamp suppression across duplicate handles, seek, resize, flush, direct NT offsets, append, POSIX deletion and name reuse, and file copy progress and cancellation with native Windows. The same suites check short range copies, EOF, and file positions. `file_authority` checks resize rights, range copy rights, and write quotas |
+| Expanded NT file operations | `win32_application` and `wasm64_win32_application` compare file metadata, timestamp suppression across duplicate handles, seek, resize, flush, direct NT offsets, append, POSIX deletion, output truncation, replacement by rename, deletion by path, and file copy progress and cancellation with native Windows. The same suites check short range copies, EOF, and file positions. `file_authority` checks resize rights, range copy rights, and write quotas |
 | Volume capacity | `directory`: native, wasm32, and wasm64 volume queries check allocation geometry, caller and volume free-space fields, and short and oversized buffers |
 | Directory enumeration | `directory`: native, wasm32, and wasm64 direct NT comparisons, including queries that preserve a shared cursor. Native and wasm32 Win32 tests check the scanner against a filesystem listing. Guest policy tests check heap exhaustion and recovery and reparse denial |
 

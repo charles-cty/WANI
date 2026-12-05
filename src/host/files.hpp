@@ -23,9 +23,9 @@ public:
     // Validation and secure resolution are one operation. Empty directory paths
     // reopen the grant with an independent cursor. Mode uses the existing ABI.
     // Failure leaves result unchanged. Success retains all authority anchors.
-    std::uint32_t open(std::string_view path, std::uint32_t mode, File& result) const;
+    std::uint32_t open(std::string_view path, std::uint32_t mode, File& result, bool* created = nullptr) const;
     static std::uint32_t open_at(std::shared_ptr<const File> directory, std::string_view path,
-        std::uint32_t mode, File& result);
+        std::uint32_t mode, File& result, bool* created = nullptr);
     std::uint32_t reopen(std::uint32_t mode, File& result) const;
     FileResult read(std::uint64_t offset, void* buffer, std::uint32_t length) const;
     FileResult write(std::uint64_t offset, const void* buffer, std::uint32_t length) const;
@@ -61,12 +61,13 @@ public:
     FileResult lock_range(std::uint64_t offset, std::uint64_t length, std::uint32_t mode) const;
     FileResult set_basic(const wani_file_basic_update& update) const;
     FileResult set_delete_pending(std::uint32_t mode) const;
-    FileResult rename(const File& grant, std::string_view path);
+    FileResult rename(const File& grant, std::string_view path, bool replace = false);
     // Produces the selected NT records directly in the caller's buffer.
     FileResult query_directory(std::uint32_t options, const void* mask,
         std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;
 private:
-    std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query) const;
+    std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query,
+        bool* created = nullptr) const;
     Object object_;
     std::shared_ptr<const std::vector<Object>> ancestors_;
     std::shared_ptr<const File> root_;

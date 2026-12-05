@@ -404,7 +404,7 @@ static int check_process_handles(void)
     DWORD after;
     CHECK(GetProcessHandleCount(current, &after) && after == count);
 #ifdef __wasm__
-    CHECK(!OpenProcess(PROCESS_SET_QUOTA, FALSE, id) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!OpenProcess(PROCESS_SET_QUOTA, FALSE, id) && GetLastError() == ERROR_NOT_SUPPORTED);
     CHECK(!OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, id ^ 1u) && GetLastError() == ERROR_INVALID_PARAMETER);
 #endif
     return 0;
@@ -632,10 +632,8 @@ static int check_file_open_options(void)
     LARGE_INTEGER offset = {0};
     CHECK(SetFilePointerEx(output, offset, &offset, FILE_CURRENT) && offset.QuadPart == 3);
     CHECK(!WriteFile(reader, "X", 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
-#ifdef __wasm__
-    CHECK(CreateFileW(path, GENERIC_READ, sharing, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE &&
-        GetLastError() == ERROR_ACCESS_DENIED);
-#endif
+    HANDLE shared_reader = CreateFileW(path, GENERIC_READ, sharing, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(shared_reader != INVALID_HANDLE_VALUE && CloseHandle(shared_reader));
     CHECK(CloseHandle(reader) && CloseHandle(output));
     CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
     output = CreateFileW(path, GENERIC_WRITE | DELETE, sharing, NULL, CREATE_NEW,

@@ -352,7 +352,7 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
     constexpr auto allowed_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
     if (!bytes || bytes > INT64_MAX - mask) return STATUS_INVALID_PARAMETER;
     if (protect != PAGE_READONLY && protect != PAGE_READWRITE) return STATUS_INVALID_PAGE_PROTECTION;
-    if (access & ~allowed_access) return STATUS_ACCESS_DENIED;
+    if (access & ~allowed_access) return STATUS_NOT_SUPPORTED;
     bytes = (bytes + mask) & ~mask;
     VmLock locked(lock_);
     if (!can_add_section(bytes)) return STATUS_QUOTA_EXCEEDED;

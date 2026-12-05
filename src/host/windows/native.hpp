@@ -6,6 +6,8 @@
 #include <utility>
 
 namespace wani::host {
+std::uint32_t read_only_file_section(HANDLE file, std::uint64_t bytes, Object& result);
+
 struct NativeAccess {
     static void bind(Channel& channel, HANDLE input, HANDLE output) noexcept
     {

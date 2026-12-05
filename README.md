@@ -45,11 +45,11 @@ The application build script uses Clang from Windows WASI SDK 34 by default.
 Pass `-ZigExecutable` to compile the application with `zig cc`.
 Win32 file, directory, and stream operations go through WINE and the guest NT
 adapter to the broker. Application paths use the `input/` and `output/` grant
-prefixes. The input grant permits reads, the output grant permits creation of
-new files, and both grants permit directory enumeration.
+prefixes. The input grant permits reads. The output grant permits file creation,
+mutation, and removal. Both grants permit directory enumeration.
 
 The SDK targets wasm32 and wasm64 C code and supports basic Win32 threading,
-anonymous shared mappings, and read-only file mappings. It links functions
+anonymous shared mappings, and read-only and copy-on-write file mappings. It links functions
 from the complete WINE file, volume, memory, process, synchronization, and
 bcryptprimitives translation units. See the [NT coverage guide](docs/nt-coverage.md)
 for supported entry points and modes, and the [runtime contract](docs/runtime-design.md)

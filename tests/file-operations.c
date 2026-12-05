@@ -690,6 +690,46 @@ static int check_sparse_file(void)
     return 0;
 }
 
+static int check_output_lifecycle(void)
+{
+    const WCHAR original[] = L"output/lifecycle.bin";
+    const WCHAR replacement[] = L"output/lifecycle.tmp";
+    LARGE_INTEGER size;
+    HANDLE file = CreateFileW(original, GENERIC_READ, FILE_SHARE_READ, NULL,
+        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(GetFileSizeEx(file, &size) && size.QuadPart == 6 && CloseHandle(file));
+    file = CreateFileW(original, GENERIC_WRITE, FILE_SHARE_READ, NULL, TRUNCATE_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &size) && !size.QuadPart && CloseHandle(file));
+    file = CreateFileW(original, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetLastError() == ERROR_ALREADY_EXISTS);
+    DWORD count;
+    CHECK(WriteFile(file, "old", 3, &count, NULL) && count == 3 && CloseHandle(file));
+    file = CreateFileW(replacement, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetLastError() == ERROR_SUCCESS);
+    CHECK(WriteFile(file, "new", 3, &count, NULL) && count == 3 && CloseHandle(file));
+    CHECK(!MoveFileExW(replacement, original, 0) && GetLastError() == ERROR_ALREADY_EXISTS);
+    CHECK(MoveFileExW(replacement, original, MOVEFILE_REPLACE_EXISTING));
+    file = CreateFileW(original, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL);
+    char data[4];
+    CHECK(file != INVALID_HANDLE_VALUE && ReadFile(file, data, sizeof(data), &count, NULL) &&
+        count == 3 && data[0] == 'n' && data[1] == 'e' && data[2] == 'w');
+    CHECK(CloseHandle(file) && DeleteFileW(original));
+    CHECK(CreateDirectoryW(L"output/staging", NULL));
+    CHECK(MoveFileA("output/staging", "output/ready"));
+    CHECK(CreateDirectoryW(L"output/ready/child", NULL));
+    CHECK(!RemoveDirectoryW(L"output/ready") && GetLastError() == ERROR_DIR_NOT_EMPTY);
+    CHECK(RemoveDirectoryW(L"output/ready/child") && RemoveDirectoryW(L"output/ready"));
+#ifdef __wasm__
+    CHECK(!DeleteFileW(L"input/input.bin") && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!MoveFileExW(L"output/a", L"output/b", MOVEFILE_DELAY_UNTIL_REBOOT) &&
+        GetLastError() == ERROR_NOT_SUPPORTED);
+#endif
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') {
@@ -923,12 +963,6 @@ int main(int argc, char** argv)
     const HANDLE occupied = CreateFileW(full, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(occupied == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS);
-#ifdef __wasm__
-    CHECK(CreateFileW(full, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
-    CHECK(CreateFileW(full, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
-#endif
     CHECK(GetFileAttributesExW(leaf, GetFileExInfoStandard, &attributes));
     CHECK(attributes.nFileSizeHigh == 0 && attributes.nFileSizeLow == 7);
     CHECK(attributes.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN);
@@ -1017,9 +1051,9 @@ int main(int argc, char** argv)
     COPYFILE2_EXTENDED_PARAMETERS copy_parameters = {sizeof(copy_parameters), COPY_FILE_FAIL_IF_EXISTS, NULL, NULL, NULL};
     CHECK(CopyFile2(L"input/input.bin", copied_path, &copy_parameters) == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
 #ifdef __wasm__
-    CHECK(!CopyFileW(L"input/input.bin", copied_path, FALSE) && GetLastError() == ERROR_ACCESS_DENIED);
     CHECK(!CopyFileExW(L"input/input.bin", L"output/unsupported.bin", NULL, NULL, NULL, COPY_FILE_RESTARTABLE) &&
         GetLastError() == ERROR_NOT_SUPPORTED);
 #endif
-    return check_copy_progress();
+    const int lifecycle_error = check_output_lifecycle();
+    return lifecycle_error ? lifecycle_error : check_copy_progress();
 }
