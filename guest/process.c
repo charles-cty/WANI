@@ -34,13 +34,22 @@ NTSTATUS WINAPI BCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, UCHAR* buffer, ULON
     return fill_random_bytes(buffer, length);
 }
 
-/* The VM manager commits heap storage. Free private regions keep
- * their owner until the heap is destroyed. */
+/* Free private blocks retain their owner and capacity until heap destruction.
+ * Native heaps can return backing pages without losing that capacity. */
 #define HEAP_BLOCK_FREE UINT32_MAX
+/* SPARSE requires commitment before reuse. TRIMMED means that every complete
+ * payload page is already decommitted; merging blocks clears that guarantee. */
+#define HEAP_BLOCK_SPARSE 1u
+#define HEAP_BLOCK_TRIMMED 2u
+#define HEAP_CACHE_BYTES (256u * 1024u)
+#define HEAP_SPARSE_CACHE_BYTES (32u * 1024u * 1024u)
+#define HEAP_SPARSE_CACHE_COUNT 32u
+#define HEAP_TRIM_BATCH_BYTES (64u * 1024u)
 static const HANDLE process_heap = (HANDLE)(uintptr_t)1;
 typedef struct __attribute__((aligned(16))) HeapBlock {
     uint32_t capacity;
     uint32_t size;
+    uint32_t flags;
     struct HeapBlock* next;
     HANDLE owner;
     void* arena;
@@ -52,6 +61,7 @@ typedef struct PrivateHeap {
 static HeapBlock* blocks;
 static PrivateHeap* private_heaps;
 static WaniMutex heap_mutex;
+static SIZE_T pending_trim_bytes;
 _Static_assert(sizeof(HeapBlock) % 16 == 0, "Heap block alignment");
 
 void wani_mutex_lock(WaniMutex* mutex)
@@ -84,21 +94,118 @@ static PrivateHeap** find_private_heap(HANDLE heap)
     return link;
 }
 
-static HeapBlock* find_live_block(HANDLE heap, const void* pointer)
+static HeapBlock* find_live_block(HANDLE heap, const void* pointer, HeapBlock** previous)
 {
-    for (HeapBlock* block = blocks; block; block = block->next)
+    HeapBlock* before = NULL;
+    for (HeapBlock* block = blocks; block; before = block, block = block->next) {
+        if (previous) *previous = before;
         if (block + 1 == pointer && block->owner == heap && block->size != HEAP_BLOCK_FREE) return block;
+    }
     return NULL;
 }
 
 BOOL wani_heap_contains(const void* pointer, size_t minimum)
 {
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
-    const HeapBlock* block = find_live_block(process_heap, pointer);
+    const HeapBlock* block = find_live_block(process_heap, pointer, NULL);
     return block && minimum <= block->size;
 }
 
-static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
+static void trim_heap(BOOL pressure)
+{
+    if (sizeof(void*) == 4) return;
+    pending_trim_bytes = 0;
+    SIZE_T cache = pressure ? 0 : HEAP_CACHE_BYTES;
+    SIZE_T sparse_bytes = pressure ? 0 : HEAP_SPARSE_CACHE_BYTES;
+    unsigned sparse_count = pressure ? 0 : HEAP_SPARSE_CACHE_COUNT;
+    HeapBlock** link = &blocks;
+    while (*link) {
+        HeapBlock* block = *link;
+        if (block->size != HEAP_BLOCK_FREE) {
+            link = &block->next;
+            continue;
+        }
+        const BOOL whole_arena = !block->owner && block->arena == block &&
+            (!block->next || block->next->arena != block->arena);
+        const uintptr_t mask = WANI_VM_PAGE_BYTES - 1;
+        const uintptr_t start = ((uintptr_t)(block + 1) + mask) & ~mask;
+        const uintptr_t end = ((uintptr_t)(block + 1) + block->capacity) & ~mask;
+        const SIZE_T reclaimable = whole_arena ? sizeof(*block) + block->capacity :
+            (end > start ? end - start : 0);
+        if (!(block->flags & HEAP_BLOCK_SPARSE) && reclaimable <= cache) {
+            cache -= reclaimable;
+        } else if (whole_arena && (!sparse_count || reclaimable > sparse_bytes)) {
+            HeapBlock* next = block->next;
+            wani_vm_range range = {(uintptr_t)block, 0};
+            if (wani_vm_free(&range, MEM_RELEASE)) __builtin_trap();
+            *link = next;
+            continue;
+        } else {
+            if (whole_arena) {
+                --sparse_count;
+                sparse_bytes -= reclaimable;
+            }
+            if (end > start && !(block->flags & HEAP_BLOCK_TRIMMED)) {
+                wani_vm_range range = {start, end - start};
+                if (wani_vm_free(&range, MEM_DECOMMIT)) __builtin_trap();
+                block->flags = HEAP_BLOCK_SPARSE | HEAP_BLOCK_TRIMMED;
+            }
+        }
+        link = &block->next;
+    }
+}
+
+static void schedule_heap_trim(SIZE_T bytes)
+{
+    if (sizeof(void*) == 4) return;
+    pending_trim_bytes += bytes;
+    if (pending_trim_bytes >= HEAP_TRIM_BATCH_BYTES) trim_heap(FALSE);
+}
+
+static BOOL split_block(HeapBlock* block, uint32_t capacity)
+{
+    if (block->capacity < capacity + sizeof(HeapBlock) + 16) return FALSE;
+    HeapBlock* rest = (HeapBlock*)((unsigned char*)(block + 1) + capacity);
+    rest->capacity = block->capacity - capacity - sizeof(HeapBlock);
+    rest->size = HEAP_BLOCK_FREE;
+    rest->flags = block->flags;
+    rest->owner = block->owner;
+    rest->arena = block->arena;
+    rest->next = block->next;
+    block->capacity = capacity;
+    block->next = rest;
+    return TRUE;
+}
+
+static BOOL grow_block_in_place(HeapBlock* block, uint32_t capacity)
+{
+    HeapBlock* next = block->next;
+    const HANDLE free_owner = block->owner == process_heap ? NULL : block->owner;
+    if (!next || next->size != HEAP_BLOCK_FREE || next->owner != free_owner ||
+        next->arena != block->arena || (unsigned char*)(block + 1) + block->capacity != (unsigned char*)next)
+        return FALSE;
+    const uint32_t combined = block->capacity + sizeof(HeapBlock) + next->capacity;
+    if (combined < capacity) return FALSE;
+    const BOOL split = combined >= capacity + sizeof(HeapBlock) + 16;
+    if (next->flags & HEAP_BLOCK_SPARSE) {
+        const uintptr_t start = (uintptr_t)next;
+        const uintptr_t end = (uintptr_t)(block + 1) + (split ? capacity + sizeof(HeapBlock) : combined);
+        wani_vm_range range = {start, end - start};
+        if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) {
+            trim_heap(TRUE);
+            range = (wani_vm_range){start, end - start};
+            if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) return FALSE;
+        }
+    }
+    block->capacity = combined;
+    block->flags = next->flags;
+    block->next = next->next;
+    if (split_block(block, capacity)) block->next->owner = free_owner;
+    block->flags = 0;
+    return TRUE;
+}
+
+static HeapBlock* try_allocate_block(HANDLE heap, SIZE_T size)
 {
     const PrivateHeap* private_heap = heap == process_heap ? NULL : *find_private_heap(heap);
     if (heap != process_heap && !private_heap) return NULL;
@@ -122,25 +229,36 @@ static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
         if (wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return NULL;
         selected = (HeapBlock*)(uintptr_t)range.address;
         selected->capacity = range.bytes - sizeof(HeapBlock);
+        selected->flags = 0;
         selected->next = NULL;
         selected->owner = NULL;
         selected->arena = selected;
         if (tail) tail->next = selected;
         else blocks = selected;
     }
-    if (selected->capacity >= capacity + sizeof(HeapBlock) + 16) {
-        HeapBlock* rest = (HeapBlock*)((unsigned char*)(selected + 1) + capacity);
-        rest->capacity = selected->capacity - capacity - sizeof(HeapBlock);
-        rest->size = HEAP_BLOCK_FREE;
-        rest->owner = selected->owner;
-        rest->arena = selected->arena;
-        rest->next = selected->next;
-        selected->capacity = capacity;
-        selected->next = rest;
+    const BOOL split = selected->capacity >= capacity + sizeof(HeapBlock) + 16;
+    if (selected->flags & HEAP_BLOCK_SPARSE) {
+        /* Commit the live payload and the next block header, leaving the rest
+         * of a sparse free block uncommitted. The import rounds to host pages. */
+        wani_vm_range range = {(uintptr_t)(selected + 1),
+            split ? capacity + sizeof(HeapBlock) : selected->capacity};
+        if (wani_vm_allocate(&range, MEM_COMMIT, PAGE_READWRITE)) return NULL;
     }
+    split_block(selected, capacity);
+    selected->flags = 0;
     selected->owner = heap;
     selected->size = size;
     return selected;
+}
+
+static HeapBlock* allocate_block(HANDLE heap, SIZE_T size)
+{
+    HeapBlock* block = try_allocate_block(heap, size);
+    if (!block && sizeof(void*) == 8) {
+        trim_heap(TRUE);
+        block = try_allocate_block(heap, size);
+    }
+    return block;
 }
 
 void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
@@ -154,16 +272,19 @@ void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
     return result;
 }
 
-static void coalesce_free_blocks(void)
+static void coalesce_free_successors(HeapBlock* block)
 {
-    for (HeapBlock* block = blocks; block && block->next;) {
+    while (block->next) {
         HeapBlock* next = block->next;
         if (block->size == HEAP_BLOCK_FREE && next->size == HEAP_BLOCK_FREE && block->owner == next->owner &&
             block->arena == next->arena &&
             (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
             block->capacity += sizeof(HeapBlock) + next->capacity;
+            /* The removed header can now be reclaimed too. Existing holes
+             * still require commitment before this block is reused. */
+            block->flags = (block->flags | next->flags) & HEAP_BLOCK_SPARSE;
             block->next = next->next;
-        } else block = next;
+        } else break;
     }
 }
 
@@ -171,11 +292,15 @@ static BOOLEAN free_heap_block(HANDLE heap, void* pointer)
 {
     if (heap != process_heap && !*find_private_heap(heap)) return FALSE;
     if (!pointer) return TRUE;
-    HeapBlock* released = find_live_block(heap, pointer);
+    HeapBlock* previous;
+    HeapBlock* released = find_live_block(heap, pointer, &previous);
     if (!released) return FALSE;
+    const SIZE_T capacity = released->capacity;
     released->size = HEAP_BLOCK_FREE;
     if (heap == process_heap) released->owner = NULL;
-    coalesce_free_blocks();
+    coalesce_free_successors(released);
+    if (previous) coalesce_free_successors(previous);
+    schedule_heap_trim(capacity);
     return TRUE;
 }
 
@@ -190,13 +315,21 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
 {
     if (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY | HEAP_NO_SERIALIZE)) return NULL;
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
-    HeapBlock* block = find_live_block(heap, pointer);
+    HeapBlock* block = find_live_block(heap, pointer, NULL);
     if (!block) return NULL;
+    if (size > WANI_MAX_MEMORY_BYTES) return NULL;
+    const uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
     const SIZE_T old_size = block->size;
-    if (size <= block->capacity) {
+    if (size <= block->capacity || grow_block_in_place(block, capacity)) {
         if ((flags & HEAP_ZERO_MEMORY) && size > old_size)
             memset((unsigned char*)pointer + old_size, 0, size - old_size);
         block->size = size;
+        const SIZE_T previous_capacity = block->capacity;
+        if (split_block(block, capacity)) {
+            if (heap == process_heap) block->next->owner = NULL;
+            coalesce_free_successors(block->next);
+            schedule_heap_trim(previous_capacity - capacity);
+        }
         return pointer;
     }
     if (flags & HEAP_REALLOC_IN_PLACE_ONLY) return NULL;
@@ -213,7 +346,7 @@ SIZE_T WINAPI RtlSizeHeap(HANDLE heap, ULONG flags, const void* pointer)
 {
     if (flags & ~HEAP_NO_SERIALIZE) return (SIZE_T)-1;
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = lock_heap();
-    const HeapBlock* block = find_live_block(heap, pointer);
+    const HeapBlock* block = find_live_block(heap, pointer, NULL);
     return block ? block->size : (SIZE_T)-1;
 }
 
@@ -239,6 +372,7 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
     heap->growable = !reserve || (flags & HEAP_GROWABLE);
     heap->next = private_heaps;
     private_heaps = heap;
+    trim_heap(FALSE);
     return heap;
 }
 
@@ -254,7 +388,9 @@ HANDLE WINAPI RtlDestroyHeap(HANDLE heap)
             block->size = HEAP_BLOCK_FREE;
         }
     }
+    for (HeapBlock* block = blocks; block; block = block->next) coalesce_free_successors(block);
     free_heap_block(process_heap, heap);
+    trim_heap(FALSE);
     return NULL;
 }
 
@@ -278,8 +414,9 @@ BOOLEAN WINAPI RtlValidateHeap(HANDLE heap, ULONG flags, const void* pointer)
     for (const HeapBlock* block = blocks; block; block = block->next) {
         const uintptr_t address = (uintptr_t)block;
         if ((address & 15) || wani_vm_readable(block, sizeof(*block))) return FALSE;
-        if (!block->capacity || (block->capacity & 15) || wani_vm_readable(block + 1, block->capacity)) return FALSE;
+        if (!block->capacity || (block->capacity & 15)) return FALSE;
         if (block->size == HEAP_BLOCK_FREE) continue;
+        if (wani_vm_readable(block + 1, block->capacity)) return FALSE;
         if (block->size > block->capacity) return FALSE;
         if (block + 1 == pointer) return block->owner == heap;
     }

@@ -113,8 +113,11 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
     $memoryTest = if ($AddressBits -eq 32) { 'standard-memory.c' } else { 'sdk-mapping.c' }
     & $compile -SourceFiles "$source\tests\$memoryTest" -OutputFile "$root\mapping.wasm" @compileOptions
     & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output"
+    & $compile -SourceFiles "$source\tests\sdk-heap.c" -OutputFile "$root\heap.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 64 --gas 10000000000
     if ($AddressBits -eq 64) {
         & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output" --handles 2 -- quota
+        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- quota
     }
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\input\mapped.bin")) -ne [Convert]::ToHexString($mapped)) {
         throw 'Read-only mapped input changed'
