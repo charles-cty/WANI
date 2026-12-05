@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #define WIN32_NO_STATUS
 #include "vm.hpp"
+#include "memory_access.hpp"
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <intrin.h>
@@ -76,20 +77,6 @@ std::size_t committed_bytes(std::uintptr_t address, std::size_t bytes)
         address = next;
     }
     return committed;
-}
-
-bool matches_word(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes)
-{
-    // Naturally aligned loads are atomic on x64. Use acquire loads to pair
-    // with release stores from guest code.
-    switch (bytes) {
-    case 1: return ReadAcquire8(reinterpret_cast<const volatile CHAR*>(address)) == static_cast<CHAR>(expected);
-    case 2: return ReadAcquire16(reinterpret_cast<const volatile SHORT*>(address)) == static_cast<SHORT>(expected);
-    case 4: return ReadAcquire(reinterpret_cast<const volatile LONG*>(address)) == static_cast<LONG>(expected);
-    case 8: return ReadAcquire64(reinterpret_cast<const volatile LONG64*>(address)) == static_cast<LONG64>(expected);
-    default: __fastfail(7);
-    }
-    __assume(0);
 }
 }
 
@@ -729,8 +716,7 @@ NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
     bool section = false;
     if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
     if (!bytes) return STATUS_SUCCESS;
-    memcpy(output, reinterpret_cast<const void*>(host_address(address)), bytes);
-    return STATUS_SUCCESS;
+    return read_guest_bytes(output, reinterpret_cast<const void*>(host_address(address)), bytes);
 }
 
 bool GuestVm::can_access(std::uintptr_t address, std::size_t bytes, bool write)
@@ -769,8 +755,7 @@ NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t b
     bool section = false;
     if (!accessible(address, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
     if (!bytes) return STATUS_SUCCESS;
-    memcpy(reinterpret_cast<void*>(host_address(address)), input, bytes);
-    return STATUS_SUCCESS;
+    return write_guest_bytes(reinterpret_cast<void*>(host_address(address)), input, bytes);
 }
 
 NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes)
@@ -788,13 +773,12 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
         // Snapshot before any write, since address order cannot resolve that overlap.
         auto* snapshot = realloc(nullptr, bytes);
         if (!snapshot) return STATUS_NO_MEMORY;
-        memcpy(snapshot, input, bytes);
-        memcpy(output, snapshot, bytes);
+        auto status = read_guest_bytes(snapshot, input, bytes);
+        if (status >= 0) status = write_guest_bytes(output, snapshot, bytes);
         free(snapshot);
-    } else {
-        memmove(output, input, bytes);
+        return status;
     }
-    return STATUS_SUCCESS;
+    return copy_guest_bytes(output, input, bytes);
 }
 
 NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::size_t bytes)
@@ -804,8 +788,7 @@ NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::siz
     bool section = false;
     if (!accessible(destination, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
     if (!bytes) return STATUS_SUCCESS;
-    memset(reinterpret_cast<void*>(host_address(destination)), value, bytes);
-    return STATUS_SUCCESS;
+    return fill_guest_bytes(reinterpret_cast<void*>(host_address(destination)), value, bytes);
 }
 
 NTSTATUS GuestVm::wait(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes,
@@ -818,7 +801,10 @@ NTSTATUS GuestVm::wait(std::uintptr_t address, std::uint64_t expected, std::uint
     if (standard() && !refresh_linear()) return STATUS_ACCESS_VIOLATION;
     bool section = false;
     if (!accessible(address, bytes, false, section)) return STATUS_ACCESS_VIOLATION;
-    if (!matches_word(host_address(address), expected, bytes)) {
+    bool matches = false;
+    const auto compared = compare_guest_word(host_address(address), expected, bytes, matches);
+    if (compared < 0) return compared;
+    if (!matches) {
         outcome = WANI_WAIT_MISMATCH;
         return STATUS_SUCCESS;
     }

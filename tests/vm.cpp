@@ -2,6 +2,7 @@
 #define WIN32_NO_STATUS
 #include "host/windows/vm.hpp"
 #include "host/windows/handle.hpp"
+#include "host/windows/memory_access.hpp"
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <atomic>
@@ -48,6 +49,48 @@ void require_retained(std::uintptr_t base, std::size_t bytes)
     auto* stolen = VirtualAlloc(reinterpret_cast<void*>(base), bytes, MEM_RESERVE, PAGE_NOACCESS);
     if (stolen) VirtualFree(stolen, 0, MEM_RELEASE);
     require(!stolen, "A host allocation took a guest placeholder");
+}
+
+DWORD invalid_host_output(void* output, const void* guest)
+{
+    __try {
+        wani::host::read_guest_bytes(output, guest, 1);
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+}
+
+void guarded_access()
+{
+    using namespace wani::host;
+    GuestVm vm(GuestAddressWidth::wasm64, 2 * page);
+    expect(vm.initialize(), 0, "Initialize guarded access VM");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 2 * page, PAGE_READWRITE, true), 0, "Allocate guarded access bytes");
+    auto* first = reinterpret_cast<unsigned char*>(base);
+    auto* second = first + page;
+    first[0] = 71;
+    unsigned char value = 0;
+    expect(read_guest_bytes(&value, first, 1), 0, "Read through fault boundary");
+    require(value == 71, "Guarded read lost the byte");
+    ULONG old = 0;
+    expect(vm.protect(base + page, page, PAGE_NOACCESS, old), 0, "Protect helper operand");
+    value = 93;
+    expect(read_guest_bytes(&value, second, 1), STATUS_ACCESS_VIOLATION, "Catch late read fault");
+    require(value == 93, "Failed one-byte read changed output");
+    expect(write_guest_bytes(second, &value, 1), STATUS_ACCESS_VIOLATION, "Catch late write fault");
+    expect(copy_guest_bytes(first, second, 1), STATUS_ACCESS_VIOLATION, "Catch copy source fault");
+    expect(copy_guest_bytes(second, first, 1), STATUS_ACCESS_VIOLATION, "Catch copy destination fault");
+    expect(fill_guest_bytes(second, 37, 1), STATUS_ACCESS_VIOLATION, "Catch fill fault");
+    bool matches = true;
+    expect(compare_guest_word(base + page, 0, 4, matches), STATUS_ACCESS_VIOLATION, "Catch wait read fault");
+    require(matches && first[0] == 71, "Fault changed host output or source");
+    require(invalid_host_output(second, first) == STATUS_ACCESS_VIOLATION,
+        "Guest fault boundary swallowed a host output fault");
+    expect(vm.protect(base + page, page, PAGE_READWRITE | PAGE_GUARD, old), 0, "Set helper guard");
+    expect(read_guest_bytes(&value, second, 1), STATUS_ACCESS_VIOLATION, "Catch guard fault without retry");
+    expect(read_guest_bytes(&value, second, 1), 0, "Windows clears a consumed guard");
 }
 
 void bulk_boundaries()
@@ -299,6 +342,7 @@ int main()
         concurrent_quota();
         address_waits();
         bulk_boundaries();
+        guarded_access();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

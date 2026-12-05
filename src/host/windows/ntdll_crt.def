@@ -1,6 +1,7 @@
 LIBRARY ntdll.dll
 EXPORTS
     __chkstk
+    __C_specific_handler
     memcpy
     memmove
     memset

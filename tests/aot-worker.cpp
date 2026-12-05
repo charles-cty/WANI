@@ -24,6 +24,7 @@ struct Result {
 #include "host/worker.hpp"
 #include "host/windows/aot_platform.hpp"
 #include "host/windows/vm.hpp"
+#include "host/windows/memory_access.hpp"
 #include <cstdlib>
 
 extern "C" {
@@ -72,6 +73,11 @@ void run_guest(const Run& run, const unsigned char* artifact, Result& result)
     *reinterpret_cast<volatile unsigned char*>(address) = 37;
     ULONG old = 0;
     if (vm.protect(address, bytes, run.protection, old) < 0) wani::host::exit_worker(6);
+    if (run.protection == PAGE_NOACCESS) {
+        unsigned char unchanged = 93;
+        if (wani::host::read_guest_bytes(&unchanged, reinterpret_cast<const void*>(address), 1) !=
+            static_cast<NTSTATUS>(0xc0000005) || unchanged != 93) wani::host::exit_worker(9);
+    }
     Notify notify{vm, address};
     HANDLE thread = nullptr;
     if (run.wake && NtCreateThreadEx(&thread, SYNCHRONIZE, nullptr, reinterpret_cast<HANDLE>(-1),

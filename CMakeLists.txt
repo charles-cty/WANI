@@ -14,6 +14,8 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
         "/out:${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib"
     DEPENDS src/host/windows/ntdll_crt.def VERBATIM)
 set_source_files_properties(src/host/windows/bootstrap.cpp PROPERTIES COMPILE_OPTIONS /GS-)
+# SEH remains in leaf access helpers and must not merge into protected callers.
+set_source_files_properties(src/host/windows/memory_access.cpp PROPERTIES COMPILE_OPTIONS "/GS-;/GL-")
 function(wani_native_worker target entry)
     add_executable(${target} "${entry}" src/host/windows/bootstrap.cpp
         src/host/windows/security.asm src/host/windows/nt_support.cpp src/host/windows/worker.cpp
@@ -42,11 +44,11 @@ add_custom_target(wani_aot_tools
         "${CMAKE_CURRENT_SOURCE_DIR}/engine/worker/Cargo.toml" --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo-standard"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${WANI_AOT_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe"
     BYPRODUCTS "${WANI_AOT_LIBRARY}" "${WANI_STANDARD_LIBRARY}" "${CMAKE_CURRENT_BINARY_DIR}/wani-aot.exe" VERBATIM)
-target_sources(wani-worker PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+target_sources(wani-worker PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
 target_link_libraries(wani-worker PRIVATE "${WANI_AOT_LIBRARY}")
 add_dependencies(wani-worker wani_aot_tools)
 add_executable(wani-worker32 src/worker/main.cpp src/host/windows/standard_startup.cpp
-    src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+    src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/aot_platform.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
 target_include_directories(wani-worker32 PRIVATE src)
 target_compile_definitions(wani-worker32 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME "WANI_NOINLINE=__declspec(noinline)")
 target_compile_options(wani-worker32 PRIVATE /O2 /utf-8)
@@ -97,7 +99,7 @@ if(BUILD_TESTING)
     add_test(NAME file_authority COMMAND wani_file_tests)
     set_tests_properties(file_authority PROPERTIES TIMEOUT 30)
     wani_native_worker(wani_worker_probe tests/worker-sandbox.cpp)
-    target_sources(wani_worker_probe PRIVATE src/host/windows/vm.cpp)
+    target_sources(wani_worker_probe PRIVATE src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
     target_compile_definitions(wani_worker_probe PRIVATE WANI_SANDBOX_WORKER)
     set_target_properties(wani_worker_probe PROPERTIES OUTPUT_NAME wani-worker
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sandbox")
@@ -108,7 +110,7 @@ if(BUILD_TESTING)
     add_dependencies(wani_sandbox_tests wani_worker_probe)
     add_test(NAME worker_sandbox COMMAND wani_sandbox_tests)
     add_executable(wani_worker32_probe tests/worker-sandbox.cpp src/host/windows/standard_startup.cpp
-        src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/vm.cpp)
+        src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
     target_include_directories(wani_worker32_probe PRIVATE src)
     target_compile_definitions(wani_worker32_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
         WANI_SANDBOX_WORKER WANI_STANDARD_RUNTIME "WANI_NOINLINE=__declspec(noinline)")
@@ -117,7 +119,7 @@ if(BUILD_TESTING)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sandbox")
     add_dependencies(wani_sandbox_tests wani_worker32_probe)
     set_tests_properties(worker_sandbox PROPERTIES TIMEOUT 25)
-    add_executable(wani_vm_tests tests/vm.cpp src/host/windows/vm.cpp)
+    add_executable(wani_vm_tests tests/vm.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
     target_include_directories(wani_vm_tests PRIVATE src)
     target_compile_definitions(wani_vm_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(wani_vm_tests PRIVATE ntdll)
@@ -128,7 +130,7 @@ endif()
 set(WASI_SDK_DIR "" CACHE PATH "Windows WASI SDK installation")
 if(BUILD_TESTING AND WASI_SDK_DIR)
     wani_native_worker(wani_aot_probe tests/aot-worker.cpp)
-    target_sources(wani_aot_probe PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp)
+    target_sources(wani_aot_probe PRIVATE src/host/windows/aot_platform.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
     target_compile_definitions(wani_aot_probe PRIVATE WANI_AOT_TEST_WORKER)
     target_link_libraries(wani_aot_probe PRIVATE "${WANI_AOT_LIBRARY}")
     add_custom_target(wani_aot_test_compiler

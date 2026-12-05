@@ -11,8 +11,8 @@ cookie_failure:
     mov ecx, 2
     int 29h
 __security_check_cookie ENDP
-; Native exceptions are terminal. WASM traps use engine return values, so no
-; native exception may resume or unwind a potentially corrupted frame.
+; Native exceptions reaching protected frames are terminal. Leaf guest-access
+; helpers catch page faults before unwinding here. WASM traps use return values.
 __GSHandlerCheck PROC
     mov ecx, 2
     int 29h
