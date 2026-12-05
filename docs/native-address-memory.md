@@ -41,8 +41,15 @@ boundaries. `[0, 64 KiB)` stays inaccessible. The SDK links static data at
 64 KiB and places the stack after the data.
 
 The VM manager owns guest reservations, backing, section views, and quota
-accounting. It carves reservations from owned placeholders. Release and unmap
-restore the placeholder before another guest allocation can use the range.
+accounting. Automatic requests smaller than 2 MiB use 2 MiB placeholder batches.
+The manager splits these batches into exact allocation or view extents. Fixed
+addresses and larger requests reserve their requested extent. Release and unmap
+restore the placeholder and merge adjacent free extents. The free address pool
+retains at most 32 MiB and 64 extents; excess extents return to Windows. Active
+allocations and the linear window are outside this free-pool limit. Retained
+placeholders prevent other host allocations from taking those addresses;
+evicted addresses can be used by Windows again. `GuestVm::pool_usage` reports
+reserved bytes, free pool bytes, region counts, system reservations and reuse.
 Decommit retains the reservation. A new private commit after decommit has
 zeroed contents. Section views obey the section's access and share its backing.
 Guest memory APIs report the guest VM manager's records.
@@ -65,6 +72,15 @@ previous size. Failure returns the all-ones value for the guest address width
 and preserves the size. Heap, stack, and additional Win32 mappings share the
 guest address space and its commitment budget. Job limits cover the entire
 worker process independently of guest accounting.
+
+The SDK can offer complete unused private pages through `vm_offer`. Under
+commitment pressure, the VM manager decommits offered pages before failing a
+reserve, commit, linear growth or view mapping. The SDK must claim the bytes
+with a commit operation before it accesses them again. A successful claim
+removes the offer under the same VM lock. A failed claim leaves its target
+offered. The manager excludes that target during pressure recovery. Heap block
+headers and pages shared with live payloads are never offered. This protocol
+does not call guest code or acquire the guest heap lock from the VM manager.
 
 For bulk memory operations, check byte-length arithmetic and source and
 destination access before copying or filling. `memory.copy` allows overlap.
@@ -116,6 +132,18 @@ guest instruction follow the guest fault path. Unknown faults follow host
 exception handling. A handler may resume at the faulting instruction only
 after resolving the cause. Otherwise the worker transfers control to the trap
 path. Guest SEH dispatch is a later extension.
+
+For native execution, the VEH records the first recognized guest fault in fixed
+host storage: exception code, instruction address, native thread ID, read/write
+operation, operand address, Windows page state and protection, and in-page I/O
+status when present. The handler does not allocate, format text, or acquire VM
+or heap locks. It queries Windows page information without reading guest bytes.
+After execution fails and guest threads finish, the runtime adds a `VEH:` line
+to the normal error diagnostic. Unknown host exceptions continue to host
+handling. Page state is sampled at the fault; Windows may already have cleared
+a guard bit, and another thread can change mappings. The exception code still
+identifies a guard fault. This diagnostic does not retry instructions or add
+guest exception dispatch.
 
 Host copy, fill, and wait-word helpers have local SEH boundaries. They convert
 faults in the specified guest operands to access errors without unwinding

@@ -71,7 +71,10 @@ Mapped file content and availability can also change outside the VM manager.
 
 The native worker already installs a host VEH. It uses the faulting PC and
 engine trap metadata to recognize guest instructions and enter the Wasm trap
-path. It does not implement guest `AddVectoredExceptionHandler` or guest SEH.
+path. It records the first recognized fault and adds its code, PC, thread,
+operation, address, page state and protection to the execution error. See
+[native address memory](native-address-memory.md#faults) for diagnostic limits.
+Guest `AddVectoredExceptionHandler` and guest SEH remain unsupported.
 
 Host memory helpers use a narrow SEH boundary for guest data accesses. Only
 read/write access violations, guard faults, and in-page errors whose address

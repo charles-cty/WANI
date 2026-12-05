@@ -39,6 +39,10 @@ up to another 128 KiB of header pages in the sparse cache. Between scans, newly
 returned small blocks can temporarily increase retained backing. Pressure
 reclamation releases all three caches; it does not wait for the batch threshold.
 
+Native private heap creation reserves its capacity and commits only the requested
+initial payload and metadata. The reserve size can exceed the guest commitment
+budget. wasm32 keeps its linear allocation policy.
+
 Private free blocks retain their owner until `HeapDestroy`. Decommit preserves
 their reservation and logical capacity, including a fixed-capacity heap's
 storage. An arena can contain blocks from several heaps. Destruction of one
@@ -53,6 +57,22 @@ reclamation with no free-backing cache. In-place growth also
 retries a failed commit after reclamation. Heap operations hold the guest heap
 lock while they update metadata and backing. They use explicit commit calls;
 page faults remain errors.
+
+Cached complete free pages are offered to the VM manager. Other VM consumers,
+including `VirtualAlloc`, section view mapping, thread stacks and `memory.grow`,
+can reclaim this backing when their commitments would exceed the quota. Before
+reuse, the heap claims the payload and any new header through an explicit commit.
+An already committed claim preserves its contents and cancels the offer; a
+reclaimed claim restores zeroed backing. The VM lock serializes claims and
+reclamation without taking the guest heap lock. Metadata and partial pages stay
+committed. If offer metadata cannot be allocated, the heap decommits those free
+pages immediately. Cache admission is conservative after external reclamation;
+an offered block can count against the cache limit until it is reused or trimmed.
+
+The VM also has a separate bounded Placeholder address pool. It batches automatic
+reservations below 2 MiB and retains at most 32 MiB across 64 free extents. The heap
+sparse-cache limit applies to heap arenas; the VM pool limit applies to free host
+address extents. Neither limit measures the resident working set.
 
 Reclamation occurs during heap operations. There is no background timer.
 Committed cache entries can remain after a workload stops allocating; there is
@@ -144,6 +164,10 @@ serve as a reference with a different memory contract.
 
 ## Measured results
 
+The table below predates the VM offer protocol and Placeholder batch pool. It
+records the committed-cache change only; it is not a measurement of the current
+combined implementation.
+
 The baseline uses allocator commit `d0105be` (documentation head `1717915`).
 Both versions use the same expanded workload and runner, Windows Server 2025
 x64 build 26100, Windows WASI SDK 34 and Release builds. Each scenario uses five
@@ -187,3 +211,34 @@ its faster reuse does not provide native page reclamation.
 
 These results support bounded caching for repeated large allocations. They do
 not establish an application-wide speedup or reduced physical RAM consumption.
+
+## VM recovery and address-pool measurement
+
+The subsequent VM offer protocol and Placeholder pool were measured with the
+same 64 MiB workload, five processes per scenario and 800 cycles. The complete
+results are in [vm-pool-64m](evidence/heap/vm-pool-64m/summary.csv). The earlier
+measurement was recorded separately; these are not interleaved paired samples.
+
+| Scenario | Previous cache implementation, ms | VM recovery and pool, ms |
+| --- | ---: | ---: |
+| Shrink and free | 1.264 | 1.304 |
+| Free without shrink | 1.268 | 1.304 |
+| Single 4 MiB block | 0.035 | 0.031 |
+| Untouched payload | 0.157 | 0.192 |
+| Zero-filled allocation | 4.186 | 4.278 |
+| Full payload writes | 16.994 | 17.007 |
+| Mixed lifetimes | 0.597 | 0.622 |
+| Private heap destruction | 1.265 | 1.280 |
+| Small allocations | 1.281 | 1.476 |
+| Quota pressure | 0.066 | 0.089 |
+
+Final guest commitment is unchanged in these workloads, and the pressure
+scenario has the same 400 expected allocation failures. Registering and claiming
+free pages adds work. The small-loop time increased by about 15%, and untouched
+and pressure cases also slowed down. The single-block cache keeps its large
+improvement over the original decommit policy. These changes fix shared-budget
+allocation failures and bound retained placeholders; they do not provide a
+general throughput increase. The native VM integration test separately confirms
+that 64 allocations of 64 KiB use at most two system placeholder reservations,
+and that a complete warm repeat needs no further system reservation. Placeholder
+splits, replacement calls and physical page work still have costs.

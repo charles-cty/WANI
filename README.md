@@ -29,7 +29,9 @@ reuse, queries, and checked copies. Release preserves the linear memory length
 and access to the released bytes. Fixed addresses, separate reservation and
 commitment, page protection, decommit, reset, page locking, and section mappings
 are unsupported. wasm64 retains these native memory operations within the
-supported NT subset.
+supported NT subset. Its VM manager supports shared-quota recovery from idle
+heap pages, a bounded Placeholder address pool, and VEH fault diagnostics. See
+[native address memory](docs/native-address-memory.md) for these mechanisms.
 
 Both combinations support basic Win32 threading. SDK programs require shared
 memory, atomics, and bulk memory. The SDK defaults to wasm32; pass

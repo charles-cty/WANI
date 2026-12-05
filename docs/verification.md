@@ -6,6 +6,14 @@ in CMake and the build script. Source, build, and dependency directories must
 use Windows-local paths.
 
 The [execution modes](execution-modes.md) define separate memory contracts.
+
+Memory regression tests also cover private reservation above the commitment
+quota, external allocation and raw linear growth under heap cache pressure,
+failed claims that retain their offers, bitmap page boundaries, concurrent claim
+and reclamation, mixed discard protection, bounded Placeholder retention and
+batch reuse. Native AOT fault tests require structured VEH diagnostics for direct
+access and guard faults; preflight bulk failures must not report a hardware fault.
+
 `runtime` checks unshared and module-defined shared memory allocation, growth, reuse, offset
 overflow and access to offset zero on upstream Wasmtime. `guest_sdk` checks
 imported shared memory, concurrent host allocation and guest growth, and rejection

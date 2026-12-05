@@ -32,6 +32,7 @@ try {
         AddressBits = $AddressBits
     }
     & "$source\scripts\compile-win32.ps1" @compileOptions
+    $workerName = if ($AddressBits -eq 64) { 'wani-worker.exe' } else { 'wani-worker32.exe' }
     $metadata = [ordered]@{
         StartedUtc = [DateTime]::UtcNow.ToString('o')
         AddressBits = $AddressBits
@@ -45,6 +46,8 @@ try {
         GuestLibrarySha256 = (Get-FileHash -LiteralPath "$build\win$AddressBits\sdk\lib\wani-win32.a").Hash
         ModuleSha256 = (Get-FileHash -LiteralPath "$root\heap.wasm").Hash
         RuntimeSha256 = (Get-FileHash -LiteralPath "$build\wani.exe").Hash
+        WorkerSha256 = (Get-FileHash -LiteralPath (Join-Path $build $workerName)).Hash
+        VmManagerSha256 = (Get-FileHash -LiteralPath "$source\src\host\windows\vm.cpp").Hash
         Timing = 'QPC phase intervals; excludes compile, startup, verification and commitment queries'
     }
     $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$output\metadata.json" -Encoding utf8
