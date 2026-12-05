@@ -243,10 +243,7 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
     case WANI_FILE_BASIC: return query_record(buffer, file, &host::File::information);
     case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
     case WANI_FILE_INDEX: return query_record(buffer, file, &host::File::index);
-    case WANI_FILE_REMOTE: return query_record(buffer, file, &host::File::remote);
     case WANI_FILE_LINKS: return query_record(buffer, file, &host::File::links);
-    case WANI_FILE_EA_SIZE: return query_record(buffer, file, &host::File::extended_attribute_size);
-    case WANI_FILE_REMOTE_PROTOCOL: return query_record(buffer, file, &host::File::remote_protocol);
     case WANI_FILE_STAT: return query_record(buffer, file, &host::File::stat);
     case WANI_FILE_STAT_LX: return query_record(buffer, file, &host::File::stat_lx);
     case WANI_FILE_CASE_SENSITIVITY: return query_record(buffer, file, &host::File::case_sensitivity);
@@ -270,7 +267,6 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
     case WANI_VOLUME_FULL_SPACE: return query_record(buffer, file, &host::File::volume_full_space);
     case WANI_VOLUME_USAGE: return query_record(buffer, file, &host::File::volume_usage);
-    case WANI_VOLUME_DEVICE: return query_record(buffer, file, &host::File::volume_device);
     case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
     case WANI_VOLUME_ATTRIBUTES: return query_volume_attributes(file, buffer);
     }

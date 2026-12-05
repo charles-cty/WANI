@@ -32,9 +32,9 @@ The delivery gates are verified by the tests and SDK build-output checks describ
 
 ## Verification
 
-The integrated build registers `win32_application` and `wasm64_win32_application`.
-These suites run the same application and API test sources as MSVC executables
-and WASM guests. They compare output names and bytes and test synchronous EOF,
+The `win32_application` suite runs each native reference once and compares it
+with both guest builds of the same application and API test sources. It
+compares output names and bytes and tests synchronous EOF,
 explicit offsets and completion records, position advancement, zero-length
 reads, denied reads and writes, invalid handles, existing-output errors,
 Unicode supplementary filenames, and multi-request writes. See the

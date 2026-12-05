@@ -230,13 +230,8 @@ if(WASI_SDK_DIR)
         endforeach()
         add_test(NAME win32_application COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
-            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32" -Runtime "$<TARGET_FILE:wani>")
-        set_tests_properties(win32_application PROPERTIES TIMEOUT 60)
-        add_test(NAME wasm64_win32_application COMMAND "${PWSH_EXECUTABLE}" -File
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
-            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}/win64" -Runtime "$<TARGET_FILE:wani>"
-            -NativeDirectory "${CMAKE_CURRENT_BINARY_DIR}/win32")
-        set_tests_properties(wasm64_win32_application PROPERTIES TIMEOUT 60)
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Runtime "$<TARGET_FILE:wani>")
+        set_tests_properties(win32_application PROPERTIES TIMEOUT 90)
         add_test(NAME directory COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/directory.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(directory PROPERTIES TIMEOUT 60)

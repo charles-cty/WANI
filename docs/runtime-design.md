@@ -27,9 +27,9 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 76 `wani_v3` function imports.
-The C++ worker binds 68 and the Rust thread module binds eight. A module can
-also import shared memory as `wani_v3.memory` and export it as `memory`.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 74 `wani_v4` function imports.
+The C++ worker binds 66 and the Rust thread module binds eight. A module can
+also import shared memory as `wani_v4.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
 startup requirements.
@@ -99,8 +99,7 @@ encoded as an unsigned 32-bit value.
 | `file_rename` | Move an output object with delete access within the output grant |
 | `resize` | Change the EOF of a writable file within the session quota |
 | `file_allocate` | Change a writable file's storage allocation within the session quota |
-| `file_make_sparse` | Enable sparse allocation on a writable output file |
-| `file_clear_sparse` | Clear sparse allocation on a writable output file |
+| `file_set_sparse` | Enable or clear sparse allocation on a writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
 | `section_create` | Create an anonymous section or request a map-read capability backed by an open file |
@@ -108,8 +107,7 @@ encoded as an unsigned 32-bit value.
 | `section_close` | Release a guest section handle |
 | `section_query` | Query the backing type and byte length of a live section with query access |
 | `view_flush` | Flush a byte range within one mapped file view |
-| `flush` | Flush a writable file |
-| `file_flush_cache` | Flush data or data and metadata for a writable file with a selected cache scope |
+| `file_flush` | Flush a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
 | `directory_query` | Read NT records from a granted directory using a bounded UTF-16 mask, with optional cursor updates |
 | `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
@@ -182,8 +180,7 @@ file_delete_pending(handle:i32, mode:i32) -> i32
 file_rename(handle:i32, path:i32, length_and_flags:i32) -> i32
 resize(handle:i32, size:i64) -> i32
 file_allocate(handle:i32, size:i64) -> i32
-file_make_sparse(handle:i32) -> i32
-file_clear_sparse(handle:i32) -> i32
+file_set_sparse(handle:i32, enabled:i32) -> i32
 file_zero_range(handle:i32, begin:i64, end:i64) -> i32
 file_allocated_ranges(handle:i32, offset:i64, length:i64, buffer:i32, capacity:i32, bytes_out:i32) -> i32
 section_create(bytes:i64, protect:i32, access:i32, file:i32, id_out:i32) -> i32
@@ -192,8 +189,7 @@ section_unmap(address:i32) -> i32
 section_close(id:i32) -> i32
 section_query(id:i32, info_out:i32) -> i32
 view_flush(address:i32, bytes:i32) -> i32
-flush(handle:i32) -> i32
-file_flush_cache(handle:i32, mode:i32) -> i32
+file_flush(handle:i32, mode:i32) -> i32
 file_lock(handle:i32, offset:i64, length:i64, mode:i32) -> i32
 directory_query(handle:i32, options:i32, mask:i32, mask_bytes:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 clock_read(clock:i32, reading_out:i32) -> i32
@@ -414,10 +410,7 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_STAT` (8) | `wani_file_stat` with sizes, timestamps, attributes, link count, file IDs, and volume and device information | 104 |
 | `WANI_FILE_CASE_SENSITIVITY` (9) | A 32-bit flags word with bit 0 set for a case-sensitive directory | 4 |
 | `WANI_FILE_STAT_LX` (10) | `wani_file_stat_lx` with file stat fields and optional Linux metadata | 96 |
-| `WANI_FILE_REMOTE` (11) | One byte set to 1 for a remote device or 0 for a local device | 1 |
 | `WANI_FILE_LINKS` (12) | `wani_file_links` with accessible and total link counts, deletion and directory flags, and a zero reserved field | 12 |
-| `WANI_FILE_EA_SIZE` (13) | A 32-bit size in bytes for the file's extended attribute records | 4 |
-| `WANI_FILE_REMOTE_PROTOCOL` (14) | `wani_file_remote_protocol` with protocol identifier, versions, flags, and SMB server and share capabilities | 28 |
 
 The remote protocol selector forwards the filesystem's status for local
 files and unsupported providers. When the provider reports SMB protocol
@@ -443,7 +436,6 @@ EA read access for the duration of the query.
 | `WANI_VOLUME_FILESYSTEM` (2) | `wani_filesystem_info` with attribute flags, maximum component length, and counted UTF-16 name | 524 |
 | `WANI_VOLUME_SPACE` (3) | `wani_volume_space` with total and available allocation units and sector geometry | 24 |
 | `WANI_VOLUME_USAGE` (4) | `wani_volume_usage` with volume and caller views, quota, reserve and pool counts, and sector geometry | 96 |
-| `WANI_VOLUME_DEVICE` (5) | `wani_volume_device` with NT device type and characteristic bits | 8 |
 | `WANI_VOLUME_SECTORS` (6) | `wani_volume_sectors` with logical and physical sector sizes, NT storage flags, and sector and partition alignment offsets | 28 |
 | `WANI_VOLUME_ATTRIBUTES` (7) | `wani_volume_attributes` with volume information, filesystem attributes, and the separate filesystem query status | 1056 |
 | `WANI_VOLUME_FULL_SPACE` (8) | `wani_volume_full_space` with total units, caller-available units, actual free units, and sector geometry | 32 |
@@ -476,14 +468,13 @@ session handle. The worker validates both buffers and copies the path before
 writing the result. A failed query preserves the destination.
 
 Resize extension consumes the cumulative write budget. Shrinking does not
-refund it. Resize and both flush calls require output-file write authority.
+refund it. Resize and flush require output-file write authority.
 
-`flush` requests a full native file flush. `file_flush_cache` selects one
-of three alternatives on the same file handle. Mode 1 writes data out of the
+`file_flush` mode 0 requests a full native file flush. Mode 1 writes data out of the
 operating system cache. Mode 2 writes data and metadata out of that cache.
 Mode 3 writes data and requests a storage-device flush, with reduced
-timestamp updates where the filesystem supports them. The broker routes both
-imports through the same request type and checks the handle before dispatch.
+timestamp updates where the filesystem supports them. The broker checks
+the handle before dispatch.
 
 `file_allocate` takes a byte count on a writable output handle. Allocation
 growth charges the requested size above the current allocation against the
@@ -492,9 +483,8 @@ The filesystem can round storage up to its allocation unit. Releasing space
 does not refund the budget. Allocation alone does not extend EOF. Reducing
 allocation can truncate data. Use `resize` to set the exact EOF.
 
-`file_make_sparse` enables sparse allocation where the backing filesystem can
-provide it. `file_clear_sparse` clears the attribute through the same native
-control. On a sparse file, the broker charges the logical file length before
+`file_set_sparse` enables sparse allocation with a value of 1 where the
+backing filesystem supports it. A value of 0 clears the attribute. On a sparse file, the broker charges the logical file length before
 dispatch because the filesystem can allocate storage for its holes. The charge
 is in logical bytes and applies even if the native call fails. An empty or
 already dense file consumes no quota. Clearing preserves EOF and the guest

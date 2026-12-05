@@ -3,7 +3,6 @@
 #include "handle.hpp"
 #include "native.hpp"
 #include <winternl.h>
-#include <winnetwk.h>
 #include <winioctl.h>
 #include <algorithm>
 #include <limits>
@@ -349,16 +348,6 @@ std::uint32_t read_only_file_section(HANDLE source, std::uint64_t bytes, Object&
     return WANI_STATUS_SUCCESS;
 }
 
-FileResult File::remote(std::uint8_t& result) const
-{
-    BOOLEAN remote = FALSE;
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &remote, sizeof(remote),
-        static_cast<FILE_INFORMATION_CLASS>(51)); // FileIsRemoteDeviceInformation
-    if (!status) result = remote != FALSE;
-    return {static_cast<std::uint32_t>(status)};
-}
-
 FileResult File::links(wani_file_links& result) const
 {
     wani_file_links info{};
@@ -370,38 +359,6 @@ FileResult File::links(wani_file_links& result) const
         result = info;
     }
     return {static_cast<std::uint32_t>(status)};
-}
-
-FileResult File::extended_attribute_size(std::uint32_t& result) const
-{
-    ULONG bytes = 0;
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &bytes, sizeof(bytes),
-        static_cast<FILE_INFORMATION_CLASS>(7)); // FileEaInformation
-    if (!status) result = bytes;
-    return {static_cast<std::uint32_t>(status)};
-}
-
-FileResult File::remote_protocol(wani_file_remote_protocol& result) const
-{
-    FILE_REMOTE_PROTOCOL_INFO info{};
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info, sizeof(info),
-        static_cast<FILE_INFORMATION_CLASS>(55)); // FileRemoteProtocolInformation
-    if (status) return {static_cast<std::uint32_t>(status)};
-    result = {info.Protocol, info.Flags, info.StructureVersion, info.ProtocolMajorVersion,
-        info.ProtocolMinorVersion, info.ProtocolRevision, 0, 0, 0};
-    if (info.Protocol == WNNC_NET_LANMAN && info.StructureVersion >= 2) {
-        // The first three words are the server capabilities, share capabilities, and share flags.
-        ULONG words[3];
-        constexpr auto offset = offsetof(FILE_REMOTE_PROTOCOL_INFO, GenericReserved) + sizeof(info.GenericReserved);
-        static_assert(offset + sizeof(words) <= sizeof(info));
-        memcpy(words, reinterpret_cast<const unsigned char*>(&info) + offset, sizeof(words));
-        result.server_capabilities = words[0];
-        result.share_capabilities = words[1];
-        result.share_flags = words[2];
-    }
-    return {};
 }
 
 std::uint32_t File::open_metadata(std::string_view path, File& result) const
@@ -585,16 +542,6 @@ FileResult File::volume_usage(wani_volume_usage& result) const
     const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
         &usage, sizeof(usage), 14 /* FileFsFullSizeInformationEx */);
     if (!status) result = usage;
-    return {static_cast<std::uint32_t>(status)};
-}
-
-FileResult File::volume_device(wani_volume_device& result) const
-{
-    wani_volume_device device{};
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
-        &device, sizeof(device), 4 /* FileFsDeviceInformation */);
-    if (!status) result = device;
     return {static_cast<std::uint32_t>(status)};
 }
 

@@ -1083,27 +1083,20 @@ const char* file_allocate(GuestVm&, const std::uint64_t* arguments, std::uint32_
 {
     return set_file_size(arguments, result_status, wani::Operation::file_allocate);
 }
-const char* set_file_sparse(const std::uint64_t* arguments, std::uint32_t& result_status, bool enabled)
+const char* file_set_sparse(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
+    const auto enabled = static_cast<std::uint32_t>(arguments[1]);
+    if (enabled > 1) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     wani::Request request{};
-    request.operation = wani::Operation::file_make_sparse;
+    request.operation = wani::Operation::file_set_sparse;
     request.handle = static_cast<std::uint32_t>(arguments[0]);
-    request.flags = enabled ? 0 : 1;
+    request.flags = enabled;
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     result_status = response.status;
     return nullptr;
 }
 
-const char* file_make_sparse(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    return set_file_sparse(arguments, result_status, true);
-}
-
-const char* file_clear_sparse(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    return set_file_sparse(arguments, result_status, false);
-}
 const char* file_zero_range(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
@@ -1210,21 +1203,11 @@ const char* file_rename(GuestVm& vm, const std::uint64_t* arguments, std::uint32
     if (!exchange(request, response)) return failed_channel;
     return complete(result_status, response.status);
 }
-const char* flush_file(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    const auto handle = static_cast<std::uint32_t>(arguments[0]);
-    wani::Request request{};
-    request.operation = wani::Operation::flush;
-    request.handle = handle;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    return complete(result_status, response.status);
-}
-const char* file_flush_cache(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
+const char* file_flush(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
     const auto mode = static_cast<std::uint32_t>(arguments[1]);
-    if (!mode || mode > WANI_FLUSH_DATA_TO_STORAGE) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    if (mode > WANI_FLUSH_DATA_TO_STORAGE) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     wani::Request request{};
     request.operation = wani::Operation::flush;
     request.handle = handle;
@@ -1291,11 +1274,9 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"path_info_at", {"iiipip", broker_import<path_info_at>}},
         {"file_name", {"iipip", broker_import<file_name>}},
         {"resize", {"iiI", broker_import<resize_file>}},
-        {"flush", {"ii", broker_import<flush_file>}},
-        {"file_flush_cache", {"iii", broker_import<file_flush_cache>}},
+        {"file_flush", {"iii", broker_import<file_flush>}},
         {"file_allocate", {"iiI", broker_import<file_allocate>}},
-        {"file_make_sparse", {"ii", broker_import<file_make_sparse>}},
-        {"file_clear_sparse", {"ii", broker_import<file_clear_sparse>}},
+        {"file_set_sparse", {"iii", broker_import<file_set_sparse>}},
         {"file_zero_range", {"iiII", broker_import<file_zero_range>}},
         {"file_allocated_ranges", {"iiIIpip", broker_import<file_allocated_ranges>}},
         {"file_lock", {"iiIIi", broker_import<file_lock>}},

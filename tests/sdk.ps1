@@ -60,8 +60,10 @@ int main(int argc, char** argv) {
             throw 'Build-output arguments, streams, or exit code differ'
         }
     } finally { $captured.Dispose(); $process.Dispose() }
-    [IO.File]::WriteAllText("$root\application\unsupported.c", '#include <windows.h>
-int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
+    [IO.File]::WriteAllText("$root\application\unsupported.c", @'
+extern int wani_test_missing_symbol(void);
+int main(void) { return wani_test_missing_symbol(); }
+'@)
     $before = (Get-FileHash -LiteralPath "$root\user.wasm").Hash
     $rejected = $false
     try {

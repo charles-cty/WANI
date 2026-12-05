@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_MODULE "wani_v3"
+#define WANI_ABI_MODULE "wani_v4"
 #define WANI_PAGE_BYTES 65536u
 #define WANI_VM_PAGE_BYTES 4096u
 #define WANI_VM_ALLOCATION_GRANULARITY 65536u
@@ -74,6 +74,7 @@
 #define WANI_LOCK_SHARED 1u
 #define WANI_LOCK_EXCLUSIVE 2u
 #define WANI_UNLOCK 3u
+#define WANI_FLUSH_FULL 0u
 #define WANI_FLUSH_DATA_IN_MEMORY 1u
 #define WANI_FLUSH_DATA_AND_METADATA_IN_MEMORY 2u
 #define WANI_FLUSH_DATA_TO_STORAGE 3u
@@ -143,10 +144,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_STAT 8u
 #define WANI_FILE_CASE_SENSITIVITY 9u
 #define WANI_FILE_STAT_LX 10u
-#define WANI_FILE_REMOTE 11u
 #define WANI_FILE_LINKS 12u
-#define WANI_FILE_EA_SIZE 13u
-#define WANI_FILE_REMOTE_PROTOCOL 14u
 #define WANI_FILE_STANDARD 15u
 #define WANI_FILE_POSITION 16u
 #define WANI_PATH_BASIC 0u
@@ -157,7 +155,6 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_VOLUME_FILESYSTEM 2u
 #define WANI_VOLUME_SPACE 3u
 #define WANI_VOLUME_USAGE 4u
-#define WANI_VOLUME_DEVICE 5u
 #define WANI_VOLUME_SECTORS 6u
 #define WANI_VOLUME_ATTRIBUTES 7u
 #define WANI_VOLUME_FULL_SPACE 8u
@@ -276,11 +273,6 @@ typedef struct wani_volume_usage {
     uint64_t available_committed_units, pool_available_units;
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_usage;
-/* Device class and characteristic bits for the volume containing an open file.
- * Both fields use NT values. */
-typedef struct wani_volume_device {
-    uint32_t type, characteristics;
-} wani_volume_device;
 /* Sector sizes and alignment offsets in bytes. Unknown offsets are UINT32_MAX.
  * Flags describe sector and partition alignment and storage capabilities. */
 typedef struct wani_volume_sectors {
@@ -316,11 +308,6 @@ typedef struct wani_file_links {
     uint8_t delete_pending, directory;
     uint16_t reserved;
 } wani_file_links;
-typedef struct wani_file_remote_protocol {
-    uint32_t protocol, flags;
-    uint16_t version, major, minor, revision;
-    uint32_t server_capabilities, share_capabilities, share_flags;
-} wani_file_remote_protocol;
 /* Handle 0 queries granted disk stdin with WANI_FILE_STANDARD or WANI_FILE_POSITION. */
 WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. Access and write accept -1 to suppress
@@ -338,8 +325,7 @@ WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_
 WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t length_and_flags);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
-WANI_IMPORT("file_make_sparse") uint32_t wani_file_make_sparse(uint32_t handle);
-WANI_IMPORT("file_clear_sparse") uint32_t wani_file_clear_sparse(uint32_t handle);
+WANI_IMPORT("file_set_sparse") uint32_t wani_file_set_sparse(uint32_t handle, uint32_t enabled);
 /* Zero the half-open interval [begin, end) without extending the file. */
 WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
 typedef struct wani_file_range {
@@ -348,8 +334,7 @@ typedef struct wani_file_range {
 /* Return whole allocation ranges. A partial result reports BUFFER_OVERFLOW. */
 WANI_IMPORT("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_t handle, uint64_t offset,
     uint64_t length, void* buffer, uint32_t capacity, uint32_t* bytes);
-WANI_IMPORT("flush") uint32_t wani_flush(uint32_t handle);
-WANI_IMPORT("file_flush_cache") uint32_t wani_file_flush_cache(uint32_t handle, uint32_t mode);
+WANI_IMPORT("file_flush") uint32_t wani_file_flush(uint32_t handle, uint32_t mode);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
 /* See wani_directory_class_supported for record classes. Mask length is in UTF-16 bytes.

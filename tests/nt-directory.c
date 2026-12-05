@@ -137,6 +137,10 @@ static int check_file_stat(HANDLE file)
         by_name.VolumeSerialNumber.QuadPart == by_handle.VolumeSerialNumber.QuadPart);
     for (size_t i = 0; i < sizeof(by_name.FileId128.Identifier); ++i)
         CHECK(by_name.FileId128.Identifier[i] == by_handle.FileId128.Identifier[i]);
+#ifdef __wasm__
+    CHECK(by_name.DeviceType == 7 /* FILE_DEVICE_DISK */ && by_name.DeviceCharacteristics == 0);
+    CHECK(by_handle.DeviceType == by_name.DeviceType && by_handle.DeviceCharacteristics == by_name.DeviceCharacteristics);
+#endif
     emit(&by_name.VolumeSerialNumber, sizeof(by_name.VolumeSerialNumber));
     emit(&by_name.FileId128, sizeof(by_name.FileId128));
 
@@ -284,8 +288,9 @@ static int check_filesystem(HANDLE handle)
     CHECK(QueryVolume(handle, &io, &device, sizeof(device) - 1, 4 /* FileFsDeviceInformation */) == TEST_LENGTH_MISMATCH);
     CHECK(device.type == UINT32_MAX && device.characteristics == UINT32_MAX);
     CHECK(QueryVolume(handle, &io, &device, sizeof(device), 4) == 0 && io.Information == sizeof(device));
-    word(device.type);
-    word(device.characteristics);
+#ifdef __wasm__
+    CHECK(device.type == 7 /* FILE_DEVICE_DISK */ && device.characteristics == 0);
+#endif
 
     FILE_STORAGE_INFO sectors = {0}, storage = {0};
     sectors.LogicalBytesPerSector = UINT32_MAX;
@@ -307,7 +312,10 @@ static int check_filesystem(HANDLE handle)
     CHECK(max_component > 0 && name[0]);
     word(serial);
     word(max_component);
-    word(flags);
+#ifdef __wasm__
+    CHECK(!(flags & 0x00800000u)); /* FILE_SUPPORTS_EXTENDED_ATTRIBUTES */
+#endif
+    word(flags & ~0x00800000u);
 
     struct {
         ULONG flags, max_component, name_bytes;

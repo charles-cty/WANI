@@ -1,32 +1,18 @@
 param([Parameter(Mandatory)][string]$BuildDirectory)
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\process.ps1"
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-directory-' + [guid]::NewGuid().ToString('N'))
 function Run([string]$Name, [bool]$Guest, [int]$AddressBits = 32) {
     $executable = if ($Guest) { "$BuildDirectory\wani.exe" } else { "$BuildDirectory\win32\$Name-native.exe" }
-    $start = [Diagnostics.ProcessStartInfo]::new($executable)
-    $start.WorkingDirectory = $root
-    $start.UseShellExecute = $false
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
+    $arguments = @()
     if ($Guest) {
-        foreach ($arg in @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($arg) }
-        if ($Name -eq 'directory-policy') {
-            $start.ArgumentList.Add('--memory-mib'); $start.ArgumentList.Add('1')
-            $start.ArgumentList.Add('--handles'); $start.ArgumentList.Add('4096')
-        }
+        $arguments = @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", "$root\input", "$root\output")
+        if ($Name -eq 'directory-policy') { $arguments += '--memory-mib', '1', '--handles', '4096' }
     }
-    $process = [Diagnostics.Process]::Start($start)
-    $bytes = [IO.MemoryStream]::new()
-    try {
-        $copy = $process.StandardOutput.BaseStream.CopyToAsync($bytes)
-        $errors = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(20000)) { $process.Kill($true); throw "$Name timed out" }
-        $null = $copy.GetAwaiter().GetResult()
-        $message = $errors.GetAwaiter().GetResult()
-        if ($process.ExitCode) { throw "$Name guest=$Guest address_bits=$AddressBits failed: exit=$($process.ExitCode) $message" }
-        return ,$bytes.ToArray()
-    } finally { $bytes.Dispose(); $process.Dispose() }
+    $result = Invoke-TestProcess $executable $arguments $root -TimeoutMilliseconds 20000 -CaptureOutput
+    if ($result.ExitCode) { throw "$Name guest=$Guest address_bits=$AddressBits failed: exit=$($result.ExitCode) $($result.Stderr)" }
+    return ,$result.Stdout
 }
 function Records([byte[]]$Bytes) {
     $records = @{}

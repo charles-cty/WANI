@@ -25,7 +25,7 @@ $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # wasm32 uses standard linear memory; wasm64 includes an inaccessible low page.
 $maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
-    '--shared-memory', '--import-memory=wani_v3,memory', "--max-memory=$maximumMemory",
+    '--shared-memory', '--import-memory=wani_v4,memory', "--max-memory=$maximumMemory",
     '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
     '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
@@ -58,7 +58,7 @@ try {
         $objects += $object
     }
     if ($entries -ne 1) { throw 'Supply exactly one standard C main function.' }
-    # Unresolved functions are link errors. Only explicit wani_v3 imports survive.
+    # Unresolved functions are link errors. Only explicit wani_v4 imports survive.
     & $linker @linkFlags @objects "$SdkDirectory\lib\wani-win32.a" -o "$temporary\application.wasm"
     Move-Item -LiteralPath "$temporary\application.wasm" -Destination $OutputFile -Force
 } finally { Remove-Item -LiteralPath $temporary -Recurse -Force }

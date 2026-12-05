@@ -37,10 +37,7 @@ public:
     FileResult stat(wani_file_stat& result) const;
     FileResult stat_lx(wani_file_stat_lx& result) const;
     FileResult case_sensitivity(std::uint32_t& result) const;
-    FileResult remote(std::uint8_t& result) const;
     FileResult links(wani_file_links& result) const;
-    FileResult extended_attribute_size(std::uint32_t& result) const;
-    FileResult remote_protocol(wani_file_remote_protocol& result) const;
     FileResult identity(wani_file_identity& result) const;
     FileResult index(std::uint64_t& result) const;
     FileResult volume(wani_volume_info& result) const;
@@ -48,7 +45,6 @@ public:
     FileResult volume_space(wani_volume_space& result) const;
     FileResult volume_full_space(wani_volume_full_space& result) const;
     FileResult volume_usage(wani_volume_usage& result) const;
-    FileResult volume_device(wani_volume_device& result) const;
     FileResult volume_sectors(wani_volume_sectors& result) const;
     FileResult normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;

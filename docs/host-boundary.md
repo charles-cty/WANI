@@ -12,6 +12,8 @@ contract. New services extend the supported NT subset when a caller needs them.
 
 See the [PAL comparison](pal-comparison.md) for the Drawbridge interface list
 and a comparison of WANI with Drawbridge, Bascule, Haven, and Gramine.
+The [PAL roadmap](pal-roadmap.md) defines the target file boundary and the
+workloads used to decide which services must cross it.
 
 For coverage work, group NT entry points and information classes by operation
 family. For each family, trace the Wine exports to their NT dependencies and
@@ -26,7 +28,7 @@ while keeping WANI's operations above the native syscall layer.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the `wani_v3` imports. Guest pointers and
+It reduces those calls to the `wani_v4` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -84,6 +86,12 @@ The host contract carries fixed-width records and opaque object owners. Native
 pointers, handles, `OBJECT_ATTRIBUTES`, security descriptors, APCs, and SDK control
 structures stay inside the host implementation. The guest adapter validates or
 reduces their guest forms. Unsupported calls return explicit errors.
+
+The guest reports ordinary files and directories as local disk objects. It
+answers device type, remote protocol, and extended attribute size queries
+within the SDK. That device description also applies to basic file stat
+records. The backend supplies file identity, timestamps, sizes, and link
+counts for the actual object.
 
 Reads, writes, and file range copies use explicit nonnegative offsets and
 complete synchronously. A range copy uses two open file capabilities. The

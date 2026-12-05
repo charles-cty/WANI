@@ -209,12 +209,13 @@ alone to clear the settable attributes.
 Duplicated handles share it. Each independent open starts at normal priority.
 Setting accepts the three Win32 hints on any live ordinary file or directory
 handle. Querying requires data-read or directory-list access. The hint changes
-guest state only. `FileIsRemoteDeviceInformation` and
-`FileStandardLinkInformation` return the host's remote-device flag and
-accessible and total link counts, with delete-pending and directory flags.
-`FileEaInformation` reports the backing filesystem's extended attribute
-record size in bytes. `FileRemoteProtocolInformation` queries the protocol
-of the backing open file. Local files return `STATUS_INVALID_PARAMETER`.
+guest state only. `FileStandardLinkInformation` returns the accessible and
+total link counts, with delete-pending and directory flags. Ordinary files and
+directories appear on a local disk with no device characteristic flags.
+`FileIsRemoteDeviceInformation` returns false. The guest exposes no extended
+attributes, so `FileEaInformation` returns zero and the volume capability
+flag is clear. `FileRemoteProtocolInformation` returns
+`STATUS_INVALID_PARAMETER` for this local disk.
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
@@ -632,12 +633,12 @@ original implementations through the guest NT layer.
 | Query stored size by path | `GetCompressedFileSizeW/A` | Grant-relative path lookup with host `FileCompressionInformation` | `path_info` with the compression selector |
 | Query sector sizes and alignment | `GetFileInformationByHandleEx(FileStorageInfo)` | `NtQueryVolumeInformationFile(FileFsSectorSizeInformation)` | `volume_query` with the sectors selector |
 | Query the default data stream | `GetFileInformationByHandleEx(FileStreamInfo)` | `NtQueryInformationFile(FileStreamInformation)` | `file_query` with the basic selector |
-| Query a remote file's protocol | `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` | `NtQueryInformationFile(FileRemoteProtocolInformation)` | `file_query` with the remote protocol selector |
+| Query the remote protocol | `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` | `NtQueryInformationFile(FileRemoteProtocolInformation)` reports the local disk result | Guest device description |
 | Set output-file timestamps or suppress automatic updates | `SetFileTime` | `NtSetInformationFile` with the timestamp subset of `FileBasicInformation` | `file_set_basic` |
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
 | Set an I/O priority hint | `SetFileInformationByHandle(FileIoPriorityHintInfo)` | `NtSetInformationFile(FileIoPriorityHintInformation)` | Guest open state |
 | Reserve or release file allocation | `SetFileInformationByHandle(FileAllocationInfo)` | `NtSetInformationFile(FileAllocationInformation)` | `file_allocate` |
-| Change sparse allocation or zero a byte range | `DeviceIoControl(FSCTL_SET_SPARSE)` and `DeviceIoControl(FSCTL_SET_ZERO_DATA)` | Synchronous `NtFsControlFile` on a writable output handle | `file_make_sparse`, `file_clear_sparse`, and `file_zero_range` |
+| Change sparse allocation or zero a byte range | `DeviceIoControl(FSCTL_SET_SPARSE)` and `DeviceIoControl(FSCTL_SET_ZERO_DATA)` | Synchronous `NtFsControlFile` on a writable output handle | `file_set_sparse` and `file_zero_range` |
 | Query compression format | `DeviceIoControl(FSCTL_GET_COMPRESSION)` with a two-byte result buffer | Synchronous `NtFsControlFile` on a granted handle | Existing `file_query` with the compression selector |
 | Query allocated byte ranges | `DeviceIoControl(FSCTL_QUERY_ALLOCATED_RANGES)` with an offset and length | Synchronous `NtFsControlFile` on an ordinary file with data read access | `file_allocated_ranges` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
@@ -648,7 +649,7 @@ original implementations through the guest NT layer.
 | Read from a console input stream | `GetConsoleMode`, `GetConsoleCP`, `ReadConsoleW/A`, and `ReadFile` | Guest standard input handle with the explicit console input grant | `terminal_query`, `terminal_read`, and `stream_read` |
 | Inspect or consume console input events | `GetNumberOfConsoleInputEvents`, `PeekConsoleInputW/A`, and `ReadConsoleInputW/A` | The same granted input handle | `terminal_query` and `terminal_read` with event selectors |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
-| Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile` for a full flush. Direct `NtFlushBuffersFileEx` callers can select the cache scope | `flush` and `file_flush_cache` |
+| Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile` for a full flush. Direct `NtFlushBuffersFileEx` callers can select the cache scope | `file_flush` |
 | Cancel I/O on an idle handle | `CancelIo` and `CancelIoEx` | `NtCancelIoFile` and `NtCancelIoFileEx` validate the handle and report that there is no pending I/O to cancel | Guest handle state |
 | Lock and unlock a file range | `LockFile`, `UnlockFile`, and the `Ex` variants with immediate locking and no event | `NtLockFile` and `NtUnlockFile` | `file_lock` |
 | Read UTC time | `GetSystemTimeAsFileTime` and `GetSystemTimePreciseAsFileTime` | `NtQuerySystemTime` and `RtlGetSystemTimePrecise` | `clock_read` |
@@ -703,7 +704,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 76
+The [`wani_v4` contract](runtime-design.md#internal-guest-abi) lists 74
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.

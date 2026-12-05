@@ -88,7 +88,7 @@ The SDK links functions
 from the complete WINE file, volume, memory, process, synchronization, and
 bcryptprimitives translation units. See the [NT coverage guide](docs/nt-coverage.md)
 for supported entry points and modes, and the [runtime contract](docs/runtime-design.md)
-for the internal `wani_v3` imports.
+for the internal `wani_v4` imports.
 
 ## Build on Windows
 
@@ -138,6 +138,9 @@ lifetime limits, and cleans up owned file handles when a session ends.
 ## Project direction
 
 Future work includes broader WINE and NT coverage, deterministic record/replay, instrumentation, copy-on-write process cloning, GUI support, and dynamic translation of existing binaries. Each requires separate acceptance tests. The implementation uses C++17, MSVC, and CMake; WINE integration uses a pinned, read-only submodule and small header/source patches applied to generated files.
+
+The [PAL roadmap](docs/pal-roadmap.md) records the work to simplify the virtual
+device and file contract and to add I/O, synchronization, and memory services.
 
 Original WANI code is Apache-2.0. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies.
 

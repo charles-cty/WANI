@@ -15,7 +15,7 @@ library OS that starts through its Platform Adaptation Layer (PAL).
 
 | System | Boundary and count |
 | --- | --- |
-| WANI `wani_v3` | 76 guest-to-worker function imports and one optional shared memory import. In the Wasmtime workers, the C++ code binds 68 functions and the Rust thread module binds eight. The worker-to-broker protocol has 32 service operations and one session completion operation. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
+| WANI `wani_v4` | 74 guest-to-worker function imports and one optional shared memory import. In the Wasmtime workers, the C++ code binds 66 functions and the Rust thread module binds eight. The worker-to-broker protocol has 32 service operations and one session completion operation. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
 | Drawbridge (2011) | 36 calls from the library OS to the security monitor. The 12 stream calls cover files, pipes, networking, and mappings. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) |
 | Bascule (2013) | 40 downcalls and three upcalls listed in Figure 3. Extensions can intercept calls in both directions. [Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) |
 | Haven (2014) | 40 downcalls and three upcalls at the Drawbridge interface used by the library OS. The shield uses 22 calls across the separate boundary to the untrusted runtime. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) · [Haven §4.2 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=6) |
@@ -38,7 +38,7 @@ semantics behind those entries.
 
 ## Capability comparison
 
-| Family | WANI `wani_v3` | Drawbridge and Bascule | Gramine v1.9 |
+| Family | WANI `wani_v4` | Drawbridge and Bascule | Gramine v1.9 |
 | --- | --- | --- | --- |
 | File and directory access | Synchronous reads and writes at explicit offsets under launcher-provided directory grants. The ABI exposes typed file and volume queries, twelve NT directory record classes, range copies, sparse ranges, and distinct duplicate and reopen operations. | Drawbridge uses URI-based streams, a manifest allowlist, and generic name and attribute queries. Bascule adds `StreamRename`, directory enumeration, and asynchronous reads and writes with `AsyncPoll` and `AsyncCancel`. | Typed URI streams cover files, directories, devices, consoles, and pipes. Directory reads return names. The PAL also exposes stream attribute queries and updates. |
 | Waiting and threads | Basic thread creation, yield, exit, and waits on one thread handle. Address waits and wakes operate within one guest. File I/O completes synchronously. | Drawbridge and Bascule expose events, semaphores, and `ObjectsWaitAny`. In Bascule, `ObjectsWaitAny` provides the blocking wait for asynchronous I/O and other events. | Thread creation, resume, and affinity operations are available alongside events and `PalStreamsWaitEvents` for readiness on several handles. |

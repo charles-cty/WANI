@@ -81,12 +81,12 @@ uint32_t wani_main(void)
     info.size = 123;
     if (wani_file_query(first, WANI_FILE_BASIC, &info) != WANI_STATUS_INVALID_HANDLE || info.size != 123) return 12;
     if (wani_resize(second, 0) != WANI_STATUS_ACCESS_DENIED) return 13;
-    if (wani_flush(second) != WANI_STATUS_ACCESS_DENIED) return 14;
-    if (wani_file_clear_sparse(second) != WANI_STATUS_ACCESS_DENIED ||
-        wani_file_clear_sparse(first) != WANI_STATUS_INVALID_HANDLE) return 99;
-    if (wani_file_flush_cache(second, WANI_FLUSH_DATA_IN_MEMORY) != WANI_STATUS_ACCESS_DENIED ||
-        wani_file_flush_cache(second, 0) != WANI_STATUS_INVALID_PARAMETER ||
-        wani_file_flush_cache(second, UINT32_MAX) != WANI_STATUS_INVALID_PARAMETER) return 98;
+    if (wani_file_flush(second, WANI_FLUSH_FULL) != WANI_STATUS_ACCESS_DENIED) return 14;
+    if (wani_file_set_sparse(second, 0) != WANI_STATUS_ACCESS_DENIED ||
+        wani_file_set_sparse(first, 0) != WANI_STATUS_INVALID_HANDLE) return 99;
+    if (wani_file_flush(second, WANI_FLUSH_DATA_IN_MEMORY) != WANI_STATUS_ACCESS_DENIED ||
+        wani_file_set_sparse(second, 2) != WANI_STATUS_INVALID_PARAMETER ||
+        wani_file_flush(second, UINT32_MAX) != WANI_STATUS_INVALID_PARAMETER) return 98;
     uint32_t directory;
     if (wani_open(1, "", 0, WANI_OPEN_DIRECTORY, &directory)) return 15;
     uint32_t extra = 99;
@@ -229,8 +229,6 @@ uint32_t wani_main(void)
     wani_volume_usage usage;
     if (wani_volume_query(directory, WANI_VOLUME_USAGE, &usage) || !usage.total_units ||
         usage.bytes_per_sector != space.bytes_per_sector) return 74;
-    wani_volume_device device;
-    if (wani_volume_query(directory, WANI_VOLUME_DEVICE, &device) || !device.type) return 76;
     uint16_t root_name = 0;
     uint32_t name_bytes = 0;
     if (wani_get_file_name(directory, &root_name, sizeof(root_name), &name_bytes) ||
@@ -244,9 +242,6 @@ uint32_t wani_main(void)
     usage.total_units = 99;
     if (wani_volume_query(directory, WANI_VOLUME_USAGE, &usage) != WANI_STATUS_INVALID_HANDLE || usage.total_units != 99)
         return 75;
-    device = (wani_volume_device){99, 101};
-    if (wani_volume_query(directory, WANI_VOLUME_DEVICE, &device) != WANI_STATUS_INVALID_HANDLE ||
-        device.type != 99 || device.characteristics != 101) return 77;
     wani_clock_adjustment adjustment = {99, 0, 0, 0};
     if (wani_get_clock_adjustment(0, &adjustment) != WANI_STATUS_INVALID_PARAMETER ||
         adjustment.adjustment_100ns != 99) return 51;

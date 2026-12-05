@@ -66,6 +66,7 @@ static ULONG process_page_priority = MEMORY_PRIORITY_NORMAL;
 static IO_COUNTERS process_io;
 const ULONG_PTR wani_guest_affinity = 1;
 #define DOS_PATH_CAPACITY 4096u
+static const ULONG guest_disk_type = FILE_DEVICE_DISK;
 static const WCHAR nt_dos_prefix[] = { '\\', '?', '?', '\\' };
 static const UNICODE_STRING dos_devices = RTL_CONSTANT_STRING(L"\\DosDevices");
 static const UNICODE_STRING dos_alias = RTL_CONSTANT_STRING(L"\\??");
@@ -2435,7 +2436,7 @@ static ULONG extended_file_information(FILE_INFORMATION_CLASS kind, uint32_t* qu
 }
 
 static void copy_extended_file_information(FILE_INFORMATION_CLASS kind, void* result,
-    const ExtendedFileInformation* metadata, ULONG access, ULONG size)
+    const ExtendedFileInformation* metadata, ULONG access)
 {
     if (kind == FileStatInformation) {
         FILE_STAT_INFORMATION info;
@@ -2457,7 +2458,12 @@ static void copy_extended_file_information(FILE_INFORMATION_CLASS kind, void* re
     } else if (kind == FileCaseSensitiveInformation) {
         const ULONG flags = (metadata->case_flags & WANI_FILE_CASE_SENSITIVE_DIRECTORY) ? FILE_CS_FLAG_CASE_SENSITIVE_DIR : 0;
         memcpy(result, &flags, sizeof(flags));
-    } else memcpy(result, &metadata->stat, size);
+    } else {
+        wani_file_stat stat = metadata->stat;
+        stat.device_type = guest_disk_type;
+        stat.device_characteristics = 0;
+        memcpy(result, &stat, sizeof(stat));
+    }
 }
 
 NTSTATUS WINAPI NtQueryInformationByName(OBJECT_ATTRIBUTES* attributes, IO_STATUS_BLOCK* io, void* result,
@@ -2473,7 +2479,7 @@ NTSTATUS WINAPI NtQueryInformationByName(OBJECT_ATTRIBUTES* attributes, IO_STATU
     ExtendedFileInformation metadata;
     const NTSTATUS status = query_path_metadata(attributes, query, &metadata);
     if (!status) {
-        copy_extended_file_information(kind, result, &metadata, FILE_READ_ATTRIBUTES | SYNCHRONIZE, size);
+        copy_extended_file_information(kind, result, &metadata, FILE_READ_ATTRIBUTES | SYNCHRONIZE);
         io->Information = size;
     }
     return io->Status = status;
@@ -2622,7 +2628,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         ExtendedFileInformation metadata;
         const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, query, &metadata);
         if (!status) {
-            copy_extended_file_information(kind, buffer, &metadata, handles[slot].file->access, extended);
+            copy_extended_file_information(kind, buffer, &metadata, handles[slot].file->access);
             io->Information = extended;
         }
         return io->Status = status;
@@ -2654,25 +2660,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (length < required) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     if (kind == FileStreamInformation) return query_file_stream(slot, io, buffer, length);
     if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
-    if (kind == FileRemoteProtocolInformation) {
-        wani_file_remote_protocol protocol;
-        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, WANI_FILE_REMOTE_PROTOCOL, &protocol);
-        if (status) return io->Status = status;
-        FILE_REMOTE_PROTOCOL_INFO result = {
-            .StructureVersion = protocol.version,
-            .StructureSize = sizeof(result),
-            .Protocol = protocol.protocol,
-            .ProtocolMajorVersion = protocol.major,
-            .ProtocolMinorVersion = protocol.minor,
-            .ProtocolRevision = protocol.revision,
-            .Flags = protocol.flags,
-            .ProtocolSpecificReserved.Reserved = {protocol.server_capabilities, protocol.share_capabilities,
-                protocol.share_flags},
-        };
-        memcpy(buffer, &result, sizeof(result));
-        io->Information = sizeof(result);
-        return io->Status = STATUS_SUCCESS;
-    }
+    if (kind == FileRemoteProtocolInformation) return io->Status = STATUS_INVALID_PARAMETER;
     if (kind == FileIoPriorityHintInformation) {
         const GuestOpenFile* file = handles[slot].file;
         if (!(file->access & FILE_READ_DATA)) return io->Status = STATUS_ACCESS_DENIED;
@@ -2681,10 +2669,20 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         io->Information = sizeof(hint);
         return io->Status = STATUS_SUCCESS;
     }
-    if (kind == FileIsRemoteDeviceInformation || kind == FileStandardLinkInformation || kind == FileEaInformation) {
-        const uint32_t selector = kind == FileEaInformation ? WANI_FILE_EA_SIZE :
-            kind == FileIsRemoteDeviceInformation ? WANI_FILE_REMOTE : WANI_FILE_LINKS;
-        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, selector, buffer);
+    if (kind == FileIsRemoteDeviceInformation) {
+        const BOOLEAN remote = FALSE;
+        memcpy(buffer, &remote, sizeof(remote));
+        io->Information = required;
+        return io->Status = STATUS_SUCCESS;
+    }
+    if (kind == FileEaInformation) {
+        const FILE_EA_INFORMATION ea = {0};
+        memcpy(buffer, &ea, sizeof(ea));
+        io->Information = required;
+        return io->Status = STATUS_SUCCESS;
+    }
+    if (kind == FileStandardLinkInformation) {
+        const NTSTATUS status = (NTSTATUS)wani_file_query(handles[slot].id, WANI_FILE_LINKS, buffer);
         if (!status) io->Information = required;
         return io->Status = status;
     }
@@ -2942,7 +2940,7 @@ NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
     io->Information = 0;
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    return io->Status = (NTSTATUS)wani_flush(handles[slot].id);
+    return io->Status = (NTSTATUS)wani_file_flush(handles[slot].id, WANI_FLUSH_FULL);
 }
 
 NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameters,
@@ -2962,7 +2960,7 @@ NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameter
     }
     const unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    return io->Status = (NTSTATUS)wani_file_flush_cache(handles[slot].id, mode);
+    return io->Status = (NTSTATUS)wani_file_flush(handles[slot].id, mode);
 }
 
 NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
@@ -3016,9 +3014,9 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             if (!input || input_length != sizeof(FILE_SET_SPARSE_BUFFER))
                 return io->Status = STATUS_INVALID_PARAMETER;
             if (!((const FILE_SET_SPARSE_BUFFER*)input)->SetSparse)
-                return io->Status = (NTSTATUS)wani_file_clear_sparse(id);
+                return io->Status = (NTSTATUS)wani_file_set_sparse(id, FALSE);
         }
-        return io->Status = (NTSTATUS)wani_file_make_sparse(id);
+        return io->Status = (NTSTATUS)wani_file_set_sparse(id, TRUE);
     }
 
     FILE_ZERO_DATA_INFORMATION range;
@@ -3059,7 +3057,9 @@ static NTSTATUS format_filesystem_info(const wani_filesystem_info* info, IO_STAT
     const ULONG header_bytes = offsetof(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
     const ULONG name_bytes = info->name_units * sizeof(WCHAR);
     const ULONG copied = min(length - header_bytes, name_bytes);
-    FILE_FS_ATTRIBUTE_INFORMATION header = {info->attributes, (LONG)info->max_component_units, copied, {0}};
+    FILE_FS_ATTRIBUTE_INFORMATION header = {
+        info->attributes & ~FILE_SUPPORTS_EXTENDED_ATTRIBUTES, (LONG)info->max_component_units, copied, {0}
+    };
     memcpy(buffer, &header, header_bytes);
     memcpy((unsigned char*)buffer + header_bytes, info->name, copied);
     io->Information = header_bytes + copied;
@@ -3140,19 +3140,13 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     }
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
-    FILE_FS_DEVICE_INFORMATION device = {FILE_DEVICE_DISK, 0};
+    FILE_FS_DEVICE_INFORMATION device = {guest_disk_type, 0};
     if (stream >= 0) {
         uint32_t stream_kind;
         const NTSTATUS status = (NTSTATUS)wani_stream_kind((uint32_t)stream, &stream_kind);
         if (status) return io->Status = status;
         if (stream_kind == WANI_STREAM_CHARACTER) device.DeviceType = FILE_DEVICE_UNKNOWN;
         if (stream_kind == WANI_STREAM_PIPE) device.DeviceType = FILE_DEVICE_NAMED_PIPE;
-    } else {
-        wani_volume_device volume_device;
-        const NTSTATUS status = (NTSTATUS)wani_volume_query(HandleToULong(handle), WANI_VOLUME_DEVICE, &volume_device);
-        if (status) return io->Status = status;
-        device.DeviceType = volume_device.type;
-        device.Characteristics = volume_device.characteristics;
     }
     memcpy(buffer, &device, sizeof(device));
     io->Information = sizeof(device);
