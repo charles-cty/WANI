@@ -107,13 +107,20 @@ engine for each module. Cargo obtains upstream Wasmtime for wasm32; the
 Wasmtime submodule supplies the wasm64 fork. AOT artifacts are specific to the
 engine and host target. Recompile the source Wasm on the destination host.
 
+`wani run` reuses a local, authenticated AOT cache by default. Use
+`wani compile program.wasm` to prepare it in advance. `--cache require` runs
+only with an existing entry; `--cache off` measures compilation on each call.
+See [AOT cache policies and metrics](docs/aot-cache.md).
+
 For the optional `wani-worker32-st-wasm3` target, set `WANI_WASM3_DIR` to the
 install directory of a Windows x64 static package from `tools/wasm3-package`.
 Build that package separately with `clang-cl`, then build the worker target
 with the regular WANI toolchain. The worker accepts raw single-thread wasm32
 through the worker protocol.
 
-For the native performance comparison, see [measurements](docs/benchmarks.md). The [verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
+The [project performance suite](docs/benchmarks.md) compares native, wasm32 and
+wasm64 compilation, startup, computation, I/O, threads and memory. The
+[verification guide](docs/verification.md) maps the current scope to tests and remaining limits.
 
 ## Isolation model
 

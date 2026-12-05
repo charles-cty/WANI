@@ -46,6 +46,7 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Requirement | Implementation and tests |
 | --- | --- |
 | wasm32 and wasm64 execution | `runtime`: compiled guests in both widths, checked entry signature, malformed headers/sections, unknown imports |
+| Authenticated AOT reuse | `aot_cache`: policies, cached execution, content/compiler invalidation, both widths, tampering, substitution and concurrent publication |
 | AOT native address execution | `aot_worker`: separate compiler, fixed native addresses, access and guard traps, fuel, and artifact address-width validation in the LPAC worker |
 | NT-only worker | `worker_dependencies`: only NTDLL imports, link-map checks; worker checks loaded modules before and after execution |
 | NT-only AOT worker | `aot_worker_dependencies`: only NTDLL imports, link-map checks, and PE protection flags |
@@ -117,7 +118,10 @@ The CTest `guest_sdk` suite runs the same checks with Clang and `wasm-ld` from
 Windows WASI SDK 34. See [NT coverage](nt-coverage.md) for the supported API
 contract.
 
-The [benchmark guide](benchmarks.md) describes native comparison measurements.
+The [benchmark guide](benchmarks.md) describes compilation, cached sessions,
+execution cycles and resource measurements. With `WANI_BUILD_BENCHMARKS=ON`,
+`performance_contract` checks all 24 workload oracles and complete result sets
+for the supported native/wasm32/wasm64 combinations.
 Its retained samples measure the low-level WANI file guest.
 The [heap reclamation guide](heap-reclamation.md) provides a separate repeated
 allocation benchmark with guest commitment and guest-phase elapsed time.
