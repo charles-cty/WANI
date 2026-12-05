@@ -2,7 +2,31 @@
 #include <windows.h>
 #include <consoleapi.h>
 #include <wincon.h>
+#include <winternl.h>
 static unsigned char block[65536];
+
+static int check_disk_input(HANDLE input)
+{
+    LARGE_INTEGER size = {0};
+    DWORD high = 99;
+    if (GetFileType(input) != FILE_TYPE_DISK || GetFileSize(input, &high) != 5 || high ||
+        !GetFileSizeEx(input, &size) || size.QuadPart != 5) return 131;
+    FILE_STANDARD_INFO info;
+    if (!GetFileInformationByHandleEx(input, FileStandardInfo, &info, sizeof(info)) ||
+        info.EndOfFile.QuadPart != 5 || info.AllocationSize.QuadPart < 5 || !info.NumberOfLinks ||
+        info.DeletePending || info.Directory) return 132;
+#ifdef __wasm__
+    IO_STATUS_BLOCK io;
+    info.EndOfFile.QuadPart = 99;
+    if (NtQueryInformationFile(input, &io, &info, sizeof(info) - 1, FileStandardInformation) !=
+        (NTSTATUS)0xc0000004 || info.EndOfFile.QuadPart != 99) return 133;
+#endif
+    DWORD count;
+    if (!ReadFile(input, block, sizeof(block), &count, NULL) || count != 5 || block[0] != 0 || block[4] != 255 ||
+        !GetFileSizeEx(input, &size) || size.QuadPart != 5) return 134;
+    if (!CloseHandle(input) || GetFileSizeEx(input, &size) || GetLastError() != ERROR_INVALID_HANDLE) return 135;
+    return 0;
+}
 
 static int check_screen(HANDLE output, HANDLE error)
 {
@@ -34,6 +58,7 @@ int main(int argc, char** argv)
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
+    if (argv[1][0] == 'f') return check_disk_input(GetStdHandle(STD_INPUT_HANDLE));
     if (argv[1][0] == 't') {
         if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;
         if (GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &count) ||

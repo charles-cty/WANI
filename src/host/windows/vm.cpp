@@ -423,7 +423,8 @@ NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::si
     VmLock locked(lock_);
     auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
-    if (protect != PAGE_READONLY && protect != PAGE_READWRITE) return STATUS_INVALID_PAGE_PROTECTION;
+    if (protect != PAGE_READONLY && protect != PAGE_READWRITE && !(section->file_backed && protect == PAGE_WRITECOPY))
+        return STATUS_INVALID_PAGE_PROTECTION;
     const auto access = protect == PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
     if (!(section->access & access)) return STATUS_ACCESS_DENIED;
     if (offset % host_allocation_granularity || address % host_allocation_granularity) return STATUS_MAPPED_ALIGNMENT;

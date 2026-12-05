@@ -359,8 +359,10 @@ const char* vm_copy(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& 
 const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, ULONG protect,
     ACCESS_MASK access, std::uint32_t& id, NTSTATUS& status)
 {
+    // Read and copy-on-write views use the same map-read grant.
     constexpr auto read_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ;
-    if (protect != PAGE_READONLY || !(access & SECTION_MAP_READ) || (access & ~read_access)) {
+    if ((protect != PAGE_READONLY && protect != PAGE_WRITECOPY) || !(access & SECTION_MAP_READ) ||
+        (access & ~read_access)) {
         status = STATUS_ACCESS_DENIED;
         return nullptr;
     }

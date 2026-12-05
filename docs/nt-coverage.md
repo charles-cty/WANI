@@ -83,9 +83,11 @@ Use `GENERIC_READ | GENERIC_WRITE` for a newly created output file when the
 same handle needs both operations. The broker still uses exclusive creation.
 `FILE_OPEN_IF` and `FILE_OVERWRITE_IF` can create an absent output file.
 They return `STATUS_ACCESS_DENIED` on an existing-file name collision.
-New output files support zero sharing, the read-only, hidden, system,
-archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE` with
-`DELETE` access.
+New output files accept any combination of the three NT share flags. The
+broker permits concurrent readers only when `FILE_SHARE_READ` is set. It
+excludes concurrent writers and delete opens. New files support the read-only,
+hidden, system, archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE`
+with `DELETE` access.
 
 Use `FILE_APPEND_DATA | SYNCHRONIZE` when creating a new append-only output.
 The access mask can include `FILE_READ_ATTRIBUTES` or `FILE_GENERIC_READ`.
@@ -137,6 +139,10 @@ completion ports, and keyed I/O are unsupported.
 offset of `-1` selects EOF. A nonempty copy at or beyond source EOF returns
 `STATUS_END_OF_FILE` and sets the source position to the requested offset.
 Pass null event and key pointers and set flags to zero.
+
+`NtQueryInformationFile(FileStandardInformation)` also accepts a live disk
+stdin handle granted by `--stdin`. It reports the underlying file's EOF,
+allocation size, and standard metadata without consuming input.
 
 The guest treats synchronous file and directory handles as signaled because
 their operations complete before control returns to the caller. The wait uses
@@ -457,16 +463,17 @@ ordinary WASM loads and stores.
 
 | API | Supported mode |
 | --- | --- |
-| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or by an open file with read access. File-backed sections require `PAGE_READONLY`. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or by an open file with read access. File-backed sections accept `PAGE_READONLY` or `PAGE_WRITECOPY`. The `Ex` form takes a null extended-parameter array and zero count. |
 | `NtQuerySection` | `SectionBasicInformation` reports a null base, `SEC_COMMIT` and a page-rounded size for anonymous sections, or `SEC_FILE` and the exact size for file-backed sections. Requires `SECTION_QUERY`. `SectionImageInformation` reports `STATUS_SECTION_NOT_IMAGE` after checking the buffer size and handle rights. |
 | `NtMapViewOfSection`, `NtMapViewOfSectionEx` | Map a view in the current guest. Offsets use 64 KiB alignment. A zero view size maps through the end of the section. The `Ex` form takes zero flags, a null extended-parameter array, and zero count. |
 | `NtFlushVirtualMemory` | Flush a range in a live file view of the current guest. A zero size selects the remainder of the view. Anonymous views return `STATUS_NOT_MAPPED_DATA`. |
 | `NtUnmapViewOfSection`, `NtUnmapViewOfSectionEx` | Release a guest view. The `Ex` form takes zero flags. |
 
-Multiple views share backing pages. A view stays valid after `NtClose`
-releases its section handle. The broker grants file-backed sections to the
-worker with map-read access. See [shared mappings](win32-sdk.md#shared-mappings)
-for view protections and quotas.
+Multiple views share backing pages until a write makes a private copy of a
+page in a `PAGE_WRITECOPY` view. A view stays valid after `NtClose` releases
+its section handle. The broker grants file-backed sections to the worker with
+map-read access. See [shared mappings](win32-sdk.md#shared-mappings) for view
+protections and quotas.
 
 ## Clocks
 
@@ -623,6 +630,7 @@ original implementations through the guest NT layer.
 | Query compression format | `DeviceIoControl(FSCTL_GET_COMPRESSION)` with a two-byte result buffer | Synchronous `NtFsControlFile` on a granted handle | Existing `file_query` with the compression selector |
 | Query allocated byte ranges | `DeviceIoControl(FSCTL_QUERY_ALLOCATED_RANGES)` with an offset and length | Synchronous `NtFsControlFile` on an ordinary file with data read access | `file_allocated_ranges` |
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
+| Query the size of redirected disk input | `GetFileSize`, `GetFileSizeEx`, and `GetFileInformationByHandleEx(FileStandardInfo)` | `NtQueryInformationFile(FileStandardInformation)` on the live standard input handle | `file_query` with the disk stdin selector |
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
 | Query and write to a console output stream | `GetConsoleMode`, `GetConsoleOutputCP`, and `WriteConsoleW/A` | Guest standard stream handles | `terminal_query` and `terminal_write` |
 | Query console screen state | `GetConsoleScreenBufferInfo`, `GetConsoleScreenBufferInfoEx`, `GetConsoleCursorInfo`, and `GetLargestConsoleWindowSize` | Inherited console output handles | Fixed screen, cursor, and window records through `terminal_query` |
@@ -696,6 +704,6 @@ number of PAL operations needed.
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only file-backed sections | Cross-process memory transfers, partial transfers, writable file-backed and executable sections, C runtime coverage, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views | Cross-process memory transfers, partial transfers, shared writable file-backed and executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | wasm32 and wasm64 SDK tests cover NT and Win32 thread creation, scheduler yields, process access checks, timed waits, thread IDs, exit status, guest affinity, handle closure, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Suspended creation, thread times and descriptions, alertable waits, waits on multiple objects, and named synchronization objects |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

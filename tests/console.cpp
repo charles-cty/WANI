@@ -27,6 +27,26 @@ DWORD child_exit(PROCESS_INFORMATION child, DWORD timeout)
     return code;
 }
 
+int launch_with_file_input(const wchar_t* executable, const wchar_t* path, std::wstring arguments)
+{
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    wani::UniqueHandle input(CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, &inheritable, OPEN_EXISTING, 0, nullptr));
+    wani::UniqueHandle output(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &inheritable,
+        OPEN_EXISTING, 0, nullptr));
+    check(input && output, "Cannot open redirected standard handles");
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = input.get();
+    startup.hStdOutput = output.get();
+    startup.hStdError = output.get();
+    std::wstring command = L"\"" + std::wstring(executable) + L"\" " + arguments;
+    PROCESS_INFORMATION child{};
+    check(CreateProcessW(executable, command.data(), nullptr, nullptr, TRUE, 0,
+        nullptr, nullptr, &startup, &child), "Cannot start child with disk input");
+    return static_cast<int>(child_exit(child, 10000));
+}
+
 int launch_with_console_handles(wchar_t** args)
 {
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
@@ -77,6 +97,11 @@ int launch_with_console_handles(wchar_t** args)
 int wmain(int argc, wchar_t** argv)
 try {
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
+    if (argc >= 4 && std::wstring_view(argv[1]) == L"--disk-input") {
+        std::wstring arguments;
+        for (int index = 4; index < argc; ++index) arguments += L" \"" + std::wstring(argv[index]) + L"\"";
+        return launch_with_file_input(argv[2], argv[3], std::move(arguments));
+    }
     check(argc == 5, "Expected runtime, module, input and output paths");
     HANDLE read, write;
     check(CreatePipe(&read, &write, nullptr, 0), "Cannot create console input pipe");

@@ -1342,9 +1342,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const BOOL supported_options = backup_open || (create_directory ?
         options == directory_options :
         (directory ? (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == directory_options : options == allowed_options));
-    const BOOL supported_sharing = open_file || directory_metadata ? !(sharing & ~all_sharing) :
-        sharing == FILE_SHARE_READ || (directory && sharing == all_sharing) ||
-        (create_file && !sharing);
+    const BOOL supported_sharing = open_file || directory_metadata || create_file ? !(sharing & ~all_sharing) :
+        sharing == FILE_SHARE_READ || (directory && sharing == all_sharing);
     if (ea_length || (allocation && allocation->QuadPart) ||
         (flags & ~allowed_attributes) || (delete_on_close && !create_file) ||
         !supported_sharing || !supported_options || (directory && io_flags) ||
@@ -1414,7 +1413,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         else return io->Status = STATUS_ACCESS_DENIED;
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
         if (access & DELETE) mode |= WANI_CREATE_DELETE_ACCESS;
-        if (!sharing) mode |= WANI_CREATE_NO_SHARING;
+        /* The NT caller can allow sharing. The output grant limits it to readers. */
+        if (!(sharing & FILE_SHARE_READ)) mode |= WANI_CREATE_NO_SHARING;
         if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
         mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
     } else return io->Status = STATUS_ACCESS_DENIED;
@@ -2518,11 +2518,31 @@ NTSTATUS wani_query_file_all(HANDLE handle, IO_STATUS_BLOCK* io, FILE_ALL_INFORM
     return query_file_all(slot, io, buffer, sizeof(*buffer), serial);
 }
 
+static NTSTATUS query_stdin_standard(IO_STATUS_BLOCK* io, void* buffer, ULONG length)
+{
+    if (length < sizeof(FILE_STANDARD_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!buffer) return STATUS_ACCESS_VIOLATION;
+    wani_file_standard info;
+    const NTSTATUS status = (NTSTATUS)wani_file_query(0, WANI_FILE_STANDARD, &info);
+    if (status) return status;
+    FILE_STANDARD_INFORMATION standard = {0};
+    standard.AllocationSize.QuadPart = info.allocation_size;
+    standard.EndOfFile.QuadPart = info.size;
+    standard.NumberOfLinks = info.links;
+    standard.DeletePending = info.delete_pending;
+    standard.Directory = info.directory;
+    memcpy(buffer, &standard, sizeof(standard));
+    io->Information = sizeof(standard);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
+    if (handle == WANI_STDIN_HANDLE && kind == FileStandardInformation && find_stream(handle))
+        return io->Status = query_stdin_standard(io, buffer, length);
     unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     uint32_t query;

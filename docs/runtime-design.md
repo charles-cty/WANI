@@ -99,7 +99,7 @@ encoded as an unsigned 32-bit value.
 | `file_clear_sparse` | Clear sparse allocation on a newly created writable output file |
 | `file_zero_range` | Zero the part of a byte range that lies inside a writable output file |
 | `file_allocated_ranges` | List allocated ranges of an ordinary file with data read access |
-| `section_create` | Create an anonymous section or request a read-only section backed by an open file |
+| `section_create` | Create an anonymous section or request a map-read capability backed by an open file |
 | `section_map`, `section_unmap` | Map and release a view in the guest address space |
 | `section_close` | Release a guest section handle |
 | `section_query` | Query the backing type and byte length of a live section with query access |
@@ -220,6 +220,11 @@ informational success status `STATUS_WAS_LOCKED`.
 File-backed lengths are exact. A denied query or stale handle preserves the
 result.
 
+File-backed sections support read-only and copy-on-write views. Both use
+the same broker-granted map-read capability. A copy-on-write view charges its
+full rounded size against the worker VM budget when mapped. Private writes
+stay in the view.
+
 `view_flush` validates containment and flushes the file view under the VM lock.
 Zero bytes selects the remainder of the view. For an anonymous view, the
 worker returns `STATUS_NOT_MAPPED_DATA`. An unmapped address, a private
@@ -321,6 +326,11 @@ and count. The worker writes the count after the bytes when they overlap.
 On success it writes 1 for a disk file, 2 for a character device, or 3 for
 a pipe. Standard input requires the same grant and handle type as
 `stream_read`. Errors preserve the output.
+
+`file_query` with handle 0 and `WANI_FILE_STANDARD` queries disk stdin.
+It requires the redirected input grant and writes a fixed record with file
+size, allocation size, link count, and standard flags. The query operates on
+the inherited handle and leaves its read position unchanged.
 
 The Win32 standard-handle slots belong to the guest. The guest checks the
 input grant on first use and keeps the result for the session. Changing a
@@ -659,6 +669,9 @@ NT attribute bits left by 16. On Windows, the broker applies these flags in
 the native create call. Normal closure and session cleanup both release
 the host handle. Writes to temporary files count toward the same cumulative
 budget.
+The guest NT adapter accepts all three share flags for newly created files.
+It selects zero sharing or read sharing at the PAL according to the caller's
+`FILE_SHARE_READ` bit. The broker excludes other writers and delete opens.
 
 `file_copy_range` requires data-read access on the source and full data-write
 access on the destination. Each offset plus the requested length must fit a

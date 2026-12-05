@@ -111,9 +111,12 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         }
         case wani::Operation::file_query:
         case wani::Operation::volume_query:
-            result = request.operation == wani::Operation::file_query
-                ? files.query_file(request.handle, request.flags, payload.data())
-                : files.query_volume(request.handle, request.flags, payload.data());
+            if (request.operation == wani::Operation::volume_query)
+                result = files.query_volume(request.handle, request.flags, payload.data());
+            else if (!request.handle && request.flags == WANI_FILE_STANDARD)
+                result = host::stdin_file_standard(config.stdin_enabled, payload.data());
+            else
+                result = files.query_file(request.handle, request.flags, payload.data());
             if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
             break;
         case wani::Operation::file_name:

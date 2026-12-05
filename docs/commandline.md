@@ -46,6 +46,8 @@ input file or pipe. `GetStdHandle(STD_INPUT_HANDLE)` returns a guest-local handl
 when that grant is available and `NULL` otherwise. `ReadFile` reads bytes
 sequentially and reports EOF as a successful zero-byte read. A zero-length read
 consumes no input. Reads and writes remain subject to the session deadline.
+For disk input, `GetFileSize` and `GetFileSizeEx` report the file's full size
+without advancing the read position.
 
 Pass `--console-input` before `--` to grant access to the launcher's inherited
 console input handle. This grant is separate from `--stdin`. On this handle,

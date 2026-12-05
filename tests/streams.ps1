@@ -50,6 +50,19 @@ try {
             }
         } finally { $stdout.Dispose(); $stderr.Dispose(); $process.Dispose() }
     }
+    $disk = "$root\stream.bin"
+    [IO.File]::WriteAllBytes($disk, [byte[]](0, 1, 2, 3, 255))
+    $launcher = "$BuildDirectory\win32\console-native.exe"
+    & $launcher --disk-input "$BuildDirectory\win32\streams-native.exe" $disk file
+    if ($LASTEXITCODE) { throw "Native disk input check failed: $LASTEXITCODE" }
+    foreach ($width in 32, 64) {
+        $guest = "$BuildDirectory\win$width\streams.wasm"
+        $arguments = @('--disk-input', "$BuildDirectory\wani.exe", $disk, 'run', $guest, "$root\input", "$root\output")
+        & $launcher @arguments --stdin -- file
+        if ($LASTEXITCODE) { throw "wasm$width disk input check failed: $LASTEXITCODE" }
+        & $launcher @arguments -- ungranted
+        if ($LASTEXITCODE) { throw "wasm$width received disk input without a grant: $LASTEXITCODE" }
+    }
     $consoleArguments = @("$BuildDirectory\wani.exe", "$BuildDirectory\win32\streams.wasm", "$root\input", "$root\output")
     & "$BuildDirectory\win32\console-native.exe" @consoleArguments
     if ($LASTEXITCODE) { throw "Console stream test failed: $LASTEXITCODE" }

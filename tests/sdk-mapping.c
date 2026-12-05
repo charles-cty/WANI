@@ -47,6 +47,21 @@ static HANDLE open_input(DWORD access)
         FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
+static int check_copy_on_write(HANDLE file)
+{
+    HANDLE section = CreateFileMappingW(file, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+    if (!section) return 34;
+    if (MapViewOfFile(section, FILE_MAP_WRITE, 0, 65536, 3) || GetLastError() != ERROR_ACCESS_DENIED) return 35;
+    volatile unsigned char* copy = MapViewOfFile(section, FILE_MAP_COPY, 0, 65536, 3);
+    volatile const unsigned char* original = MapViewOfFile(section, FILE_MAP_READ, 0, 65536, 3);
+    if (!copy || !original || !CloseHandle(section) || copy[2] != 157 || original[2] != 157) return 36;
+    copy[2] = 91;
+    if (!FlushViewOfFile((const void*)copy, 0) || original[2] != 157 || copy[2] != 91) return 37;
+    DWORD previous;
+    if (VirtualProtect((void*)copy, 4096, PAGE_READWRITE, &previous)) return 38;
+    return UnmapViewOfFile((const void*)copy) && UnmapViewOfFile((const void*)original) ? 0 : 39;
+}
+
 int main(int argc, char** argv)
 {
     HANDLE file = open_input(GENERIC_READ);
@@ -69,6 +84,8 @@ int main(int argc, char** argv)
     if (CreateFileMappingW(metadata, NULL, PAGE_READONLY, 0, 0, NULL) ||
         GetLastError() != ERROR_ACCESS_DENIED || !CloseHandle(metadata)) return 8;
 
+    const int copy_error = check_copy_on_write(file);
+    if (copy_error) return copy_error;
     HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
     if (!section) return 9;
     const int section_error = check_section_info(file, section);

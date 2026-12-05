@@ -75,7 +75,9 @@ the end of the section. Views share the backing pages and stay valid after
 the section handle closes. `UnmapViewOfFile` releases a view.
 
 To map an ordinary file, open it with read access and use `PAGE_READONLY`
-and `FILE_MAP_READ`. A zero section size uses the file's current length. A
+and `FILE_MAP_READ`. Use `PAGE_WRITECOPY` and `FILE_MAP_COPY` for a private
+writable view. Writes to a copy-on-write view persist only in that view.
+A zero section size uses the file's current length. A
 nonzero section size selects a prefix within the file. Use the normal
 broker file operations to write or extend files. The section and its
 views can outlive the guest file handle.
@@ -141,6 +143,11 @@ With `OPEN_ALWAYS` or `CREATE_ALWAYS`, an absent output file is created
 and an existing-file name collision returns `ERROR_ACCESS_DENIED`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
+
+For new output files, share flags can include `FILE_SHARE_WRITE` and
+`FILE_SHARE_DELETE`. WANI permits concurrent readers when `FILE_SHARE_READ`
+is set and retains exclusive control of writes and deletion while the output
+handle is open.
 
 Use `FILE_APPEND_DATA` with `CREATE_NEW` to create an append-only output.
 Add `GENERIC_READ` to read the same file. Writes append at EOF even after

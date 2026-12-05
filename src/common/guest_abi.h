@@ -135,6 +135,7 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_LINKS 12u
 #define WANI_FILE_EA_SIZE 13u
 #define WANI_FILE_REMOTE_PROTOCOL 14u
+#define WANI_FILE_STANDARD 15u
 #define WANI_PATH_BASIC 0u
 #define WANI_PATH_QUERY_SHIFT 16u
 #define WANI_PATH_GRANT_MASK UINT32_C(0xffff)
@@ -201,6 +202,11 @@ typedef struct wani_file_info {
     int64_t creation_time, access_time, write_time, change_time;
     uint32_t attributes, links;
 } wani_file_info;
+typedef struct wani_file_standard {
+    uint64_t allocation_size, size;
+    uint32_t links;
+    uint8_t delete_pending, directory, reserved[2];
+} wani_file_standard;
 /* The low 16 bits select a grant. The high 16 bits select the result record. */
 WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t options, const char* path,
     uint32_t path_bytes, void* info);
@@ -302,6 +308,7 @@ typedef struct wani_file_remote_protocol {
     uint16_t version, major, minor, revision;
     uint32_t server_capabilities, share_capabilities, share_flags;
 } wani_file_remote_protocol;
+/* Handle 0 with WANI_FILE_STANDARD queries granted disk standard input. */
 WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. Access and write accept -1 to suppress
  * automatic updates for this open file. */

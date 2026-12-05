@@ -133,6 +133,22 @@ static void share_tests(const fs::path& root)
     require(static_cast<bool>(updater), "Explicit read open blocked write or delete sharing");
     require(files.write(shared_reader.value, 0, "X", 1).status == WANI_STATUS_ACCESS_DENIED,
         "Share flags granted data write access");
+
+    constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE;
+    require(files.open(WANI_OUTPUT_DIRECTORY, "shared-output", WANI_CREATE_NEW | sharing).status ==
+        WANI_STATUS_INVALID_PARAMETER, "PAL create must enforce the output sharing policy");
+    const auto output = files.open(WANI_OUTPUT_DIRECTORY, "shared-output", WANI_CREATE_NEW);
+    require(!output.status, "Cannot create a read-shared output");
+    const auto output_path = root / "output" / "shared-output";
+    const auto open_output = [&](DWORD access) {
+        return wani::UniqueHandle(CreateFileW(output_path.c_str(), access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    };
+    require(static_cast<bool>(open_output(GENERIC_READ)), "Host cannot read a read-shared output");
+    require(!open_output(GENERIC_WRITE) && GetLastError() == ERROR_SHARING_VIOLATION,
+        "Output sharing permitted an outside writer");
+    require(!open_output(DELETE) && GetLastError() == ERROR_SHARING_VIOLATION,
+        "Output sharing permitted outside deletion");
 }
 
 static void lock_tests(const fs::path& root)

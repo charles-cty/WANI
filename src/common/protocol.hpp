@@ -26,6 +26,7 @@ static_assert(sizeof(wani_terminal_extent) == 4 && sizeof(wani_terminal_cursor) 
 static_assert(sizeof(wani_terminal_screen) == 24 && sizeof(wani_terminal_screen_ex) == 92 &&
     offsetof(wani_terminal_screen_ex, colors) == 28);
 static_assert(sizeof(wani_file_info) == 56);
+static_assert(sizeof(wani_file_standard) == 24 && offsetof(wani_file_standard, delete_pending) == 20);
 static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
 static_assert(sizeof(wani_file_stat_lx) == 96 && offsetof(wani_file_stat_lx, flags) == 68);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
@@ -222,6 +223,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_LINKS: return sizeof(wani_file_links);
         case WANI_FILE_EA_SIZE: return sizeof(std::uint32_t);
         case WANI_FILE_REMOTE_PROTOCOL: return sizeof(wani_file_remote_protocol);
+        case WANI_FILE_STANDARD: return sizeof(wani_file_standard);
         }
     } else if (operation == Operation::volume_query) {
         switch (kind) {

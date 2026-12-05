@@ -638,6 +638,11 @@ static int check_file_open_options(void)
 #endif
     CHECK(CloseHandle(reader) && CloseHandle(output));
     CHECK(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
+    output = CreateFileW(path, GENERIC_WRITE | DELETE, sharing, NULL, CREATE_NEW,
+        FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE);
+    CHECK(WriteFile(output, "ABC", 3, &count, NULL) && count == 3);
+    CHECK(CloseHandle(output) && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES);
     return 0;
 }
 

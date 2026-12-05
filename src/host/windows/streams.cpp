@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/channel.hpp"
 #include <windows.h>
+#include <winternl.h>
 #include <cstddef>
 #include <cstring>
+
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK,
+    PVOID, ULONG, FILE_INFORMATION_CLASS);
 
 namespace wani::host {
 static HANDLE standard_handle(std::uint32_t stream)
@@ -102,6 +106,22 @@ FileResult stdin_kind(bool redirected, bool console)
             return kind;
     }
     return {WANI_STATUS_INVALID_HANDLE};
+}
+
+FileResult stdin_file_standard(bool redirected, void* buffer)
+{
+    const auto kind = stdin_kind(redirected, false);
+    if (kind.status || kind.value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
+
+    struct Standard { LARGE_INTEGER allocation, size; ULONG links; BOOLEAN deleted, directory; } native{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryInformationFile(standard_handle(0), &io, &native, sizeof(native),
+        static_cast<FILE_INFORMATION_CLASS>(5)); // FileStandardInformation
+    if (status < 0) return {static_cast<std::uint32_t>(status)};
+    const wani_file_standard result{static_cast<std::uint64_t>(native.allocation.QuadPart),
+        static_cast<std::uint64_t>(native.size.QuadPart), native.links, native.deleted, native.directory, {}};
+    std::memcpy(buffer, &result, sizeof(result));
+    return {};
 }
 
 static FileResult read_terminal_events(HANDLE handle, void* buffer, std::uint32_t capacity, std::uint32_t mode)
