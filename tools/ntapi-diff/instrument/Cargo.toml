@@ -1,0 +1,13 @@
+[package]
+name = "wani-ntapi-instrument"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+wasm-encoder = { version = "=0.254.2", default-features = false, features = ["std", "wasmparser"] }
+wasmparser = { version = "=0.254.2", default-features = false, features = ["std", "validate", "features", "simd"] }
+
+[dev-dependencies]
+wat = "=1.254.2"

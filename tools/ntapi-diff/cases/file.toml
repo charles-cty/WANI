@@ -1,0 +1,3 @@
+sources = ["file.c"]
+main = "void"
+input = "file-input"
