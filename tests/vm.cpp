@@ -6,6 +6,7 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -215,6 +216,26 @@ void high_section_views()
     expect(vm.read(second, output, sizeof(output)), 0, "Read result through section alias");
     require(output[0] == 11 && output[1] == 11 && output[2] == 23 && output[3] == 46 && output[4] == 91,
         "Copy failed to preserve the original aliased source");
+    // Compare both paths with an independent source snapshot. The offsets
+    // exercise both overlap directions, identity, and disjoint subranges.
+    for (const auto source : {0u, 1u, 17u, 63u}) {
+        for (const auto destination : {0u, 3u, 31u, 95u}) {
+            for (const auto length : {0u, 1u, 7u, 33u}) {
+                std::array<unsigned char, 128> seed{}, expected{}, actual{};
+                for (unsigned i = 0; i < seed.size(); ++i) seed[i] = static_cast<unsigned char>(i * 29 + 7);
+                expected = seed;
+                for (unsigned i = 0; i < length; ++i) expected[destination + i] = seed[source + i];
+                for (const auto source_view : {first, second}) {
+                    expect(vm.write(first, seed.data(), seed.size()), 0, "Seed copy matrix");
+                    expect(vm.copy(first + destination, source_view + source, length), 0, "Copy matrix range");
+                    expect(vm.read(second, actual.data(), actual.size()), 0, "Read copy matrix");
+                    require(actual == expected, "Copy differs from independent snapshot model");
+                }
+            }
+        }
+    }
+    // Preserve the fixture used by the unmap check below.
+    *reinterpret_cast<unsigned char*>(first + 17) = 0x57;
     expect(vm.fill(second, 0x5a, sizeof(output)), STATUS_ACCESS_VIOLATION, "Reject fill of read-only alias");
     expect(vm.fill(first + page - 1, 0x5a, 2), STATUS_ACCESS_VIOLATION, "Reject fill crossing into a placeholder");
     require(*reinterpret_cast<volatile const unsigned char*>(first + page - 1) == 0,

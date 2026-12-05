@@ -768,7 +768,10 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
     if (!bytes) return STATUS_SUCCESS;
     auto* output = reinterpret_cast<void*>(host_address(destination));
     auto* input = reinterpret_cast<const void*>(host_address(source));
-    if (source_section && destination_section) {
+    const auto* source_region = source_section ? containing(source) : nullptr;
+    const bool same_view = source_region && source_region->covers(source, bytes) &&
+        source_region->covers(destination, bytes);
+    if (source_section && destination_section && !same_view) {
         // Distinct virtual views can overlap in the section's backing store.
         // Snapshot before any write, since address order cannot resolve that overlap.
         auto* snapshot = realloc(nullptr, bytes);

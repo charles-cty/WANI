@@ -12,6 +12,7 @@ try {
     foreach ($case in @(
         @{ Target = 'wasm64'; Define = ''; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_SECTION'; Outcome = 'section-alias' },
+        @{ Target = 'wasm64'; Define = ''; Alias = $true; Outcome = 'section-alias' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'access-violation' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'guard-page' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'wrong-width' },
@@ -32,7 +33,7 @@ try {
     )) {
         $module = Join-Path $root 'guest.wasm'
         $atomics = $case.Define -like 'WANI_TEST_ATOMIC*'
-        $source = if ($case.ContainsKey('Threads')) { 'aot-thread.c' } elseif ($atomics) { 'aot-atomic.S' } elseif ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
+        $source = if ($case.ContainsKey('Alias')) { 'aot-alias.S' } elseif ($case.ContainsKey('Threads')) { 'aot-thread.c' } elseif ($atomics) { 'aot-atomic.S' } elseif ($case.Outcome -like '*offset*') { 'aot-offset.S' } else { 'aot-guest.c' }
         $clangArgs = @("--target=$($case.Target)", '-O2', '-ffreestanding', '-nostdlib', '-mbulk-memory',
             '-Wl,--no-entry', '-Wl,--export-memory', '-Wl,--global-base=65536', '-Wl,--no-stack-first',
             '-Wl,--export=wani_main', '-o', $module, (Join-Path $PSScriptRoot $source))
