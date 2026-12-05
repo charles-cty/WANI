@@ -364,6 +364,11 @@ const char* vm_readable(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         STATUS_SUCCESS : STATUS_ACCESS_VIOLATION);
 }
 
+const char* vm_offer(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    return complete(status, vm.offer(arguments[0], arguments[1]));
+}
+
 const char* vm_copy(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     return complete(status, vm.copy(arguments[0], arguments[1], arguments[2]));
@@ -1265,6 +1270,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"memory_peak", {"ip", memory_peak}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},
+        {"vm_offer", {"ipp", vm_offer}},
         {"vm_protect", {"ipip", vm_protect}},
         {"vm_pin", {"ipi", vm_pin}},
         {"vm_reset", {"ipi", vm_reset}},

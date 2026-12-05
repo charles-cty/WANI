@@ -119,6 +119,8 @@ int main(void) { return CreateEventW(0, FALSE, FALSE, 0) != 0; }')
         & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output" --handles 2 -- quota
         & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- quota
         & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- exact
+        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- private
+        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 64 --gas 10000000000 -- xpressure
         foreach ($budget in @(8, 32, 64, 128)) {
             & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib $budget --gas 10000000000 -- reuse
         }

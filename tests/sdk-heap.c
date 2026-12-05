@@ -304,8 +304,49 @@ static int exact_commit_budget(void)
     return 0;
 }
 
+static int external_pressure(void)
+{
+    HANDLE heap = GetProcessHeap();
+    for (unsigned cycle = 0; cycle < 2; ++cycle) {
+        unsigned char* data = HeapAlloc(heap, 0, 4 * MIB);
+        CHECK(data);
+        mark(data, 4 * MIB, 173);
+        CHECK(HeapFree(heap, 0, data));
+    }
+    void* external = VirtualAlloc(NULL, 61 * MIB, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(external && VirtualFree(external, 0, MEM_RELEASE));
+    unsigned char* data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 4 * MIB);
+    CHECK(data);
+    for (SIZE_T i = 0; i < 4 * MIB; ++i) CHECK(data[i] == 0);
+    CHECK(HeapFree(heap, 0, data));
+    const size_t before = __builtin_wasm_memory_size(0);
+    CHECK(__builtin_wasm_memory_grow(0, 61 * MIB / 65536) == before);
+    CHECK(__builtin_wasm_memory_size(0) == before + 61 * MIB / 65536);
+    CHECK(HeapValidate(heap, 0, NULL));
+    return 0;
+}
+
+static int private_reservation(void)
+{
+    const SIZE_T baseline = committed_bytes();
+    HANDLE heap = HeapCreate(0, 65536, 32 * MIB);
+    CHECK(heap && committed_bytes() < baseline + MIB);
+    unsigned char* data = HeapAlloc(heap, 0, 2 * MIB);
+    CHECK(data);
+    mark(data, 2 * MIB, 71);
+    CHECK(!HeapReAlloc(heap, HEAP_REALLOC_IN_PLACE_ONLY, data, 9 * MIB));
+    CHECK(preserved(data, 2 * MIB, 2 * MIB, 71));
+    CHECK(HeapFree(heap, 0, data));
+    data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 3 * MIB);
+    CHECK(data && !data[0] && !data[3 * MIB - 1]);
+    CHECK(HeapDestroy(heap));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc == 2 && argv[1][0] == 'p') return private_reservation();
+    if (argc == 2 && argv[1][0] == 'x') return external_pressure();
     if (argc == 2 && argv[1][0] == 'q') return quota_recovery();
     if (argc == 2 && argv[1][0] == 'r') return reused_backing();
     if (argc == 2 && argv[1][0] == 'e') return exact_commit_budget();

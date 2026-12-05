@@ -18,6 +18,11 @@ struct VmRegion {
     std::size_t charged_bytes;
 };
 
+struct VmPoolUsage {
+    std::size_t reserved_bytes, placeholder_bytes, regions, placeholders;
+    std::size_t system_reservations, pool_reuses;
+};
+
 class GuestVm {
 public:
     GuestVm(GuestAddressWidth width, std::size_t budget) noexcept;
@@ -48,6 +53,9 @@ public:
     NTSTATUS pin(std::uintptr_t address, std::size_t bytes, bool lock);
     NTSTATUS release(std::uintptr_t address, bool linear = false);
     NTSTATUS reset(std::uintptr_t address, std::size_t bytes, bool discard);
+    // The caller must commit an offered range before it accesses that range again.
+    NTSTATUS offer(std::uintptr_t address, std::size_t bytes);
+    VmPoolUsage pool_usage();
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
     bool can_access(std::uintptr_t address, std::size_t bytes, bool write);
@@ -90,6 +98,9 @@ private:
     NTSTATUS restore(Region* region);
     bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
     void coalesce();
+    void trim_placeholders();
+    void cancel_offers(Region* region, std::uintptr_t address, std::size_t bytes);
+    void reclaim_offers(std::size_t needed, std::uintptr_t excluded = 0, std::size_t excluded_bytes = 0);
     void charge(std::size_t bytes);
     bool refresh_linear(std::size_t additional = 0, std::size_t* previous = nullptr);
     std::uintptr_t host_address(std::uintptr_t address) const;
@@ -104,6 +115,8 @@ private:
     std::size_t charge_ = 0;
     std::size_t peak_charge_ = 0;
     std::size_t section_bytes_ = 0;
+    std::size_t system_reservations_ = 0;
+    std::size_t pool_reuses_ = 0;
     std::uint32_t next_section_id_ = 1;
     bool initialized_ = false;
     unsigned char* linear_data_ = nullptr;

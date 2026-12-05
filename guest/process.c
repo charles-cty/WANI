@@ -43,6 +43,9 @@ NTSTATUS WINAPI BCryptGenRandom(BCRYPT_ALG_HANDLE algorithm, UCHAR* buffer, ULON
 #define HEAP_BLOCK_TRIMMED 2u
 #define HEAP_BLOCK_REUSED 4u
 #define HEAP_BLOCK_USED 8u
+/* Offered pages can be reclaimed by any VM user. SPARSE requires a commit
+ * handshake before reuse, even while the backing is still resident. */
+#define HEAP_BLOCK_OFFERED 16u
 #define HEAP_CACHE_BYTES (256u * 1024u)
 #define HEAP_REUSE_CACHE_MAX_BYTES (8u * 1024u * 1024u)
 #define HEAP_SPARSE_CACHE_BYTES (32u * 1024u * 1024u)
@@ -115,6 +118,20 @@ BOOL wani_heap_contains(const void* pointer, size_t minimum)
     return block && minimum <= block->size;
 }
 
+static void offer_free_pages(HeapBlock* block, uintptr_t start, SIZE_T bytes)
+{
+    const NTSTATUS status = wani_vm_offer(start, bytes);
+    if (!status) {
+        block->flags |= HEAP_BLOCK_SPARSE | HEAP_BLOCK_OFFERED;
+        return;
+    }
+    if (status != STATUS_NO_MEMORY) __builtin_trap();
+    /* Cache metadata is optional. Return the backing if its allocation fails. */
+    wani_vm_range range = {start, bytes};
+    if (wani_vm_free(&range, MEM_DECOMMIT)) __builtin_trap();
+    block->flags = (block->flags & HEAP_BLOCK_USED) | HEAP_BLOCK_SPARSE | HEAP_BLOCK_TRIMMED;
+}
+
 static void trim_heap(BOOL pressure)
 {
     if (sizeof(void*) == 4) return;
@@ -142,11 +159,15 @@ static void trim_heap(BOOL pressure)
         const uintptr_t end = ((uintptr_t)(block + 1) + block->capacity) & ~mask;
         const SIZE_T reclaimable = whole_arena ? sizeof(*block) + block->capacity :
             (end > start ? end - start : 0);
-        if (!(block->flags & HEAP_BLOCK_SPARSE) && reclaimable <= cache) {
+        const BOOL cached = !(block->flags & HEAP_BLOCK_SPARSE) || (block->flags & HEAP_BLOCK_OFFERED);
+        BOOL retain = FALSE;
+        if (cached && reclaimable <= cache) {
             cache -= reclaimable;
+            retain = TRUE;
         } else if (!block->owner && (block->flags & HEAP_BLOCK_REUSED) &&
-            !(block->flags & HEAP_BLOCK_SPARSE) && reclaimable <= reuse_cache) {
+            cached && reclaimable <= reuse_cache) {
             reuse_cache -= reclaimable;
+            retain = TRUE;
         } else if (whole_arena && (!sparse_count || reclaimable > sparse_bytes)) {
             HeapBlock* next = block->next;
             wani_vm_range range = {(uintptr_t)block, 0};
@@ -163,6 +184,9 @@ static void trim_heap(BOOL pressure)
                 if (wani_vm_free(&range, MEM_DECOMMIT)) __builtin_trap();
                 block->flags = (block->flags & HEAP_BLOCK_USED) | HEAP_BLOCK_SPARSE | HEAP_BLOCK_TRIMMED;
             }
+        }
+        if (retain && end > start && !(block->flags & HEAP_BLOCK_OFFERED)) {
+            offer_free_pages(block, start, end - start);
         }
         link = &block->next;
     }
@@ -303,11 +327,22 @@ static void coalesce_free_successors(HeapBlock* block)
             block->arena == next->arena &&
             (unsigned char*)(block + 1) + block->capacity == (unsigned char*)next) {
             block->capacity += sizeof(HeapBlock) + next->capacity;
+            const uint32_t combined_flags = block->flags | next->flags;
+            const BOOL cached = (combined_flags & HEAP_BLOCK_SPARSE) &&
+                (!(block->flags & HEAP_BLOCK_SPARSE) || (block->flags & HEAP_BLOCK_OFFERED)) &&
+                (!(next->flags & HEAP_BLOCK_SPARSE) || (next->flags & HEAP_BLOCK_OFFERED));
             /* The removed header can now be reclaimed too. Existing holes
              * still require commitment before this block is reused. */
-            block->flags = (block->flags | next->flags) &
+            block->flags = combined_flags &
                 (HEAP_BLOCK_SPARSE | HEAP_BLOCK_REUSED | HEAP_BLOCK_USED);
             block->next = next->next;
+            /* Re-offer the merged range, including the removed header. */
+            if (cached) {
+                const uintptr_t mask = WANI_VM_PAGE_BYTES - 1;
+                const uintptr_t start = ((uintptr_t)(block + 1) + mask) & ~mask;
+                const uintptr_t end = ((uintptr_t)(block + 1) + block->capacity) & ~mask;
+                if (end > start) offer_free_pages(block, start, end - start);
+            }
         } else break;
     }
 }
@@ -378,14 +413,37 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
     void* lock, RTL_HEAP_PARAMETERS* parameters)
 {
     if ((flags & ~(HEAP_NO_SERIALIZE | HEAP_GROWABLE)) || base || lock || parameters) return NULL;
-    if (reserve && commit > reserve) return NULL;
+    if ((reserve && commit > reserve) || reserve > WANI_MAX_MEMORY_BYTES || commit > WANI_MAX_MEMORY_BYTES) return NULL;
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* guard = lock_heap();
     HeapBlock* header = allocate_block(process_heap, sizeof(PrivateHeap));
     if (!header) return NULL;
     PrivateHeap* heap = (PrivateHeap*)(header + 1);
     const SIZE_T initial = reserve ? reserve : commit;
     if (initial) {
-        HeapBlock* block = allocate_block(process_heap, initial);
+        HeapBlock* block = NULL;
+        if (sizeof(void*) == 8) {
+            wani_vm_range reservation = {0, initial + sizeof(HeapBlock)};
+            if (!wani_vm_allocate(&reservation, MEM_RESERVE, PAGE_READWRITE)) {
+                wani_vm_range backing = {reservation.address, commit + sizeof(HeapBlock)};
+                NTSTATUS status = wani_vm_allocate(&backing, MEM_COMMIT, PAGE_READWRITE);
+                if (status) {
+                    trim_heap(TRUE);
+                    backing = (wani_vm_range){reservation.address, commit + sizeof(HeapBlock)};
+                    status = wani_vm_allocate(&backing, MEM_COMMIT, PAGE_READWRITE);
+                }
+                if (!status) {
+                    block = (HeapBlock*)(uintptr_t)reservation.address;
+                    block->capacity = reservation.bytes - sizeof(HeapBlock);
+                    block->flags = HEAP_BLOCK_SPARSE;
+                    block->arena = block;
+                    block->next = blocks;
+                    blocks = block;
+                } else {
+                    reservation.bytes = 0;
+                    if (wani_vm_free(&reservation, MEM_RELEASE)) __builtin_trap();
+                }
+            }
+        } else block = allocate_block(process_heap, initial);
         if (!block) {
             free_heap_block(process_heap, heap);
             return NULL;
@@ -396,7 +454,6 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
     heap->growable = !reserve || (flags & HEAP_GROWABLE);
     heap->next = private_heaps;
     private_heaps = heap;
-    trim_heap(FALSE);
     return heap;
 }
 

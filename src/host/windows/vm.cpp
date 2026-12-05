@@ -50,6 +50,21 @@ bool page_range(std::uintptr_t address, std::size_t bytes)
     return bytes && !(address % host_page_bytes) && !(bytes % host_page_bytes) && bytes <= UINTPTR_MAX - address;
 }
 
+void set_page_bits(unsigned char* bitmap, std::size_t first, std::size_t count, bool value)
+{
+    const auto end = first + count;
+    const auto set_one = [&](std::size_t page) {
+        const auto mask = static_cast<unsigned char>(1u << (page % 8));
+        if (value) bitmap[page / 8] |= mask;
+        else bitmap[page / 8] &= static_cast<unsigned char>(~mask);
+    };
+    while (first < end && first % 8) set_one(first++);
+    const auto whole_bytes = (end - first) / 8;
+    memset(bitmap + first / 8, value ? 0xff : 0, whole_bytes);
+    first += whole_bytes * 8;
+    while (first < end) set_one(first++);
+}
+
 NTSTATUS free_range(std::uintptr_t base, std::size_t bytes, ULONG type)
 {
     auto* pointer = reinterpret_cast<void*>(base);
@@ -88,6 +103,7 @@ struct GuestVm::Region {
     std::size_t charge;
     Kind kind;
     Section* section = nullptr;
+    unsigned char* offered = nullptr;
 
     bool contains(std::uintptr_t address) const { return address >= base && address - base < bytes; }
     bool covers(std::uintptr_t address, std::size_t size) const
@@ -148,6 +164,7 @@ GuestVm::~GuestVm()
             ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), 0)
             : free_range(region->base, 0, MEM_RELEASE);
         if (status < 0) __fastfail(7);
+        free(region->offered);
         free(region);
     }
     while (sections_) {
@@ -294,12 +311,16 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
             }
         }
         region = candidate;
+        ++pool_reuses_;
         return STATUS_SUCCESS;
     }
 
     auto* storage = calloc(1, sizeof(Region));
     if (!storage) return STATUS_NO_MEMORY;
     auto* base = reinterpret_cast<void*>(address);
+    constexpr std::size_t batch_bytes = 2 * 1024 * 1024;
+    const auto requested = bytes;
+    if (!address && bytes < batch_bytes) bytes = batch_bytes;
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
         MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
     if (status < 0) {
@@ -307,10 +328,18 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
         return status;
     }
     address = reinterpret_cast<std::uintptr_t>(base);
+    ++system_reservations_;
     auto** link = &regions_;
     while (*link && (*link)->base < address) link = &(*link)->next;
     auto* created = ::new (storage) Region{*link, address, bytes, 0, Region::placeholder};
     *link = created;
+    if (bytes != requested) {
+        const auto split_status = split(created, address + requested);
+        if (split_status < 0) {
+            trim_placeholders();
+            return split_status;
+        }
+    }
     region = created;
     return STATUS_SUCCESS;
 }
@@ -320,6 +349,7 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
     VmLock locked(lock_);
     if (standard()) return committed && !linear ? reserve_standard(address, bytes, protection) : STATUS_NOT_SUPPORTED;
     const auto cost = committed ? bytes : 0;
+    reclaim_offers(cost);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
     auto status = place(address, bytes, region);
@@ -329,12 +359,14 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
         MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0), protection, nullptr, 0);
     if (status < 0) {
         coalesce();
+        trim_placeholders();
         return status;
     }
     region->kind = linear ? Region::linear_memory : Region::private_memory;
     region->charge = cost;
     charge(cost);
     address = region->base;
+    trim_placeholders();
     return STATUS_SUCCESS;
 }
 
@@ -352,6 +384,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     constexpr auto mask = host_page_bytes - 1;
     if (bytes > SIZE_MAX - mask) return STATUS_INVALID_PARAMETER;
     const auto view_bytes = (bytes + mask) & ~mask;
+    reclaim_offers(view_bytes);
     if (view_bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
     auto status = place(address, view_bytes, region);
@@ -363,6 +396,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
         MEM_REPLACE_PLACEHOLDER, protection, nullptr, 0);
     if (status < 0) {
         coalesce();
+        trim_placeholders();
         return status;
     }
     if (bytes != view_bytes) __fastfail(7);
@@ -371,6 +405,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     region->charge = bytes;
     charge(bytes);
     address = region->base;
+    trim_placeholders();
     return STATUS_SUCCESS;
 }
 
@@ -517,11 +552,19 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
     if (!region || region->kind != (linear ? Region::linear_memory : Region::private_memory) ||
         !region->covers(address, bytes))
         return STATUS_CONFLICTING_ADDRESSES;
-    const auto cost = bytes - committed_bytes(address, bytes);
+    const auto cost = region->charge == region->bytes ? 0 : bytes - committed_bytes(address, bytes);
+    // Keep the target intact during recovery. Cancel its offer only after a
+    // successful claim, so failed optional growth leaves it reclaimable.
+    reclaim_offers(cost, address, bytes);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
+    if (!cost && protection == PAGE_READWRITE) {
+        cancel_offers(region, address, bytes);
+        return STATUS_SUCCESS;
+    }
     auto* base = reinterpret_cast<void*>(address);
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, protection, nullptr, 0);
     if (status < 0) return status;
+    cancel_offers(region, address, bytes);
     region->charge += cost;
     charge(cost);
     return STATUS_SUCCESS;
@@ -538,6 +581,7 @@ NTSTATUS GuestVm::decommit(std::uintptr_t address, std::size_t bytes)
     const auto cost = committed_bytes(address, bytes);
     const auto status = free_range(address, bytes, MEM_DECOMMIT);
     if (status < 0) return status;
+    cancel_offers(region, address, bytes);
     region->charge -= cost;
     charge_ -= cost;
     return STATUS_SUCCESS;
@@ -590,7 +634,15 @@ NTSTATUS GuestVm::reset(std::uintptr_t address, std::size_t bytes, bool discard)
     const auto* region = containing(address);
     if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
         return STATUS_CONFLICTING_ADDRESSES;
-    if (discard && committed_bytes(address, bytes) != bytes) return STATUS_INVALID_PARAMETER;
+    if (discard) {
+        auto next = address;
+        while (next < address + bytes) {
+            MEMORY_BASIC_INFORMATION pages{};
+            if (read_pages(next, pages) < 0 || pages.State != MEM_COMMIT || pages.Protect != PAGE_READWRITE)
+                return STATUS_INVALID_PARAMETER;
+            next = reinterpret_cast<std::uintptr_t>(pages.BaseAddress) + pages.RegionSize;
+        }
+    }
     auto* base = reinterpret_cast<void*>(address);
     return NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_RESET, PAGE_READWRITE, nullptr, 0);
 }
@@ -618,7 +670,10 @@ NTSTATUS GuestVm::restore(Region* region)
     charge_ -= region->charge;
     region->charge = 0;
     region->kind = Region::placeholder;
+    free(region->offered);
+    region->offered = nullptr;
     coalesce();
+    trim_placeholders();
     return STATUS_SUCCESS;
 }
 
@@ -647,7 +702,13 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
         return STATUS_SUCCESS;
     }
     const auto* region = containing(address);
-    if (!region) return STATUS_MEMORY_NOT_ALLOCATED;
+    if (!region) {
+        VmRegion info{};
+        if (read_pages(address, info.pages) < 0 || info.pages.State != MEM_FREE)
+            return STATUS_MEMORY_NOT_ALLOCATED;
+        result = info;
+        return STATUS_SUCCESS;
+    }
     VmRegion info{};
     if (region->kind == Region::placeholder) {
         info.pages.BaseAddress = reinterpret_cast<void*>(region->base);
@@ -733,6 +794,94 @@ void GuestVm::usage(std::size_t& budget, std::size_t& committed)
     if (standard()) refresh_linear();
     budget = budget_;
     committed = charge_;
+}
+
+VmPoolUsage GuestVm::pool_usage()
+{
+    VmLock locked(lock_);
+    VmPoolUsage usage{0, 0, 0, 0, system_reservations_, pool_reuses_};
+    for (auto* region = regions_; region; region = region->next) {
+        ++usage.regions;
+        usage.reserved_bytes += region->bytes;
+        if (region->kind == Region::placeholder) {
+            ++usage.placeholders;
+            usage.placeholder_bytes += region->bytes;
+        }
+    }
+    return usage;
+}
+
+void GuestVm::trim_placeholders()
+{
+    constexpr std::size_t limit_bytes = 32 * 1024 * 1024;
+    constexpr unsigned limit_count = 64;
+    std::size_t retained = 0;
+    unsigned count = 0;
+    auto** link = &regions_;
+    while (*link) {
+        auto* region = *link;
+        if (region->kind == Region::placeholder) {
+            if (count == limit_count || region->bytes > limit_bytes - retained) {
+                if (free_range(region->base, 0, MEM_RELEASE) < 0) __fastfail(7);
+                *link = region->next;
+                free(region);
+                continue;
+            }
+            retained += region->bytes;
+            ++count;
+        }
+        link = &region->next;
+    }
+}
+
+NTSTATUS GuestVm::offer(std::uintptr_t address, std::size_t bytes)
+{
+    if (standard()) return STATUS_NOT_SUPPORTED;
+    VmLock locked(lock_);
+    auto* region = containing(address);
+    if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
+    if (!region || region->kind != Region::private_memory || !region->covers(address, bytes))
+        return STATUS_CONFLICTING_ADDRESSES;
+    if (!region->offered) {
+        region->offered = static_cast<unsigned char*>(calloc((region->bytes / host_page_bytes + 7) / 8, 1));
+        if (!region->offered) return STATUS_NO_MEMORY;
+    }
+    set_page_bits(region->offered, (address - region->base) / host_page_bytes, bytes / host_page_bytes, true);
+    return STATUS_SUCCESS;
+}
+
+void GuestVm::cancel_offers(Region* region, std::uintptr_t address, std::size_t bytes)
+{
+    if (!region->offered) return;
+    set_page_bits(region->offered, (address - region->base) / host_page_bytes, bytes / host_page_bytes, false);
+}
+
+void GuestVm::reclaim_offers(std::size_t needed, std::uintptr_t excluded, std::size_t excluded_bytes)
+{
+    if (needed <= budget_ - charge_) return;
+    for (auto* region = regions_; region; region = region->next) {
+        if (!region->offered) continue;
+        const auto pages = region->bytes / host_page_bytes;
+        const auto eligible = [&](std::size_t page) {
+            const auto address = region->base + page * host_page_bytes;
+            return (region->offered[page / 8] & (1u << (page % 8))) &&
+                !(address >= excluded && address - excluded < excluded_bytes);
+        };
+        std::size_t page = 0;
+        while (page < pages && needed > budget_ - charge_) {
+            if (!eligible(page)) { ++page; continue; }
+            const auto first = page;
+            do { ++page; } while (page < pages && eligible(page));
+            const auto address = region->base + first * host_page_bytes;
+            const auto bytes = (page - first) * host_page_bytes;
+            const auto cost = committed_bytes(address, bytes);
+            if (free_range(address, bytes, MEM_DECOMMIT) < 0) __fastfail(7);
+            cancel_offers(region, address, bytes);
+            region->charge -= cost;
+            charge_ -= cost;
+        }
+        if (needed <= budget_ - charge_) break;
+    }
 }
 
 void GuestVm::charge(std::size_t bytes)

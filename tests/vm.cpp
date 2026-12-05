@@ -140,6 +140,8 @@ void private_ranges()
 
     expect(vm.commit(base + page, 2 * page, PAGE_READWRITE), 0, "Commit two interior pages");
     expect(vm.commit(base + 2 * page, page, PAGE_READWRITE), 0, "Commit a page again within quota");
+    expect(vm.commit(base + page, page, PAGE_NOACCESS | PAGE_GUARD), STATUS_INVALID_PAGE_PROTECTION,
+        "Validate protection even when the page is already committed");
     expect(vm.commit(base, page, PAGE_READWRITE), STATUS_QUOTA_EXCEEDED, "Charge only newly committed pages");
     expect(vm.query(base + page, info), 0, "Query committed region");
     require(info.pages.State == MEM_COMMIT && info.charged_bytes == 2 * page, "Commit accounting is incorrect");
@@ -173,12 +175,13 @@ void private_ranges()
     expect(vm.reserve(interior, page, PAGE_READWRITE, true), 0, "Replace a page in the middle of a placeholder");
     require(interior == base + granularity && access(interior, true) == 0, "Incorrect interior placement");
     expect(vm.query(interior + page, info), 0, "Query suffix placeholder");
-    require(info.pages.State == MEM_FREE && info.pages.RegionSize == 2 * granularity - page,
+    require(info.pages.State == MEM_FREE && info.pages.RegionSize >= 2 * granularity - page,
         "Unexpected suffix after placeholder split");
     require_retained(base, page);
     expect(vm.release(interior), 0, "Coalesce released page with both neighbors");
     expect(vm.query(interior, info), 0, "Query coalesced placeholder");
-    require(info.pages.State == MEM_FREE && info.pages.RegionSize == 3 * granularity, "Placeholders did not coalesce");
+    require(info.pages.State == MEM_FREE && info.pages.BaseAddress == reinterpret_cast<void*>(base) &&
+        info.pages.RegionSize >= 3 * granularity, "Placeholders did not coalesce");
     expect(vm.reserve(base, 3 * granularity, PAGE_READWRITE, false), 0, "Reuse the full coalesced reservation");
 
 }
@@ -348,6 +351,146 @@ void address_waits()
     expect(vm.decommit(base, page), 0, "Decommit the wait word");
     expect(vm.wait(base, value, 8, 0, outcome), STATUS_ACCESS_VIOLATION, "Reject an inaccessible wait word");
 }
+
+void offered_backing()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 4 * page);
+    expect(vm.initialize(), 0, "Initialize offered pages");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 6 * page, PAGE_READWRITE, false), 0, "Reserve offer fixture");
+    expect(vm.commit(base, 4 * page, PAGE_READWRITE), 0, "Commit offer fixture");
+    auto* data = reinterpret_cast<unsigned char*>(base);
+    data[0] = 71;
+    data[page] = 93;
+    expect(vm.offer(base + page, 3 * page), 0, "Offer free payload pages");
+    expect(vm.commit(base + page, page, PAGE_READWRITE), 0, "Claim a cached page without clearing it");
+    require(data[page] == 93, "Claim cleared cached bytes");
+    expect(vm.commit(base + 2 * page, 4 * page, PAGE_READWRITE), STATUS_QUOTA_EXCEEDED,
+        "Failed extension preserves the target offer");
+    std::uintptr_t other = 0;
+    expect(vm.reserve(other, 2 * page, PAGE_READWRITE, true), 0, "Recover offered backing for another allocation");
+    require(data[0] == 71 && data[page] == 93, "Pressure reclaimed live pages");
+    require(access(base + 2 * page, false) == STATUS_ACCESS_VIOLATION, "Offered page was not reclaimed");
+    expect(vm.commit(base + 2 * page, 2 * page, PAGE_READWRITE), STATUS_QUOTA_EXCEEDED, "Claim fails at quota");
+    expect(vm.release(other), 0, "Release pressure allocation");
+    expect(vm.commit(base + 2 * page, 2 * page, PAGE_READWRITE), 0, "Claim reclaimed pages");
+    require(data[2 * page] == 0 && data[3 * page] == 0, "Reclaimed pages were not zeroed");
+    expect(vm.offer(base + 2 * page, 2 * page), 0, "Offer pages for a section view");
+    std::uint32_t section;
+    expect(vm.create_section(2 * page, PAGE_READWRITE, SECTION_MAP_READ | SECTION_MAP_WRITE, section), 0, "Create pressure section");
+    std::size_t bytes = 2 * page;
+    other = 0;
+    expect(vm.map_section(section, other, bytes, 0, PAGE_READWRITE), 0, "Section view recovers heap backing");
+    require(data[0] == 71 && data[page] == 93, "Section pressure changed live bytes");
+    expect(vm.unmap(other), 0, "Unmap pressure section");
+    expect(vm.close_section(section), 0, "Close pressure section");
+}
+
+void discard_protection()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 3 * page);
+    expect(vm.initialize(), 0, "Initialize discard fixture");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 3 * page, PAGE_READWRITE, true), 0, "Allocate discard fixture");
+    auto* data = reinterpret_cast<unsigned char*>(base);
+    data[0] = 71;
+    ULONG previous;
+    for (const auto protection : {PAGE_READONLY, PAGE_NOACCESS, PAGE_READWRITE | PAGE_GUARD}) {
+        expect(vm.protect(base + page, page, protection, previous), 0, "Set discard protection");
+        expect(vm.reset(base, 2 * page, true), STATUS_INVALID_PARAMETER, "Reject mixed discard range before reset");
+        require(data[0] == 71, "Rejected discard changed the writable prefix");
+    }
+    expect(vm.protect(base + page, page, PAGE_READWRITE, previous), 0, "Restore discard protection");
+    expect(vm.reset(base + 1, page, true), STATUS_INVALID_PARAMETER, "Reject unaligned discard");
+    expect(vm.reset(base, 3 * page, true), 0, "Discard writable pages");
+    expect(vm.decommit(base + page, page), 0, "Decommit discard interior");
+    expect(vm.reset(base, 3 * page, true), STATUS_INVALID_PARAMETER, "Reject uncommitted discard interior");
+}
+
+void offer_boundaries()
+{
+    // Compare VM page states with an independent interval model across bitmap
+    // byte boundaries. The inner claim must leave both outer offers intact.
+    for (unsigned first = 0; first < 9; ++first) {
+        for (unsigned count = 3; count <= 17 - first; ++count) {
+            GuestVm vm(GuestAddressWidth::wasm64, 17 * page);
+            expect(vm.initialize(), 0, "Initialize offer boundary fixture");
+            std::uintptr_t base = 0;
+            expect(vm.reserve(base, 17 * page, PAGE_READWRITE, true), 0, "Allocate boundary pages");
+            for (unsigned i = 0; i < 17; ++i)
+                *reinterpret_cast<unsigned char*>(base + i * page) = static_cast<unsigned char>(i + 11);
+            expect(vm.offer(base + first * page, count * page), 0, "Offer boundary interval");
+            expect(vm.commit(base + (first + 1) * page, (count - 2) * page, PAGE_READWRITE), 0, "Claim interior interval");
+            std::uintptr_t other = 0;
+            expect(vm.reserve(other, 2 * page, PAGE_READWRITE, true), 0, "Reclaim both endpoints");
+            for (unsigned i = 0; i < 17; ++i) {
+                VmRegion info{};
+                expect(vm.query(base + i * page, info), 0, "Query boundary page");
+                const bool reclaimed = i == first || i == first + count - 1;
+                const DWORD expected_state = reclaimed ? MEM_RESERVE : MEM_COMMIT;
+                require(info.pages.State == expected_state, "Offer bitmap differs from interval model");
+                if (!reclaimed) require(*reinterpret_cast<unsigned char*>(base + i * page) == i + 11,
+                    "Pressure changed a claimed or unoffered page");
+            }
+        }
+    }
+}
+
+void concurrent_claim()
+{
+    for (unsigned cycle = 0; cycle < 32; ++cycle) {
+        GuestVm vm(GuestAddressWidth::wasm64, page);
+        expect(vm.initialize(), 0, "Initialize concurrent claim fixture");
+        std::uintptr_t base = 0, other = 0;
+        expect(vm.reserve(base, page, PAGE_READWRITE, true), 0, "Allocate concurrent claim page");
+        *reinterpret_cast<unsigned char*>(base) = 71;
+        expect(vm.offer(base, page), 0, "Offer concurrent claim page");
+        std::atomic<bool> start{false};
+        NTSTATUS allocated;
+        std::thread competitor([&] {
+            while (!start.load()) std::this_thread::yield();
+            allocated = vm.reserve(other, page, PAGE_READWRITE, true);
+        });
+        start.store(true);
+        const auto claimed = vm.commit(base, page, PAGE_READWRITE);
+        competitor.join();
+        require((claimed == 0 && allocated == STATUS_QUOTA_EXCEEDED) ||
+            (allocated == 0 && claimed == STATUS_QUOTA_EXCEEDED), "Claim and reclamation did not serialize");
+        if (claimed == 0) require(*reinterpret_cast<unsigned char*>(base) == 71, "A successful claim lost its backing");
+    }
+}
+
+void placeholder_pool()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 64 * granularity);
+    expect(vm.initialize(), 0, "Initialize placeholder pool");
+    std::uintptr_t allocations[64]{};
+    for (auto& address : allocations)
+        expect(vm.reserve(address, granularity, PAGE_READWRITE, true), 0, "Allocate from batch");
+    const auto allocated = vm.pool_usage();
+    require(allocated.system_reservations <= 2 && allocated.pool_reuses >= 62, "Small allocations did not use address batches");
+    for (auto address : allocations) expect(vm.release(address), 0, "Return pooled allocation");
+    for (auto& address : allocations) {
+        address = 0;
+        expect(vm.reserve(address, granularity, PAGE_READWRITE, true), 0, "Reuse pooled allocation");
+    }
+    require(vm.pool_usage().system_reservations == allocated.system_reservations, "Warm reuse reserved new addresses");
+    for (auto address : allocations) expect(vm.release(address), 0, "Return reused allocation");
+    for (unsigned index = 0; index < 96; ++index) {
+        auto address = std::uintptr_t{0x2000000000} + index * 2 * granularity;
+        expect(vm.reserve(address, granularity, PAGE_READWRITE, false), 0, "Reserve a disjoint fixed range");
+        expect(vm.release(address), 0, "Return a disjoint fixed range");
+    }
+    const auto usage = vm.pool_usage();
+    require(usage.placeholders <= 64 && usage.placeholder_bytes <= 32 * 1024 * 1024,
+        "Placeholder retention exceeded its bounds");
+    auto large = std::uintptr_t{0x3000000000};
+    expect(vm.reserve(large, 64 * 1024 * 1024, PAGE_READWRITE, false), 0, "Reserve an oversized range");
+    expect(vm.release(large), 0, "Evict an oversized placeholder");
+    MEMORY_BASIC_INFORMATION pages{};
+    require(VirtualQuery(reinterpret_cast<void*>(large), &pages, sizeof(pages)) && pages.State == MEM_FREE,
+        "Oversized placeholder remained reserved");
+}
 }
 
 int main()
@@ -364,6 +507,11 @@ int main()
         address_waits();
         bulk_boundaries();
         guarded_access();
+        offered_backing();
+        offer_boundaries();
+        concurrent_claim();
+        discard_protection();
+        placeholder_pool();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
