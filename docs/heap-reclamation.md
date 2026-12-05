@@ -26,14 +26,18 @@ Each scan applies these limits:
   Excess arenas are released. This avoids rebuilding reservations on reuse.
 - In other free blocks, complete pages inside the payload can be decommitted.
   Block headers and partial boundary pages remain committed.
-- A total of up to 256 KiB of reclaimable free backing can stay committed for
-  reuse. This limit excludes metadata pages and partial pages shared with live
-  data. It is an internal policy constant, not a limit on total heap overhead.
+- Up to 256 KiB of reclaimable free backing can stay committed for ordinary
+  reuse. In addition, previously used storage that has been allocated again
+  can enter a committed reuse cache after it becomes ownerless. That cache is
+  limited to one eighth of the guest commitment budget, with an 8 MiB maximum.
+  A fresh allocation does not qualify on its first free. Private free blocks
+  retain their owner's capacity and do not enter the additional reuse cache.
+  Limits exclude metadata pages and partial pages shared with live data.
 
 The sparse cache is separate from the 256 KiB committed cache. A scan can keep
 up to another 128 KiB of header pages in the sparse cache. Between scans, newly
 returned small blocks can temporarily increase retained backing. Pressure
-reclamation releases both caches; it does not wait for the batch threshold.
+reclamation releases all three caches; it does not wait for the batch threshold.
 
 Private free blocks retain their owner until `HeapDestroy`. Decommit preserves
 their reservation and logical capacity, including a fixed-capacity heap's
@@ -41,13 +45,18 @@ storage. An arena can contain blocks from several heaps. Destruction of one
 heap preserves the other owners' live blocks.
 
 Before allocation from a sparse block, the allocator commits the payload and
-any new block header. The unused suffix stays sparse. Failed allocation gets
-one retry after reclamation with no free-backing cache. In-place growth also
+any new block header. If the unused suffix is at most 64 KiB, it can be committed
+as well so that an almost exact reuse becomes a fully committed block. If that
+extra commitment fails, the allocator retries only the required payload and
+header. Larger suffixes stay sparse. Failed allocation gets one retry after
+reclamation with no free-backing cache. In-place growth also
 retries a failed commit after reclamation. Heap operations hold the guest heap
 lock while they update metadata and backing. They use explicit commit calls;
 page faults remain errors.
 
-Reclamation occurs during heap operations. There is no background timer. Live
+Reclamation occurs during heap operations. There is no background timer.
+Committed cache entries can remain after a workload stops allocating; there is
+no idle-time decay. This is a bounded memory-for-speed tradeoff. Live
 objects remain at their original addresses, so a page that contains live data
 cannot be reclaimed. Many small live allocations can therefore retain more
 memory than the cache limit. Application-owned caches must release their
@@ -69,6 +78,8 @@ programs. Checks cover:
 - Zero-fill and preservation of live bytes across reallocations.
 - Deterministic mixed allocations at 16-byte, 4 KiB, and 64 KiB boundaries.
 - Cache reclamation under quota pressure and recovery after failed recommit.
+- Reuse cache bounds under 8, 32, 64, and 128 MiB budgets, first-use reclamation,
+  zero-fill on cached storage, pressure eviction, and exact commitment budgets.
 
 Run the optional benchmark from a Windows-local checkout after building:
 
@@ -76,47 +87,103 @@ Run the optional benchmark from a Windows-local checkout after building:
 $options = @{
     BuildDirectory = '.\build'
     WasiSdkDirectory = 'C:\Tools\wasi-sdk-34.0-x86_64-windows'
+    OutputDirectory = '.\out\heap-current'
     Samples = 5
+    MemoryMiB = 64
+    AddressBits = 64
 }
 .\tests\heap-benchmark.ps1 @options
 ```
 
-Each sample starts a new wasm64 process with a 64 MiB guest commitment budget.
-It performs 16 bursts of 32 allocations, from 32 KiB to 1 MiB, touches each
-page, shrinks every allocation to 65 bytes, then frees them. A second phase
-performs 20,000 pairs of small allocations and frees. The CSV reports initial
-commitment, commitment after the first burst and shrink, final commitment after
-the bursts, and elapsed milliseconds for each phase. Compilation and process
-startup are outside the timing interval. The binary result record is an
-internal test format of seven little-endian 64-bit values.
+Use a new output directory for each run. `Scenarios` accepts a subset of the
+names below. The runner rotates scenario order between samples. Each scenario
+starts a separate guest process and performs 16 cycles. Cycle zero is reported
+as cold; cycles 1 through 15 include reuse and cache admission. The default
+suite uses five independent processes per scenario, or 800 recorded cycles.
+
+| Scenario | Work per cycle |
+| --- | --- |
+| `shrink` | Allocate 32 blocks from 32 KiB to 1 MiB, touch each page, shrink to 65 bytes, free |
+| `free` | Same sizes and page touches, free without shrink |
+| `single` | Allocate, touch and free one 4 MiB block |
+| `untouched` | Allocate and free 32 blocks without guest payload access |
+| `zero` | Request zero-filled blocks; verify every byte before page touches and free |
+| `full` | Write and verify every payload byte before free |
+| `survivors` | Keep even slots alive across cycles; vary odd-slot sizes and permute release order |
+| `private` | Create a private heap, allocate and touch blocks, destroy the heap |
+| `small` | 20,000 pairs of 32-byte and 33-byte allocation/free operations |
+| `pressure` | Reserve most of the budget outside the heap; attempt twelve 1 MiB allocations with 8 MiB left |
+
+Every touched location is checked. The survivor workload checks retained data
+before writing it again. Allocation failures are allowed only in the pressure
+scenario, which requires both successes and failures on each cycle. The suite
+also checks the heap after each normal cycle. A failed guest stops the run;
+completed raw samples remain in the output directory.
+
+Phase timers separate allocation, touching, shrinking, and freeing. Compilation,
+startup, commitment queries and bulk verification are outside the timing
+intervals. Required success checks remain within operations. The small scenario
+reports its combined loop in the allocation column. The full-write loop includes
+pattern generation; it is not a memory-bandwidth benchmark.
+
+Outputs include `cycles.csv`, `summary.csv`, binary records, and `metadata.json`
+with environment, compiler and artifact identities. Each binary record holds
+16 little-endian 64-bit fields defined by `Record` in `tests/heap-workloads.c`.
+The summary reports the median of per-process mean warm-cycle times, the range
+of those means, pooled warm-cycle P95, phase medians, observed commitment and
+allocation failures. P95 includes cache admission in cycle one. Do not add phase
+medians to derive a total median. The maximum commitment is sampled at phase
+boundaries, not a continuously observed peak.
 
 Commitment comes from WANI's guest VM accounting. It excludes host allocator
 storage and AOT code and does not measure the Windows resident working set.
-Lower retained commitment can increase repeated-burst time because pages must
-be recommitted and touched again. Compare both phases with the same workload
-and toolchain when changing the cache policy.
+The suite measures single-thread workloads; existing SDK tests check concurrent
+heap correctness, but these results do not establish scalability or idle-time
+behavior. The wasm32 option retains standard linear memory, so its results
+serve as a reference with a different memory contract.
 
-### Measurement
+## Measured results
 
-The following results use Windows Server 2025 x64, Windows WASI SDK 34, Release
-builds, and five fresh-process samples per version. The baseline is `74109ee`,
-with the same benchmark source linked against its SDK. Times are medians;
-commitment values were identical across all five samples for each version.
+The baseline uses allocator commit `d0105be` (documentation head `1717915`).
+Both versions use the same expanded workload and runner, Windows Server 2025
+x64 build 26100, Windows WASI SDK 34 and Release builds. Each scenario uses five
+fresh processes with a 64 MiB guest commitment budget. Retained evidence is in
+[evidence/heap](evidence/heap/README.md).
 
-| Metric | Baseline | Immediate arena release | Bounded sparse cache and batched scans |
+Times below are milliseconds per warm cycle: the median across five process
+means, each mean taken over cycles 1 through 15. The small row covers 20,000
+pairs per cycle. All other rows cover the operations listed above.
+
+| Scenario | Before | After | Time reduction |
 | --- | ---: | ---: | ---: |
-| Initial guest commitment | 262,144 B | 262,144 B | 262,144 B |
-| After first allocation burst | 17,694,720 B | 17,694,720 B | 17,694,720 B |
-| After shrinking live blocks | 17,694,720 B | 589,824 B | 589,824 B |
-| After all burst allocations are freed | 17,694,720 B | 471,040 B | 589,824 B |
-| 16 allocation/shrink/free bursts | 2.571 ms | 55.428 ms | 39.757 ms |
-| 20,000 small allocation/free pairs | 6.543 ms | 1.833 ms | 1.407 ms |
+| Shrink and free | 2.400 | 1.264 | 47.3% |
+| Free without shrink | 2.413 | 1.268 | 47.4% |
+| Single 4 MiB block | 0.543 | 0.035 | 93.6% |
+| Untouched payload | 0.331 | 0.157 | 52.4% |
+| Zero-filled allocation | 5.642 | 4.186 | 25.8% |
+| Full payload writes | 18.236 | 16.994 | 6.8% |
+| Mixed lifetimes | 1.290 | 0.597 | 53.7% |
+| Private heap destruction | 2.363 | 1.265 | 46.5% |
+| Small allocations | 1.279 | 1.281 | Approximately unchanged |
+| Quota pressure | 0.988 | 0.066 | 93.3% |
 
-The bounded sparse cache reduced large-burst time by 28.3% compared with
-immediate arena release. It retained 116 KiB more backing for headers in this
-workload. The current implementation retains 96.7% less guest commitment than
-the baseline after the bursts. Large-burst time still exceeds the baseline by
-about 15.5 times: each cycle returns backing and must recommit and touch it
-again. Small operations benefit from local coalescing and batched reclamation.
-These samples describe this synthetic workload; they do not establish an
-application-wide speedup.
+The pressure case has the same 400 expected allocation failures across 80 cycles
+in each version. Retained usable blocks avoid repeated commitment on the
+successful requests. Failed requests still trigger pressure reclamation.
+
+This improvement costs memory. In the shrink and free scenarios, final guest
+commitment increases from 589,824 B (0.56 MiB) to 8,683,520 B (8.28 MiB). Initial
+commitment and the first burst's peak remain 262,144 B and 17,694,720 B. The
+single-block case retains 4,460,544 B after repeated use instead of 266,240 B.
+The mixed-lifetime case's maximum observed commitment rises from 17,784,832 B
+to 20,865,024 B. Full-write work is dominated by guest computation and gains
+less from the cache. Cold-cycle times remain close to the baseline.
+
+At a 32 MiB budget, the additional cache is limited to 4 MiB. The shrink and
+free scenarios retain 4,325,376 B (4.13 MiB), with less speed improvement. A
+4 MiB payload plus its header does not fit that cache, so the single-block case
+continues to decommit. The wasm32 reference retains its grown linear memory;
+its faster reuse does not provide native page reclamation.
+
+These results support bounded caching for repeated large allocations. They do
+not establish an application-wide speedup or reduced physical RAM consumption.

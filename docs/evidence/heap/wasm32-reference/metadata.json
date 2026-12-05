@@ -1,0 +1,26 @@
+{
+  "StartedUtc": "2026-12-05T08:10:41.1671981Z",
+  "AddressBits": 32,
+  "MemoryMiB": 64,
+  "Samples": 5,
+  "Scenarios": [
+    "shrink",
+    "free",
+    "single",
+    "small"
+  ],
+  "OS": "Microsoft Windows NT 10.0.26100.0",
+  "Compiler": [
+    "clang version 23.1.0-rc3 (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
+    "Target: wasm32-unknown-wasip1",
+    "Thread model: posix",
+    "InstalledDir: C:\\Temp\\wani-metadata.e5XHfzJb\\wasi-sdk-34.0-x86_64-windows\\bin",
+    "Configuration file: C:\\Temp\\wani-metadata.e5XHfzJb\\wasi-sdk-34.0-x86_64-windows\\bin\\clang.cfg"
+  ],
+  "WorkloadSha256": "01244841707DD2A538981D3C36BC36FF59AB9D601E68CE3AD802419815CE7329",
+  "AllocatorSha256": "1BABD8B06B43CED724F470CE461A5C67DC880A936AE9E46029F2F3F47240F7CF",
+  "GuestLibrarySha256": "9599309AD5FD9F8635BB6B8547B2F72891ADB132C7A1F84AAB6E949572B1671E",
+  "ModuleSha256": "94CB50982CA9A7C24E2ACDAC76ECD6853DAFAD7D2429983154D3FB6D8F5B3B02",
+  "RuntimeSha256": "73772E16956B5ED795CF7AD22D3829A45D29467737E223AFA9F227CDB4E571D3",
+  "Timing": "QPC phase intervals; excludes compile, startup, verification and commitment queries"
+}

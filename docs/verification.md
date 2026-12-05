@@ -31,6 +31,9 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
   unchanged live data after failed allocation or recommit. Repeated bursts also
   check sparse cache reuse, eviction, and bounded retained commitment. Existing thread
   checks exercise concurrent heap operations.
+  The committed reuse cache is checked at 8, 32, 64, and 128 MiB quotas, including
+  pressure eviction, zero-fill on reuse, and allocation with no budget for an
+  optional trailing commit.
 
 | Requirement | Implementation and tests |
 | --- | --- |
