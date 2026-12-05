@@ -81,7 +81,13 @@ add_dependencies(wani wani-worker wani-worker32)
 include(CTest)
 option(WANI_BUILD_BENCHMARKS "Build native comparison and process-tree measurement tools" OFF)
 if(WANI_BUILD_BENCHMARKS)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/performance-build.json" CONTENT
+        "{\"schema\":1,\"cmake\":\"${CMAKE_VERSION}\",\"c_compiler\":\"${CMAKE_C_COMPILER_ID}\",\"c_version\":\"${CMAKE_C_COMPILER_VERSION}\",\"configuration\":\"$<CONFIG>\",\"project\":\"${PROJECT_VERSION}\"}\n")
+    add_executable(wani-workloads-native benchmarks/workloads.c)
+    target_compile_options(wani-workloads-native PRIVATE /W4 /WX /utf-8 /O2)
+    target_link_libraries(wani-workloads-native PRIVATE mincore)
     add_executable(wani-native-benchmark benchmarks/native.cpp benchmarks/abi-uppercase.c)
+    set_target_properties(wani-native-benchmark wani-workloads-native PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     target_link_libraries(wani-native-benchmark PRIVATE wani_files)
     target_compile_options(wani-native-benchmark PRIVATE /W4 /WX /utf-8 /EHsc)
     add_executable(wani-measure benchmarks/measure.cpp)
@@ -263,6 +269,24 @@ if(WASI_SDK_DIR)
     endfunction()
     if(WANI_BUILD_BENCHMARKS)
         wani_abi_guest(abi-benchmark benchmarks/abi-uppercase.c 32)
+        wani_abi_guest(abi-benchmark64 benchmarks/abi-uppercase.c 64)
+        foreach(width IN ITEMS 32 64)
+            add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/workloads${width}.wasm"
+                COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compile-win32.ps1"
+                    -SourceFiles "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/workloads.c"
+                    -OutputFile "${CMAKE_CURRENT_BINARY_DIR}/workloads${width}.wasm"
+                    -WasiSdkDirectory "${WASI_SDK_DIR}" -SdkDirectory "${CMAKE_CURRENT_BINARY_DIR}/win${width}/sdk"
+                    -AddressBits ${width}
+                DEPENDS benchmarks/workloads.c scripts/compile-win32.ps1
+                    "${CMAKE_CURRENT_BINARY_DIR}/win${width}/sdk/lib/wani-win32.a" VERBATIM)
+            add_custom_target(workloads${width}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/workloads${width}.wasm")
+            add_dependencies(workloads${width}_guest win${width}_guests)
+        endforeach()
+        if(BUILD_TESTING)
+            add_test(NAME performance_contract COMMAND "${PWSH_EXECUTABLE}" -File
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/performance.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+            set_tests_properties(performance_contract PROPERTIES TIMEOUT 180)
+        endif()
     endif()
     if(BUILD_TESTING)
         wani_abi_guest(abi_tests tests/guest.c 32)
