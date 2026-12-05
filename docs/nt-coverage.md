@@ -427,6 +427,12 @@ any trailing space in a larger buffer.
 
 ## Guest virtual memory
 
+The native virtual memory coverage below applies to wasm64. wasm32 uses
+standard linear memory and supports automatic read-write allocation, release
+for reuse, query and checked copies. Fixed placement, separate commitment,
+page protection, decommit, reset, locking and section mappings are unsupported.
+See [execution modes](execution-modes.md).
+
 These APIs operate in the current guest address space. Pass the current process
 pseudohandle or a guest process handle with `PROCESS_VM_OPERATION` for
 allocation, release, protection, and prefetch, or

@@ -1,5 +1,9 @@
 # Host abstraction boundary
 
+The [execution modes](execution-modes.md) fix wasm32 to standard linear memory
+and wasm64 to native addresses. Host buffer access must use the selected
+memory model. A wasm32 pointer is an offset, never a host pointer.
+
 WANI provides an explicit host boundary half a level above NTAPI. It uses a
 bounded subset of NT semantics to become more platform neutral, contain Windows
 implementation details, and preserve the Windows execution path's performance.

@@ -1,0 +1,67 @@
+# Execution modes
+
+WANI supports exactly two combinations. The module's memory address width
+selects its execution mode. There is no mode override or fallback.
+
+| Property | wasm32: standard linear memory | wasm64: native addresses |
+| --- | --- | --- |
+| Engine | Upstream Wasmtime | WANI Wasmtime fork |
+| Guest pointer | Unsigned linear memory offset | Guest process virtual address |
+| Worker | `wani-worker32.exe`, standard Windows runtime | `wani-worker.exe`, NT-only runtime |
+| VM allocation | Read-write, automatic placement, reserve and commit together | Reservations, commitment and fixed addresses |
+| Protection, decommit, reset and page locking | `STATUS_NOT_SUPPORTED` | Supported subset in the SDK guide |
+| Section mappings | `STATUS_NOT_SUPPORTED` | Anonymous, read-only file and copy-on-write views |
+
+Both workers run in an LPAC with zero capabilities and use the same broker
+protocol and resource grants. The standard worker loads the Windows libraries
+required by upstream Wasmtime. The native worker imports only `ntdll.dll`.
+
+## Standard memory
+
+All offsets below `memory.size * 65536` are accessible for reads and writes.
+This includes the first page and storage returned to the allocator. Null is
+the SDK's null pointer value, but direct Wasm access to offset zero does not
+trap. Host imports check ranges against the current linear memory length.
+
+`VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)` allocates
+zeroed storage within linear memory. Fixed addresses, separate reservation or
+commitment, and other protections are unsupported. `VirtualFree` with
+`MEM_RELEASE` returns an allocation for reuse. It does not shrink linear memory
+or revoke access. A later allocation clears the reused storage.
+
+`VirtualQuery` describes linear memory and its allocation extents as committed
+read-write private storage. Freed storage remains accessible. There are no
+inaccessible reserved pages within linear memory.
+
+The memory budget limits total linear memory length, including static data,
+the first page, stacks and free storage. `memory.grow` uses ordinary Wasm rules:
+failure preserves the length and returns `-1`. Release does not lower memory
+usage or its peak. Growth outside the allocator remains separate from its
+allocated ranges. Secondary thread stacks have no guard pages.
+
+The SDK uses imported shared memory, atomics and bulk memory. A standard
+runtime must implement these features to run SDK programs. Host threads use
+separate instances and share memory. TLS and stack pointers remain separate.
+Wasm atomic wait/notify and the WANI address-wait imports each use their own
+matching wait/wake pair. Raw modules can use unshared or module-defined shared memory when they do not
+spawn threads. A module-defined shared memory must declare a maximum within
+the session budget. The host clamps imported shared memory to that budget.
+
+## Native memory
+
+wasm64 uses the [native address contract](native-address-memory.md). The linear
+window, private allocations and section views share one guest address space
+and commitment budget. Access can succeed outside the linear window when the
+address belongs to a valid mapping.
+
+## Porting
+
+A new host can implement WANI imports on a standard wasm32 runtime without
+changing instruction execution. The Windows standard worker links unmodified
+upstream Wasmtime to verify this requirement. It must preserve this memory
+contract and the common file, thread, handle and resource rules.
+
+wasm64 requires native-address execution and corresponding platform memory
+and fault services. AOT artifacts are specific to the engine, mode and host
+target. Recompile the source Wasm on the target host. The launcher selects the
+worker before loading the artifact and rejects a width or artifact mismatch.

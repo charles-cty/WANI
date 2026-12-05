@@ -67,6 +67,9 @@ guest affinity on success.
 
 ## Shared mappings
 
+This section applies to wasm64. wasm32 section creation and mapping return
+`ERROR_NOT_SUPPORTED`. See [execution modes](execution-modes.md).
+
 Create an unnamed page-file section with `CreateFileMappingW` by passing
 `INVALID_HANDLE_VALUE`, null security attributes, a nonzero size, and
 `PAGE_READONLY` or `PAGE_READWRITE`. Map read-only or read-write views with
@@ -580,6 +583,13 @@ describe one guest CPU in processor group 0. `GetNumaHighestNodeNumber` and
 `GetNumaNodeProcessorMaskEx` describe NUMA node 0 with processor mask 1.
 
 ## Virtual memory
+
+The following native virtual memory contract applies to wasm64. wasm32
+supports automatic read-write allocation with `MEM_RESERVE | MEM_COMMIT`,
+release for reuse, query and checked copies. Protection, decommit, separate
+reservation/commitment, fixed placement, reset and page locking are unsupported.
+Release preserves linear memory length and accessibility. See
+[execution modes](execution-modes.md) for accounting and stack behavior.
 
 Use `VirtualAlloc` with `MEM_RESERVE` to reserve a region in the guest address
 space. A null address selects a free region. Pass `PAGE_NOACCESS` or
