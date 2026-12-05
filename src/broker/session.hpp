@@ -3,9 +3,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <vector>
+#include "host/aot_cache.hpp"
 
 namespace wani {
 struct Limits {
+    host::AotOptions aot;
     std::uint32_t memory_bytes = 16 * 1024 * 1024;
     std::uint32_t handles = 64;
     std::uint32_t timeout_ms = 30000;
@@ -14,6 +16,8 @@ struct Limits {
     bool stdin_enabled = false;
     bool console_input_enabled = false;
 };
+host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
+    host::RunMetrics& metrics);
 struct Arguments {
     std::vector<char> bytes;
     std::uint32_t count = 0;

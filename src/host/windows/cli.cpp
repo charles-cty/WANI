@@ -68,9 +68,12 @@ int wmain(int argc, wchar_t** argv)
         std::cout << "WANI 0.3.0 (" WANI_ABI_MODULE ")\n";
         return 0;
     }
-    if (argc < 5 || std::wstring_view(argv[1]) != L"run") {
+    const bool compile_only = argc >= 3 && std::wstring_view(argv[1]) == L"compile";
+    if (!compile_only && (argc < 5 || std::wstring_view(argv[1]) != L"run")) {
         std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
-            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n";
+            "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
+            "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
+            "         --cache auto|off|require --cache-dir PATH --metrics PATH\n";
         return 2;
     }
     try {
@@ -78,8 +81,20 @@ int wmain(int argc, wchar_t** argv)
         wani::Arguments arguments;
         std::vector<const wchar_t*> environment;
         append(arguments, argv[2]);
-        for (int index = 5; index < argc;) {
+        for (int index = compile_only ? 3 : 5; index < argc;) {
             const std::wstring_view name = argv[index++];
+            if (name == L"--cache" || name == L"--cache-dir" || name == L"--metrics") {
+                check(index < argc, "Missing option value");
+                const std::wstring_view value = argv[index++];
+                if (name == L"--cache-dir") limits.aot.directory = value;
+                else if (name == L"--metrics") limits.aot.metrics = value;
+                else if (value == L"auto") limits.aot.policy = wani::host::CachePolicy::automatic;
+                else if (value == L"off") limits.aot.policy = wani::host::CachePolicy::off;
+                else if (value == L"require") limits.aot.policy = wani::host::CachePolicy::require;
+                else throw std::invalid_argument("Unknown cache policy");
+                continue;
+            }
+            check(!compile_only, "Unknown compile option");
             if (name == L"--") {
                 for (; index < argc; ++index) append(arguments, argv[index]);
                 break;
@@ -101,6 +116,12 @@ int wmain(int argc, wchar_t** argv)
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));
             else if (name == L"--env") environment.push_back(value);
             else throw std::invalid_argument("Unknown option");
+        }
+        if (compile_only) {
+            wani::host::RunMetrics metrics;
+            wani::prepare_module(argv[2], limits.aot, metrics);
+            wani::host::write_metrics(limits.aot.metrics, metrics);
+            return 0;
         }
         return wani::run(argv[2], argv[3], argv[4], limits, arguments, encode_environment(environment));
     }

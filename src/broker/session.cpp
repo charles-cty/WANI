@@ -10,6 +10,7 @@
 #include <string>
 #include <stdexcept>
 #include <cstring>
+#include <chrono>
 
 namespace wani {
 namespace {
@@ -18,9 +19,10 @@ void check(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 }
-int run(const std::filesystem::path& module, const std::filesystem::path& input, const std::filesystem::path& output,
-    const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
+host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
+    host::RunMetrics& metrics)
 {
+    const auto start = std::chrono::steady_clock::now();
     std::ifstream file(module, std::ios::binary | std::ios::ate);
     check(static_cast<bool>(file), "Cannot open WASM module");
     const auto length = file.tellg();
@@ -28,7 +30,15 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     std::vector<unsigned char> bytes(static_cast<std::size_t>(length));
     file.seekg(0);
     check(static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), length)), "Cannot read WASM module");
-    const auto compiled = host::compile_aot(bytes, 30000);
+    metrics.module_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    return host::prepare_aot(bytes, options, metrics);
+}
+int run(const std::filesystem::path& module, const std::filesystem::path& input, const std::filesystem::path& output,
+    const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
+{
+    host::RunMetrics metrics;
+    const auto compiled = prepare_module(module, config.aot, metrics);
+    const auto worker_start = std::chrono::steady_clock::now();
     wani::Files files(input, output, config.handles, config.write_bytes);
     host::Worker worker(config.timeout_ms, compiled.address_bits);
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
@@ -242,6 +252,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             worker.send(payload.data(), payload_size), "Worker disconnected during response");
         if (request.operation == wani::Operation::finish) {
             const auto exit_code = worker.wait();
+            metrics.worker_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - worker_start).count();
+            host::write_metrics(config.aot.metrics, metrics);
             check(exit_code == request.handle, "Worker completion status mismatch");
             if (exit_code) {
                 std::cerr << "wani: worker failed (code " << exit_code << ")";
