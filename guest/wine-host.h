@@ -12,6 +12,7 @@
 #include "ntstatus.h"
 #include "common/guest_abi.h"
 WCHAR* wani_command_line(void);
+const WCHAR* wani_process_image_name(void);
 WCHAR* file_name_AtoW(const char* name, BOOL allocate);
 DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);

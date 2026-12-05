@@ -73,6 +73,46 @@ static WCHAR* append_argument(WCHAR* out, const unsigned char** text)
     return out;
 }
 
+static unsigned char* read_original_arguments(uint32_t* count, uint32_t* bytes)
+{
+    if (wani_arguments_size(count, bytes) || *count > WANI_MAX_ARGUMENTS ||
+        *bytes > WANI_MAX_ARGUMENT_BYTES) __builtin_trap();
+
+    unsigned char* arguments = RtlAllocateHeap(GetProcessHeap(), 0, *bytes);
+    if (arguments && wani_arguments_get((char*)arguments, *bytes)) __builtin_trap();
+    return arguments;
+}
+
+const WCHAR* wani_process_image_name(void)
+{
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
+    static WCHAR* image_name;
+    if (image_name) return image_name;
+
+    uint32_t count, bytes;
+    unsigned char* original = read_original_arguments(&count, &bytes);
+    if (!original) return NULL;
+
+    const unsigned char* basename = original;
+    const unsigned char* end = original;
+    for (; *end; ++end)
+        if (*end == '\\' || *end == '/') basename = end + 1;
+
+    static const WCHAR prefix[] = L"\\Device\\WaniImage\\";
+    HANDLE heap = GetProcessHeap();
+    WCHAR* path = RtlAllocateHeap(heap, 0, sizeof(prefix) + (end - basename) * sizeof(WCHAR));
+    if (path) {
+        memcpy(path, prefix, sizeof(prefix));
+        WCHAR* out = path + ARRAYSIZE(prefix) - 1;
+        while (basename < end) out = append_utf16(out, &basename);
+        *out = 0;
+        image_name = path;
+    }
+    RtlFreeHeap(heap, 0, original);
+    return image_name;
+}
+
 WCHAR* wani_command_line(void)
 {
     RtlAcquirePebLock();
@@ -81,12 +121,9 @@ WCHAR* wani_command_line(void)
     if (command_line) return command_line;
 
     uint32_t count, bytes;
-    if (wani_arguments_size(&count, &bytes) || count > WANI_MAX_ARGUMENTS ||
-        bytes > WANI_MAX_ARGUMENT_BYTES) __builtin_trap();
-
-    HANDLE heap = GetProcessHeap();
-    unsigned char* original = RtlAllocateHeap(heap, 0, bytes);
+    unsigned char* original = read_original_arguments(&count, &bytes);
     if (!original) return NULL;
+    HANDLE heap = GetProcessHeap();
     /* Quoting doubles at most every input byte and adds at most one unit
      * per argument after using its original NUL for the separator. */
     WCHAR* buffer = RtlAllocateHeap(heap, 0, (2 * bytes + count) * sizeof(WCHAR));
@@ -94,8 +131,6 @@ WCHAR* wani_command_line(void)
         RtlFreeHeap(heap, 0, original);
         return NULL;
     }
-    if (wani_arguments_get((char*)original, bytes)) __builtin_trap();
-
     const unsigned char* input = original;
     WCHAR* out = buffer;
     for (uint32_t index = 0; index < count; ++index) {

@@ -319,6 +319,15 @@ required byte count. The call accepts a larger buffer and reports the bytes
 it used. A command line longer than 32,766 UTF-16 units exceeds this class's
 string limit.
 
+`ProcessImageFileName` reports `\Device\WaniImage\` followed by the basename
+of the launched module. This is a guest image identifier. Opening files uses
+the existing input and output grants. The current process pseudohandle and
+handles with `PROCESS_QUERY_LIMITED_INFORMATION` can query this class. The
+result is a `UNICODE_STRING` followed by the name and its NUL terminator. A
+short buffer, including a zero-length buffer, returns
+`STATUS_INFO_LENGTH_MISMATCH` and the required byte count. A larger buffer
+succeeds and reports the bytes used.
+
 `NtQueryInformationProcess` and `NtSetInformationProcess` accept
 `ProcessDefaultHardErrorMode` with an exact four-byte buffer. Updates through
 a guest process handle require `PROCESS_SET_INFORMATION`. The NT value inverts

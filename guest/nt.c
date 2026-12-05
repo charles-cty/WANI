@@ -1677,27 +1677,29 @@ NTSTATUS WINAPI NtIsProcessInJob(HANDLE process, HANDLE job)
     return job ? STATUS_INVALID_HANDLE : STATUS_PROCESS_NOT_IN_JOB;
 }
 
-static NTSTATUS query_command_line(HANDLE process, void* result, ULONG length, ULONG* returned_length)
+static NTSTATUS query_process_string(HANDLE process, PROCESSINFOCLASS kind, void* result,
+    ULONG length, ULONG* returned_length)
 {
     const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (access) return access;
 
-    WCHAR* line = wani_command_line();
-    if (!line) return STATUS_NO_MEMORY;
+    const WCHAR* text = kind == ProcessImageFileName ? wani_process_image_name() : wani_command_line();
+    if (!text) return STATUS_NO_MEMORY;
     const size_t max_units = UINT16_MAX / sizeof(WCHAR) - 1;
     size_t units = 0;
-    while (units < max_units && line[units]) ++units;
-    if (line[units]) return STATUS_NAME_TOO_LONG;
+    while (units < max_units && text[units]) ++units;
+    if (text[units]) return STATUS_NAME_TOO_LONG;
 
     const USHORT bytes = (USHORT)(units * sizeof(WCHAR));
     const USHORT capacity = bytes + sizeof(WCHAR);
     const ULONG required = sizeof(UNICODE_STRING) + capacity;
+    if (kind == ProcessImageFileName && length >= required && !result) return STATUS_ACCESS_VIOLATION;
     if (returned_length) *returned_length = required;
     if (length < required) return STATUS_INFO_LENGTH_MISMATCH;
     if (!result) return STATUS_ACCESS_VIOLATION;
 
     const UNICODE_STRING info = {bytes, capacity, (WCHAR*)((unsigned char*)result + sizeof(UNICODE_STRING))};
-    memcpy(info.Buffer, line, capacity);
+    memcpy(info.Buffer, text, capacity);
     memcpy(result, &info, sizeof(info));
     return STATUS_SUCCESS;
 }
@@ -1743,7 +1745,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessHandleCount: required = sizeof(ULONG); break;
     case ProcessWow64Information: required = sizeof(ULONG_PTR); break;
     case ProcessSessionInformation: required = sizeof(ULONG); break;
-    case ProcessCommandLineInformation: return query_command_line(process, result, length, returned_length);
+    case ProcessImageFileName:
+    case ProcessCommandLineInformation: return query_process_string(process, kind, result, length, returned_length);
     case ProcessVmCounters:
         required = length == sizeof(VM_COUNTERS) ? sizeof(VM_COUNTERS) : sizeof(VM_COUNTERS_EX);
         break;

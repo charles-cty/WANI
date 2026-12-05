@@ -26,6 +26,7 @@ use Windows-local paths.
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
 | Win32 application | `win32_application` and `wasm64_win32_application`: native and WASM builds of identical sources, including file I/O, policy, heap, virtual memory, and guest CPU accounting |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
+| Process image name | `win32_application` and `wasm64_win32_application` compare `ProcessImageFileName` buffer sizing, query rights, and `UNICODE_STRING` layout with native Windows |
 | Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |

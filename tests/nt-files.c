@@ -9,6 +9,8 @@
 #define TEST_INVALID_HANDLE ((NTSTATUS)0xc0000008)
 #define TEST_INVALID_PARAMETER ((NTSTATUS)0xc000000d)
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
+#define TEST_ACCESS_VIOLATION ((NTSTATUS)0xc0000005)
+#define TEST_ACCESS_DENIED ((NTSTATUS)0xc0000022)
 #define TEST_END_OF_FILE ((NTSTATUS)0xc0000011)
 #define TEST_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024)
 #define TEST_NOT_FOUND ((NTSTATUS)0xc0000225)
@@ -182,6 +184,55 @@ static int check_process_information(HANDLE file)
     CHECK(IsWow64Process(process, &wow64) && !wow64);
     wow64 = TRUE;
     CHECK(!IsWow64Process(file, &wow64) && GetLastError() == ERROR_INVALID_HANDLE && wow64);
+    return 0;
+}
+
+static int check_process_image_name(void)
+{
+    const PROCESSINFOCLASS kind = (PROCESSINFOCLASS)27;
+    const HANDLE process = GetCurrentProcess();
+    ULONG required = 0;
+    CHECK(QueryProcess(process, kind, NULL, 0, &required) == TEST_LENGTH_MISMATCH);
+    CHECK(required > sizeof(UNICODE_STRING) + sizeof(WCHAR));
+
+    HANDLE limited = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    HANDLE synchronize = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(limited && synchronize);
+    ULONG returned = 99;
+    CHECK(QueryProcess(synchronize, kind, NULL, 0, &returned) == TEST_ACCESS_DENIED && returned == 99);
+    CHECK(QueryProcess(limited, kind, NULL, required, &returned) == TEST_ACCESS_VIOLATION && returned == 99);
+    CHECK(CloseHandle(synchronize));
+
+    const HANDLE heap = GetProcessHeap();
+    UNICODE_STRING* name = HeapAlloc(heap, 0, required + 1);
+    CHECK(name);
+    name->Length = 99;
+    ((BYTE*)name)[required] = 99;
+    CHECK(QueryProcess(limited, kind, name, required - 1, &returned) == TEST_LENGTH_MISMATCH &&
+        returned == required && name->Length == 99);
+    CHECK(QueryProcess(limited, kind, name, required, NULL) == 0);
+    CHECK(QueryProcess(limited, kind, name, required + 1, &returned) == 0 && returned == required);
+    CHECK(CloseHandle(limited));
+    CHECK(name->Buffer == (WCHAR*)(name + 1) && !(name->Length % sizeof(WCHAR)) &&
+        name->MaximumLength == name->Length + sizeof(WCHAR) &&
+        required == sizeof(*name) + name->MaximumLength && ((BYTE*)name)[required] == 99);
+    const SIZE_T units = name->Length / sizeof(WCHAR);
+    CHECK(name->Buffer[units] == 0);
+#ifdef __wasm__
+    const WCHAR expected[] = L"\\Device\\WaniImage\\nt-files.wasm";
+    CHECK(units == sizeof(expected) / sizeof(WCHAR) - 1);
+    for (SIZE_T index = 0; index < units; ++index) CHECK(name->Buffer[index] == expected[index]);
+#else
+    const WCHAR prefix[] = L"\\Device\\";
+    const WCHAR suffix[] = L"\\nt-files-native.exe";
+    const SIZE_T prefix_units = sizeof(prefix) / sizeof(WCHAR) - 1;
+    const SIZE_T suffix_units = sizeof(suffix) / sizeof(WCHAR) - 1;
+    CHECK(units > prefix_units + suffix_units);
+    for (SIZE_T index = 0; index < prefix_units; ++index) CHECK(name->Buffer[index] == prefix[index]);
+    for (SIZE_T index = 0; index < suffix_units; ++index)
+        CHECK(name->Buffer[units - suffix_units + index] == suffix[index]);
+#endif
+    CHECK(HeapFree(heap, 0, name));
     return 0;
 }
 
@@ -1086,6 +1137,8 @@ int main(int argc, char** argv)
 #endif
     const int random_error = check_random_bytes();
     if (random_error) return random_error;
+    const int image_name_error = check_process_image_name();
+    if (image_name_error) return image_name_error;
     const int io_accounting_error = check_process_io_accounting();
     if (io_accounting_error) return io_accounting_error;
     const int process_settings_error = check_process_settings();
