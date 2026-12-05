@@ -1,25 +1,84 @@
-# WANI and Drawbridge PAL interfaces
+# WANI and library OS platform interfaces
 
-WANI's `wani_v1` at `59e74ba` had 40 imports. The ABI grew from 11 imports at
-`4683435` to 25 at `5c4684b` as the SDK added Win32 coverage. At `59e74ba`, 25
-imports served files, directories, and volumes. Twelve of those were read-only
-metadata imports. Three more imports served standard streams. The worker
-handled the other 12 imports locally. The broker protocol had 28 guest-requested
-operations plus an internal session completion operation.
+WANI links selected Win32 and NT services into a WebAssembly guest through its
+Wine-based SDK. Drawbridge and Haven place a Windows library OS above a host
+interface for native applications. Bascule extends that design with layers that
+can intercept the interface. Gramine runs native ELF applications in a Linux
+library OS that starts through its Platform Adaptation Layer (PAL).
+[WANI host boundary](host-boundary.md#responsibilities) ·
+[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
+[Bascule §3.1](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) ·
+[Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) ·
+[Gramine v1.9](https://github.com/gramineproject/gramine/blob/v1.9/README.rst)
 
-The 29 additions included 11 read-only metadata imports and two metadata update
-imports. The two updates used the same host operation. `wani_v2` consolidates
-those updates and the fixed-size queries. The consolidation reduced the count
-to 31 at `c17e0b0`.
+## Interface size
 
-The current `wani_v3` ABI has **75 function imports** and one optional shared
-memory import. The C++ worker binds 67 functions, including eight for virtual
-memory, six for sections and views, and two for address-based waits and wakes. The
-Rust thread module binds eight functions. The WANI broker protocol has 32
-operations plus session completion. The 2011 Drawbridge ABI had 36 calls.
-Its 12 stream calls cover files, networking, and mappings.
-[Current ABI](runtime-design.md#internal-guest-abi) ·
-[Current broker protocol](../src/common/protocol.hpp#L12)
+| System | Boundary and count |
+| --- | --- |
+| WANI `wani_v3` | 76 guest-to-worker function imports and one optional shared memory import. In the Wasmtime workers, the C++ code binds 68 functions and the Rust thread module binds eight. The worker-to-broker protocol has 32 service operations and one session completion operation. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
+| Drawbridge (2011) | 36 calls from the library OS to the security monitor. The 12 stream calls cover files, pipes, networking, and mappings. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) |
+| Bascule (2013) | 40 downcalls and three upcalls listed in Figure 3. Extensions can intercept calls in both directions. [Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) |
+| Haven (2014) | 40 downcalls and three upcalls at the Drawbridge interface used by the library OS. The shield uses 22 calls across the separate boundary to the untrusted runtime. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) · [Haven §4.2 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=6) |
+| Gramine v1.9 | 56 `Pal*` function declarations in the x86 PAL header, including debugging hooks, callback registration, and attestation. This count describes the header presented to the Linux library OS. [Gramine v1.9 PAL header](https://github.com/gramineproject/gramine/blob/v1.9/pal/include/pal/pal.h) |
+
+Each count describes one boundary. WANI counts the imports that Wasm modules
+can declare. It groups file and volume record selectors under individual
+imports, and the worker can serve an import locally or reuse a broker
+operation. For example, `path_info` and `path_info_at` use the same broker
+operation, and `section_create` uses the broker only for file-backed sections.
+The worker calls the guest's `wani_main` and thread entry exports as part of
+Wasm startup, outside the function-import count. The optional single-thread
+wasm3 worker rejects `thread_spawn`. Entry counts measure the interface
+surface. Implementation cost and isolation depend on the resources and
+semantics behind those entries.
+[WANI runtime contract](runtime-design.md#internal-guest-abi) ·
+[Worker dispatch](../src/worker/main.cpp) ·
+[Wasm entry points](../engine/worker/src/lib.rs#L289) ·
+[Single-thread wasm3 worker](../src/worker/wasm3.cpp#L101)
+
+## Capability comparison
+
+| Family | WANI `wani_v3` | Drawbridge and Bascule | Gramine v1.9 |
+| --- | --- | --- | --- |
+| File and directory access | Synchronous reads and writes at explicit offsets under launcher-provided directory grants. The ABI exposes typed file and volume queries, twelve NT directory record classes, range copies, sparse ranges, and distinct duplicate and reopen operations. | Drawbridge uses URI-based streams, a manifest allowlist, and generic name and attribute queries. Bascule adds `StreamRename`, directory enumeration, and asynchronous reads and writes with `AsyncPoll` and `AsyncCancel`. | Typed URI streams cover files, directories, devices, consoles, and pipes. Directory reads return names. The PAL also exposes stream attribute queries and updates. |
+| Waiting and threads | Basic thread creation, yield, exit, and waits on one thread handle. Address waits and wakes operate within one guest. File I/O completes synchronously. | Drawbridge and Bascule expose events, semaphores, and `ObjectsWaitAny`. In Bascule, `ObjectsWaitAny` provides the blocking wait for asynchronous I/O and other events. | Thread creation, resume, and affinity operations are available alongside events and `PalStreamsWaitEvents` for readiness on several handles. |
+| Processes, IPC, and networking | One guest process per session. Standard streams come from the launcher. The guest can exit and query its own accounting. Child creation, guest-created IPC endpoints, handle transfer across guests, and sockets are outside the ABI. | Drawbridge can create a child and supply streams at creation. It supports pipe and network listener URIs. Bascule also exposes process creation and exit-code queries. | `PalProcessCreate`, named and anonymous pipes, cross-process handle transfer, and a separate socket API with bind, listen, accept, connect, send, and receive. |
+| Virtual memory and image loading | wasm32 provides standard linear memory. wasm64 adds native-address reserve, commit, decommit, page protection and locking, plus anonymous, read-only file, and copy-on-write views. `vm_offer` allows the worker to decommit offered private pages under quota pressure. Reuse requires an explicit commit. | Drawbridge supports native page protections, including execute, and stream mappings. Bascule adds `StreamMapPeBinary` and host-to-guest exception delivery. | Native virtual memory allocation and protection, device mapping, and exception callbacks. The PAL loads and relocates the LibOS ELF image. `PalFreeThenLazyReallocCommittedPages` recommits freed pages on access for `MADV_DONTNEED`. |
+| Checkpoint and restore | Session cleanup releases resources. The guest ABI has no checkpoint or restore operations. | Drawbridge includes `DkObjectsCheckpoint` and `DkObjectsReload` for object serialization. Bascule implements checkpoint and restore in an extension. | The library OS uses child startup and PAL streams and handles to restore process state, with PAL support for reserving the child's address ranges. |
+| Time and entropy | Clock reads include UTC, uptime and a monotonic counter. The ABI also exposes time zone rules, calendar conversion, and bounded system RNG requests. | Both expose system time and random bytes. Drawbridge also exposes thread delay. | `PalSystemTimeQuery` and `PalRandomBitsRead` provide time and entropy. |
+
+[WANI file and memory contracts](runtime-design.md#internal-guest-abi) ·
+[WANI directory queries](directory-enumeration.md#nt-records-and-cursor-semantics) ·
+[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
+[Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) ·
+[Bascule §4.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=8) ·
+[Gramine v1.9 PAL header](https://github.com/gramineproject/gramine/blob/v1.9/pal/include/pal/pal.h) ·
+[Gramine v1.9 PAL loader](https://github.com/gramineproject/gramine/blob/v1.9/pal/src/pal_rtld.c) ·
+[Gramine v1.9 checkpoint code](https://github.com/gramineproject/gramine/blob/v1.9/libos/src/libos_checkpoint.c)
+
+WANI places file authority and quotas in a Windows broker. It runs guest code in
+an LPAC worker and uses a Job object for process and memory limits. Drawbridge
+filters stream URIs through its security monitor. Haven adds a shield inside an
+SGX enclave that validates results from the untrusted host to protect the
+application. Gramine provides Linux and Linux-SGX backends, and the PAL header
+includes attestation and key interfaces. These boundaries have different trust
+assumptions.
+[WANI isolation model](../README.md#isolation-model) ·
+[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
+[Haven §4.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=6) ·
+[Gramine v1.9](https://github.com/gramineproject/gramine/blob/v1.9/README.rst)
+
+For CLI workloads that already fit WANI's directory grants, the biggest
+capability gap is the combination of asynchronous I/O and waits on multiple
+objects. Multi-process applications also need a process lifecycle and explicit
+rules for channel creation and handle transfer. Loading existing native
+applications adds a separate requirement for an image loader and exception
+delivery. WANI's file contract is already more detailed about NT metadata and
+directory enumeration than the published Drawbridge stream signatures. The
+number of missing NT exports gives little guidance on which host services
+those workloads require.
+[WANI coverage audit](nt-coverage.md#coverage-audit) ·
+[WANI verification scope](verification.md#verification)
 
 ## Drawbridge interface list
 
@@ -41,38 +100,6 @@ and broker also use a C++ contract to call the host backend.
 | Object lifetime and serialization | 4 | `DkObjectReference(Handle)`<br>`DkObjectClose(Handle)`<br>`DkObjectsCheckpoint()`<br>`DkObjectsReload()` |
 | Time, entropy, and instruction cache | 3 | `LONG64 DkSystemTimeQuery()`<br>`DkRandomBitsRead(Buffer, Size)`<br>`DkInstructionCacheFlush(Addr, Size)` |
 
-The 2014 Haven paper describes a later Drawbridge ABI with 40 downcalls and
-three upcalls for initialization, thread startup, and exception delivery.
-Bascule documents a related ABI derived from Drawbridge. Its interface includes
-`StreamRename`, `StreamEnumerateChildren`, `StreamMapPeBinary`, `AsyncPoll`, and
-`AsyncCancel`. Bascule makes I/O asynchronous and gives checkpointing to an
-extension. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) ·
-[Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5)
-
-## What the entry counts measure
-
-Drawbridge uses one URI-based stream family for files, pipes, and network
-endpoints. Its monitor checks the URI against the application manifest.
-WANI opens a counted relative path under a selected input or output grant
-or from an authorized directory listing handle through the same import.
-File reads and writes use explicit offsets. Standard streams are fixed endpoints
-from the launcher and have sequential I/O and a separate output budget. WANI's
-file imports return NTSTATUS and write results to checked guest memory. The
-broker owns the native handles. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
-[WANI file contract](runtime-design.md#internal-guest-abi) ·
-[Standard streams](commandline.md)
-
-Drawbridge has 12 stream calls plus generic object reference and close. Those
-stream calls include mapping and accepting a client. Section 4 lists three
-attribute and name queries and gives no field layout for `DK_STREAM_ATTRIBUTES`.
-`wani_v1` used 12 imports for read-only file and volume metadata alone, including
-an identity pair, a file index, storage alignment and compression, and six
-volume records. The current ABI uses typed queries for the records and
-separate imports for resolving paths or returning names. The directory query returns twelve NT record
-classes with their matching and cursor semantics. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
-[WANI record definitions](../src/common/guest_abi.h#L120) ·
-[Directory enumeration](directory-enumeration.md#nt-records-and-cursor-semantics)
-
 `DkObjectReference` increments a reference count on a shared object. WANI's
 `file_duplicate` issues a second ID that the caller can close independently.
 `file_reopen` creates a separate open state for the same file. The WANI deletion
@@ -81,27 +108,20 @@ removal at the final close, with delete access checked on the supplied handle.
 [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
 [WANI handle operations](runtime-design.md#internal-guest-abi)
 
-Drawbridge also provides native virtual memory, threads, waitable objects, child
-processes, and object serialization. WANI's worker manages native reservations,
-page commitment, and section views in one guest address space. Guest threads
-share that address space. WANI's `thread_yield` serves the same scheduling
-operation as `DkThreadYieldExecution` and runs locally in the worker. The guest
-can also query the current worker's process accounting. The Drawbridge authors
-report that an earlier design used 19 calls
-by expressing synchronization through pipes. They expanded the interface to
-make the LibOS easier to implement and reason about. Entry count alone gives
-little information about implementation and review cost.
-[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
-[WANI virtual memory](nt-coverage.md#guest-virtual-memory) ·
-[WANI process accounting](runtime-design.md#internal-guest-abi)
-
-Drawbridge exposes `DkRandomBitsRead` for entropy. WANI's `random_bytes`
-also fills a caller's buffer. One bounded call serves the Win32 system RNG
-wrappers and Wine's `ProcessPrng`. The broker uses the Windows system RNG.
-[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) ·
-[WANI entropy contract](runtime-design.md#internal-guest-abi)
+The Drawbridge authors report that an earlier design used 19 calls by
+expressing synchronization through pipes. They expanded the interface to make
+the library OS easier to implement and reason about.
+[Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4)
 
 ## ABI consolidation
+
+WANI's `wani_v1` grew from 11 imports at `4683435` to 25 at `5c4684b` and 40 at
+`59e74ba` as the SDK added Win32 coverage. At `59e74ba`, 25 imports served
+files, directories, and volumes. Twelve of those were read-only metadata
+imports. Three more imports served standard streams. The broker protocol had
+28 guest-requested operations plus an internal session completion operation.
+`wani_v2` consolidated metadata queries and updates and reduced the count to
+31 at `c17e0b0`.
 
 | `wani_v1` imports | `wani_v2` contract |
 | --- | --- |

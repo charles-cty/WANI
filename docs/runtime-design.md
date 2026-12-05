@@ -27,8 +27,8 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 75 `wani_v3` function imports.
-The C++ worker binds 67 and the Rust thread module binds eight. A module can
+[`guest_abi.h`](../src/common/guest_abi.h) declares 76 `wani_v3` function imports.
+The C++ worker binds 68 and the Rust thread module binds eight. A module can
 also import shared memory as `wani_v3.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
@@ -64,6 +64,7 @@ encoded as an unsigned 32-bit value.
 | `memory_peak` | Read the maximum charge to guest mappings over the session |
 | `vm_allocate` | Reserve or commit pages in the guest address space |
 | `vm_free` | Decommit pages or release a reservation |
+| `vm_offer` | Offer complete unused private pages for reclamation under commitment pressure. Commit before reuse |
 | `vm_protect` | Change page protection and report the previous protection |
 | `vm_pin` | Pin or unpin a guest page range. Return the page-rounded bounds on success |
 | `vm_reset` | Reset or discard pages while preserving their allocation |
@@ -146,6 +147,7 @@ memory_usage(usage_out:i32) -> i32
 memory_peak(bytes_out:i32) -> i32
 vm_allocate(range:i32, type:i32, protect:i32) -> i32
 vm_free(range:i32, type:i32) -> i32
+vm_offer(address:i32, bytes:i32) -> i32
 vm_protect(range:i32, protect:i32, previous_out:i32) -> i32
 vm_pin(range:i32, lock:i32) -> i32
 vm_reset(range:i32, discard:i32) -> i32
@@ -205,9 +207,9 @@ text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capac
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
-The `vm_readable`, `vm_copy`, and `view_flush` lengths and the `thread_spawn`
-argument also use the guest pointer width. VM and section range records hold
-a little-endian 64-bit address and size in both guest widths. For
+The `vm_offer`, `vm_readable`, `vm_copy`, and `view_flush` lengths and the
+`thread_spawn` argument also use the guest pointer width. VM and section range
+records hold a little-endian 64-bit address and size in both guest widths. For
 `section_create`, file ID zero selects anonymous backing.
 
 `thread_yield` issues a local scheduler request without broker traffic or a
@@ -216,6 +218,11 @@ guest buffer. The result indicates whether the scheduler performed a yield.
 The native page and section operations described next apply to wasm64.
 wasm32 rejects them with `STATUS_NOT_SUPPORTED`; its allocation, release and
 query behavior follows the [standard memory contract](execution-modes.md).
+
+`vm_offer` takes a nonempty, page-aligned range inside one private reservation.
+The worker can decommit offered pages to recover quota. A successful commit
+claims the range for reuse. A failed commit preserves its offers. See
+[native memory reclamation](native-address-memory.md#reservations-and-backing).
 
 `vm_pin` takes `1` to pin and `0` to unpin. The worker validates the complete
 page-rounded range as committed and readable while holding the VM lock. It

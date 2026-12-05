@@ -703,7 +703,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 75
+The [`wani_v3` contract](runtime-design.md#internal-guest-abi) lists 76
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.

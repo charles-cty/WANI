@@ -11,7 +11,7 @@ The boundary uses existing NT operations, status values, and records as its
 contract. New services extend the supported NT subset when a caller needs them.
 
 See the [PAL comparison](pal-comparison.md) for the Drawbridge interface list
-and an analysis of where WANI's guest ABI has grown.
+and a comparison of WANI with Drawbridge, Bascule, Haven, and Gramine.
 
 For coverage work, group NT entry points and information classes by operation
 family. For each family, trace the Wine exports to their NT dependencies and
