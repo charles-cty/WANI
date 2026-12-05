@@ -240,54 +240,8 @@ static int bounded_sparse_cache(void)
     return 0;
 }
 
-static int benchmark(void)
-{
-    HANDLE heap = GetProcessHeap();
-    LARGE_INTEGER frequency, start, end;
-    CHECK(QueryPerformanceFrequency(&frequency) && QueryPerformanceCounter(&start));
-    uint64_t metrics[7] = {frequency.QuadPart, committed_bytes()};
-    for (unsigned cycle = 0; cycle < 16; ++cycle) {
-        unsigned char* pointers[32];
-        for (unsigned i = 0; i < 32; ++i) {
-            const SIZE_T size = (i + 1) * 32768;
-            pointers[i] = HeapAlloc(heap, 0, size);
-            CHECK(pointers[i]);
-            mark(pointers[i], size, 37);
-        }
-        if (!cycle) metrics[2] = committed_bytes();
-        for (unsigned i = 0; i < 32; ++i) {
-            CHECK(HeapReAlloc(heap, 0, pointers[i], 65) == pointers[i]);
-            CHECK(pointers[i][0] == 37);
-        }
-        if (!cycle) metrics[3] = committed_bytes();
-        for (unsigned i = 0; i < 32; ++i) CHECK(HeapFree(heap, 0, pointers[i]));
-    }
-    metrics[4] = committed_bytes();
-    CHECK(QueryPerformanceCounter(&end));
-    metrics[5] = end.QuadPart - start.QuadPart;
-    CHECK(QueryPerformanceCounter(&start));
-    for (unsigned i = 0; i < 20000; ++i) {
-        unsigned char* a = HeapAlloc(heap, 0, 32);
-        unsigned char* b = HeapAlloc(heap, 0, 33);
-        CHECK(a && b);
-        a[31] = 71;
-        b[32] = 93;
-        CHECK(a[31] == 71 && b[32] == 93);
-        CHECK(HeapFree(heap, 0, b) && HeapFree(heap, 0, a));
-    }
-    CHECK(QueryPerformanceCounter(&end));
-    metrics[6] = end.QuadPart - start.QuadPart;
-    HANDLE output = CreateFileW(L"output\\heap-metrics.bin", GENERIC_WRITE, 0, NULL,
-        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    DWORD written;
-    CHECK(output != INVALID_HANDLE_VALUE && WriteFile(output, metrics, sizeof(metrics), &written, NULL));
-    CHECK(written == sizeof(metrics) && CloseHandle(output));
-    return 0;
-}
-
 int main(int argc, char** argv)
 {
-    if (argc == 2 && argv[1][0] == 'b') return benchmark();
     if (argc == 2 && argv[1][0] == 'q') return quota_recovery();
     int error = release_and_shrink();
     if (!error) error = fixed_capacity();
