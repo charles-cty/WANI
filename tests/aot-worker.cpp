@@ -160,10 +160,18 @@ int wmain(int argc, wchar_t** argv)
         const auto address = "0x0000000300000000";
         if (!result.success && diagnostic.find("out of bounds memory access") != std::string_view::npos) {
             if ((expected == L"access-violation" || expected == L"guard-page") &&
-                diagnostic.find(address) != std::string_view::npos) return 0;
+                diagnostic.find(address) != std::string_view::npos &&
+                diagnostic.find("VEH: code=") != std::string_view::npos &&
+                diagnostic.find("operation=read") != std::string_view::npos &&
+                diagnostic.find("address=0x300000000") != std::string_view::npos &&
+                diagnostic.find(expected == L"guard-page" ? "code=0x80000001" : "code=0xc0000005") != std::string_view::npos)
+                return 0;
             if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
                 return 0;
-            if (expected == L"bulk-fault" || expected == L"atomic-bounds") return 0;
+            if (expected == L"bulk-fault" &&
+                diagnostic.find("VEH:") == std::string_view::npos) return 0;
+            if (expected == L"atomic-bounds" &&
+                diagnostic.find("operation=instruction") != std::string_view::npos) return 0;
         }
         if (expected == L"atomic-misaligned" && !result.success &&
             diagnostic.find("unaligned atomic") != std::string_view::npos) return 0;

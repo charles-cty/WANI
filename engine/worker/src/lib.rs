@@ -33,6 +33,8 @@ unsafe extern "C" {
     fn wani_engine_alloc(bytes: usize) -> *mut u8;
     fn wani_engine_free(base: *mut u8);
     fn wani_engine_abort() -> !;
+    fn wani_fault_clear();
+    fn wani_fault_read(output: *mut u64) -> bool;
 }
 
 #[cfg(feature = "native")]
@@ -354,13 +356,26 @@ unsafe extern "C" fn wani_aot_run(
 ) -> bool {
     let artifact = unsafe { slice::from_raw_parts(artifact, artifact_bytes) };
     let diagnostic = unsafe { slice::from_raw_parts_mut(diagnostic, diagnostic_bytes) };
+    #[cfg(feature = "native")]
+    unsafe { wani_fault_clear() };
     match execute(artifact, fuel, memory_bytes, address_bits, vm, find_import) {
         Ok(code) => {
             unsafe { exit_code.write(code) };
             true
         }
         Err(error) => {
-            let _ = write!(Diagnostic(diagnostic), "{error:#}");
+            let mut diagnostic = Diagnostic(diagnostic);
+            #[cfg(feature = "native")]
+            {
+                let mut fault = [0u64; 8];
+                if unsafe { wani_fault_read(fault.as_mut_ptr()) } {
+                    let operation = match fault[3] { 0 => "read", 1 => "write", _ => "instruction" };
+                    let _ = write!(diagnostic,
+                        "VEH: code={:#x} pc={:#x} thread={} operation={} address={:#x} state={:#x} protection={:#x} io_status={:#x}\n",
+                        fault[0], fault[1], fault[2], operation, fault[4], fault[5], fault[6], fault[7]);
+                }
+            }
+            let _ = write!(diagnostic, "{error:#}");
             false
         }
     }

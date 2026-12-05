@@ -33,6 +33,7 @@ __declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, P
 __declspec(dllimport) NTSTATUS NTAPI NtFreeVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtProtectVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG, PULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtFlushInstructionCache(HANDLE, LPCVOID, SIZE_T);
+__declspec(dllimport) NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 __declspec(dllimport) PVOID NTAPI RtlAddVectoredExceptionHandler(ULONG, PVECTORED_EXCEPTION_HANDLER);
 __declspec(dllimport) NTSTATUS NTAPI RtlFlsAlloc(PFLS_CALLBACK_FUNCTION, PULONG);
 __declspec(dllimport) NTSTATUS NTAPI RtlFlsGetValue(ULONG, PVOID*);
@@ -49,6 +50,10 @@ namespace {
 constexpr unsigned read = 1, write = 2, execute = 4;
 ULONG tls_slot = FLS_OUT_OF_INDEXES;
 TrapHandler trap_handler;
+// One native worker runs one session. Publish only the first recognized fault.
+// The handler uses fixed storage and never acquires the VM or heap lock.
+volatile LONG fault_state = 0;
+std::uint64_t fault_record[8];
 
 HANDLE current_process() { return reinterpret_cast<HANDLE>(-1); }
 
@@ -88,6 +93,22 @@ LONG NTAPI handle_exception(EXCEPTION_POINTERS* exception)
     TrapContinuation continuation{};
     if (!trap_handler(context.Rip, context.Rbp, memory_fault, address, &continuation))
         return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedCompareExchange(&fault_state, 1, 0) == 0) {
+        MEMORY_BASIC_INFORMATION pages{};
+        if (memory_fault)
+            NtQueryVirtualMemory(current_process(), reinterpret_cast<void*>(address), 0,
+                &pages, sizeof(pages), nullptr);
+        fault_record[0] = record.ExceptionCode;
+        fault_record[1] = context.Rip;
+        fault_record[2] = __readgsqword(0x48); // Windows x64 TEB ClientId.UniqueThread.
+        fault_record[3] = memory_fault ? record.ExceptionInformation[0] : UINT64_MAX;
+        fault_record[4] = address;
+        fault_record[5] = pages.State;
+        fault_record[6] = pages.Protect;
+        fault_record[7] = record.ExceptionCode == STATUS_IN_PAGE_ERROR && record.NumberParameters >= 3
+            ? record.ExceptionInformation[2] : 0;
+        InterlockedExchange(&fault_state, 2);
+    }
     context.Rip = continuation.pc;
     context.Rsp = continuation.sp;
     context.Rbp = continuation.fp;
@@ -95,6 +116,18 @@ LONG NTAPI handle_exception(EXCEPTION_POINTERS* exception)
     context.Rdx = 0;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
+}
+
+extern "C" void wani_fault_clear()
+{
+    InterlockedExchange(&fault_state, 0);
+}
+
+extern "C" bool wani_fault_read(std::uint64_t* output)
+{
+    if (InterlockedCompareExchange(&fault_state, 2, 2) != 2) return false;
+    for (unsigned i = 0; i < 8; ++i) output[i] = fault_record[i];
+    return true;
 }
 
 bool wani::host::initialize_aot_platform()
