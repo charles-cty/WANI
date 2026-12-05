@@ -107,6 +107,15 @@ if(BUILD_TESTING)
     target_compile_options(wani_sandbox_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     add_dependencies(wani_sandbox_tests wani_worker_probe)
     add_test(NAME worker_sandbox COMMAND wani_sandbox_tests)
+    add_executable(wani_worker32_probe tests/worker-sandbox.cpp src/host/windows/standard_startup.cpp
+        src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/vm.cpp)
+    target_include_directories(wani_worker32_probe PRIVATE src)
+    target_compile_definitions(wani_worker32_probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+        WANI_SANDBOX_WORKER WANI_STANDARD_RUNTIME "WANI_NOINLINE=__declspec(noinline)")
+    target_link_libraries(wani_worker32_probe PRIVATE ntdll)
+    set_target_properties(wani_worker32_probe PROPERTIES OUTPUT_NAME wani-worker32
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sandbox")
+    add_dependencies(wani_sandbox_tests wani_worker32_probe)
     set_tests_properties(worker_sandbox PROPERTIES TIMEOUT 25)
     add_executable(wani_vm_tests tests/vm.cpp src/host/windows/vm.cpp)
     target_include_directories(wani_vm_tests PRIVATE src)
@@ -227,12 +236,13 @@ if(WASI_SDK_DIR)
         set_tests_properties(wasm64_guest_sdk PROPERTIES TIMEOUT 60)
     endif()
     function(wani_abi_guest name source width)
+        cmake_parse_arguments(GUEST "" "" "LINK_OPTIONS" ${ARGN})
         add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
             COMMAND "${WASI_SDK_DIR}/bin/clang.exe" --target=wasm${width} -O2 -ffreestanding -nostdlib
-                "-I${CMAKE_CURRENT_SOURCE_DIR}/src" ${ARGN} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+                "-I${CMAKE_CURRENT_SOURCE_DIR}/src" ${GUEST_UNPARSED_ARGUMENTS} -c "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
             COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" -m wasm${width} --no-entry --export=wani_main --allow-undefined
-                --export-memory --global-base=65536 --no-stack-first --initial-memory=262144 "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+                --export-memory --global-base=65536 --no-stack-first --initial-memory=262144 ${GUEST_LINK_OPTIONS} "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
             DEPENDS "${source}" src/common/guest_abi.h VERBATIM)
         add_custom_target(${name}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm")
@@ -255,7 +265,11 @@ if(WASI_SDK_DIR)
         wani_abi_guest(bad_random_pointer tests/guest.c 32 -DWANI_TEST_BAD_RANDOM_POINTER)
         wani_abi_guest(spin tests/guest.c 32 -DWANI_TEST_SPIN)
         wani_abi_guest(memory_limit tests/guest.c 32 -DWANI_TEST_MEMORY)
-        wani_abi_guest(native_vm32 tests/guest.c 32 -DWANI_TEST_NATIVE_VM)
+        wani_abi_guest(standard_memory tests/standard-abi.c 32)
+        wani_abi_guest(standard_shared_memory tests/standard-abi.c 32 -matomics -mbulk-memory
+            LINK_OPTIONS --shared-memory --max-memory=1048576)
+        wani_abi_guest(standard_zero tests/standard-zero.S 32)
+        wani_abi_guest(standard_overflow tests/aot-offset.S 32)
         wani_abi_guest(native_vm64 tests/guest.c 64 -DWANI_TEST_NATIVE_VM)
         wani_abi_guest(unknown_import tests/guest.c 32 -DWANI_TEST_UNKNOWN_IMPORT)
         add_executable(wani_unprivileged_tests tests/unprivileged.cpp)

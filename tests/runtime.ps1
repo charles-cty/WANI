@@ -68,7 +68,10 @@ try {
     Invoke-Wani abi_tests.wasm $true
     Invoke-Wani abi_tests64.wasm $true
     Invoke-Wani memory_limit.wasm $true
-    Invoke-Wani native_vm32.wasm $true
+    Invoke-Wani standard_memory.wasm $true
+    Invoke-Wani standard_shared_memory.wasm $true
+    Invoke-Wani standard_zero.wasm $true
+    Invoke-Wani standard_overflow.wasm $false -ExpectedError 'out of bounds memory access'
     Invoke-Wani native_vm64.wasm $true
     Invoke-Wani unknown_import.wasm $false -ExpectedError 'worker failed'
     # Structured malformed inputs cover parser boundaries, not arbitrary bytes.

@@ -52,19 +52,12 @@ void require_retained(std::uintptr_t base, std::size_t bytes)
 
 void private_ranges()
 {
-    GuestVm vm(GuestAddressWidth::wasm32, 2 * page);
-    auto* conflict_guard = VirtualAlloc(reinterpret_cast<void*>(limit), page, MEM_RESERVE, PAGE_NOACCESS);
-    require(conflict_guard != nullptr, "Cannot place a conflicting reservation in the wasm32 guard");
-    const auto conflict_status = vm.initialize();
-    require(VirtualFree(conflict_guard, 0, MEM_RELEASE) != 0, "Cannot remove the conflicting reservation");
-    expect(conflict_status, STATUS_CONFLICTING_ADDRESSES, "Reject a partially occupied guard range");
-    expect(vm.initialize(), 0, "Initialize wasm32 address space");
-    require_retained(limit, granularity);
-    require(access(limit, false) == EXCEPTION_ACCESS_VIOLATION, "The wasm32 guard is accessible");
+    GuestVm vm(GuestAddressWidth::wasm64, 2 * page);
+    expect(vm.initialize(), 0, "Initialize native address space");
 
     std::uintptr_t base = 0;
     expect(vm.reserve(base, 3 * granularity, PAGE_READWRITE, false), 0, "Reserve low range");
-    require(base && !(base % granularity) && base + 3 * granularity <= limit, "Invalid low placement");
+    require(base && !(base % granularity), "Invalid low placement");
     VmRegion info{};
     expect(vm.query(base + page, info), 0, "Query private reservation");
     require(info.pages.State == MEM_RESERVE && info.allocation_bytes == 3 * granularity && !info.charged_bytes,
@@ -113,11 +106,7 @@ void private_ranges()
     expect(vm.query(interior, info), 0, "Query coalesced placeholder");
     require(info.pages.State == MEM_FREE && info.pages.RegionSize == 3 * granularity, "Placeholders did not coalesce");
     expect(vm.reserve(base, 3 * granularity, PAGE_READWRITE, false), 0, "Reuse the full coalesced reservation");
-    auto above = limit;
-    expect(vm.reserve(above, page, PAGE_READWRITE, false), STATUS_CONFLICTING_ADDRESSES, "Reject address above wasm32 range");
-    auto crossing = limit - granularity;
-    expect(vm.reserve(crossing, granularity + page, PAGE_READWRITE, false), STATUS_CONFLICTING_ADDRESSES,
-        "Reject a reservation that starts in wasm32 and ends outside it");
+
 }
 
 void high_section_views()

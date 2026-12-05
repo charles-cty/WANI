@@ -28,17 +28,22 @@ static int check_memory_peaks(DWORD page_bytes)
     CHECK(system.TotalCommittedPages * (SIZE_T)page_bytes == before.WorkingSetSize &&
         system.PeakCommitment * (SIZE_T)page_bytes == before.PeakWorkingSetSize, 48);
 
-    void* allocation = VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_READWRITE);
-    CHECK(allocation && VirtualAlloc(allocation, bytes, MEM_COMMIT, PAGE_READWRITE) == allocation, 49);
+    void* allocation = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(allocation, 49);
     CHECK(VirtualFree(allocation, 0, MEM_RELEASE), 50);
     const SIZE_T reached = before.WorkingSetSize + bytes;
     const SIZE_T peak = before.PeakWorkingSetSize > reached ? before.PeakWorkingSetSize : reached;
-    CHECK(!NtQueryInformationProcess(process, ProcessVmCounters, &after, sizeof(after), NULL) &&
+    CHECK(!NtQueryInformationProcess(process, ProcessVmCounters, &after, sizeof(after), NULL), 51);
+#ifdef __wasm64__
+    CHECK(
         after.WorkingSetSize == before.WorkingSetSize && after.PeakWorkingSetSize == peak &&
         after.PeakWorkingSetSize > after.WorkingSetSize, 51);
+#else
+    CHECK(after.WorkingSetSize >= reached && after.PeakWorkingSetSize == after.WorkingSetSize, 51);
+#endif
     CHECK(!NtQuerySystemInformation(SystemPerformanceInformation, &system, sizeof(system), NULL) &&
         system.TotalCommittedPages * (SIZE_T)page_bytes == after.WorkingSetSize &&
-        system.PeakCommitment == peak / page_bytes, 52);
+        system.PeakCommitment == after.PeakWorkingSetSize / page_bytes, 52);
     return 0;
 }
 #endif
@@ -77,7 +82,12 @@ static int check_system_memory(void)
     CHECK(allocation, 41);
     VM_COUNTERS basic = {0};
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &basic, sizeof(basic), NULL) == 0 &&
-        basic.WorkingSetSize >= committed * 2 && __builtin_wasm_memory_size(0) * 65536u <= committed + 65536u, 42);
+        basic.WorkingSetSize >= committed * 2, 42);
+#ifdef __wasm64__
+    CHECK(__builtin_wasm_memory_size(0) * 65536u <= committed + 65536u, 42);
+#else
+    CHECK(__builtin_wasm_memory_size(0) * 65536u == basic.WorkingSetSize, 42);
+#endif
     CHECK(HeapFree(GetProcessHeap(), 0, allocation), 43);
     return check_memory_peaks(system.dwPageSize);
 #else

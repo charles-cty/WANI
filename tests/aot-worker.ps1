@@ -10,36 +10,25 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-aot-test-' + [guid]::NewGuid
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
     foreach ($case in @(
-        @{ Target = 'wasm32'; Define = ''; Outcome = '37' },
         @{ Target = 'wasm64'; Define = ''; Outcome = '37' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_SECTION'; Outcome = 'section-alias' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_SECTION'; Outcome = 'section-alias' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'access-violation' },
-        @{ Target = 'wasm32'; Define = ''; Outcome = 'guard-page' },
-        @{ Target = 'wasm32'; Define = ''; Outcome = 'wrong-width' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_FUEL'; Outcome = 'out-of-fuel' },
-        @{ Target = 'wasm32'; Define = ''; Outcome = 'wasm32-unwrapped-offset' },
+        @{ Target = 'wasm64'; Define = ''; Outcome = 'guard-page' },
+        @{ Target = 'wasm64'; Define = ''; Outcome = 'wrong-width' },
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_FUEL'; Outcome = 'out-of-fuel' },
         @{ Target = 'wasm64'; Define = ''; Outcome = 'wasm64-offset-overflow' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_BULK_FAULT'; Outcome = 'bulk-fault' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
-        @{ Target = 'wasm32'; Define = ''; Threads = $true; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = ''; Threads = $true; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMICS'; Outcome = '37' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_WAKE'; Outcome = 'atomic-wake' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; Outcome = '37' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'wani_v3,memory'; Outcome = '37' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_AOT_LINEAR'; Shared = $true; MemoryImport = 'env,memory'; Outcome = 'invalid-module' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_AOT_LINEAR'; MemoryImport = 'wani_v3,memory'; Outcome = 'invalid-module' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_OVERFLOW'; Outcome = 'atomic-bounds' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_MISALIGNED'; Outcome = 'atomic-misaligned' },
         @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_WAIT_UNSHARED'; Outcome = 'atomic-unshared' },
-        @{ Target = 'wasm32'; Define = 'WANI_TEST_ATOMIC_NOTIFY_UNSHARED'; Outcome = '37' }
+        @{ Target = 'wasm64'; Define = 'WANI_TEST_ATOMIC_NOTIFY_UNSHARED'; Outcome = '37' }
     )) {
         $module = Join-Path $root 'guest.wasm'
         $atomics = $case.Define -like 'WANI_TEST_ATOMIC*'
@@ -62,7 +51,8 @@ try {
             $clangArgs += '-Xlinker', "--import-memory=$($case.MemoryImport)"
         }
         & "$WasiSdkDirectory\bin\clang.exe" @clangArgs
-        $width = if ($case.Outcome -eq 'wrong-width') { 'wasm64' } else { $case.Target }
+        $width = if ($case.Outcome -eq 'wrong-width') { 'wasm32' } else { $case.Target }
+        Write-Host "AOT case: $($case.Outcome) $($case.Define)"
         & "$BuildDirectory\aot-worker\wani_aot_tests.exe" $module $case.Outcome $width
     }
     [IO.File]::WriteAllBytes($module, [byte[]](0,97,115,109,1,0,0))

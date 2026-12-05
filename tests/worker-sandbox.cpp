@@ -13,7 +13,7 @@ struct ProbeRequest {
 };
 struct ProbeResult {
     NTSTATUS private_file, appcontainer_file, lpac_file, broker_process, reverse_pipe_write;
-    NTSTATUS wasm32_vm, wasm64_vm;
+    NTSTATUS automatic_vm, fixed_vm;
     NTSTATUS section_read, section_write, section_execute;
 };
 }
@@ -57,11 +57,11 @@ NTSTATUS open_broker(DWORD pid)
     return status;
 }
 
-NTSTATUS check_vm(wani::host::GuestAddressWidth width)
+NTSTATUS check_vm(bool high)
 {
     constexpr auto page = wani::host::host_page_bytes;
     constexpr std::uintptr_t high_address = 0x300000000ull;
-    wani::host::GuestVm vm(width, page);
+    wani::host::GuestVm vm(wani::host::GuestAddressWidth::wasm64, page);
     auto status = vm.initialize();
     if (status < 0) return status;
 
@@ -71,7 +71,7 @@ NTSTATUS check_vm(wani::host::GuestAddressWidth width)
     status = NtCreateSection(&section, SECTION_MAP_READ | SECTION_MAP_WRITE, nullptr,
         &bytes, PAGE_READWRITE, SEC_COMMIT, nullptr);
     if (status < 0) return status;
-    std::uintptr_t base = width == wani::host::GuestAddressWidth::wasm32 ? 0 : high_address;
+    std::uintptr_t base = high ? high_address : 0;
     status = vm.map(base, page, section, 0, PAGE_READWRITE);
     NtClose(section);
     if (status < 0) return status;
@@ -108,7 +108,7 @@ extern "C" WANI_NOINLINE void worker_main()
         nullptr, nullptr, nullptr, &io, &byte, sizeof(byte), nullptr, nullptr);
     const ProbeResult result{open_file(request.private_file), open_file(request.appcontainer_file),
         open_file(request.lpac_file), open_broker(request.broker_pid), reverse_write,
-        check_vm(wani::host::GuestAddressWidth::wasm32), check_vm(wani::host::GuestAddressWidth::wasm64),
+        check_vm(false), check_vm(true),
         check_granted_section(request.section, PAGE_READONLY), check_granted_section(request.section, PAGE_READWRITE),
         check_granted_section(request.section, PAGE_EXECUTE_READ)};
     NtClose(reinterpret_cast<HANDLE>(request.section));
@@ -178,31 +178,33 @@ int main()
             !wcscpy_s(request.appcontainer_file, appcontainer_file.c_str()) &&
             !wcscpy_s(request.lpac_file, lpac_file.c_str()), "Test path is too long");
 
-        wani::host::Worker worker(5000);
-        {
-            wani::Files files(root, root, 1, 1);
-            const auto file = files.open(WANI_INPUT_DIRECTORY, "private", WANI_OPEN_READ);
-            check(!file.status, "Broker cannot open private file");
-            wani::host::Object section;
-            const auto mapped = files.read_only_section(file.value, 0, WANI_VM_PAGE_BYTES, section);
-            check(!mapped.status && !files.close(file.value).status &&
-                !worker.grant_read_only_section(section, request.section), "Cannot grant the private file section");
-        }
-        ProbeResult result{};
-        check(worker.send(&request, sizeof(request)) && worker.receive(&result, sizeof(result)) && worker.wait() == 0,
-            "Native worker probe failed");
+        for (const auto width : {32u, 64u}) {
+            wani::host::Worker worker(5000, width);
+            {
+                wani::Files files(root, root, 1, 1);
+                const auto file = files.open(WANI_INPUT_DIRECTORY, "private", WANI_OPEN_READ);
+                check(!file.status, "Broker cannot open private file");
+                wani::host::Object section;
+                const auto mapped = files.read_only_section(file.value, 0, WANI_VM_PAGE_BYTES, section);
+                check(!mapped.status && !files.close(file.value).status &&
+                    !worker.grant_read_only_section(section, request.section), "Cannot grant the private file section");
+            }
+            ProbeResult result{};
+            check(worker.send(&request, sizeof(request)) && worker.receive(&result, sizeof(result)) && worker.wait() == 0,
+                "Worker sandbox probe failed");
 
-        constexpr auto denied = static_cast<NTSTATUS>(0xc0000022);
-        expect(result.private_file, denied, "Open private file");
-        expect(result.appcontainer_file, denied, "Open file for all application packages");
-        expect(result.lpac_file, 0, "Open file for all restricted application packages");
-        expect(result.broker_process, denied, "Open broker process");
-        expect(result.reverse_pipe_write, denied, "Write to read-only IPC handle");
-        expect(result.wasm32_vm, 0, "Use the low address space in LPAC");
-        expect(result.wasm64_vm, 0, "Use a wasm64 address above 4 GiB in LPAC");
-        expect(result.section_read, 0, "Read a broker-granted file view");
-        expect(result.section_write, denied, "Map a broker-granted file view writable");
-        expect(result.section_execute, denied, "Map a broker-granted file view executable");
+            constexpr auto denied = static_cast<NTSTATUS>(0xc0000022);
+            expect(result.private_file, denied, "Open private file");
+            expect(result.appcontainer_file, denied, "Open file for all application packages");
+            expect(result.lpac_file, 0, "Open file for all restricted application packages");
+            expect(result.broker_process, denied, "Open broker process");
+            expect(result.reverse_pipe_write, denied, "Write to read-only IPC handle");
+            expect(result.automatic_vm, 0, "Use automatic native placement in LPAC");
+            expect(result.fixed_vm, 0, "Use a wasm64 address above 4 GiB in LPAC");
+            expect(result.section_read, 0, "Read a broker-granted file view");
+            expect(result.section_write, denied, "Map a broker-granted file view writable");
+            expect(result.section_execute, denied, "Map a broker-granted file view executable");
+        }
         fs::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

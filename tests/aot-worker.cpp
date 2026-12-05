@@ -53,10 +53,9 @@ DWORD WINAPI notify_waiter(void* context)
 void run_guest(const Run& run, const unsigned char* artifact, Result& result)
 {
     using wani::host::GuestAddressWidth;
-    const bool wasm32 = run.address_bits == 32;
-    wani::host::GuestVm vm(wasm32 ? GuestAddressWidth::wasm32 : GuestAddressWidth::wasm64, run.memory_bytes);
+    wani::host::GuestVm vm(GuestAddressWidth::wasm64, run.memory_bytes);
     if (vm.initialize() < 0) wani::host::exit_worker(4);
-    std::uintptr_t address = wasm32 ? 0x40000000ull : 0x300000000ull;
+    std::uintptr_t address = 0x300000000ull;
     const auto bytes = wani::host::host_page_bytes;
     if (run.section) {
         LARGE_INTEGER section_size{};
@@ -135,7 +134,10 @@ int wmain(int argc, wchar_t** argv)
         const DWORD protection = expected == L"access-violation" ? PAGE_NOACCESS :
             expected == L"guard-page" ? PAGE_READWRITE | PAGE_GUARD : PAGE_READWRITE;
         const auto address_bits = target == L"wasm32" ? 32u : 64u;
-        if (guest.address_bits != (expected == L"wrong-width" ? 32u : address_bits)) return 1;
+        if (guest.address_bits != (expected == L"wrong-width" ? 64u : address_bits)) {
+            std::cerr << "Unexpected compiler address width " << guest.address_bits << '\n';
+            return 1;
+        }
         const Run run{static_cast<std::uint32_t>(guest.artifact.size()), 4 * 1024 * 1024, 5000000,
             address_bits, protection, expected == L"atomic-wake", expected == L"section-alias"};
         Result result{};
@@ -149,12 +151,10 @@ int wmain(int argc, wchar_t** argv)
         }
         const std::string_view diagnostic_bytes(reinterpret_cast<const char*>(result.diagnostic), sizeof(result.diagnostic));
         const auto diagnostic = diagnostic_bytes.substr(0, diagnostic_bytes.find('\0'));
-        const auto address = run.address_bits == 32 ? "0x0000000040000000" : "0x0000000300000000";
+        const auto address = "0x0000000300000000";
         if (!result.success && diagnostic.find("out of bounds memory access") != std::string_view::npos) {
             if ((expected == L"access-violation" || expected == L"guard-page") &&
                 diagnostic.find(address) != std::string_view::npos) return 0;
-            if (expected == L"wasm32-unwrapped-offset" && diagnostic.find("0xffffffff40000000") != std::string_view::npos)
-                return 0;
             if (expected == L"wasm64-offset-overflow" && diagnostic.find("guest memory access at") == std::string_view::npos)
                 return 0;
             if (expected == L"bulk-fault" || expected == L"atomic-bounds") return 0;
@@ -166,7 +166,7 @@ int wmain(int argc, wchar_t** argv)
         if (expected == L"out-of-fuel" && !result.success &&
             diagnostic.find("all fuel consumed") != std::string_view::npos) return 0;
         if (expected == L"wrong-width" && !result.success &&
-            diagnostic.find("unexpected guest address width") != std::string_view::npos) return 0;
+            diagnostic.find("unexpected guest execution mode") != std::string_view::npos) return 0;
         if ((expected == L"37" || expected == L"atomic-wake" || expected == L"section-alias") &&
             result.success && result.exit_code == 37) return 0;
         std::cerr << "Unexpected AOT result " << result.exit_code << ' ' << diagnostic << '\n';

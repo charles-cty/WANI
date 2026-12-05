@@ -59,8 +59,14 @@ static DWORD WINAPI run(void* argument)
     if (teb->Tib.Self != &teb->Tib || (uintptr_t)&guard < (uintptr_t)teb->Tib.StackLimit ||
         (uintptr_t)&guard >= (uintptr_t)teb->Tib.StackBase ||
         (uintptr_t)teb->Tib.StackBase - (uintptr_t)teb->Tib.StackLimit != 65536 ||
-        !VirtualQuery(teb->DeallocationStack, &guard, sizeof(guard)) || guard.State != MEM_RESERVE ||
+        !VirtualQuery(teb->DeallocationStack, &guard, sizeof(guard))) return 26;
+#ifdef __wasm64__
+    if (guard.State != MEM_RESERVE ||
         (uintptr_t)guard.BaseAddress + guard.RegionSize != (uintptr_t)teb->Tib.StackLimit) return 26;
+#else
+    if (guard.State != MEM_COMMIT || guard.Protect != PAGE_READWRITE ||
+        teb->DeallocationStack != teb->Tib.StackLimit) return 26;
+#endif
     if (TlsGetValue(slot) || GetLastError() || !TlsSetValue(slot, (void*)(uintptr_t)61)) return 13;
     tls_value = 29;
     SetLastError(31);
@@ -213,6 +219,7 @@ int main(int argc, char** argv)
     output = CreateFileW(L"output\\threads.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, NULL);
     if (output == INVALID_HANDLE_VALUE) return 23;
+#ifdef __wasm64__
     HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 65536 + 4096, NULL);
     if (!mapping) return 28;
     volatile LONG* primary = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 65536, 0);
@@ -222,6 +229,11 @@ int main(int argc, char** argv)
         return 30;
     if (!CloseHandle(mapping) || MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) ||
         GetLastError() != ERROR_INVALID_HANDLE) return 31;
+#else
+    volatile LONG* primary = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!primary) return 28;
+    section_value = primary;
+#endif
     *primary = 100;
     if (*section_value != 100) return 32;
     for (unsigned iteration = 0; iteration < 36; ++iteration) {
@@ -254,9 +266,14 @@ int main(int argc, char** argv)
     }
     DeleteCriticalSection(&section);
     if (!CloseHandle(output)) return 25;
-    if (*primary != 136 || !UnmapViewOfFile((void*)section_value) || !UnmapViewOfFile((void*)primary)) return 33;
+    if (*primary != 136) return 33;
+#ifdef __wasm64__
+    if (!UnmapViewOfFile((void*)section_value) || !UnmapViewOfFile((void*)primary)) return 33;
     void* replacement = VirtualAlloc((void*)primary, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (replacement != primary || *(volatile LONG*)replacement || !VirtualFree(replacement, 0, MEM_RELEASE)) return 34;
+#else
+    if (!VirtualFree((void*)primary, 0, MEM_RELEASE)) return 34;
+#endif
     if (total != 36 * 400) return 12;
     if (!TlsFree(slot) || TlsAlloc() != slot || TlsGetValue(slot) || GetLastError()) return 18;
     for (unsigned index = 0; index < 65; ++index) if (!TlsFree(slots[index])) return 19;

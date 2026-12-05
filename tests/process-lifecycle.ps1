@@ -19,7 +19,7 @@ function Find-Worker([Diagnostics.Process]$Parent) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while ($watch.ElapsedMilliseconds -lt 5000) {
         if ($Parent.HasExited) { throw 'Broker exited before worker discovery' }
-        $workers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Parent.Id) AND Name = 'wani-worker.exe'")
+        $workers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($Parent.Id) AND Name = 'wani-worker32.exe'")
         if ($workers.Count -eq 1) {
             $worker = [Diagnostics.Process]::GetProcessById([int]$workers[0].ProcessId)
             # Open the process handle now so PID reuse cannot alter later checks.
@@ -49,7 +49,7 @@ try {
         if ($delay) { Start-Sleep -Milliseconds $delay }
         $interrupted.Kill()
         if (!$interrupted.WaitForExit(5000)) { throw 'Interrupted broker did not exit' }
-        $remaining = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($interrupted.Id) AND Name = 'wani-worker.exe'")
+        $remaining = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($interrupted.Id) AND Name = 'wani-worker32.exe'")
         foreach ($entry in $remaining) {
             $worker = Get-Process -Id ([int]$entry.ProcessId) -ErrorAction SilentlyContinue
             if ($worker) {

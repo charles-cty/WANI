@@ -28,17 +28,18 @@ uint32_t wani_main(void)
     const uint32_t initial = __builtin_wasm_memory_size(0);
     if (initial >= 16) return 1;
     wani_memory_usage usage;
-    if (wani_get_memory_usage(&usage) || usage.limit_bytes != 1024 * 1024 ||
-        usage.committed_bytes != (initial - 1) * WANI_PAGE_BYTES) return 6;
-    if (__builtin_wasm_memory_grow(0, 17 - initial) != initial) return 2;
-    wani_memory_usage* at_end = (wani_memory_usage*)(uintptr_t)(17 * WANI_PAGE_BYTES - sizeof(usage));
+    if (wani_get_memory_usage(&usage)) return 61;
+    if (usage.limit_bytes != 1024 * 1024) return 62;
+    if (usage.committed_bytes != initial * WANI_PAGE_BYTES) return 63;
+    if (__builtin_wasm_memory_grow(0, 16 - initial) != initial) return 2;
+    wani_memory_usage* at_end = (wani_memory_usage*)(uintptr_t)(16 * WANI_PAGE_BYTES - sizeof(usage));
     if (wani_get_memory_usage(at_end) || at_end->limit_bytes != 1024 * 1024 ||
         at_end->committed_bytes != at_end->limit_bytes) return 7;
-    volatile unsigned char* last = (volatile unsigned char*)(uintptr_t)(17 * WANI_PAGE_BYTES - 1);
+    volatile unsigned char* last = (volatile unsigned char*)(uintptr_t)(16 * WANI_PAGE_BYTES - 1);
     *last = 0x5a;
     if (*last != 0x5a) return 3;
     if (__builtin_wasm_memory_grow(0, 1) != UINT32_MAX) return 4;
-    if (__builtin_wasm_memory_size(0) != 17) return 5;
+    if (__builtin_wasm_memory_size(0) != 16) return 5;
     return 0;
 #elif defined(WANI_TEST_BAD_POINTER)
     uint32_t handle;

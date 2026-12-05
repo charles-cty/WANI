@@ -324,6 +324,7 @@ static int check_temporary_paths(void)
     return 0;
 }
 
+#ifndef __wasm32__
 static int check_virtual_memory(void)
 {
     SYSTEM_INFO system;
@@ -385,7 +386,7 @@ static int check_virtual_memory(void)
     CHECK(memory[page + 3] == 0 && memory[2 * page] == 0);
     CHECK(VirtualFree(memory, 0, MEM_RELEASE));
 #ifdef __wasm__
-    unsigned char* fixed = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x300000000) : UINT32_C(0x40000000));
+    unsigned char* fixed = (void*)(uintptr_t)UINT64_C(0x300000000);
     CHECK(VirtualAlloc(fixed, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) == fixed);
     CHECK(!VirtualAlloc(fixed + page, page, MEM_RESERVE, PAGE_NOACCESS) && GetLastError() == ERROR_INVALID_ADDRESS);
     DWORD previous = 0;
@@ -444,6 +445,8 @@ static int check_virtual_memory_handles(void)
     return 0;
 }
 
+#endif
+
 static int check_process_memory_copy(void)
 {
     SYSTEM_INFO system;
@@ -453,10 +456,15 @@ static int check_process_memory_copy(void)
     HANDLE reader = OpenProcess(PROCESS_VM_READ, FALSE, id);
     HANDLE writer = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE, FALSE, id);
     CHECK(reader && writer);
+#ifdef __wasm32__
+    unsigned char* base = VirtualAlloc(NULL, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(base);
+    unsigned char* end = (unsigned char*)(uintptr_t)(__builtin_wasm_memory_size(0) * 65536u - 3);
+#else
     unsigned char* base = VirtualAlloc(NULL, 2 * page, MEM_RESERVE, PAGE_NOACCESS);
     CHECK(base && VirtualAlloc(base, page, MEM_COMMIT, PAGE_READWRITE) == base);
-
     unsigned char* end = base + page - 3;
+#endif
     const unsigned char input[] = {13, 47, 191};
     unsigned char output[sizeof(input)] = {0};
     SIZE_T copied = 99;
@@ -475,7 +483,7 @@ static int check_process_memory_copy(void)
     CHECK(!WriteProcessMemory(writer, end + 1, input, sizeof(input), &copied) &&
         GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
     CHECK(end[0] == 13 && end[1] == 13 && end[2] == 47);
-    CHECK(!ReadProcessMemory(reader, end, (void*)(uintptr_t)1, 1, &copied) &&
+    CHECK(!ReadProcessMemory(reader, end, (void*)UINTPTR_MAX, 1, &copied) &&
         GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
 #endif
 
@@ -484,6 +492,7 @@ static int check_process_memory_copy(void)
     return 0;
 }
 
+#ifndef __wasm32__
 static int check_virtual_memory_advice(void)
 {
     SYSTEM_INFO system;
@@ -549,6 +558,8 @@ static int check_virtual_lock(void)
     CHECK(VirtualFree(memory, 0, MEM_RELEASE));
     return 0;
 }
+
+#endif
 
 static int check_address_waits(void)
 {
@@ -749,18 +760,24 @@ int main(int argc, char** argv)
     if (heap_error) return heap_error;
     heap_error = check_private_heaps();
     if (heap_error) return heap_error;
+#ifndef __wasm32__
     const int virtual_error = check_virtual_memory();
     if (virtual_error) return virtual_error;
+#endif
     const int wait_error = check_address_waits();
     if (wait_error) return wait_error;
+#ifndef __wasm32__
     const int virtual_handles_error = check_virtual_memory_handles();
     if (virtual_handles_error) return virtual_handles_error;
+#endif
     const int process_memory_error = check_process_memory_copy();
     if (process_memory_error) return process_memory_error;
+#ifndef __wasm32__
     const int virtual_advice_error = check_virtual_memory_advice();
     if (virtual_advice_error) return virtual_advice_error;
     const int virtual_lock_error = check_virtual_lock();
     if (virtual_lock_error) return virtual_lock_error;
+#endif
     const int sparse_error = check_sparse_file();
     if (sparse_error) return sparse_error;
     HANDLE input = CreateFileW(L"input/large.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
