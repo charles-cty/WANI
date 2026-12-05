@@ -24,6 +24,13 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
   confirms that host output faults propagate. `aot_worker` checks the helper
   fault boundary in the NT-only worker and alias visibility in raw Wasm under
   the optimizing compiler.
+- Both SDK suites check heap shrink and reuse, fixed-capacity heaps, shared
+  arenas with independent owners, and structured allocation/reallocation/free
+  sequences across alignment and page boundaries. `wasm64_guest_sdk` also
+  checks commitment reduction, decommitted page state, pressure recovery, and
+  unchanged live data after failed allocation or recommit. Repeated bursts also
+  check sparse cache reuse, eviction, and bounded retained commitment. Existing thread
+  checks exercise concurrent heap operations.
 
 | Requirement | Implementation and tests |
 | --- | --- |
@@ -101,6 +108,8 @@ contract.
 
 The [benchmark guide](benchmarks.md) describes native comparison measurements.
 Its retained samples measure the low-level WANI file guest.
+The [heap reclamation guide](heap-reclamation.md) provides a separate repeated
+allocation benchmark with guest commitment and guest-phase elapsed time.
 
 ## Measure NTAPI output dependencies
 

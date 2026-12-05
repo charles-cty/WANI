@@ -564,6 +564,13 @@ allocation on failure. The allocator accepts `HEAP_NO_SERIALIZE` and always
 takes the guest heap lock. Heap arenas share the guest commitment quota with
 the module and virtual allocations.
 
+Shrinking a heap allocation returns its unused tail to the allocator. A later
+growth can use an adjacent free block without moving the allocation. In wasm64,
+free and shrink operations can return unused backing pages to the VM manager.
+The allocator batches reclamation, keeps bounded caches, preserves private heap capacity, and
+recommits pages before reuse. wasm32 reuses free storage within standard linear
+memory. See [heap reclamation](heap-reclamation.md) for the policy and measurements.
+
 `GetProcessHeaps` lists the default heap and live private heaps. It returns
 the total count and fills as many entries as fit in the array. `HeapValidate` checks
 the guest allocator's block records and can check ownership of one allocation.
