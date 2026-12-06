@@ -30,6 +30,9 @@ uint32_t wani_main(void)
     SetLastError(0x89u);
     if (second != 0x89u || first != 0x76543210u) return 7;
     if (wani_swap_last_error_storage(&first) != &second || GetLastError() != first) return 8;
+    if (CloseHandle((HANDLE)(uintptr_t)0x12345678u) || first != ERROR_INVALID_HANDLE ||
+        GetLastError() != ERROR_INVALID_HANDLE) return 13;
+    first = 0x76543210u;
     HANDLE worker = CreateThread(NULL, 0, storage_thread, NULL, 0, NULL);
     if (!worker || WaitForSingleObject(worker, INFINITE) != WAIT_OBJECT_0) return 10;
     DWORD result;

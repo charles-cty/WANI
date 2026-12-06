@@ -1,0 +1,27 @@
+diff --git a/include/winbase.h b/include/winbase.h
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -2716,10 +2716,7 @@ extern WCHAR * CDECL wine_get_dos_file_name( const char * ) __WINE_DEALLOC(HeapFree,3
+ 
+ #ifdef __WINESRC__
+ 
+-static FORCEINLINE DWORD WINAPI GetLastError(void)
+-{
+-    return *(DWORD *)((void **)NtCurrentTeb() + 13);
+-}
++WINBASEAPI DWORD WINAPI GetLastError(void);
+ 
+ static FORCEINLINE HANDLE WINAPI GetProcessHeap(void)
+ {
+@@ -2727,10 +2724,7 @@ static FORCEINLINE HANDLE WINAPI GetProcessHeap(void)
+     return ((HANDLE **)NtCurrentTeb())[12][6];
+ }
+ 
+-static FORCEINLINE void WINAPI SetLastError( DWORD err )
+-{
+-    *(DWORD *)((void **)NtCurrentTeb() + 13) = err;
+-}
++WINBASEAPI void WINAPI SetLastError( DWORD err );
+ 
+ #else  /* __WINESRC__ */
+ 

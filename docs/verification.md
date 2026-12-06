@@ -202,3 +202,10 @@ The checks cover direct field writes, SDK writes, nested selection and
 restoration, preservation of the default TEB value, and a child thread with
 independent selection and default LastError. The test uses the explicit
 `wani_main` entry and checks repeated SDK initialization as well.
+
+The PE integration fixture exposed an internal WINE path that still used the
+header's inline TEB accesses. Closing an invalid handle updated the SDK TEB
+instead of the selected field. `0010-last-error-storage.patch` routes internal
+GetLastError and SetLastError calls through the SDK implementation. The extended
+entry test now includes that invalid-handle path. Both rebuilt SDK widths passed
+twice on Windows after the patch. Upstream WINE sources remain unchanged.
