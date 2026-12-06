@@ -8,10 +8,12 @@ instruction guard semantics. WANI treats those contents as compiler input.
 The broker requires three launcher options: `--translator`,
 `--translation-model`, and `--translation-cache`. Each identifies a Windows-local
 path. The translator must be a native Windows executable. Its tools inherit the
-broker environment. The broker invokes `compile-module MODEL CACHE PROFILE`,
-sends one request on stdin and receives Wasm bytes on stdout. Diagnostics use
-stderr. The compiler job permits 16 processes with a 4 GiB aggregate memory
-limit and the session timeout. Closing the job terminates its process tree.
+broker environment. The broker starts `serve-binary MODEL CACHE PROFILE` once
+per session. Requests and responses use a little-endian u32 length followed by
+JSON request bytes or Wasm response bytes. The process retains its parsed model
+between requests. Diagnostics use stderr. The compiler job permits 16 processes
+with a 4 GiB aggregate memory limit and the session timeout. Closing the job
+terminates its process tree.
 
 The broker precompiles the code module with the same engine configuration as
 the application. Transport version 10 carries the Wasm allocation header and
@@ -37,6 +39,12 @@ validity miss before effects, and an application-defined error status otherwise.
 A validity miss compiles a new module from the current state. Other statuses
 return to the application. PC caches retain guarded variants; every cached entry checks its
 own validity. Returning to earlier bytes reuses the matching compiled variant. Instances and their allocations remain alive for the store.
+`w32w_code_count() -> i32` returns 1 through 16. Each
+`w32w_code_address(index: i32) -> i64` identifies an entry provided by the module.
+After initialization, the worker registers the module at all listed addresses.
+An address can retain multiple guarded variants. Each entry guard covers its
+own code bytes and decode context. Compile-time trace mode is part of the
+application ABI; it must match newly compiled code modules.
 The store permits 1024 instances and 65536 table elements.
 
 Native64 request reads use `WaniAddressSpace::read`. Standard Wasm requests use

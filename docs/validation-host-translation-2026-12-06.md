@@ -13,8 +13,19 @@ outside the linear window. Application and compiler use global Windows Zig
 0.16.0 and Wasm LLD 21.1.8.
 
 The final PE32 and PE32+ image applications each run twice on native64 and
-return 13. They are approximately 353 KiB and 346 KiB. These checks establish
+return 13. They are 353338 and 345649 bytes. These checks establish
 the supported fixture behavior, not arbitrary x86 or Windows API coverage.
+
+The broker now retains one framed binary compiler process for the session.
+It loads the model once and processes repeated bounded requests. A code module
+can list up to 16 guarded entry addresses; the worker registers every listed
+address after relocation and initialization. The four-instruction ADD/ADD/SUB/ADD
+fixture uses one module. A trailing incomplete instruction does not fault
+discovery. Changed bytes, overlapping instruction starts and decode-context
+changes still require matching guards. The Windows no-AOT fixture passes twice
+with these changes: cold worker time is about 26 seconds and cached time about
+1.2 seconds. Both worker variants and the broker rebuild. The standard worker
+passes its WSL Cargo check. `stack_cookie` and `worker_dependencies` pass again.
 
 Resolved integration issues:
 

@@ -293,12 +293,21 @@ pub(super) fn link(
             let function = instance
                 .get_func(&mut caller, "w32w_code_enter")
                 .ok_or_else(|| wasmtime::format_err!("code module omits its entry"))?;
-            caller
-                .data_mut()
-                .translated
-                .entry(address)
-                .or_default()
-                .push(function);
+            let count = instance
+                .get_typed_func::<(), i32>(&mut caller, "w32w_code_count")?
+                .call(&mut caller, ())?;
+            wasmtime::ensure!((1..=16).contains(&count), "invalid code-module entry count");
+            let entry_address =
+                instance.get_typed_func::<i32, i64>(&mut caller, "w32w_code_address")?;
+            for index in 0..count {
+                let pc = entry_address.call(&mut caller, index)? as u64;
+                caller
+                    .data_mut()
+                    .translated
+                    .entry(pc)
+                    .or_default()
+                    .push(function);
+            }
             let status = call_entry(&mut caller, function, params[0].clone(), address)?;
             wasmtime::ensure!(
                 status != 1,

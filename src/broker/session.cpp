@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <cstring>
 #include <chrono>
+#include <optional>
 
 namespace wani {
 namespace {
@@ -55,6 +56,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     std::uint32_t sequence = 0;
     std::uint64_t stream_budget = config.write_bytes;
     std::vector<unsigned char> translated;
+    std::optional<host::TranslationCompiler> translator;
     // A compromised worker can retain granted mappings until process exit.
     auto remaining_section_bytes = config.memory_bytes;
     auto remaining_sections = config.handles;
@@ -73,8 +75,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         case wani::Operation::translation_compile: {
             check(!config.translator.empty() && !config.translation_model.empty() && !config.translation_cache.empty(),
                 "Module requested host translation; set --translator, --translation-model and --translation-cache");
-            const auto code_module = host::translate_code(config.translator, config.translation_model, config.translation_cache,
-                payload.data(), request.length, request.flags, config.timeout_ms);
+            check(request.flags == compiled.address_bits, "Translation request has the wrong memory width");
+            if (!translator) translator.emplace(config.translator, config.translation_model, config.translation_cache, compiled.address_bits);
+            const auto code_module = translator->compile(payload.data(), request.length, config.timeout_ms);
             const auto code = host::compile_aot(code_module, config.timeout_ms, true);
             check(code.address_bits == compiled.address_bits, "Translated code has the wrong memory width");
             const std::uint64_t source_bytes = code_module.size();

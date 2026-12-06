@@ -395,72 +395,75 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
     return guest;
 }
 
-std::vector<unsigned char> translate_code(const std::filesystem::path& compiler,
-    const std::filesystem::path& model, const std::filesystem::path& cache,
-    const unsigned char* request, std::uint32_t request_bytes, std::uint32_t address_bits, std::uint32_t timeout_ms)
-{
-    auto quote = [](const std::wstring& input) {
-        std::wstring result = L"\"";
-        std::size_t slashes = 0;
-        for (const auto character : input) {
-            if (character == L'\\') { ++slashes; continue; }
-            result.append(character == L'\"' ? slashes * 2 + 1 : slashes, L'\\');
-            result += character;
-            slashes = 0;
-        }
-        result.append(slashes * 2, L'\\');
-        result += L'\"';
-        return result;
-    };
-    auto command = quote(compiler.wstring()) + L" compile-module " + quote(model.wstring()) + L" " +
-        quote(cache.wstring()) + (address_bits == 64 ? L" wani-native64" : L" standard32");
-    Pipe input(true), output(false);
-    HANDLE error_handle = nullptr;
-    check(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE), GetCurrentProcess(),
-        &error_handle, 0, TRUE, DUPLICATE_SAME_ACCESS) != 0, "Cannot inherit translator diagnostics");
-    UniqueHandle diagnostics(error_handle);
-    auto job = limited_job(4ull * 1024 * 1024 * 1024, 16);
-    HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
-    HANDLE job_handle = job.get();
-    LaunchAttributes launch_attributes(2);
-    launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
-    launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
-    STARTUPINFOEXW startup{};
-    startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = inherited[0];
-    startup.StartupInfo.hStdOutput = inherited[1];
-    startup.StartupInfo.hStdError = inherited[2];
-    startup.lpAttributeList = launch_attributes.get();
-    PROCESS_INFORMATION process{};
-    const auto directory = compiler.parent_path();
-    check(CreateProcessW(compiler.c_str(), command.data(), nullptr, nullptr, TRUE,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup.StartupInfo, &process) != 0,
-        "Cannot start the host translator");
-    Child child{UniqueHandle(process.hProcess), UniqueHandle(process.hThread)};
-    child.thread.reset();
-    input.read.reset();
-    output.write.reset();
-    diagnostics.reset();
-    Deadline deadline(job.get(), timeout_ms);
-    check(wani::send(input.write.get(), request, request_bytes), "Cannot send the translation request");
-    input.write.reset();
-    std::vector<unsigned char> module;
-    unsigned char chunk[65536];
-    for (;;) {
-        DWORD bytes = 0;
-        if (!ReadFile(output.read.get(), chunk, sizeof(chunk), &bytes, nullptr)) {
-            check(!deadline.expired(), "Host translation deadline exceeded");
-            check(GetLastError() == ERROR_BROKEN_PIPE, "Cannot read the host translator output");
-            break;
-        }
-        if (!bytes) break;
-        check(bytes <= max_module_bytes - module.size(), "Translated module exceeds the input limit");
-        module.insert(module.end(), chunk, chunk + bytes);
+struct TranslationCompiler::State {
+    Pipe input{true}, output{false};
+    UniqueHandle job;
+    std::optional<Child> child;
+    State(const std::filesystem::path& compiler, const std::filesystem::path& model,
+        const std::filesystem::path& cache, std::uint32_t address_bits)
+    {
+        auto quote = [](const std::wstring& input) {
+            std::wstring result = L"\"";
+            std::size_t slashes = 0;
+            for (const auto character : input) {
+                if (character == L'\\') { ++slashes; continue; }
+                result.append(character == L'\"' ? slashes * 2 + 1 : slashes, L'\\');
+                result += character;
+                slashes = 0;
+            }
+            result.append(slashes * 2, L'\\');
+            result += L'\"';
+            return result;
+        };
+        auto command = quote(compiler.wstring()) + L" serve-binary " + quote(model.wstring()) + L" " +
+            quote(cache.wstring()) + (address_bits == 64 ? L" wani-native64" : L" standard32");
+        HANDLE error_handle = nullptr;
+        check(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE), GetCurrentProcess(),
+            &error_handle, 0, TRUE, DUPLICATE_SAME_ACCESS) != 0, "Cannot inherit translator diagnostics");
+        UniqueHandle diagnostics(error_handle);
+        job = limited_job(4ull * 1024 * 1024 * 1024, 16);
+        HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
+        HANDLE job_handle = job.get();
+        LaunchAttributes launch_attributes(2);
+        launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
+        launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = inherited[0];
+        startup.StartupInfo.hStdOutput = inherited[1];
+        startup.StartupInfo.hStdError = inherited[2];
+        startup.lpAttributeList = launch_attributes.get();
+        PROCESS_INFORMATION process{};
+        const auto directory = compiler.parent_path();
+        check(CreateProcessW(compiler.c_str(), command.data(), nullptr, nullptr, TRUE,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup.StartupInfo, &process) != 0,
+            "Cannot start the host translator");
+        child.emplace(UniqueHandle(process.hProcess), UniqueHandle(process.hThread));
+        child->thread.reset();
+        input.read.reset();
+        output.write.reset();
     }
-    check(WaitForSingleObject(child.process.get(), INFINITE) == WAIT_OBJECT_0, "Cannot wait for the host translator");
-    DWORD code = 1;
-    check(GetExitCodeProcess(child.process.get(), &code) && code == 0 && !module.empty(), "Host translation failed");
+};
+
+TranslationCompiler::TranslationCompiler(const std::filesystem::path& compiler, const std::filesystem::path& model,
+    const std::filesystem::path& cache, std::uint32_t address_bits)
+    : state_(std::make_unique<State>(compiler, model, cache, address_bits)) {}
+TranslationCompiler::~TranslationCompiler() = default;
+
+std::vector<unsigned char> TranslationCompiler::compile(const unsigned char* request,
+    std::uint32_t request_bytes, std::uint32_t timeout_ms)
+{
+    check(request_bytes > 0 && request_bytes <= 32768, "Invalid translation request length");
+    Deadline deadline(state_->job.get(), timeout_ms);
+    check(wani::send(state_->input.write.get(), &request_bytes, sizeof(request_bytes)) &&
+        wani::send(state_->input.write.get(), request, request_bytes), "Cannot send the translation request");
+    std::uint32_t bytes = 0;
+    check(wani::receive(state_->output.read.get(), &bytes, sizeof(bytes)), "Cannot read the translation response");
+    check(bytes > 0 && bytes <= max_module_bytes, "Translated module exceeds the input limit");
+    std::vector<unsigned char> module(bytes);
+    check(wani::receive(state_->output.read.get(), module.data(), bytes), "Cannot read translated code");
+    check(!deadline.expired(), "Host translation deadline exceeded");
     return module;
 }
 
