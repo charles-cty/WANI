@@ -12,7 +12,7 @@ mod standard_config;
 
 const MAX_MODULE_BYTES: usize = 256 * 1024 * 1024;
 
-fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
+fn address_bits(module: &[u8], code_module: bool) -> Result<u32, Box<dyn Error>> {
     let mut memory = None;
     let mut exported = false;
     let mut spawns_threads = false;
@@ -24,7 +24,10 @@ fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
                     let import = import?;
                     spawns_threads |= import.module == "wani_v5" && import.name == "thread_spawn";
                     if let TypeRef::Memory(ty) = import.ty {
-                        if import.module != "wani_v5" || import.name != "memory" || !ty.shared {
+                        if import.module != "wani_v5"
+                            || import.name != "memory"
+                            || (!code_module && !ty.shared)
+                        {
                             return Err(
                                 "the memory import must be shared and named `wani_v5.memory`"
                                     .into(),
@@ -57,7 +60,7 @@ fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
         return Err("threaded WANI modules require one-time initialization of shared data".into());
     }
     match memory {
-        Some(memory) if exported => Ok(if memory.memory64 { 64 } else { 32 }),
+        Some(memory) if exported || code_module => Ok(if memory.memory64 { 64 } else { 32 }),
         _ => Err("module must export its memory as `memory`".into()),
     }
 }
@@ -72,7 +75,10 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
         return Err("module size is outside the supported range".into());
     }
 
-    let address_bits = address_bits(&module)?;
+    let address_bits = address_bits(
+        &module,
+        std::env::args().nth(1).as_deref() == Some("--code-module"),
+    )?;
     let artifact = if address_bits == 32 {
         let engine = wasmtime_standard::Engine::new(&standard_config::aot_config()?)?;
         engine.precompile_module(&module)?

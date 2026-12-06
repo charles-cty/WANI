@@ -54,6 +54,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
     std::uint32_t sequence = 0;
     std::uint64_t stream_budget = config.write_bytes;
+    std::vector<unsigned char> translated;
     // A compromised worker can retain granted mappings until process exit.
     auto remaining_section_bytes = config.memory_bytes;
     auto remaining_sections = config.handles;
@@ -61,13 +62,36 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         wani::Request request{};
         const bool received = worker.receive(&request, sizeof(request));
         check(!worker.expired(), "Session deadline exceeded");
-        check(received, "Worker disconnected before completion");
+        if (!received)
+            throw std::runtime_error("Worker disconnected before completion (exit " + std::to_string(worker.wait()) + ")");
         check(sequence != UINT32_MAX && wani::valid_request(request, ++sequence), "Invalid worker request");
         if (wani::request_has_payload(request.operation))
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
         wani::FileResult result{};
         std::uint32_t payload_size = 0;
         switch (request.operation) {
+        case wani::Operation::translation_compile: {
+            check(!config.translator.empty() && !config.translation_model.empty() && !config.translation_cache.empty(),
+                "Module requested host translation; set --translator, --translation-model and --translation-cache");
+            const auto code_module = host::translate_code(config.translator, config.translation_model, config.translation_cache,
+                payload.data(), request.length, request.flags, config.timeout_ms);
+            const auto code = host::compile_aot(code_module, config.timeout_ms, true);
+            check(code.address_bits == compiled.address_bits, "Translated code has the wrong memory width");
+            const std::uint64_t source_bytes = code_module.size();
+            translated.resize(sizeof(source_bytes) + code_module.size() + code.artifact.size());
+            memcpy(translated.data(), &source_bytes, sizeof(source_bytes));
+            memcpy(translated.data() + sizeof(source_bytes), code_module.data(), code_module.size());
+            memcpy(translated.data() + sizeof(source_bytes) + code_module.size(), code.artifact.data(), code.artifact.size());
+            check(translated.size() <= wani::max_artifact_bytes, "Translated code exceeds the artifact limit");
+            result.value = static_cast<std::uint32_t>(translated.size());
+            break;
+        }
+        case wani::Operation::translation_read:
+            check(request.offset <= translated.size() && request.length <= translated.size() - request.offset,
+                "Invalid translated-code transfer range");
+            memcpy(payload.data(), translated.data() + request.offset, request.length);
+            result.value = payload_size = request.length;
+            break;
         case wani::Operation::open:
             result = files.open(request.handle,
                 std::string_view(reinterpret_cast<char*>(payload.data()), request.length), request.flags);

@@ -15,6 +15,9 @@ struct Limits {
     std::uint64_t write_bytes = 64 * 1024 * 1024;
     bool stdin_enabled = false;
     bool console_input_enabled = false;
+    std::filesystem::path translator;
+    std::filesystem::path translation_model;
+    std::filesystem::path translation_cache;
 };
 host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
     host::RunMetrics& metrics);

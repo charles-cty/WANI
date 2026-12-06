@@ -27,6 +27,7 @@ mod config;
 #[cfg_attr(feature = "standard", path = "standard_memory.rs")]
 mod memory;
 mod threads;
+mod translation;
 
 #[cfg(feature = "native")]
 unsafe extern "C" {
@@ -107,6 +108,7 @@ struct Session {
     thread_id: u32,
     stack: Option<threads::StackBounds>,
     threads: Option<Arc<threads::ThreadGroup>>,
+    translated: alloc::collections::BTreeMap<u64, wasmtime::Func>,
 }
 
 fn link_imports(
@@ -128,6 +130,9 @@ fn link_imports(
             import.module()
         );
         if !names.insert(name) {
+            continue;
+        }
+        if translation::link(&mut linker, name, import.ty(), address_bits, space)? {
             continue;
         }
         if threads::link(&mut linker, name, address_bits, space)? {
@@ -200,7 +205,7 @@ fn new_store(
     let limits = StoreLimitsBuilder::new()
         .memory_size(space.logical_limit)
         .table_elements(65_536)
-        .instances(1)
+        .instances(1024)
         .memories(1)
         .build();
     let mut store = Store::try_new(
@@ -211,6 +216,7 @@ fn new_store(
             thread_id,
             stack: None,
             threads: None,
+            translated: alloc::collections::BTreeMap::new(),
         },
     )?;
     store.limiter(|session| &mut session.limits);
@@ -357,7 +363,9 @@ unsafe extern "C" fn wani_aot_run(
     let artifact = unsafe { slice::from_raw_parts(artifact, artifact_bytes) };
     let diagnostic = unsafe { slice::from_raw_parts_mut(diagnostic, diagnostic_bytes) };
     #[cfg(feature = "native")]
-    unsafe { wani_fault_clear() };
+    unsafe {
+        wani_fault_clear()
+    };
     match execute(artifact, fuel, memory_bytes, address_bits, vm, find_import) {
         Ok(code) => {
             unsafe { exit_code.write(code) };
@@ -369,10 +377,23 @@ unsafe extern "C" fn wani_aot_run(
             {
                 let mut fault = [0u64; 8];
                 if unsafe { wani_fault_read(fault.as_mut_ptr()) } {
-                    let operation = match fault[3] { 0 => "read", 1 => "write", _ => "instruction" };
-                    let _ = write!(diagnostic,
+                    let operation = match fault[3] {
+                        0 => "read",
+                        1 => "write",
+                        _ => "instruction",
+                    };
+                    let _ = write!(
+                        diagnostic,
                         "VEH: code={:#x} pc={:#x} thread={} operation={} address={:#x} state={:#x} protection={:#x} io_status={:#x}\n",
-                        fault[0], fault[1], fault[2], operation, fault[4], fault[5], fault[6], fault[7]);
+                        fault[0],
+                        fault[1],
+                        fault[2],
+                        operation,
+                        fault[4],
+                        fault[5],
+                        fault[6],
+                        fault[7]
+                    );
                 }
             }
             let _ = write!(diagnostic, "{error:#}");

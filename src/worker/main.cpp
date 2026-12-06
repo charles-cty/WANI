@@ -44,7 +44,7 @@ bool exchange(wani::Request request, wani::Response& response)
     if (!channel.connection.receive(&response, sizeof(response))) return false;
     if (response.magic != wani::protocol_magic || response.version != wani::transport_version ||
         response.sequence != request.sequence || response.payload_bytes > WANI_MAX_TRANSFER_BYTES) return false;
-    if (request.operation == wani::Operation::read || request.operation == wani::Operation::stream_read) {
+    if (request.operation == wani::Operation::translation_read || request.operation == wani::Operation::read || request.operation == wani::Operation::stream_read) {
         if (response.value > request.length || response.payload_bytes != response.value ||
             (response.status != 0 && response.value != 0)) return false;
         if (request.operation == wani::Operation::stream_read &&
@@ -1274,6 +1274,43 @@ std::uint32_t execute()
     return status;
 }
 }
+
+extern "C" unsigned char* wani_translation_compile(const unsigned char* request, std::size_t bytes,
+    std::uint32_t address_bits, std::size_t* output_bytes)
+{
+    const BrokerCall locked;
+    *output_bytes = 0;
+    if (!bytes || bytes > 32768) return nullptr;
+    memcpy(channel.payload, request, bytes);
+    wani::Request message{};
+    message.operation = wani::Operation::translation_compile;
+    message.length = static_cast<std::uint32_t>(bytes);
+    message.flags = address_bits;
+    wani::Response response{};
+    if (!exchange(message, response) || response.status || !response.value || response.value > wani::max_artifact_bytes)
+        return nullptr;
+    const auto length = response.value;
+    auto result = static_cast<unsigned char*>(calloc(length, 1));
+    if (!result) return nullptr;
+    std::uint32_t offset = 0;
+    while (offset < length) {
+        const auto count = length - offset < WANI_MAX_TRANSFER_BYTES ? length - offset : WANI_MAX_TRANSFER_BYTES;
+        message = {};
+        message.operation = wani::Operation::translation_read;
+        message.offset = offset;
+        message.length = count;
+        if (!exchange(message, response) || response.status || response.payload_bytes != count) {
+            free(result);
+            return nullptr;
+        }
+        memcpy(result + offset, channel.payload, count);
+        offset += count;
+    }
+    *output_bytes = length;
+    return result;
+}
+
+extern "C" void wani_translation_free(unsigned char* allocation) { free(allocation); }
 
 extern "C" WANI_NOINLINE void worker_main()
 {

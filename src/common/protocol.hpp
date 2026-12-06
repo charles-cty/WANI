@@ -7,14 +7,15 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 9;
+constexpr std::uint32_t transport_version = 10;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
     open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
     path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     file_query, volume_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
-    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range
+    clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
+    translation_compile, translation_read
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -93,7 +94,7 @@ struct Startup {
 };
 inline bool request_has_payload(Operation operation)
 {
-    return operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
+    return operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::stream_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
@@ -273,6 +274,11 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     if (request.magic != protocol_magic || request.version != transport_version ||
         request.sequence != expected_sequence || request.reserved != 0) return false;
     switch (request.operation) {
+    case Operation::translation_compile:
+        return request.handle == 0 && request.offset == 0 && request.length > 0 && request.length <= 32768 &&
+            (request.flags == 32 || request.flags == 64);
+    case Operation::translation_read:
+        return request.handle == 0 && request.flags == 0 && request.length > 0 && request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::open:
         return request.offset == 0 && valid_open(request.flags, request.length);
     case Operation::file_reopen:

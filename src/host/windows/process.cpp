@@ -298,15 +298,16 @@ std::filesystem::path sibling(const wchar_t* name)
     return std::filesystem::path(executable).parent_path() / name;
 }
 
-UniqueHandle limited_job(SIZE_T memory_bytes)
+UniqueHandle limited_job(SIZE_T memory_bytes, DWORD process_limit = 1)
 {
     UniqueHandle job(CreateJobObjectW(nullptr, nullptr));
     check(static_cast<bool>(job), "Cannot create process job");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
-        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
+    limits.BasicLimitInformation.ActiveProcessLimit = process_limit;
     limits.ProcessMemoryLimit = memory_bytes;
+    limits.JobMemoryLimit = memory_bytes;
     check(SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != 0,
         "Cannot configure process job limits");
     return job;
@@ -329,7 +330,7 @@ struct Pipe {
 }
 
 namespace wani::host {
-CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms)
+CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms, bool code_module)
 {
     check(!module.empty() && module.size() <= max_module_bytes, "Module size is outside the supported range");
     const auto compiler = sibling(L"wani-aot.exe");
@@ -356,7 +357,8 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
     startup.lpAttributeList = launch_attributes.get();
     PROCESS_INFORMATION process{};
     wchar_t environment[2]{};
-    if (!CreateProcessW(compiler.c_str(), nullptr, nullptr, nullptr, TRUE,
+    std::wstring command = L"\"" + compiler.wstring() + L"\"" + (code_module ? L" --code-module" : L"");
+    if (!CreateProcessW(compiler.c_str(), command.data(), nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environment,
         directory.c_str(), &startup.StartupInfo, &process))
         throw std::runtime_error("Cannot start the AOT compiler (Windows error " + std::to_string(GetLastError()) + ")");
@@ -391,6 +393,75 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
         "AOT compilation failed");
     check(guest.address_bits == 32 || guest.address_bits == 64, "Invalid AOT address width");
     return guest;
+}
+
+std::vector<unsigned char> translate_code(const std::filesystem::path& compiler,
+    const std::filesystem::path& model, const std::filesystem::path& cache,
+    const unsigned char* request, std::uint32_t request_bytes, std::uint32_t address_bits, std::uint32_t timeout_ms)
+{
+    auto quote = [](const std::wstring& input) {
+        std::wstring result = L"\"";
+        std::size_t slashes = 0;
+        for (const auto character : input) {
+            if (character == L'\\') { ++slashes; continue; }
+            result.append(character == L'\"' ? slashes * 2 + 1 : slashes, L'\\');
+            result += character;
+            slashes = 0;
+        }
+        result.append(slashes * 2, L'\\');
+        result += L'\"';
+        return result;
+    };
+    auto command = quote(compiler.wstring()) + L" compile-module " + quote(model.wstring()) + L" " +
+        quote(cache.wstring()) + (address_bits == 64 ? L" wani-native64" : L" standard32");
+    Pipe input(true), output(false);
+    HANDLE error_handle = nullptr;
+    check(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE), GetCurrentProcess(),
+        &error_handle, 0, TRUE, DUPLICATE_SAME_ACCESS) != 0, "Cannot inherit translator diagnostics");
+    UniqueHandle diagnostics(error_handle);
+    auto job = limited_job(4ull * 1024 * 1024 * 1024, 16);
+    HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
+    HANDLE job_handle = job.get();
+    LaunchAttributes launch_attributes(2);
+    launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
+    launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = inherited[0];
+    startup.StartupInfo.hStdOutput = inherited[1];
+    startup.StartupInfo.hStdError = inherited[2];
+    startup.lpAttributeList = launch_attributes.get();
+    PROCESS_INFORMATION process{};
+    const auto directory = compiler.parent_path();
+    check(CreateProcessW(compiler.c_str(), command.data(), nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, directory.c_str(), &startup.StartupInfo, &process) != 0,
+        "Cannot start the host translator");
+    Child child{UniqueHandle(process.hProcess), UniqueHandle(process.hThread)};
+    child.thread.reset();
+    input.read.reset();
+    output.write.reset();
+    diagnostics.reset();
+    Deadline deadline(job.get(), timeout_ms);
+    check(wani::send(input.write.get(), request, request_bytes), "Cannot send the translation request");
+    input.write.reset();
+    std::vector<unsigned char> module;
+    unsigned char chunk[65536];
+    for (;;) {
+        DWORD bytes = 0;
+        if (!ReadFile(output.read.get(), chunk, sizeof(chunk), &bytes, nullptr)) {
+            check(!deadline.expired(), "Host translation deadline exceeded");
+            check(GetLastError() == ERROR_BROKEN_PIPE, "Cannot read the host translator output");
+            break;
+        }
+        if (!bytes) break;
+        check(bytes <= max_module_bytes - module.size(), "Translated module exceeds the input limit");
+        module.insert(module.end(), chunk, chunk + bytes);
+    }
+    check(WaitForSingleObject(child.process.get(), INFINITE) == WAIT_OBJECT_0, "Cannot wait for the host translator");
+    DWORD code = 1;
+    check(GetExitCodeProcess(child.process.get(), &code) && code == 0 && !module.empty(), "Host translation failed");
+    return module;
 }
 
 std::uint32_t random_bytes(void* buffer, std::uint32_t length)

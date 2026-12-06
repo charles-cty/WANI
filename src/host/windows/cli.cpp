@@ -73,7 +73,8 @@ int wmain(int argc, wchar_t** argv)
         std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
-            "         --cache auto|off|require --cache-dir PATH --metrics PATH\n";
+            "         --cache auto|off|require --cache-dir PATH --metrics PATH\n"
+            "         --translator PATH --translation-model PATH --translation-cache PATH\n";
         return 2;
     }
     try {
@@ -115,6 +116,9 @@ int wmain(int argc, wchar_t** argv)
             else if (name == L"--write-mib") limits.write_bytes = positive_integer(value, 4096) * 1024 * 1024;
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));
             else if (name == L"--env") environment.push_back(value);
+            else if (name == L"--translator") limits.translator = std::filesystem::absolute(value);
+            else if (name == L"--translation-model") limits.translation_model = std::filesystem::absolute(value);
+            else if (name == L"--translation-cache") limits.translation_cache = std::filesystem::absolute(value);
             else throw std::invalid_argument("Unknown option");
         }
         if (compile_only) {
