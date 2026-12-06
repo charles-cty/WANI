@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$WasiSdkDirectory,
     [string]$SdkDirectory,
     [ValidateSet(32, 64)][int]$AddressBits = 32,
+    [ValidateSet('main', 'wani_main')][string]$EntryPoint = 'main',
     [string]$ZigExecutable
 )
 Set-StrictMode -Version 3.0
@@ -25,7 +26,7 @@ $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # wasm32 uses standard linear memory; wasm64 includes an inaccessible low page.
 $maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
-    '--shared-memory', '--import-memory=wani_v5,memory', "--max-memory=$maximumMemory",
+    '--shared-memory', '--import-memory=wani_v5,memory', '--export-table', "--max-memory=$maximumMemory",
     '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
     '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
@@ -54,10 +55,14 @@ try {
         $object = Join-Path $temporary ("application-$($objects.Count).o")
         & $compiler @compileFlags -c $source -o $object
         $symbols = & "$WasiSdkDirectory\bin\llvm-nm.exe" --defined-only --format=posix $object
-        $entries += @($symbols | Where-Object { $_ -match '^__main_(argc_argv|void) ' }).Count
+        $entryPattern = if ($EntryPoint -eq 'main') { '^__main_(argc_argv|void) ' } else { '^wani_main ' }
+        $entries += @($symbols | Where-Object { $_ -match $entryPattern }).Count
         $objects += $object
     }
-    if ($entries -ne 1) { throw 'Supply exactly one standard C main function.' }
+    if ($entries -ne 1) {
+        if ($EntryPoint -eq 'main') { throw 'Supply exactly one standard C main function.' }
+        throw 'Supply exactly one custom wani_main function.'
+    }
     # Unresolved functions are link errors. Only explicit wani_v5 imports survive.
     & $linker @linkFlags @objects "$SdkDirectory\lib\wani-win32.a" -o "$temporary\application.wasm"
     Move-Item -LiteralPath "$temporary\application.wasm" -Destination $OutputFile -Force

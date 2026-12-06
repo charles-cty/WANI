@@ -18,9 +18,13 @@ try {
     New-Item -ItemType Directory "$root\input", "$root\output", "$root\application" | Out-Null
     [IO.File]::WriteAllText("$root\application\main.c", @'
 #include <windows.h>
+#include <wani-sdk.h>
 extern const char* message(void);
 int main(int argc, char** argv) {
     if (argc != 2 || argv[1][0] != 'x' || argv[1][1]) return 3;
+    SetLastError(0xfedcba98u);
+    if (wani_initialize_guest() != (uint32_t)argc || wani_guest_arguments() != argv ||
+        GetLastError() != 0xfedcba98u) return 4;
     HANDLE file = CreateFileW(L"output\\sdk.bin", GENERIC_WRITE, FILE_SHARE_READ,
         0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
     if (file == INVALID_HANDLE_VALUE) return 1;
@@ -35,6 +39,8 @@ int main(int argc, char** argv) {
     & $compile -SourceFiles $sources -OutputFile "$root\user.wasm" @compileOptions
     & "$build\wani.exe" run "$root\user.wasm" "$root\input" "$root\output" -- x
     if ([IO.File]::ReadAllText("$root\output\sdk.bin") -cne 'SDK') { throw 'Build-output SDK output mismatch' }
+    & $compile -SourceFiles "$source\tests\sdk-entry.c" -OutputFile "$root\custom.wasm" -EntryPoint wani_main @compileOptions
+    & "$build\wani.exe" run "$root\custom.wasm" "$root\input" "$root\output"
     Remove-Item -LiteralPath "$root\output\sdk.bin"
     [IO.File]::WriteAllBytes("$root\input\input.bin", [byte[]](97,66,0,122,255))
     $uppercaseSource = "$source\examples\win32\uppercase.c"

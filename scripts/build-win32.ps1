@@ -22,7 +22,7 @@ $wineSources = "$OutputDirectory\generated\dlls"
 $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
     "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\bcryptprimitives\main.c")
 $guestUnits = @("$source\guest\nt.c",
-    "$source\guest\start.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
+    "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
     "$source\guest\thread.c", "$source\guest\file-policy.c")
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
@@ -42,6 +42,7 @@ foreach ($unit in ($wineUnits + $guestUnits)) {
 $sdk = Join-Path $OutputDirectory 'sdk'
 New-Item -ItemType Directory -Force "$sdk\lib" | Out-Null
 Copy-Item -LiteralPath "$OutputDirectory\generated\include" -Destination $sdk -Recurse -Force
+Copy-Item -LiteralPath "$source\guest\wani-sdk.h" -Destination "$sdk\include\wani-sdk.h" -Force
 $archive = "$OutputDirectory\wani-win32.a"
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
 & "$WasiSdkDirectory\bin\llvm-ar.exe" rcs $archive @objects

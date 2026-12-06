@@ -11,6 +11,7 @@
 #include "winerror.h"
 #include "ntstatus.h"
 #include "common/guest_abi.h"
+#include "wani-sdk.h"
 WCHAR* wani_command_line(void);
 const WCHAR* wani_process_image_name(void);
 WCHAR* file_name_AtoW(const char* name, BOOL allocate);

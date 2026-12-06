@@ -3,12 +3,12 @@
 #include "common/guest_abi.h"
 #include "wine-host.h"
 #include "winnls.h"
+#include "wani-sdk.h"
 
-/* Clang's wasm C entry symbols distinguish the two standard main forms. */
-extern int __main_argc_argv(int, char**) __attribute__((weak));
-extern int __main_void(void) __attribute__((weak));
 static char argument_bytes[WANI_MAX_ARGUMENT_BYTES];
 static char* argument_values[WANI_MAX_ARGUMENTS + 1];
+static uint32_t argument_count;
+static BOOL startup_initialized;
 
 HANDLE WINAPI GetCurrentProcess(void)
 {
@@ -224,8 +224,9 @@ static void load_environment(void)
     RtlSetCurrentEnvironment(block, NULL);
 }
 
-uint32_t wani_main(void)
+uint32_t wani_initialize_guest(void)
 {
+    if (startup_initialized) return argument_count;
     wani_initialize_process();
     wani_startup_block block;
     if (wani_startup_read(WANI_STARTUP_ARGUMENTS, argument_bytes, sizeof(argument_bytes), &block) ||
@@ -241,7 +242,9 @@ uint32_t wani_main(void)
     if (offset != size) __builtin_trap();
     argument_values[count] = 0;
     load_environment();
-    if (__main_argc_argv) return (uint32_t)__main_argc_argv((int)count, argument_values);
-    if (__main_void) return (uint32_t)__main_void();
-    __builtin_trap();
+    argument_count = count;
+    startup_initialized = TRUE;
+    return count;
 }
+
+char** wani_guest_arguments(void) { return argument_values; }

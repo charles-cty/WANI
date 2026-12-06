@@ -125,6 +125,34 @@ application with the matching `wani-win32.a`, exports `wani_main`, and
 sets a 64 KiB stack. The resulting module uses the WANI runtime.
 Run the resulting `.wasm` with the same `wani.exe run` command as above.
 
+## Initialize from a custom Wasm entry
+
+The SDK exports `wani_initialize_guest` and `wani_guest_arguments` through
+`wani-sdk.h`. A custom `wani_main` calls `wani_initialize_guest` on the main
+guest thread before it uses Win32 SDK functions. The function initializes
+process state, arguments, environment and standard input. It returns the
+argument count. `wani_guest_arguments` returns the persistent argument array.
+Repeated initialization returns the saved count and preserves process state
+and last error. Initialization must finish before secondary threads start.
+
+The default C entry is a separate archive member. It initializes the SDK and
+calls standard C `main`. A translator can supply its own `wani_main` and link
+the same archive without importing the default C entry.
+Pass `-EntryPoint wani_main` to `compile-win32.ps1` to select a custom entry.
+
+On WSL, build the guest SDK with installed Zig and WIDL:
+
+```sh
+bash scripts/build-sdk.sh 64
+bash scripts/build-sdk.sh 32
+```
+
+The default destinations are `$HOME/.local/share/wani/sdk64` and `sdk32`.
+The second argument selects another destination. Each SDK contains headers
+and `lib/wani-win32.a`. The script uses the pinned WINE source and reviewed
+patches. Guest builds run entirely under WSL. Execute modules with the
+Windows-local WANI runtime.
+
 ## File contract
 
 Relative `input/` and `output/` prefixes identify the input and output directory grants. Drive aliases I: and O: identify the same grants. Other drives are denied. Both slash forms work. Unicode paths are converted from UTF-16 to UTF-8; malformed surrogate sequences fail. Paths remain subject to the broker's traversal, component, and reparse restrictions.
