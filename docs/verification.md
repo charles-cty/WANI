@@ -187,3 +187,18 @@ The probe measures the selected process's Windows syscalls. With WANI, this
 means the Windows calls issued by the launched process. DTrace changes
 selected output data after the syscall completes. The original NTSTATUS and
 kernel side effects apply.
+
+## Embedded LastError storage, 2026-12-06
+
+The SDK exposes `wani_swap_last_error_storage` for execution engines that keep
+their own guest TEB. The selected field is per thread. Binding copies no value;
+null selects the SDK TEB. The caller restores the previous selection before
+releasing its storage.
+
+The global SDKs were rebuilt for wasm32 and wasm64. The extended
+`tests/sdk-entry.c` ran twice at each width on the Windows WANI v5 runtime,
+with AOT caching disabled and a 256 MiB quota. All four runs returned zero.
+The checks cover direct field writes, SDK writes, nested selection and
+restoration, preservation of the default TEB value, and a child thread with
+independent selection and default LastError. The test uses the explicit
+`wani_main` entry and checks repeated SDK initialization as well.

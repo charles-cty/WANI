@@ -35,6 +35,15 @@ dependencies. Some declarations in the WINE headers have no implementation
 in the SDK. Some functions link successfully and then reject unsupported
 operations at runtime.
 
+An embedded execution engine can call `wani_swap_last_error_storage` to use a
+caller-owned `uint32_t` as the current thread's LastError field. `GetLastError`,
+`SetLastError` and SDK error reporting then use that field. Direct reads and
+writes by the embedded program observe the same value. The function returns
+the previous selection and copies no values. Null selects the SDK TEB. Restore
+the saved selection before releasing its storage. Each thread has its own
+selection. This interface permits PE32 and PE32+ execution engines to use their
+own TEB layout with the same wasm64 SDK.
+
 ## Threads
 
 `CreateThread` accepts a start routine and an argument. Pass zero for stack

@@ -16,6 +16,12 @@ uint32_t wani_initialize_guest(void);
  * Call wani_initialize_guest before reading this array. */
 char** wani_guest_arguments(void);
 
+/* Select caller-owned LastError storage for this thread. NULL selects the SDK
+ * TEB. Return the previous selection; NULL denotes the SDK TEB. The function
+ * does not copy values. Restore the previous selection before storage expires.
+ * The storage must be an aligned, writable uint32_t in guest memory. */
+uint32_t* wani_swap_last_error_storage(uint32_t* storage);
+
 #ifdef __cplusplus
 }
 #endif
