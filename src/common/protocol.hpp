@@ -262,6 +262,7 @@ inline std::uint32_t terminal_query_size(std::uint32_t stream, std::uint32_t kin
 
 inline bool valid_directory_query(std::uint32_t flags, std::uint32_t mask_bytes, std::uint64_t capacity)
 {
+    if ((flags & WANI_DIRECTORY_PEEK_NEXT) && (flags != WANI_DIRECTORY_PEEK_NEXT || mask_bytes)) return false;
     return capacity >= WANI_DIRECTORY_MIN_BATCH_BYTES && capacity <= WANI_MAX_TRANSFER_BYTES &&
         mask_bytes <= WANI_DIRECTORY_MAX_NAME_BYTES && !(mask_bytes & 1) &&
         !(flags & ~WANI_DIRECTORY_FLAGS);

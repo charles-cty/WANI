@@ -727,6 +727,45 @@ static int check_directory_lookahead(void)
     return 0;
 }
 
+static int check_large_directory_peek(void)
+{
+    HANDLE handle = CreateFileW(L"input/nested/peek", FILE_LIST_DIRECTORY, FILE_SHARE_READ, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    HANDLE copy, process = GetCurrentProcess();
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    CHECK(DuplicateHandle(process, handle, process, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    WCHAR narrow[] = L"p00?", all[] = L"p*";
+    UNICODE_STRING ordinary = {sizeof(narrow) - sizeof(WCHAR), sizeof(narrow), narrow};
+    UNICODE_STRING peek = {sizeof(all) - sizeof(WCHAR), sizeof(all), all};
+    IO_STATUS_BLOCK io;
+    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, buffer, 32, 12, TRUE, &ordinary, FALSE) == 0);
+    CHECK(io.Information == 20);
+    emit(buffer + 12, 8);
+
+    /* Each name occupies 20 bytes, with four padding bytes between entries. */
+    const ULONG capacities[] = {65536, 24 * 700 - 5, 24 * 700 - 4, 65536};
+    const ULONG counts[] = {1000, 699, 700, 1000};
+    for (unsigned i = 0; i < ARRAYSIZE(capacities); ++i) {
+        CHECK(QueryDirectoryEx(copy, NULL, NULL, NULL, &io, buffer, capacities[i], 12, 0x10, &peek) == 0);
+        CHECK(io.Information == 24 * counts[i] - 4);
+        for (ULONG n = 0; n < counts[i]; ++n) {
+            const unsigned char* entry = buffer + 24 * n;
+            ULONG next, name_bytes;
+            memcpy(&next, entry, sizeof(next));
+            memcpy(&name_bytes, entry + 8, sizeof(name_bytes));
+            CHECK(next == (n + 1 == counts[i] ? 0u : 24u) && name_bytes == 8);
+            memmove(buffer + 8 * n, entry + 12, 8);
+        }
+        /* Compare every name with the native run in one stream write. */
+        emit(buffer, 8 * counts[i]);
+    }
+    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, buffer, 32, 12, TRUE, NULL, FALSE) == 0);
+    CHECK(io.Information == 20);
+    emit(buffer + 12, 8);
+    CHECK(CloseHandle(copy) && CloseHandle(handle));
+    return 0;
+}
+
 static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single, const WCHAR* pattern, BOOLEAN restart)
 {
     UNICODE_STRING mask;
@@ -802,6 +841,8 @@ int main(void)
     if (extended_error) return extended_error;
     const int lookahead_error = check_directory_lookahead();
     if (lookahead_error) return lookahead_error;
+    const int peek_error = check_large_directory_peek();
+    if (peek_error) return peek_error;
     const int narrow_error = check_narrow_file_names();
     if (narrow_error) return narrow_error;
     const int final_name_error = check_final_name();

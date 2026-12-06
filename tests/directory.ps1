@@ -44,6 +44,10 @@ try {
     $null = Run 'directory' $false
     $null = Run 'directory' $true
     [IO.File]::WriteAllText("$root\input\nested\$([char]0x4e2d).txt", 'encoded name')
+    $peekDirectory = New-Item -ItemType Directory "$root\input\nested\peek"
+    for ($i = 0; $i -lt 1000; ++$i) {
+        [IO.File]::WriteAllBytes((Join-Path $peekDirectory.FullName ('p{0:d3}' -f $i)), [byte[]]::new(0))
+    }
     $nativeTrace = Run 'nt-directory' $false
     foreach ($addressBits in 32, 64) {
         $guestTrace = Run 'nt-directory' $true $addressBits

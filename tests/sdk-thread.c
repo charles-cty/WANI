@@ -140,6 +140,15 @@ static BOOL check_started_thread(HANDLE thread, DWORD id, const DWORD* observed)
     if (!thread || !id || id == GetCurrentThreadId() || WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0 ||
         __atomic_load_n(observed, __ATOMIC_ACQUIRE) != id || !GetExitCodeThread(thread, &code) || code != 59)
         return FALSE;
+    const HANDLE process = GetCurrentProcess();
+    HANDLE query, limited, sync;
+    if (!DuplicateHandle(process, thread, process, &query, THREAD_QUERY_INFORMATION, FALSE, 0) ||
+        !GetExitCodeThread(query, &code) || code != 59 || GetThreadId(query) != id ||
+        !DuplicateHandle(process, query, process, &limited, THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0) ||
+        !CloseHandle(query) || GetThreadId(limited) != id || !CloseHandle(limited) ||
+        !DuplicateHandle(process, thread, process, &sync, SYNCHRONIZE, FALSE, 0) ||
+        GetExitCodeThread(sync, &code) || GetLastError() != ERROR_ACCESS_DENIED || !CloseHandle(sync))
+        return FALSE;
     THREAD_BASIC_INFORMATION info;
     ULONG returned;
     return !NtQueryInformationThread(thread, ThreadBasicInformation, &info, sizeof(info), &returned) &&

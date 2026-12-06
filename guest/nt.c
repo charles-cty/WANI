@@ -2090,6 +2090,8 @@ static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCE
     else {
         if (source->local_kind != local_process && !source->object) return STATUS_NOT_SUPPORTED;
         if (!source->object && (access & PROCESS_QUERY_INFORMATION)) access |= PROCESS_QUERY_LIMITED_INFORMATION;
+        if (source->object && source->object->type == WANI_OBJECT_THREAD && (access & THREAD_QUERY_INFORMATION))
+            access |= THREAD_QUERY_LIMITED_INFORMATION;
         if (access & ~source->access) return STATUS_ACCESS_DENIED;
     }
     const unsigned target_slot = free_handle_slot();
@@ -3445,10 +3447,9 @@ static NTSTATUS pack_directory(DirectoryBatch* batch, uint32_t id, uint32_t opti
     BOOL single, const UNICODE_STRING* mask, DirectoryLayout layout, unsigned char* output, ULONG length,
     ULONG_PTR* transferred)
 {
-    const BOOL peek = (options & WANI_DIRECTORY_PEEK) != 0;
+    const uint32_t continuation = (options & WANI_DIRECTORY_PEEK) ? WANI_DIRECTORY_PEEK_NEXT : 0;
     /* A short record still needs room for the largest complete PAL entry. */
-    uint32_t desired = single ? 0 : length + length / 2;
-    if (peek && !single) desired = length * 8; /* One batch, including for FileNamesInformation. */
+    const uint32_t desired = single ? 0 : length + length / 2;
     const uint32_t capacity = max(WANI_DIRECTORY_MIN_BATCH_BYTES, min(WANI_MAX_TRANSFER_BYTES, desired));
     unsigned char* previous = NULL;
     uint32_t end = 0;
@@ -3458,7 +3459,7 @@ static NTSTATUS pack_directory(DirectoryBatch* batch, uint32_t id, uint32_t opti
         if ((options & WANI_DIRECTORY_RESTART) || batch->cursor == batch->used) {
             const NTSTATUS status = read_directory_batch(batch, id, options, mask, capacity);
             if (status || !batch->used) return end ? STATUS_SUCCESS : status;
-            options = 0;
+            options = continuation;
             mask = NULL;
         }
         if (batch->used - batch->cursor < sizeof(wani_directory_entry)) __builtin_trap();
@@ -3486,7 +3487,7 @@ static NTSTATUS pack_directory(DirectoryBatch* batch, uint32_t id, uint32_t opti
         end = start + bytes;
         *transferred = end;
         batch->cursor += fact_bytes;
-        if (single || (peek && batch->cursor == batch->used)) break;
+        if (single) break;
     }
     return STATUS_SUCCESS;
 }

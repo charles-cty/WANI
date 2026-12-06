@@ -57,12 +57,13 @@ public:
     FileResult rename(const File& grant, std::string_view path, bool replace = false);
     // Produces complete directory facts for the requested search.
     FileResult query_directory(std::uint32_t options, const void* mask,
-        std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;
+        std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
 private:
     std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query,
         bool* created = nullptr) const;
     Object object_;
     std::shared_ptr<const std::vector<Object>> ancestors_;
     std::shared_ptr<const File> root_;
+    Object peek_cursor_;
 };
 }

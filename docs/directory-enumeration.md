@@ -73,7 +73,9 @@ required.
 `SL_RETURN_SINGLE_ENTRY` (`0x02`), and `SL_NO_CURSOR_UPDATE` (`0x10`). The
 no-update flag leaves the shared cursor unchanged. For example, combine
 `SL_NO_CURSOR_UPDATE` with `SL_RETURN_SINGLE_ENTRY` and pass a mask to get the
-first match for that mask while preserving the current search. Ordinary
+first match for that mask while preserving the current search. A multi-entry
+query reads successive PAL batches until the caller's buffer is full, the
+next entry does not fit, or the search ends. Ordinary
 queries share one cursor and captured mask across both NT entry points and
 across duplicate handles. Other flags return `STATUS_NOT_SUPPORTED` before
 querying the cursor. Direct SDK callers can declare `NtQueryDirectoryFileEx`
@@ -92,9 +94,12 @@ path selects the grant root; other paths use the normal component policy.
 `WANI_CREATE_DIRECTORY` (5) creates one new output directory and opens a cursor
 on it. The relative path must be nonempty and its parent must exist.
 `wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
-transferred)` returns complete portable entries. Bit 0 restarts the search;
-bit 1 reads from the start with an independent filter and leaves the shared
-cursor unchanged. A nonempty UTF-16 mask supplies a filter. Capacity is from
+transferred)` returns complete portable entries. Bit 0 restarts the search.
+Bit 1 starts an independent search on the same directory. Bit 2 continues
+that search and requires an empty mask and no other flags. Each open directory
+has one independent search, shared by its duplicates. Starting a new one
+replaces the previous one. The SDK serializes the batches of each NT query.
+A nonempty UTF-16 mask supplies a filter. Capacity is from
 640 through 65,536 bytes. Each entry has a 112-byte `wani_directory_entry`,
 its UTF-16 name, and zero padding to an 8-byte boundary. The entry includes
 timestamps, sizes, attributes, a reparse tag, short-name data, and both file

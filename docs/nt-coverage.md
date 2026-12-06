@@ -581,12 +581,12 @@ original implementations through the guest NT layer.
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | Batched guest file and volume summary, or guest-local `FileNameInformation` | `file_query` with the summary and volume serial |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | Guest volume and filesystem queries, batched when both outputs are requested | `volume_query` with volume, filesystem, or combined attributes |
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode and `volume_query` |
-| Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile` with `FileFsSizeInformation` or `FileFsFullSizeInformation`, respectively | `open` in directory metadata mode and `volume_query` with the corresponding space selector |
+| Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile` with `FileFsSizeInformation` or `FileFsFullSizeInformation`, respectively | `open` in directory metadata mode and `volume_query` with the shared capacity selector |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_query` with the capacity selector |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Query a granted DOS device | `QueryDosDeviceW` with a drive alias or null for the list | `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject`, or the DOS directory query | Guest drive aliases |
-| Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_query` with the device selector |
-| Find the guest drive for a path | `GetVolumePathNameW/A` | Guest DOS path conversion and `NtQueryAttributesFile` on the grant root | `path_info` |
+| Classify a granted drive | `GetDriveTypeW/A` | Open the guest directory and return `DRIVE_FIXED` on success | `open` and `close` |
+| Find the guest drive for a path | `GetVolumePathNameW/A` | Resolve the DOS path and select its guest drive | Guest drive aliases |
 | Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
 | Open a file for metadata under either grant | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
@@ -682,14 +682,15 @@ commit states, decommit, and release. The WASM run also checks the quota and
 fixed-address reservations beyond the current backing.
 The directory suite compares the encoded names returned by Wine's narrow
 enumeration functions with native Windows in both ANSI and OEM modes.
-It compares the filesystem name, flags, and maximum name length returned on
-open file and directory handles. It also compares file IDs, directory case
-flags, and short-buffer results for the stat and case sensitivity queries. A
+It checks the guest volume label, filesystem name, feature flags, and maximum
+component length on open file and directory handles. It also compares file
+IDs, directory case flags, and short-buffer results for the stat and case sensitivity queries. A
 guest policy test checks that by-name lookup rejects a junction to a location
 outside the grant and preserves the output buffer.
 The direct NT directory test runs on native Windows, wasm32, and wasm64. It
-checks that queries with `SL_NO_CURSOR_UPDATE` preserve the captured mask and
-cursor position shared by duplicate handles.
+compares names from a 1,000-entry search across PAL batches, including
+buffers one byte short of an exact fit. It checks that queries with
+`SL_NO_CURSOR_UPDATE` preserve the ordinary cursor shared by duplicate handles.
 
 `tests/nt-files.c` calls real NTDLL exports in the native run and guest NT
 functions in the WASM run. It checks direct opens, attribute queries, explicit

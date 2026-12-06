@@ -516,7 +516,10 @@ to the writable output handle.
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries accept a mask
 of at most 510 UTF-16 bytes and a capacity from 640 through 65,536 bytes.
-Options use bit 0 to restart and bit 1 to query without updating the cursor.
+Bit 0 restarts the search. Bit 1 starts an independent search from the
+beginning of the directory. Bit 2 continues that search across batches and
+requires an empty mask and no other flags. Both independent operations
+preserve the ordinary cursor and its filter.
 A nonempty mask supplies a filter. Each complete portable entry has a
 112-byte `wani_directory_entry`, its counted UTF-16 name, and zero padding
 to an 8-byte boundary. Entries contain no host pointers. Success copies the

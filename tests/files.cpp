@@ -464,6 +464,11 @@ int main()
             alignas(8) unsigned char first[1024]{}, second[1024]{};
             const wchar_t mask[] = L"nested";
             const auto flags = 0u;
+            require(files.query_directory(a.value, WANI_DIRECTORY_PEEK_NEXT, nullptr, 0, first, sizeof(first)).status ==
+                WANI_STATUS_INVALID_PARAMETER, "Peek continuation accepted before a search");
+            require(!wani::valid_directory_query(WANI_DIRECTORY_PEEK_NEXT, 2, sizeof(first)) &&
+                !wani::valid_directory_query(WANI_DIRECTORY_PEEK_NEXT | WANI_DIRECTORY_RESTART, 0, sizeof(first)),
+                "Peek continuation accepted a new filter or restart");
             auto one = files.query_directory(a.value, flags, mask, 12, first, sizeof(first));
             auto two = files.query_directory(b.value, flags, mask, 12, second, sizeof(second));
             require(one.status == 0 && one.value == wani_directory_entry_bytes(12) &&

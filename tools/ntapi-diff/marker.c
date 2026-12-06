@@ -15,7 +15,7 @@ static void emit_record(uint32_t event, uint32_t status, char kind)
     }
     line[sizeof(line) - 3] = kind;
     uint32_t written = 0;
-    if (wani_stream_write(2, line, sizeof(line) - 1, &written) || written != sizeof(line) - 1)
+    if (wani_stream_write(2, WANI_STREAM_BYTES, line, sizeof(line) - 1, &written) || written != sizeof(line) - 1)
         __builtin_trap();
 }
 

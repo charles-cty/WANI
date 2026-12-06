@@ -644,7 +644,7 @@ FileResult File::set_basic(const wani_file_basic_update& update) const
 }
 
 FileResult File::query_directory(std::uint32_t options, const void* mask,
-    std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const
+    std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity)
 {
     struct NativeEntry {
         ULONG next, file_index;
@@ -664,13 +664,24 @@ FileResult File::query_directory(std::uint32_t options, const void* mask,
     UNICODE_STRING name{};
     name.Buffer = pattern.data();
     name.Length = name.MaximumLength = static_cast<USHORT>(mask_bytes);
-    constexpr ULONG restart = 0x01, no_cursor_update = 0x10;
-    ULONG flags = 0;
-    if (options & WANI_DIRECTORY_RESTART) flags |= restart;
-    if (options & WANI_DIRECTORY_PEEK) flags |= no_cursor_update;
+    HANDLE directory = NativeAccess::get(object_);
+    if (options & WANI_DIRECTORY_PEEK) {
+        // Reopen the same directory so a multi-batch peek can advance independently.
+        peek_cursor_.reset();
+        UniqueHandle cursor;
+        const auto opened = relative_open(directory, L"", WANI_OPEN_DIRECTORY, directory_file, cursor);
+        if (opened < 0) return {static_cast<std::uint32_t>(opened)};
+        peek_cursor_ = NativeAccess::adopt(cursor.release());
+    }
+    if (options & (WANI_DIRECTORY_PEEK | WANI_DIRECTORY_PEEK_NEXT)) {
+        directory = NativeAccess::get(peek_cursor_);
+        if (!directory) return {WANI_STATUS_INVALID_PARAMETER};
+    }
+    constexpr ULONG restart = 0x01;
+    const ULONG flags = (options & WANI_DIRECTORY_RESTART) ? restart : 0;
     IO_STATUS_BLOCK io{};
     constexpr auto all_entry_facts = static_cast<FILE_INFORMATION_CLASS>(81); // FileIdAllExtdBothDirectoryInformation
-    const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFileEx(NativeAccess::get(object_),
+    const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFileEx(directory,
         nullptr, nullptr, nullptr, &io, buffer, capacity, all_entry_facts, flags,
         mask_bytes ? &name : nullptr));
     if (status) return {status};

@@ -54,6 +54,8 @@ on thread handles. Read completion with `GetExitCodeThread` and release the
 handle with `CloseHandle`. A thread supplies its exit code by returning from
 the start routine or calling `ExitThread`. Closing the handle leaves the
 thread running. The worker waits for outstanding threads when main returns.
+For a duplicate used by `GetExitCodeThread` or `GetThreadId`, request
+`THREAD_QUERY_INFORMATION` or `THREAD_QUERY_LIMITED_INFORMATION`.
 `ExitProcess` ends the session with the supplied code from any thread.
 `SwitchToThread` asks the host scheduler to yield the calling thread's time
 slice. It returns `TRUE` if the scheduler performed a yield.
@@ -398,23 +400,24 @@ size reported by `GetFileSizeEx`. Use the optional high word for files larger
 than 4 GiB. If the low word is `INVALID_FILE_SIZE`, check `GetLastError()`.
 The call preserves the high word on failure and consumes no session handle.
 
-`GetVolumeInformationByHandleW` returns the host volume label and serial
-number, filesystem name and flags, and maximum component length for an open
-file or directory handle. These values are descriptive. WANI grants and quotas
-govern file access and writes.
+`GetVolumeInformationByHandleW` reports `WANI` as both the volume label and
+the filesystem name. The backing volume supplies the serial number and maximum
+component length. The guest reports case-preserved names and Unicode on disk.
+It also reports sparse-file support and read-only status when the backing
+volume has those features. WANI grants and quotas govern file access and writes.
 `GetVolumeInformationW` and `GetVolumeInformationA` accept the guest drive
 roots `I:\` and `O:\` or the corresponding `input/` and `output/` aliases.
 A null root selects the current guest drive.
-`GetDriveTypeW/A` classifies granted drives by their backing volume and also
-accepts bare drive letters such as `I:`. A null root selects the current guest
-drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
+`GetDriveTypeW/A` returns `DRIVE_FIXED` for an accessible guest drive root
+and accepts bare drive letters such as `I:`. A null root selects the current
+guest drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
 `QueryDosDeviceW` lists `I:` and `O:` when the device name is null. Query a
 single alias to get its guest NT device name, `\Device\WaniInput` or
 `\Device\WaniOutput`. The list ends with a second NUL.
 
 `GetVolumePathNameW/A` returns the corresponding guest drive root. Relative
 paths use the current directory or an explicit `input/` or `output/` alias.
-The call can resolve a missing child because it checks the grant root. A DOS
+The call resolves the drive from the guest path, including a missing child. A DOS
 prefix `\\?\` or `\\.\` on an absolute drive path is preserved. A buffer
 with room for all characters except the trailing backslash returns the root
 without that backslash. Host mount points are outside the guest namespace.
@@ -435,8 +438,10 @@ Volume GUID paths are outside the guest namespace.
 either grant. They report available space and capacity on the backing volume.
 `GetDiskFreeSpaceExW/A` returns separate caller-available and volume-free
 byte counts.
-`GetDiskSpaceInformationW/A` also reports host quota, reserve, and storage
-pool counts where the backing filesystem provides them.
+`GetDiskSpaceInformationW/A` reports total and available allocation units for
+both the volume and the caller. The guest reports one allocation pool. Used
+units equal volume total minus volume available, and available committed units
+equal volume available. The storage pool and reserve fields are zero.
 `GetFileInformationByHandleEx(FileStorageInfo)` returns sector sizes, storage
 flags, and alignment offsets from the backing volume of an open file or directory.
 Use the session's write budget to determine how much the guest may write.
