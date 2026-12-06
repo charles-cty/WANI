@@ -108,7 +108,7 @@ struct Session {
     thread_id: u32,
     stack: Option<threads::StackBounds>,
     threads: Option<Arc<threads::ThreadGroup>>,
-    translated: alloc::collections::BTreeMap<u64, wasmtime::Func>,
+    translated: alloc::collections::BTreeMap<u64, alloc::vec::Vec<wasmtime::Func>>,
 }
 
 fn link_imports(

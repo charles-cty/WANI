@@ -35,8 +35,8 @@ applies data relocations and runs constructors.
 `w32w_code_enter(context, address)` returns zero after execution, one on a
 validity miss before effects, and an application-defined error status otherwise.
 A validity miss compiles a new module from the current state. Other statuses
-return to the application. PC caches are hints; every cached entry checks its
-own validity. Instances and their allocations remain alive for the store.
+return to the application. PC caches retain guarded variants; every cached entry checks its
+own validity. Returning to earlier bytes reuses the matching compiled variant. Instances and their allocations remain alive for the store.
 The store permits 1024 instances and 65536 table elements.
 
 Native64 request reads use `WaniAddressSpace::read`. Standard Wasm requests use

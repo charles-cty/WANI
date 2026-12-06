@@ -176,11 +176,13 @@ pub(super) fn link(
             let mut output = [Val::I64(0)];
             pc.call(&mut caller, &[params[0].clone()], &mut output)?;
             let address = output[0].unwrap_i64() as u64;
-            if let Some(function) = caller.data().translated.get(&address).copied() {
-                let status = call_entry(&mut caller, function, params[0].clone(), address)?;
-                if status != 1 {
-                    results[0] = Val::I32(status);
-                    return Ok(());
+            if let Some(functions) = caller.data().translated.get(&address).cloned() {
+                for function in functions {
+                    let status = call_entry(&mut caller, function, params[0].clone(), address)?;
+                    if status != 1 {
+                        results[0] = Val::I32(status);
+                        return Ok(());
+                    }
                 }
             }
             let mut length = 0;
@@ -291,7 +293,12 @@ pub(super) fn link(
             let function = instance
                 .get_func(&mut caller, "w32w_code_enter")
                 .ok_or_else(|| wasmtime::format_err!("code module omits its entry"))?;
-            caller.data_mut().translated.insert(address, function);
+            caller
+                .data_mut()
+                .translated
+                .entry(address)
+                .or_default()
+                .push(function);
             let status = call_entry(&mut caller, function, params[0].clone(), address)?;
             wasmtime::ensure!(
                 status != 1,
