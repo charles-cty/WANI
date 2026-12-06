@@ -94,6 +94,71 @@ void guarded_access()
     expect(read_guest_bytes(&value, second, 1), 0, "Windows clears a consumed guard");
 }
 
+void linear_bulk_access()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 4 * page);
+    expect(vm.initialize(), 0, "Initialize linear bulk VM");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, granularity, PAGE_READWRITE, false, true), 0, "Reserve linear bytes");
+    const auto verify_permissions = [&] {
+        std::array<bool, granularity / page> readable{}, writable{};
+        for (std::size_t index = 0; index < readable.size(); ++index) {
+            MEMORY_BASIC_INFORMATION actual{};
+            require(VirtualQuery(reinterpret_cast<void*>(base + index * page), &actual, sizeof(actual)) != 0,
+                "Query the independent Windows page state");
+            writable[index] = actual.State == MEM_COMMIT && actual.Protect == PAGE_READWRITE;
+            readable[index] = writable[index] || (actual.State == MEM_COMMIT && actual.Protect == PAGE_READONLY);
+            require(vm.can_access(base + index * page, page, false) == readable[index], "Linear read differs from Windows");
+            require(vm.can_access(base + index * page, page, true) == writable[index], "Linear write differs from Windows");
+        }
+        for (std::size_t index = 1; index < readable.size(); ++index) {
+            require(vm.can_access(base + index * page - 1, 2, false) == (readable[index - 1] && readable[index]),
+                "Cross-page linear read differs from Windows");
+            require(vm.can_access(base + index * page - 1, 2, true) == (writable[index - 1] && writable[index]),
+                "Cross-page linear write differs from Windows");
+        }
+    };
+    expect(vm.commit(base, 2 * page, PAGE_READWRITE, true), 0, "Commit a linear prefix");
+    verify_permissions();
+    expect(vm.fill(base, 0x31, 2 * page), 0, "Fill the committed linear prefix");
+    expect(vm.copy(base + 1, base, 2 * page - 1), 0, "Copy overlapping linear bytes");
+    require(vm.can_access(base + 2 * page - 1, 1, true), "Last committed linear byte is inaccessible");
+    require(!vm.can_access(base + 2 * page, 1, false), "Reserved linear byte became readable");
+    expect(vm.fill(base + page, 0x72, page + 1), STATUS_ACCESS_VIOLATION, "Reject a fill crossing into reservation");
+    auto* data = reinterpret_cast<volatile unsigned char*>(base);
+    require(data[page] == 0x31 && data[2 * page - 1] == 0x31, "Rejected linear fill changed its valid prefix");
+    expect(vm.copy(base, base + 2 * page - 1, 2), STATUS_ACCESS_VIOLATION, "Reject an uncommitted copy source");
+    require(data[0] == 0x31, "Rejected linear copy changed its destination");
+
+    ULONG previous = 0;
+    expect(vm.protect(base + page, page, PAGE_READONLY, previous), 0, "Make a linear page read only");
+    verify_permissions();
+    require(previous == PAGE_READWRITE, "Unexpected linear prefix protection");
+    expect(vm.copy(base, base + page, 1), 0, "Read a protected linear source");
+    expect(vm.fill(base + page, 0x93, 1), STATUS_ACCESS_VIOLATION, "Respect changed linear write permission");
+    expect(vm.commit(base + 2 * page, page, PAGE_READWRITE, true), 0, "Grow after a protection change");
+    expect(vm.fill(base + 2 * page, 0xa7, page), 0, "Access the new linear tail");
+    expect(vm.commit(base, 3 * page, PAGE_READWRITE, true), 0, "Recommit without changing existing protection");
+    verify_permissions();
+    require(!vm.can_access(base + page, 1, true), "A later commit forgot a protected page");
+    expect(vm.fill(base + page, 0xb9, 1), STATUS_ACCESS_VIOLATION, "Keep changed permissions after growth");
+
+    expect(vm.release(base, true), 0, "Release the linear reservation");
+    expect(vm.reserve(base, granularity, PAGE_READWRITE, false, true), 0, "Reuse a linear reservation");
+    expect(vm.commit(base + 2 * page, page, PAGE_READWRITE, true), 0, "Commit beyond a linear hole");
+    verify_permissions();
+    expect(vm.fill(base + 2 * page, 0xc3, 1), 0, "Access the committed page beyond a hole");
+    require(!vm.can_access(base + page, 1, false), "A hole in linear commitment became accessible");
+    expect(vm.commit(base, page, PAGE_READWRITE, true), 0, "Commit before the linear hole");
+    verify_permissions();
+    expect(vm.fill(base, 0xd5, 1), 0, "Access the new linear head");
+    expect(vm.fill(base + page - 1, 0xe6, 2), STATUS_ACCESS_VIOLATION, "Keep the remaining linear hole");
+    expect(vm.commit(base + page, page, PAGE_READWRITE, true), 0, "Close the linear hole");
+    verify_permissions();
+    expect(vm.fill(base, 0xf8, 3 * page), 0, "Access all committed linear pages");
+    require(data[0] == 0xf8 && data[3 * page - 1] == 0xf8, "Linear commitment lost its boundary bytes");
+}
+
 void bulk_boundaries()
 {
     GuestVm vm(GuestAddressWidth::wasm64, 3 * page);
@@ -506,6 +571,7 @@ int main()
         concurrent_quota();
         address_waits();
         bulk_boundaries();
+        linear_bulk_access();
         guarded_access();
         offered_backing();
         offer_boundaries();

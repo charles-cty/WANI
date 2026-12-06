@@ -105,11 +105,26 @@ struct GuestVm::Region {
     Kind kind;
     Section* section = nullptr;
     unsigned char* offered = nullptr;
+    std::size_t linear_read_write_prefix = 0;
+    bool linear_protection_changed = false;
 
     bool contains(std::uintptr_t address) const { return address >= base && address - base < bytes; }
     bool covers(std::uintptr_t address, std::size_t size) const
     {
         return contains(address) && size <= bytes - (address - base);
+    }
+
+    void record_linear_commit(std::uintptr_t address, std::size_t size, ULONG protection)
+    {
+        if (kind != linear_memory || linear_protection_changed) return;
+        if (protection != PAGE_READWRITE) {
+            linear_protection_changed = true;
+            linear_read_write_prefix = 0;
+            return;
+        }
+        const auto offset = address - base;
+        if (offset <= linear_read_write_prefix && offset + size > linear_read_write_prefix)
+            linear_read_write_prefix = offset + size;
     }
 };
 
@@ -364,6 +379,8 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
         return status;
     }
     region->kind = linear ? Region::linear_memory : Region::private_memory;
+    region->linear_protection_changed = protection != PAGE_READWRITE;
+    region->linear_read_write_prefix = linear && committed && !region->linear_protection_changed ? bytes : 0;
     region->charge = cost;
     charge(cost);
     address = region->base;
@@ -559,12 +576,14 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
     reclaim_offers(cost, address, bytes);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     if (!cost && protection == PAGE_READWRITE) {
+        region->record_linear_commit(address, bytes, protection);
         cancel_offers(region, address, bytes);
         return STATUS_SUCCESS;
     }
     auto* base = reinterpret_cast<void*>(address);
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, protection, nullptr, 0);
     if (status < 0) return status;
+    region->record_linear_commit(address, bytes, protection);
     cancel_offers(region, address, bytes);
     region->charge += cost;
     charge(cost);
@@ -592,12 +611,17 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
 {
     if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
-    const auto* region = containing(address);
+    auto* region = containing(address);
     if (!page_range(address, bytes)) return STATUS_INVALID_PARAMETER;
     if (!region || region->kind == Region::placeholder || !region->covers(address, bytes))
         return STATUS_CONFLICTING_ADDRESSES;
     auto* base = reinterpret_cast<void*>(address);
-    return NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
+    const auto status = NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
+    if (status >= 0 && region->kind == Region::linear_memory) {
+        region->linear_protection_changed = true;
+        region->linear_read_write_prefix = 0;
+    }
+    return status;
 }
 
 NTSTATUS GuestVm::pin(std::uintptr_t address, std::size_t bytes, bool lock)
@@ -756,6 +780,15 @@ std::size_t GuestVm::accessible_prefix(std::uintptr_t address, std::size_t bytes
     const auto end = address + bytes;
     auto* region = containing(address);
     while (address < end) {
+        // Linear growth commits a contiguous read/write prefix. The VM lock
+        // keeps its recorded permissions stable through the final access.
+        if (region && region->kind == Region::linear_memory && region->contains(address) &&
+            address - region->base < region->linear_read_write_prefix) {
+            const auto prefix_end = region->base + region->linear_read_write_prefix;
+            address = prefix_end < end ? prefix_end : end;
+            if (address == region->base + region->bytes) region = region->next;
+            continue;
+        }
         MEMORY_BASIC_INFORMATION pages{};
         if (!region || !region->contains(address) || region->kind == Region::placeholder ||
             read_pages(address, pages) < 0 || pages.State != MEM_COMMIT || (pages.Protect & PAGE_GUARD))

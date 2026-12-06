@@ -299,6 +299,14 @@ little-endian 64-bit byte count in both guest modes. Guard pages end the valid
 range and keep their protection. Overlap is allowed. Wasm bulk instructions
 continue to validate both complete ranges before copying.
 
+For native linear memory, the VM records the contiguous prefix committed with
+read/write permission. Access checks use that prefix under the VM lock, which
+also covers the final copy or fill. This avoids Windows page queries for
+ordinary linear-memory operands. A successful protection change disables that
+record for the reservation's remaining lifetime. Later growth then uses page
+queries as well. Commitment holes, private allocations and section views retain
+the page-query path. Releasing and reserving a range starts a new record.
+
 `address_wait` compares a naturally aligned 1-, 2-, 4-, or 8-byte guest word
 with the low bytes of an expected value and enrolls the caller if they match.
 The outcome distinguishes wake, mismatch, and timeout. The timeout is a
