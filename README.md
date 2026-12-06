@@ -88,7 +88,7 @@ The SDK links functions
 from the complete WINE file, volume, memory, process, synchronization, and
 bcryptprimitives translation units. See the [NT coverage guide](docs/nt-coverage.md)
 for supported entry points and modes, and the [runtime contract](docs/runtime-design.md)
-for the internal `wani_v4` imports.
+for the internal `wani_v5` imports.
 
 ## Build on Windows
 

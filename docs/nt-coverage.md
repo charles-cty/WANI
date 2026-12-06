@@ -26,15 +26,15 @@ supported set. The tables describe the supported modes and workflows.
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, or section handle |
-| `NtDuplicateObject` | Duplicate a file, directory, DOS device, or process handle within the current guest process. The call can also close the source |
-| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, stat LX, case sensitivity, I/O priority hint, remote device, remote protocol, extended attribute size, and standard link classes |
+| `NtDuplicateObject` | Duplicate a file, directory, DOS device, process, thread, or section handle within the current guest process. The call can also close the source |
+| `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, case sensitivity, I/O priority hint, remote device, remote protocol, extended attribute size, and standard link classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, basic attributes, and I/O priority hint, plus deletion and no-replace rename classes on output files created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
 | `NtFsControlFile` | Query compression or allocated ranges, set or clear sparse allocation, or zero a range in a writable output |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory by grant path or relative to a directory listing handle |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF by grant path or relative to a directory listing handle |
-| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, `FileStatLxInformation`, and `FileCaseSensitiveInformation` by grant path or relative to a directory listing handle |
+| `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, and `FileCaseSensitiveInformation` by grant path or relative to a directory listing handle |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Synchronous queries with the same twelve record classes and optional restart, single-entry, and no-cursor-update flags |
 | `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, both full-size information classes, and `FileFsSectorSizeInformation` for file and directory handles |
@@ -111,9 +111,8 @@ The broker opens and closes a temporary metadata handle within the grant.
 The query consumes no session handle.
 
 The stat classes report sizes, timestamps, file IDs, and attributes. The basic
-stat class also includes volume identity and device information. The LX stat
-class reports which Linux metadata fields the backing filesystem provides.
-In `FileStatInformation` and `FileStatLxInformation`, `EffectiveAccess` reports the access of the guest handle
+stat class also includes volume identity and the guest disk description.
+In `FileStatInformation`, `EffectiveAccess` reports the access of the guest handle
 or `FILE_READ_ATTRIBUTES | SYNCHRONIZE` for a by-name query. Case sensitivity
 reports the backing directory's attribute. All three classes require a buffer
 at least as large as the result record. On success, `IO_STATUS_BLOCK.Information`
@@ -151,7 +150,8 @@ The guest treats synchronous file and directory handles as signaled because
 their operations complete before control returns to the caller. The wait uses
 guest handle state and completes regardless of the timeout or alertable flag.
 For thread handles, a zero timeout polls, a null timeout waits indefinitely,
-and a nonzero timeout specifies an NT interval or deadline. An alertable
+and a nonzero timeout specifies an NT interval or deadline. The handle must
+grant `SYNCHRONIZE`. An alertable
 thread wait returns `STATUS_NOT_SUPPORTED`.
 
 The supported filesystem controls also write their status and byte count
@@ -211,7 +211,7 @@ Setting accepts the three Win32 hints on any live ordinary file or directory
 handle. Querying requires data-read or directory-list access. The hint changes
 guest state only. `FileStandardLinkInformation` returns the accessible and
 total link counts, with delete-pending and directory flags. Ordinary files and
-directories appear on a local disk with no device characteristic flags.
+directories appear on a fixed local disk with no device characteristic flags.
 `FileIsRemoteDeviceInformation` returns false. The guest exposes no extended
 attributes, so `FileEaInformation` returns zero and the volume capability
 flag is clear. `FileRemoteProtocolInformation` returns
@@ -240,6 +240,8 @@ source process and handle, even if target authorization or allocation fails.
 A source protected from close stays open. Use a null target process with
 `DUPLICATE_CLOSE_SOURCE` to close the source without creating a duplicate.
 A file duplicate needs a free handle slot before the source is closed.
+Thread and section duplicates share one object and can retain or reduce
+the source handle's access rights. The last close releases the PAL handle.
 Guest handle IDs stay invalid after close.
 
 `NtCompareObjects` compares the guest objects behind two handles. Duplicated
@@ -450,7 +452,7 @@ Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 | `NtLockVirtualMemory`, `NtUnlockVirtualMemory` | Pin or unpin committed, readable guest pages in the worker's process working set. Use flags `1`. The range is page-rounded on success. A repeated lock can return `STATUS_WAS_LOCKED`. |
 | `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
 | `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. |
-| `NtReadVirtualMemory`, `NtWriteVirtualMemory` | Copy between guest ranges with `PROCESS_VM_READ` or `PROCESS_VM_WRITE`, respectively. Both full ranges must be accessible. If either is inaccessible, return `STATUS_PARTIAL_COPY`, report zero bytes, and preserve the destination. |
+| `NtReadVirtualMemory`, `NtWriteVirtualMemory` | Copy between guest ranges with `PROCESS_VM_READ` or `PROCESS_VM_WRITE`, respectively. An inaccessible source reports zero bytes. A partially writable destination receives the writable prefix. Both failures return `STATUS_PARTIAL_COPY` and report the bytes copied. |
 | `NtFlushInstructionCache` | Accept a current guest process handle and succeed without a host cache operation. Guest mappings hold data, and the AOT image is separate. |
 
 `NtAllocateVirtualMemory` also accepts `MEM_RESET` with `PAGE_READWRITE` or
@@ -571,8 +573,8 @@ original implementations through the guest NT layer.
 | Use narrow file names | `CreateFileA`, `CreateDirectoryA`, `GetFileAttributesA`, `GetFileAttributesExA`, `FindFirstFileA`, `FindFirstFileExA`, `FindNextFileA`, `GetCurrentDirectoryA`, `SetCurrentDirectoryA`, and `GetFullPathNameA` | Guest `Rtl*` ANSI, OEM, and UTF-16 adapters, then the same guest NT paths as the wide entry points | `text_convert` and the existing file services |
 | Compare UTF-16 strings | `CompareStringOrdinal` | Guest `RtlCompareUnicodeString` also supports counted strings | `text_compare` |
 | Convert multibyte text | `MultiByteToWideChar` and `WideCharToMultiByte` for UTF-8, ANSI, and OEM | Guest Win32 adapters and native NTDLL conversion routines | `text_convert` |
-| Read or update the process environment | Wide and ANSI variable get, set, expansion, snapshot and free, plus wide block replacement | Guest RTL environment routines and guest process parameters | `environment_get` for launch grants, guest linear memory, `text_compare` for names, and `text_convert` for encoding |
-| Read the original command line | `GetCommandLineW` and `GetCommandLineA` | The wide command line is available through `NtQueryInformationProcess(ProcessCommandLineInformation)` | `arguments_size`, `arguments_get`, and `text_convert` for the ANSI copy |
+| Read or update the process environment | Wide and ANSI variable get, set, expansion, snapshot and free, plus wide block replacement | Guest RTL environment routines and guest process parameters | `startup_read` with the environment selector for launch grants, guest linear memory, `text_compare` for names, and `text_convert` for encoding |
+| Read the original command line | `GetCommandLineW` and `GetCommandLineA` | The wide command line is available through `NtQueryInformationProcess(ProcessCommandLineInformation)` | `startup_read` with the argument selector and `text_convert` for the ANSI copy |
 | Read or replace the standard-handle bindings | `GetStdHandle`, `SetStdHandle`, `SetStdHandleEx`, `GetStartupInfoW`, and `GetStartupInfoA` | Guest process parameters hold the slots. The open handles keep their own rights and lifetimes | `stream_kind` checks the initial input grant |
 | Read or set process error mode | `GetErrorMode` and `SetErrorMode` | `NtQueryInformationProcess` and `NtSetInformationProcess` with `ProcessDefaultHardErrorMode` | Guest process state |
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `file_query` with the identity selector |
@@ -580,7 +582,7 @@ original implementations through the guest NT layer.
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | Guest volume and filesystem queries, batched when both outputs are requested | `volume_query` with volume, filesystem, or combined attributes |
 | Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode and `volume_query` |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile` with `FileFsSizeInformation` or `FileFsFullSizeInformation`, respectively | `open` in directory metadata mode and `volume_query` with the corresponding space selector |
-| Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_query` with the usage selector |
+| Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `volume_query` with the capacity selector |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Query a granted DOS device | `QueryDosDeviceW` with a drive alias or null for the list | `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject`, or the DOS directory query | Guest drive aliases |
 | Classify a granted drive | `GetDriveTypeW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `open` and `volume_query` with the device selector |
@@ -614,7 +616,7 @@ original implementations through the guest NT layer.
 | Reserve, commit, query, decommit, or release guest pages | `VirtualAlloc`, `VirtualAllocEx`, `VirtualAlloc2`, `VirtualQuery`, `VirtualQueryEx`, `VirtualFree`, and `VirtualFreeEx` | `NtAllocateVirtualMemory`, `NtAllocateVirtualMemoryEx`, `NtQueryVirtualMemory`, and `NtFreeVirtualMemory` | Guest linear memory |
 | Query an entire virtual allocation | `QueryVirtualMemoryInformation(MemoryRegionInfo)` | `NtQueryVirtualMemory(MemoryRegionInformation)` | Guest linear memory |
 | Pin or unpin pages | `VirtualLock` and `VirtualUnlock` | `NtLockVirtualMemory` and `NtUnlockVirtualMemory` with `PROCESS_VM_OPERATION` | `vm_pin` |
-| Copy current-process memory | `ReadProcessMemory` and `WriteProcessMemory` | `NtReadVirtualMemory` and `NtWriteVirtualMemory` with guest process rights | `vm_copy` |
+| Copy current-process memory | `ReadProcessMemory` and `WriteProcessMemory` | `NtReadVirtualMemory` and `NtWriteVirtualMemory` with guest process rights | `vm_transfer` |
 | Request instruction-cache synchronization | `FlushInstructionCache` | `NtFlushInstructionCache` validates the guest process handle | Guest-local success for the AOT runtime |
 | Flush a mapped view | `FlushViewOfFile` | `NtFlushVirtualMemory` checks the view range and reports anonymous views to Wine as `STATUS_NOT_MAPPED_DATA` | `view_flush` |
 | Prefetch guest memory or discard committed contents | `PrefetchVirtualMemory` and `DiscardVirtualMemory` | `NtSetInformationVirtualMemory(VmPrefetchInformation)` and the guest reset operation | Guest linear memory |
@@ -627,7 +629,7 @@ original implementations through the guest NT layer.
 | Rename or remove an object in the output grant | `MoveFileW/A`, `MoveFileExW/A` with optional replacement, `DeleteFileW/A`, and `RemoveDirectoryW/A` | `NtOpenFile` or `NtCreateFile` with delete access, followed by rename, disposition, or close | `open`, `file_rename`, and `file_delete_pending` |
 | Locate temporary output or reserve a filename | `GetTempPathW/A`, `GetTempPath2W/A`, and `GetTempFileNameW/A` | Guest environment and path resolution, `NtQueryAttributesFile`, `NtGetTickCount` and `NtCreateFile` for automatic names | Existing clock, text, and file services |
 | Query attributes by path | `GetFileAttributesW` and `GetFileAttributesExW` | `NtQueryAttributesFile` and `NtQueryFullAttributesFile` | `path_info` |
-| Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, `FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat, LX stat, or case sensitivity selector |
+| Query stat or case sensitivity by path | `GetFileInformationByName` with `FileStatByNameInfo`, `FileStatBasicByNameInfo`, or `FileCaseSensitiveByNameInfo` | `NtQueryInformationByName` | `path_info` with the stat or case sensitivity selector |
 | Query case sensitivity by handle | `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` | `NtQueryInformationFile(FileCaseSensitiveInformation)` | `file_query` with the case sensitivity selector |
 | Query storage attributes | `GetFileInformationByHandleEx` with `FileAlignmentInfo` or `FileCompressionInfo` | `NtQueryInformationFile` with the corresponding file information class | `file_query` with the alignment or compression selector |
 | Query stored size by path | `GetCompressedFileSizeW/A` | Grant-relative path lookup with host `FileCompressionInformation` | `path_info` with the compression selector |
@@ -644,10 +646,9 @@ original implementations through the guest NT layer.
 | Read redirected standard input | `GetStdHandle` and `ReadFile` | Sequential `NtReadFile` on the guest standard input handle | `stream_read` |
 | Query the size of redirected disk input | `GetFileSize`, `GetFileSizeEx`, and `GetFileInformationByHandleEx(FileStandardInfo)` | `NtQueryInformationFile(FileStandardInformation)` on the live standard input handle | `file_query` with the disk stdin selector |
 | Identify a standard stream | `GetFileType` | `NtQueryVolumeInformationFile(FileFsDeviceInformation)` | `stream_kind` |
-| Query and write to a console output stream | `GetConsoleMode`, `GetConsoleOutputCP`, and `WriteConsoleW/A` | Guest standard stream handles | `terminal_query` and `terminal_write` |
-| Query console screen state | `GetConsoleScreenBufferInfo`, `GetConsoleScreenBufferInfoEx`, `GetConsoleCursorInfo`, and `GetLargestConsoleWindowSize` | Inherited console output handles | Fixed screen, cursor, and window records through `terminal_query` |
-| Read from a console input stream | `GetConsoleMode`, `GetConsoleCP`, `ReadConsoleW/A`, and `ReadFile` | Guest standard input handle with the explicit console input grant | `terminal_query`, `terminal_read`, and `stream_read` |
-| Inspect or consume console input events | `GetNumberOfConsoleInputEvents`, `PeekConsoleInputW/A`, and `ReadConsoleInputW/A` | The same granted input handle | `terminal_query` and `terminal_read` with event selectors |
+| Query and write to a console output stream | `GetConsoleMode`, `GetConsoleOutputCP`, and `WriteConsoleW/A` | Guest standard stream handles | `terminal_query` and encoded `stream_write` |
+| Query console screen state | `GetConsoleScreenBufferInfo` | Inherited console output handles | A fixed screen record through `terminal_query` |
+| Read from a console input stream | `GetConsoleMode`, `GetConsoleCP`, `ReadConsoleW/A`, and `ReadFile` | Guest standard input handle with the explicit console input grant | `terminal_query` and `stream_read` with the selected encoding |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile` for a full flush. Direct `NtFlushBuffersFileEx` callers can select the cache scope | `file_flush` |
 | Cancel I/O on an idle handle | `CancelIo` and `CancelIoEx` | `NtCancelIoFile` and `NtCancelIoFileEx` validate the handle and report that there is no pending I/O to cancel | Guest handle state |
@@ -704,7 +705,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v4` contract](runtime-design.md#internal-guest-abi) lists 74
+The [`wani_v5` contract](runtime-design.md#internal-guest-abi) lists 68
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.
@@ -712,7 +713,7 @@ number of PAL operations needed.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, output creation and truncation, rename with optional replacement, deletion of files and empty directories by path, and synchronous copy with progress and cancellation. The broker suite also checks grant boundaries and rejects writable opens of existing hard-linked files | Asynchronous I/O, `ReplaceFile` backup and metadata merge semantics |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat, LX stat, and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |

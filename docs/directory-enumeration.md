@@ -35,8 +35,8 @@ follow host NT behavior.
 
 The records contain fixed-width fields and UTF-16 names. The name offsets
 below are measured from the start of each record. Records use the NT
-`NextEntryOffset` chain and contain no native pointers or handles. The broker
-clears the output buffer before calling NT so padding contains zeros.
+`NextEntryOffset` chain and contain no native pointers or handles. The guest
+builds these records from complete PAL entries and clears their padding.
 
 | NT class | Value | Name offset in bytes | File ID width in bits |
 | --- | ---: | ---: | --- |
@@ -53,18 +53,21 @@ clears the output buffer before calling NT so padding contains zeros.
 | `FileIdAllExtdDirectoryInformation` | 80 | 96 | 64 and 128 |
 | `FileIdAllExtdBothDirectoryInformation` | 81 | 122 | 64 and 128 |
 
-The backing filesystem must support the selected class. The guest SDK
-provides all class values. For layouts beyond the pinned Wine type declarations,
+The Windows backend obtains the complete entry facts through
+`FileIdAllExtdBothDirectoryInformation`. The guest SDK formats all twelve
+classes from those facts. For layouts beyond the pinned Wine type declarations,
 use the Microsoft structure definitions. [File information classes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ne-wdm-_file_information_class)
 
 The host NT implementation supplies case-insensitive wildcard matching,
-including DOS wildcard characters, single-entry mode, restart, captured masks,
-and continuation. The first cursor-updating query captures the mask. Future
-cursor-updating queries keep that mask. Restart returns to the beginning of the
-captured search. A failed initial match and an exhausted cursor can have different
-statuses. Small buffers can produce an error, an initial partial record with
-`STATUS_BUFFER_OVERFLOW`, or a later successful zero-byte result. Callers must
-inspect status and byte count, and provide a larger buffer when required.
+including DOS wildcard characters, restart, captured masks, and continuation.
+The guest buffers complete PAL entries and implements single-entry queries
+when it formats NT records. The first cursor-updating query captures the
+mask. Later queries keep that mask unless a restart supplies a replacement.
+A failed initial match and an exhausted cursor can have different statuses.
+Small buffers can produce a length error or a partial record with
+`STATUS_BUFFER_OVERFLOW`. The guest retains that complete entry for a retry.
+Callers must inspect status and byte count, and provide a larger buffer when
+required.
 
 `NtQueryDirectoryFileEx` supports `SL_RESTART_SCAN` (`0x01`),
 `SL_RETURN_SINGLE_ENTRY` (`0x02`), and `SL_NO_CURSOR_UPDATE` (`0x10`). The
@@ -89,15 +92,19 @@ path selects the grant root; other paths use the normal component policy.
 `WANI_CREATE_DIRECTORY` (5) creates one new output directory and opens a cursor
 on it. The relative path must be nonempty and its parent must exist.
 `wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
-transferred)` performs one query. The record class occupies options bits 8–15.
-Bits 0, 1, 2, and 3 select single-entry, restart, mask presence, and a query
-that leaves the cursor unchanged. The mask flag distinguishes a null mask
-from an explicitly empty mask.
+transferred)` returns complete portable entries. Bit 0 restarts the search;
+bit 1 reads from the start with an independent filter and leaves the shared
+cursor unchanged. A nonempty UTF-16 mask supplies a filter. Capacity is from
+640 through 65,536 bytes. Each entry has a 112-byte `wani_directory_entry`,
+its UTF-16 name, and zero padding to an 8-byte boundary. The entry includes
+timestamps, sizes, attributes, a reparse tag, short-name data, and both file
+IDs. The guest selects the NT class and shares its buffered entries across
+duplicate handles.
 
 The worker validates every guest range before dispatch, copies the mask, and
-checks returned byte counts. Success and `STATUS_BUFFER_OVERFLOW` copy the
-reported bytes; other operation errors preserve the output buffer. A dispatched
-query always writes the transferred count, including zero on errors. The count
+checks returned byte counts. Success copies the reported bytes; operation
+errors preserve the output buffer. A dispatched query always writes the
+transferred count, including zero on errors. The count
 is written last if it overlaps the output. Invalid ranges trap. Invalid argument
 shapes rejected before dispatch preserve all results. The transport validates
 reserved bits, capacities, mask length, and sequence numbers.

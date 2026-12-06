@@ -15,7 +15,7 @@ library OS that starts through its Platform Adaptation Layer (PAL).
 
 | System | Boundary and count |
 | --- | --- |
-| WANI `wani_v4` | 74 guest-to-worker function imports and one optional shared memory import. In the Wasmtime workers, the C++ code binds 66 functions and the Rust thread module binds eight. The worker-to-broker protocol has 32 service operations and one session completion operation. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
+| WANI `wani_v5` | 68 guest-to-worker function imports and one optional shared memory import. In the Wasmtime workers, the C++ code binds 60 functions and the Rust thread module binds eight. The worker-to-broker protocol has 32 service operations and one session completion operation. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
 | Drawbridge (2011) | 36 calls from the library OS to the security monitor. The 12 stream calls cover files, pipes, networking, and mappings. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) |
 | Bascule (2013) | 40 downcalls and three upcalls listed in Figure 3. Extensions can intercept calls in both directions. [Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) |
 | Haven (2014) | 40 downcalls and three upcalls at the Drawbridge interface used by the library OS. The shield uses 22 calls across the separate boundary to the untrusted runtime. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) · [Haven §4.2 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=6) |
@@ -24,8 +24,8 @@ library OS that starts through its Platform Adaptation Layer (PAL).
 Each count describes one boundary. WANI counts the imports that Wasm modules
 can declare. It groups file and volume record selectors under individual
 imports, and the worker can serve an import locally or reuse a broker
-operation. For example, `path_info` and `path_info_at` use the same broker
-operation, and `section_create` uses the broker only for file-backed sections.
+operation. For example, `path_info` accepts a grant ID or a directory handle.
+`section_create` uses the broker only for file-backed sections.
 The worker calls the guest's `wani_main` and thread entry exports as part of
 Wasm startup, outside the function-import count. The optional single-thread
 wasm3 worker rejects `thread_spawn`. Entry counts measure the interface
@@ -38,9 +38,9 @@ semantics behind those entries.
 
 ## Capability comparison
 
-| Family | WANI `wani_v4` | Drawbridge and Bascule | Gramine v1.9 |
+| Family | WANI `wani_v5` | Drawbridge and Bascule | Gramine v1.9 |
 | --- | --- | --- | --- |
-| File and directory access | Synchronous reads and writes at explicit offsets under launcher-provided directory grants. The ABI exposes typed file and volume queries, twelve NT directory record classes, range copies, sparse ranges, and distinct duplicate and reopen operations. | Drawbridge uses URI-based streams, a manifest allowlist, and generic name and attribute queries. Bascule adds `StreamRename`, directory enumeration, and asynchronous reads and writes with `AsyncPoll` and `AsyncCancel`. | Typed URI streams cover files, directories, devices, consoles, and pipes. Directory reads return names. The PAL also exposes stream attribute queries and updates. |
+| File and directory access | Synchronous reads and writes at explicit offsets under launcher-provided directory grants. The ABI exposes typed file and volume queries, portable batched directory records, range copies, sparse ranges, and distinct duplicate and reopen operations. | Drawbridge uses URI-based streams, a manifest allowlist, and generic name and attribute queries. Bascule adds `StreamRename`, directory enumeration, and asynchronous reads and writes with `AsyncPoll` and `AsyncCancel`. | Typed URI streams cover files, directories, devices, consoles, and pipes. Directory reads return names. The PAL also exposes stream attribute queries and updates. |
 | Waiting and threads | Basic thread creation, yield, exit, and waits on one thread handle. Address waits and wakes operate within one guest. File I/O completes synchronously. | Drawbridge and Bascule expose events, semaphores, and `ObjectsWaitAny`. In Bascule, `ObjectsWaitAny` provides the blocking wait for asynchronous I/O and other events. | Thread creation, resume, and affinity operations are available alongside events and `PalStreamsWaitEvents` for readiness on several handles. |
 | Processes, IPC, and networking | One guest process per session. Standard streams come from the launcher. The guest can exit and query its own accounting. Child creation, guest-created IPC endpoints, handle transfer across guests, and sockets are outside the ABI. | Drawbridge can create a child and supply streams at creation. It supports pipe and network listener URIs. Bascule also exposes process creation and exit-code queries. | `PalProcessCreate`, named and anonymous pipes, cross-process handle transfer, and a separate socket API with bind, listen, accept, connect, send, and receive. |
 | Virtual memory and image loading | wasm32 provides standard linear memory. wasm64 adds native-address reserve, commit, decommit, page protection and locking, plus anonymous, read-only file, and copy-on-write views. `vm_offer` allows the worker to decommit offered private pages under quota pressure. Reuse requires an explicit commit. | Drawbridge supports native page protections, including execute, and stream mappings. Bascule adds `StreamMapPeBinary` and host-to-guest exception delivery. | Native virtual memory allocation and protection, device mapping, and exception callbacks. The PAL loads and relocates the LibOS ELF image. `PalFreeThenLazyReallocCommittedPages` recommits freed pages on access for `MADV_DONTNEED`. |
@@ -129,9 +129,7 @@ imports. Three more imports served standard streams. The broker protocol had
 | `volume_info`, `filesystem_info`, `volume_space`, `volume_usage`, `volume_device`, `volume_sectors` | One `volume_query` import with typed selectors. Basic capacity and detailed usage retain distinct native queries and results. The combined selector can retrieve volume and filesystem attributes in one request. [Volume contract](runtime-design.md#internal-guest-abi) |
 | `file_info`, `file_identity`, `file_index`, `file_storage` | One `file_query` import. The file index and the volume plus 128-bit file identity remain distinct. Alignment and compression are separate selectors. The summary selector can retrieve the records needed for `FileAllInformation` in one request. [File contract](runtime-design.md#internal-guest-abi) |
 
-`path_info` resolves paths from a grant. `path_info_at` resolves paths from
-a directory listing handle with a full session ID. Both use the same broker
-operation. The stat, case sensitivity, and compression selectors also serve
+`path_info` resolves paths from a grant or a directory listing handle. The stat, case sensitivity, and compression selectors also serve
 `file_query`, which queries an already open object. `file_name` returns
 variable-length normalized names and can return partial results.
 Duplication shares open state and allocates another ID. Reopen creates

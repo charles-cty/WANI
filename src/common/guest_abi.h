@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_MODULE "wani_v4"
+#define WANI_ABI_MODULE "wani_v5"
 #define WANI_PAGE_BYTES 65536u
 #define WANI_VM_PAGE_BYTES 4096u
 #define WANI_VM_ALLOCATION_GRANULARITY 65536u
@@ -78,26 +78,28 @@
 #define WANI_FLUSH_DATA_IN_MEMORY 1u
 #define WANI_FLUSH_DATA_AND_METADATA_IN_MEMORY 2u
 #define WANI_FLUSH_DATA_TO_STORAGE 3u
-#define WANI_DIRECTORY_SINGLE 1u
-#define WANI_DIRECTORY_RESTART 2u
-#define WANI_DIRECTORY_MASK 4u
-#define WANI_DIRECTORY_PEEK 8u
-#define WANI_DIRECTORY_FLAGS (WANI_DIRECTORY_SINGLE | WANI_DIRECTORY_RESTART | WANI_DIRECTORY_MASK | WANI_DIRECTORY_PEEK)
+#define WANI_DIRECTORY_RESTART 1u
+#define WANI_DIRECTORY_PEEK 2u
+#define WANI_DIRECTORY_FLAGS (WANI_DIRECTORY_RESTART | WANI_DIRECTORY_PEEK)
+#define WANI_DIRECTORY_MAX_NAME_BYTES 510u
 
-/* Directory record selectors use FILE_INFORMATION_CLASS values. */
-static inline int wani_directory_class_supported(uint32_t kind)
+/* Each entry includes the header, a UTF-16 name, and zero padding to 8 bytes. */
+typedef struct wani_directory_entry {
+    int64_t creation_time, access_time, write_time, change_time;
+    uint64_t size, allocation_size, index;
+    uint8_t id[16];
+    uint32_t attributes, reparse_tag;
+    uint16_t name_bytes, short_name_bytes;
+    uint16_t short_name[12];
+    uint32_t reserved;
+} wani_directory_entry;
+
+static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 {
-    switch (kind) {
-    case 1: case 2: case 3: case 12: /* Directory, full, both, and names. */
-    case 37: case 38: /* 64-bit ID with and without the short name. */
-    case 60: case 63: /* Extended 128-bit ID. */
-    case 78: case 79: /* Extended 64-bit ID. */
-    case 80: case 81: /* Extended 64-bit and 128-bit IDs together. */
-        return 1;
-    default:
-        return 0;
-    }
+    return ((uint32_t)sizeof(wani_directory_entry) + name_bytes + 7u) & ~7u;
 }
+/* Space for the largest native source entry and the corresponding PAL entry. */
+#define WANI_DIRECTORY_MIN_BATCH_BYTES 640u
 
 #define WANI_CLOCK_REALTIME 1u
 #define WANI_CLOCK_REALTIME_PRECISE 2u
@@ -123,17 +125,12 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_STREAM_DISK 1u
 #define WANI_STREAM_CHARACTER 2u
 #define WANI_STREAM_PIPE 3u
+#define WANI_STREAM_BYTES 0u
 #define WANI_TERMINAL_ANSI 1u
 #define WANI_TERMINAL_UTF16 2u
-#define WANI_TERMINAL_EVENT 4u
-#define WANI_TERMINAL_PEEK 8u
 #define WANI_TERMINAL_MODE 1u
 #define WANI_TERMINAL_CODE_PAGE 2u
-#define WANI_TERMINAL_EVENT_COUNT 3u
 #define WANI_TERMINAL_SCREEN 4u
-#define WANI_TERMINAL_SCREEN_EX 5u
-#define WANI_TERMINAL_CURSOR 6u
-#define WANI_TERMINAL_LARGEST_WINDOW 7u
 #define WANI_FILE_BASIC 1u
 #define WANI_FILE_IDENTITY 2u
 #define WANI_FILE_INDEX 3u
@@ -143,21 +140,15 @@ static inline int wani_directory_class_supported(uint32_t kind)
 #define WANI_FILE_SUMMARY_WITH_VOLUME 7u
 #define WANI_FILE_STAT 8u
 #define WANI_FILE_CASE_SENSITIVITY 9u
-#define WANI_FILE_STAT_LX 10u
 #define WANI_FILE_LINKS 12u
 #define WANI_FILE_STANDARD 15u
 #define WANI_FILE_POSITION 16u
-#define WANI_PATH_BASIC 0u
-#define WANI_PATH_QUERY_SHIFT 16u
-#define WANI_PATH_GRANT_MASK UINT32_C(0xffff)
 #define WANI_FILE_CASE_SENSITIVE_DIRECTORY 1u
-#define WANI_VOLUME_INFO 1u
+#define WANI_VOLUME_SERIAL 1u
 #define WANI_VOLUME_FILESYSTEM 2u
 #define WANI_VOLUME_SPACE 3u
-#define WANI_VOLUME_USAGE 4u
 #define WANI_VOLUME_SECTORS 6u
 #define WANI_VOLUME_ATTRIBUTES 7u
-#define WANI_VOLUME_FULL_SPACE 8u
 #define WANI_ANSI_TO_UTF16 1u
 #define WANI_OEM_TO_UTF16 2u
 #define WANI_UTF16_TO_ANSI 3u
@@ -217,73 +208,40 @@ typedef struct wani_file_standard {
     uint32_t links;
     uint8_t delete_pending, directory, reserved[2];
 } wani_file_standard;
-/* The low 16 bits select a grant. The high 16 bits select the result record. */
-WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t options, const char* path,
-    uint32_t path_bytes, void* info);
-/* Use the same selectors with a session directory listing handle as the root. */
-WANI_IMPORT("path_info_at") uint32_t wani_get_path_info_at(uint32_t directory, uint32_t kind,
+/* Select a grant root or a live directory listing handle, as for open. */
+WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t directory, uint32_t kind,
     const char* path, uint32_t path_bytes, void* info);
-typedef struct wani_file_stat {
-    uint64_t index;
-    int64_t creation_time, access_time, write_time, change_time;
-    uint64_t allocation_size, size;
-    uint32_t attributes, reparse_tag, links, device_type, device_characteristics, reserved;
-    uint64_t volume_serial;
-    uint8_t file_id[16];
-} wani_file_stat;
-typedef struct wani_file_stat_lx {
-    uint64_t index;
-    int64_t creation_time, access_time, write_time, change_time;
-    uint64_t allocation_size, size;
-    uint32_t attributes, reparse_tag, links;
-    uint32_t flags, uid, gid, mode, device_major, device_minor, reserved;
-} wani_file_stat_lx;
 /* Opaque volume and file identities for an open object. Compare for equality. */
 typedef struct wani_file_identity {
     uint64_t volume;
     uint8_t file[16];
 } wani_file_identity;
-#define WANI_MAX_VOLUME_LABEL 256u
-typedef struct wani_volume_info {
-    int64_t creation_time;
-    uint32_t serial;
-    uint16_t label_units;
-    uint8_t supports_objects, reserved;
-    uint16_t label[WANI_MAX_VOLUME_LABEL];
-} wani_volume_info;
-#define WANI_MAX_FILESYSTEM_NAME 256u
+/* Facts for an ordinary file or directory. The guest supplies its device view. */
+typedef struct wani_file_stat {
+    wani_file_info info;
+    wani_file_identity identity;
+    uint64_t index;
+} wani_file_stat;
+#define WANI_FILESYSTEM_SPARSE 1u
+#define WANI_FILESYSTEM_READ_ONLY 2u
 typedef struct wani_filesystem_info {
-    uint32_t attributes, max_component_units;
-    uint16_t name_units, reserved;
-    uint16_t name[WANI_MAX_FILESYSTEM_NAME];
+    uint32_t features, max_component_units;
 } wani_filesystem_info;
+/* Filesystem capacity and caller limits, in allocation units. */
 typedef struct wani_volume_space {
-    uint64_t total_units, available_units;
+    uint64_t total_units, available_units, caller_total_units, caller_available_units;
     uint32_t sectors_per_unit, bytes_per_sector;
 } wani_volume_space;
-typedef struct wani_volume_full_space {
-    uint64_t total_units, caller_available_units, actual_available_units;
-    uint32_t sectors_per_unit, bytes_per_sector;
-} wani_volume_full_space;
-/* Counts are in allocation units. Pool and reservation counts may be zero. */
-typedef struct wani_volume_usage {
-    uint64_t total_units, available_units, pool_unavailable_units;
-    uint64_t caller_total_units, caller_available_units, caller_pool_unavailable_units;
-    uint64_t used_units, reserved_units, storage_reserve_units;
-    uint64_t available_committed_units, pool_available_units;
-    uint32_t sectors_per_unit, bytes_per_sector;
-} wani_volume_usage;
 /* Sector sizes and alignment offsets in bytes. Unknown offsets are UINT32_MAX.
  * Flags describe sector and partition alignment and storage capabilities. */
 typedef struct wani_volume_sectors {
     uint32_t logical_bytes, atomic_bytes, performance_bytes, filesystem_atomic_bytes;
     uint32_t flags, sector_offset, partition_offset;
 } wani_volume_sectors;
-/* The volume label query is required. The filesystem query has its own status. */
+/* The volume serial query is required. The filesystem query has its own status. */
 typedef struct wani_volume_attributes {
-    wani_volume_info volume;
+    uint32_t serial, filesystem_status;
     wani_filesystem_info filesystem;
-    uint32_t filesystem_status;
 } wani_volume_attributes;
 WANI_IMPORT("volume_query") uint32_t wani_volume_query(uint32_t handle, uint32_t kind, void* result);
 /* Counted UTF-16 name within the grant, starting with a separator. */
@@ -337,22 +295,22 @@ WANI_IMPORT("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_
 WANI_IMPORT("file_flush") uint32_t wani_file_flush(uint32_t handle, uint32_t mode);
 /* Try to lock a byte range immediately, or release an exact range. */
 WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
-/* See wani_directory_class_supported for record classes. Mask length is in UTF-16 bytes.
- * Flags occupy bits 0..3 and the record class occupies bits 8..15.
- * Mask presence is explicit. PEEK leaves the persistent cursor unchanged.
- * Success and BUFFER_OVERFLOW copy returned bytes; count is always written.
- * An empty path with OPEN_DIRECTORY opens the grant root with a fresh cursor. */
+/* Return complete directory entries. Capacity is between MIN_BATCH_BYTES and
+ * MAX_TRANSFER_BYTES. A nonempty mask supplies a UTF-16 component filter.
+ * PEEK reads from the start with an independent filter and preserves the
+ * cursor. Duplicated handles share the cursor. Count is written after dispatch. */
 WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
     uint32_t options, const uint16_t* mask, uint32_t mask_bytes,
     void* buffer, uint32_t capacity, uint32_t* transferred);
-/* arguments_size writes argc and the size of the NUL-separated UTF-8 block.
- * arguments_get copies that block, including argv[0] and every terminator.
- * An insufficient capacity returns INVALID_PARAMETER without changing memory.
- */
-WANI_IMPORT("arguments_size") uint32_t wani_arguments_size(uint32_t* count, uint32_t* bytes);
-WANI_IMPORT("arguments_get") uint32_t wani_arguments_get(char* buffer, uint32_t capacity);
-/* The launcher's UTF-8 environment block. Zero capacity queries its size. */
-WANI_IMPORT("environment_get") uint32_t wani_environment_get(char* buffer, uint32_t capacity, uint32_t* bytes);
+#define WANI_STARTUP_ARGUMENTS 1u
+#define WANI_STARTUP_ENVIRONMENT 2u
+typedef struct wani_startup_block {
+    uint32_t count, bytes;
+} wani_startup_block;
+/* Query or copy a NUL-separated UTF-8 block. Capacity zero requests its size.
+ * The argument count includes argv[0]. The environment count is zero. */
+WANI_IMPORT("startup_read") uint32_t wani_startup_read(uint32_t kind, char* buffer,
+    uint32_t capacity, wani_startup_block* info);
 /* Opaque identifier of the current guest process. */
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
 /* End the current guest with a 32-bit application exit code. */
@@ -371,13 +329,15 @@ typedef struct wani_process_cycles {
     uint64_t total, sample;
 } wani_process_cycles;
 WANI_IMPORT("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycles* cycles);
-/* Session quota and bytes currently charged to guest mappings. */
+#define WANI_MEMORY_NATIVE_ADDRESS 1u
+#define WANI_MEMORY_PAGE_PROTECTION 2u
+#define WANI_MEMORY_SECTION_VIEWS 4u
+#define WANI_MEMORY_COUNTED_TRANSFER 8u
+/* Commitment limits, current and peak charge, and memory features. */
 typedef struct wani_memory_usage {
-    uint32_t limit_bytes, committed_bytes;
+    uint32_t limit_bytes, committed_bytes, peak_bytes, features;
 } wani_memory_usage;
 WANI_IMPORT("memory_usage") uint32_t wani_get_memory_usage(wani_memory_usage* result);
-/* Highest number of bytes charged to guest mappings during the session. */
-WANI_IMPORT("memory_peak") uint32_t wani_get_memory_peak(uint32_t* bytes);
 
 /* VM records use the same layout for both guest address widths. */
 typedef struct wani_vm_region {
@@ -397,8 +357,9 @@ WANI_IMPORT("vm_pin") uint32_t wani_vm_pin(wani_vm_range* range, uint32_t lock);
 WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
 WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
 WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
-/* Check both complete guest ranges before copying. Overlapping ranges are allowed. */
-WANI_IMPORT("vm_copy") uint32_t wani_copy_guest_memory(void* destination, const void* source, uintptr_t bytes);
+/* Require the source range to be readable. Copy up to the writable prefix. */
+WANI_IMPORT("vm_transfer") uint32_t wani_vm_transfer(void* destination, const void* source,
+    uintptr_t bytes, uint64_t* copied);
 /* File zero creates a page-file section. A nonzero file ID requests a read-only section. */
 WANI_IMPORT("section_create") uint32_t wani_section_create(uint64_t bytes, uint32_t protect,
     uint32_t access, uint32_t file, uint32_t* id);
@@ -447,10 +408,10 @@ WANI_IMPORT("thread_exit") void wani_thread_exit(uint32_t exit_code);
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
 /* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
-WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, const void* buffer,
+WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, uint32_t encoding, const void* buffer,
     uint32_t length, uint32_t* transferred);
 /* Read the granted stdin stream. A zero capacity checks the grant without reading. */
-WANI_IMPORT("stream_read") uint32_t wani_stream_read(void* buffer, uint32_t capacity, uint32_t* transferred);
+WANI_IMPORT("stream_read") uint32_t wani_stream_read(uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
 /* Stream 0 is stdin, 1 is stdout, and 2 is stderr. */
 WANI_IMPORT("stream_kind") uint32_t wani_stream_kind(uint32_t stream, uint32_t* kind);
 typedef struct wani_terminal_extent {
@@ -461,23 +422,7 @@ typedef struct wani_terminal_screen {
     int16_t left, top, right, bottom;
     uint16_t attributes, reserved;
 } wani_terminal_screen;
-typedef struct wani_terminal_screen_ex {
-    wani_terminal_screen screen;
-    uint16_t popup_attributes, fullscreen;
-    uint32_t colors[16];
-} wani_terminal_screen_ex;
-typedef struct wani_terminal_cursor {
-    uint32_t size_percent, visible;
-} wani_terminal_cursor;
 WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
-typedef struct wani_terminal_event {
-    uint16_t type, reserved;
-    uint32_t payload[4];
-} wani_terminal_event;
-WANI_IMPORT("terminal_read") uint32_t wani_terminal_read(uint32_t mode, void* buffer, uint32_t capacity,
-    uint32_t* transferred);
-WANI_IMPORT("terminal_write") uint32_t wani_terminal_write(uint32_t stream, uint32_t encoding,
-    const void* buffer, uint32_t length, uint32_t* transferred);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

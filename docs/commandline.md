@@ -4,7 +4,7 @@ WANI supports C command-line applications with arguments, Win32 file access, opt
 
 `wani run module.wasm input output [runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero is the module path supplied to the command. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
 
-SDK startup uses the internal `arguments_size` and `arguments_get` imports to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Both standard C main forms are supported through Clang's wasm entry symbols. The compiler uses hosted C entry lowering without linking a host C runtime. All external calls still require an explicit implementation.
+SDK startup uses the internal `startup_read` import with the argument selector to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Both standard C main forms are supported through Clang's wasm entry symbols. The compiler uses hosted C entry lowering without linking a host C runtime. All external calls still require an explicit implementation.
 
 `GetCommandLineW` returns a stable UTF-16 string built from those original
 guest arguments using Windows quoting rules. The program argument is the module
@@ -61,14 +61,6 @@ existing input mode, which controls line editing and echo. Pass null for
 the `ReadConsole` input control. The per-call limit is 32,768 UTF-16 code
 units or 65,536 bytes. Zero-length reads consume no input.
 
-For event-based input, use `GetNumberOfConsoleInputEvents` to count pending
-records. `PeekConsoleInputW/A` returns available records without consuming
-them and returns zero records for an empty queue. `ReadConsoleInputW/A`
-consumes records and waits for input when the queue is empty. The session
-deadline applies to that wait. Each call accepts up to 3,276 records.
-The W forms return Unicode key characters. The A forms use the console
-input code page.
-
 `GetFileType` distinguishes disk files, pipes, and character devices on
 open standard stream handles. Unavailable or closed stream handles report
 `FILE_TYPE_UNKNOWN` and `ERROR_INVALID_HANDLE`.
@@ -81,13 +73,9 @@ up to 32,768 UTF-16 code units or 65,536 ANSI bytes. Text output uses the
 shared standard-output budget. For a file or pipe, use `WriteFile` to write
 the byte encoding chosen by the application.
 
-`GetConsoleScreenBufferInfo` and `GetConsoleScreenBufferInfoEx` report the
-buffer size, cursor position, viewport, and text attributes for an inherited
-stdout or stderr console handle. Set `cbSize` to `sizeof(CONSOLE_SCREEN_BUFFER_INFOEX)`
-for the extended query, which also returns the palette and popup attributes.
-`GetConsoleCursorInfo` reports the cursor size and visibility.
-`GetLargestConsoleWindowSize` reports the host's maximum window size in
-character cells.
+`GetConsoleScreenBufferInfo` reports the buffer size, cursor position,
+maximum window extent, viewport, and text attributes for an inherited stdout
+or stderr console handle.
 
 Use `SetStdHandle` to bind a guest handle to standard input, standard output,
 or standard error. `SetStdHandleEx` can also return the previous binding.

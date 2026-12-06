@@ -28,6 +28,9 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
   arithmetic overflow, and source/destination preflight failures. A matrix of
   overlap directions, offsets, and lengths compares same-view and aliased-view
   copies with an independent source-snapshot model.
+- `win32_application` checks counted process memory transfers in both guest
+  widths. Exact boundary fits complete, unreadable sources leave the destination
+  intact, and destination faults return a count for the bytes copied.
 - `native_virtual_memory` checks helper access faults and guard faults, and
   confirms that host output faults propagate. `aot_worker` checks the helper
   fault boundary in the NT-only worker and alias visibility in raw Wasm under
@@ -54,7 +57,7 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Process sandbox | `worker_sandbox`: LPAC file, process, and handle access checks in both worker launch paths, automatic and fixed mappings, and map-read only access to a broker-granted private file section |
 | Controlled host NT reuse | Windows backend uses relative `NtCreateFile`, `NtReadFile`, and `NtWriteFile`; ordinary host errors pass through as NTSTATUS |
 | Explicit host boundary | Common broker and worker use `src/host/*.hpp`; Windows objects, startup, and execution mechanisms stay in `src/host/windows/`. See the [boundary contract](host-boundary.md) |
-| Internal guest ABI | `wani_v4`, width-specific guest pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
+| Internal guest ABI | `wani_v5`, width-specific guest pointers, bounded sequenced records, typed metadata selectors, combined records compared with their individual queries in `runtime` |
 | File capabilities | `file_authority`: rights, output share limits, stale handles, traversal, alternate streams, junctions, hard links, concurrent directory replacement, zero-byte extent and offset boundaries, unaligned UTF-16 masks, rejected-query cursor preservation, and range-lock quota and lifetime |
 | Section views and metadata | `file_authority`: file extent, page quota, and native section rights. `wasm64_guest_sdk`: fixed addresses, partial tail pages, alias lifetime, copy-on-write isolation, protection, placeholder reuse, section query rights and lengths, anonymous and file view flushes, and broker grant limits |
 | Guest threads and synchronization | `guest_sdk` and `wasm64_guest_sdk`: NT and Win32 creation, process access checks, thread IDs and exit codes, exact query buffer sizes, affinity validation, scheduler yields, timed waits, TEB and TLS isolation, critical sections, concurrent heap use and writes through duplicate file handles, and process exit from a secondary thread. `aot_worker`: Wasm atomic wait and notify across threads |

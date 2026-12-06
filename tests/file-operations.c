@@ -7,6 +7,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#ifndef __wasm__
+NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE, const void*, ULONG, void*, SIZE_T, SIZE_T*);
+#endif
 
 typedef struct CopyTrace {
     DWORD start, chunks, finish;
@@ -423,14 +426,8 @@ static int check_virtual_memory_handles(void)
     const SIZE_T prefix = offsetof(WIN32_MEMORY_REGION_INFORMATION, CommitSize);
     CHECK(!QueryVirtualMemoryInformation(query, base + page, MemoryRegionInfo, &region, sizeof(region) - 1, &returned) &&
         GetLastError() == ERROR_BAD_LENGTH && returned == 99 && region.CommitSize == 123);
-#ifdef __wasm__
-    CHECK(NtQueryVirtualMemory(query, base + page, MemoryRegionInformation, &region, prefix + 1, &returned) == 0);
-#else
-    typedef NTSTATUS (NTAPI *QueryMemoryFn)(HANDLE, const void*, int, void*, SIZE_T, SIZE_T*);
-#pragma warning(suppress:4191)
-    const QueryMemoryFn query_memory = (QueryMemoryFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryVirtualMemory");
-    CHECK(query_memory && query_memory(query, base + page, 3, &region, prefix + 1, &returned) == 0);
-#endif
+    CHECK(NtQueryVirtualMemory(query, base + page, 3 /* MemoryRegionInformation */,
+        &region, prefix + 1, &returned) == 0);
     CHECK(returned == prefix && region.CommitSize == 123 && region.RegionSize == 3 * page);
     CHECK(QueryVirtualMemoryInformation(query, base + 1, MemoryRegionInfo, &region, sizeof(region), &returned) &&
         returned == sizeof(region) && region.AllocationBase == base && region.AllocationProtect == PAGE_NOACCESS &&
@@ -480,9 +477,20 @@ static int check_process_memory_copy(void)
     CHECK(!ReadProcessMemory(reader, end + 1, output, sizeof(output), &copied) &&
         GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
     CHECK(output[0] == 13 && output[1] == 47 && output[2] == 191);
-    CHECK(!WriteProcessMemory(writer, end + 1, input, sizeof(input), &copied) &&
-        GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
-    CHECK(end[0] == 13 && end[1] == 13 && end[2] == 47);
+    const unsigned char pattern[] = {23, 53, 79, 107, 151};
+    CHECK(!WriteProcessMemory(writer, end + 1, pattern, 3, &copied) &&
+        GetLastError() == ERROR_PARTIAL_COPY && copied == 2);
+    CHECK(end[0] == 13 && end[1] == 23 && end[2] == 53);
+    for (SIZE_T size = 4; size <= sizeof(pattern); ++size) {
+        end[0] = end[1] = end[2] = 0;
+        CHECK(!ReadProcessMemory(reader, pattern, end, size, &copied) &&
+            GetLastError() == ERROR_PARTIAL_COPY && copied == 3);
+        CHECK(end[0] == 23 && end[1] == 53 && end[2] == 79);
+        end[0] = end[1] = end[2] = 0;
+        CHECK(!WriteProcessMemory(writer, end, pattern, size, &copied) &&
+            GetLastError() == ERROR_PARTIAL_COPY && copied == 3);
+        CHECK(end[0] == 23 && end[1] == 53 && end[2] == 79);
+    }
     CHECK(!ReadProcessMemory(reader, end, (void*)UINTPTR_MAX, 1, &copied) &&
         GetLastError() == ERROR_PARTIAL_COPY && copied == 0);
 #endif

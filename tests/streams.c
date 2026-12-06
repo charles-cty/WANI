@@ -43,7 +43,7 @@ static int check_disk_input(HANDLE input)
     return 0;
 }
 
-static int check_screen(HANDLE output, HANDLE error)
+static int check_screen(HANDLE output)
 {
     CONSOLE_SCREEN_BUFFER_INFO screen;
     if (!GetConsoleScreenBufferInfo(output, &screen) || screen.dwSize.X != 80 || screen.dwSize.Y != 25 ||
@@ -51,19 +51,6 @@ static int check_screen(HANDLE output, HANDLE error)
         screen.wAttributes != (FOREGROUND_GREEN | BACKGROUND_BLUE) ||
         screen.srWindow.Right - screen.srWindow.Left + 1 != 80 ||
         screen.srWindow.Bottom - screen.srWindow.Top + 1 != 25) return 124;
-    CONSOLE_SCREEN_BUFFER_INFOEX extended = {0};
-    extended.dwSize.X = 99;
-    if (GetConsoleScreenBufferInfoEx(error, &extended) || GetLastError() != ERROR_INVALID_PARAMETER ||
-        extended.dwSize.X != 99) return 125;
-    extended.cbSize = sizeof(extended);
-    if (!GetConsoleScreenBufferInfoEx(error, &extended) || extended.cbSize != sizeof(extended) ||
-        extended.dwSize.X != screen.dwSize.X || extended.dwSize.Y != screen.dwSize.Y ||
-        extended.dwCursorPosition.X != 11 || extended.dwCursorPosition.Y != 4 ||
-        extended.wAttributes != screen.wAttributes || extended.ColorTable[0] == extended.ColorTable[15]) return 126;
-    CONSOLE_CURSOR_INFO cursor;
-    if (!GetConsoleCursorInfo(error, &cursor) || cursor.dwSize != 37 || cursor.bVisible) return 127;
-    const COORD largest = GetLargestConsoleWindowSize(output);
-    if (largest.X <= 0 || largest.Y <= 0) return 128;
     return 0;
 }
 
@@ -76,51 +63,18 @@ int main(int argc, char** argv)
     if (argv[1][0] == 'f') return check_disk_input(GetStdHandle(STD_INPUT_HANDLE));
     if (argv[1][0] == 't') {
         if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;
-        if (GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &count) ||
-            GetLastError() != ERROR_INVALID_HANDLE) return 115;
         DWORD mode;
         if (!GetConsoleMode(output, &mode)) return 60 + GetLastError();
         if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
         const UINT code_page = GetConsoleOutputCP();
         if (!code_page) return 49;
-        const int screen_error = check_screen(output, error);
+        const int screen_error = check_screen(output);
         if (screen_error) return screen_error;
         const WCHAR wide[] = L"WANI-W-\x03a9-\x4e2d\r\n";
         if (!WriteConsoleW(output, wide, ARRAYSIZE(wide) - 1, &count, NULL) || count != ARRAYSIZE(wide) - 1) return 50;
         const char narrow[] = "WANI-A\r\n";
         if (!WriteConsoleA(error, narrow, sizeof(narrow) - 1, &count, NULL) || count != sizeof(narrow) - 1) return 51;
         if (!CloseHandle(output) || GetConsoleOutputCP() != code_page) return 56;
-        return 0;
-    }
-    if (argv[1][0] == 'e') {
-        const BOOL timeout = argv[1][6] == '-';
-        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-        INPUT_RECORD events[2];
-        DWORD pending;
-        if (timeout) {
-            const char marker[] = "EVENT-TIMEOUT-READY\r\n";
-            if (!WriteConsoleA(output, marker, sizeof(marker) - 1, &count, NULL)) return 116;
-            ReadConsoleInputW(input, events, ARRAYSIZE(events), &count);
-            return 117;
-        }
-        if (!GetNumberOfConsoleInputEvents(input, &pending) || pending != 3) return 118;
-        if (!PeekConsoleInputW(input, events, ARRAYSIZE(events), &count) || count != 2 ||
-            !GetNumberOfConsoleInputEvents(input, &pending) || pending != 3) return 119;
-        if (events[0].EventType != KEY_EVENT || !events[0].Event.KeyEvent.bKeyDown ||
-            events[0].Event.KeyEvent.uChar.UnicodeChar != 0x03a9 ||
-            events[0].Event.KeyEvent.wRepeatCount != 3 || events[0].Event.KeyEvent.dwControlKeyState != SHIFT_PRESSED)
-            return 120;
-        if (!ReadConsoleInputW(input, events, ARRAYSIZE(events), &count) || count != 2 ||
-            events[0].EventType != KEY_EVENT || events[0].Event.KeyEvent.uChar.UnicodeChar != 0x03a9 ||
-            events[1].EventType != MOUSE_EVENT || events[1].Event.MouseEvent.dwMousePosition.X != 7 ||
-            events[1].Event.MouseEvent.dwMousePosition.Y != 4 || events[1].Event.MouseEvent.dwEventFlags != DOUBLE_CLICK)
-            return 121;
-        if (!PeekConsoleInputA(input, events, ARRAYSIZE(events), &count) || count != 1 ||
-            events[0].EventType != KEY_EVENT || events[0].Event.KeyEvent.uChar.AsciiChar != 'q' ||
-            !ReadConsoleInputA(input, events, ARRAYSIZE(events), &count) || count != 1 ||
-            events[0].Event.KeyEvent.uChar.AsciiChar != 'q') return 122;
-        if (!PeekConsoleInputW(input, events, ARRAYSIZE(events), &count) || count ||
-            !GetNumberOfConsoleInputEvents(input, &pending) || pending) return 123;
         return 0;
     }
     if (argv[1][0] == 'r') {
@@ -134,8 +88,6 @@ int main(int argc, char** argv)
         screen.dwSize.X = 91;
         if (GetConsoleScreenBufferInfo(output, &screen) || GetLastError() != ERROR_INVALID_HANDLE ||
             screen.dwSize.X != 91) return 129;
-        const COORD largest = GetLargestConsoleWindowSize(output);
-        if (largest.X || largest.Y || GetLastError() != ERROR_INVALID_HANDLE) return 130;
         return 0;
     }
     if (argv[1][0] == 'c' && argv[1][1] == 'o') {

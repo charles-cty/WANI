@@ -27,15 +27,15 @@ and batching.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 74 `wani_v4` function imports.
-The C++ worker binds 66 and the Rust thread module binds eight. A module can
-also import shared memory as `wani_v4.memory` and export it as `memory`.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 68 `wani_v5` function imports.
+The C++ worker binds 60 and the Rust thread module binds eight. A module can
+also import shared memory as `wani_v5.memory` and export it as `memory`.
 Modules that import `thread_spawn` require this shared memory. See
 [native address memory](native-address-memory.md) for the module and thread
 startup requirements.
 
 Rebuild modules that use the earlier import module with the current SDK.
-Startup uses `arguments_size`, `arguments_get`, and `environment_get`. The
+Startup uses `startup_read` to retrieve arguments and the environment. The
 guest NT and Win32 adapters use the other imports for file, directory, stream,
 clock, process, virtual memory, thread, synchronization, entropy, and text
 operations.
@@ -53,15 +53,12 @@ encoded as an unsigned 32-bit value.
 | `close` | Release the session-local handle |
 | `file_duplicate` | Issue another handle with the same authority to an open file or directory |
 | `file_reopen` | Reopen the same ordinary file for authorized reads or metadata with independent state |
-| `arguments_size` | Read the argument count and encoded block size |
-| `arguments_get` | Copy the NUL-separated UTF-8 argument block |
-| `environment_get` | Query or copy the UTF-8 environment block supplied by the launcher |
+| `startup_read` | Query or copy the NUL-separated UTF-8 argument or environment block supplied by the launcher |
 | `process_id` | Read the identifier of the current guest process |
 | `process_exit` | End the current guest with a 32-bit exit code |
 | `process_times` | Read creation time and cumulative CPU time for the current guest process |
 | `process_cycles` | Read cumulative CPU cycles and the host cycle counter at the sample for the current guest process |
-| `memory_usage` | Read the session's linear-memory quota and backed bytes |
-| `memory_peak` | Read the maximum charge to guest mappings over the session |
+| `memory_usage` | Read the session memory quota, current and peak charge, and memory features |
 | `vm_allocate` | Reserve or commit pages in the guest address space |
 | `vm_free` | Decommit pages or release a reservation |
 | `vm_offer` | Offer complete unused private pages for reclamation under commitment pressure. Commit before reuse |
@@ -70,7 +67,7 @@ encoded as an unsigned 32-bit value.
 | `vm_reset` | Reset or discard pages while preserving their allocation |
 | `vm_query` | Query page state, protection, and allocation bounds |
 | `vm_readable` | Check whether the complete guest range is readable |
-| `vm_copy` | Copy between two guest ranges after checking both complete ranges. Overlapping ranges are allowed |
+| `vm_transfer` | Copy from a readable guest range into the writable prefix of another range and return the byte count |
 | `address_wait` | Compare a guest word and wait for a wake or timeout if it matches |
 | `address_wake` | Wake up to the specified number of waiters at one guest address |
 | `thread_spawn` | Start a secondary thread at a guest function with one argument |
@@ -83,15 +80,12 @@ encoded as an unsigned 32-bit value.
 | `thread_close` | Close a guest thread handle. A running thread continues until it exits |
 | `thread_exit` | End the calling thread with the supplied exit code |
 | `random_bytes` | Fill a validated guest buffer with bytes from the host's system random number generator |
-| `stream_write` | Write bytes to broker-owned stdout or stderr |
-| `stream_read` | Read bytes sequentially from standard input granted by the launcher |
+| `stream_write` | Write bytes or encoded terminal text to broker-owned stdout or stderr |
+| `stream_read` | Read bytes or encoded terminal text from standard input granted by the launcher |
 | `stream_kind` | Query whether a standard stream is a disk file, character device, or pipe |
-| `terminal_query` | Read the mode, code page, input event count, or screen state of a granted terminal |
-| `terminal_read` | Read text or read or peek input events from a granted standard input terminal |
-| `terminal_write` | Write text to a granted standard output terminal under the shared stream budget |
+| `terminal_query` | Read the mode, code page, or screen state of a granted terminal |
 | `file_name` | Query the normalized path of an open file or directory relative to its grant |
-| `path_info` | Query a fixed-size metadata record for a relative path under either grant |
-| `path_info_at` | Query the same records for a path relative to a directory listing handle |
+| `path_info` | Query metadata by path relative to a grant or an open directory listing handle |
 | `file_query` | Query fixed-size metadata for an open file or directory |
 | `volume_query` | Query fixed-size metadata for the volume of an open file or directory |
 | `file_set_basic` | Update basic attributes and timestamps together on a live writable output file |
@@ -109,7 +103,7 @@ encoded as an unsigned 32-bit value.
 | `view_flush` | Flush a byte range within one mapped file view |
 | `file_flush` | Flush a writable file with a selected cache scope |
 | `file_lock` | Try to lock a byte range immediately, or release an exact range |
-| `directory_query` | Read NT records from a granted directory using a bounded UTF-16 mask, with optional cursor updates |
+| `directory_query` | Read complete portable entries from a granted directory using a bounded UTF-16 mask, with optional cursor updates |
 | `clock_read` | Read UTC, monotonic time, or uptime and its tick rate |
 | `clock_wait` | Suspend guest execution for a duration or until a UTC deadline |
 | `clock_adjustment` | Read the host clock's periodic adjustment and interval |
@@ -134,15 +128,12 @@ file_copy_range(source:i32, destination:i32, source_offset:i64, destination_offs
 close(handle:i32) -> i32
 file_duplicate(handle:i32, handle_out:i32) -> i32
 file_reopen(handle:i32, mode:i32, handle_out:i32) -> i32
-arguments_size(count_out:i32, bytes_out:i32) -> i32
-arguments_get(buffer:i32, capacity:i32) -> i32
-environment_get(buffer:i32, capacity:i32, bytes_out:i32) -> i32
+startup_read(kind:i32, buffer:i32, capacity:i32, info_out:i32) -> i32
 process_id(id_out:i32) -> i32
 process_exit(code:i32) -> void
 process_times(times_out:i32) -> i32
 process_cycles(cycles_out:i32) -> i32
 memory_usage(usage_out:i32) -> i32
-memory_peak(bytes_out:i32) -> i32
 vm_allocate(range:i32, type:i32, protect:i32) -> i32
 vm_free(range:i32, type:i32) -> i32
 vm_offer(address:i32, bytes:i32) -> i32
@@ -151,7 +142,7 @@ vm_pin(range:i32, lock:i32) -> i32
 vm_reset(range:i32, discard:i32) -> i32
 vm_query(address:i32, region_out:i32) -> i32
 vm_readable(address:i32, bytes:i32) -> i32
-vm_copy(destination:i32, source:i32, bytes:i32) -> i32
+vm_transfer(destination:i32, source:i32, bytes:i32, copied_out:i32) -> i32
 address_wait(address:i32, expected:i64, bytes:i32, timeout_ns:i64, outcome_out:i32) -> i32
 address_wake(address:i32, count:i32, woken_out:i32) -> i32
 thread_spawn(function:i32, argument:i32, thread_id_out:i32) -> i32
@@ -164,15 +155,12 @@ thread_join(thread_id:i32, exit_code_out:i32) -> i32
 thread_close(thread_id:i32) -> i32
 thread_exit(exit_code:i32) -> void
 random_bytes(buffer:i32, length:i32) -> i32
-stream_write(stream:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
-stream_read(buffer:i32, capacity:i32, transferred_out:i32) -> i32
+stream_write(stream:i32, encoding:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
+stream_read(encoding:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
 stream_kind(stream:i32, kind_out:i32) -> i32
 terminal_query(stream:i32, kind:i32, result_out:i32) -> i32
-terminal_read(mode:i32, buffer:i32, capacity:i32, transferred_out:i32) -> i32
-terminal_write(stream:i32, encoding:i32, buffer:i32, length:i32, transferred_out:i32) -> i32
 file_name(handle:i32, buffer:i32, capacity_bytes:i32, name_bytes_out:i32) -> i32
-path_info(options:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
-path_info_at(directory:i32, kind:i32, path:i32, path_bytes:i32, info_out:i32) -> i32
+path_info(directory:i32, kind:i32, path:i32, path_bytes:i32, result_out:i32) -> i32
 file_query(handle:i32, kind:i32, result_out:i32) -> i32
 volume_query(handle:i32, kind:i32, result_out:i32) -> i32
 file_set_basic(handle:i32, update:i32) -> i32
@@ -203,7 +191,7 @@ text_convert(direction:i32, source:i32, source_bytes:i32, destination:i32, capac
 text_compare(ignore_case:i32, left:i32, left_units:i32, right:i32, right_units:i32, order_out:i32) -> i32
 ```
 
-The `vm_offer`, `vm_readable`, `vm_copy`, and `view_flush` lengths and the
+The `vm_offer`, `vm_readable`, `vm_transfer`, and `view_flush` lengths and the
 `thread_spawn` argument also use the guest pointer width. VM and section range
 records hold a little-endian 64-bit address and size in both guest widths. For
 `section_create`, file ID zero selects anonymous backing.
@@ -272,12 +260,16 @@ broker supplies the entire result in one response. An operation error preserves
 the guest buffer. No file or stream grant is required.
 
 The argument, environment, and standard-stream limits and semantics are defined
-in the [command-line contract](commandline.md). `environment_get` returns a
-byte count of zero when there are no startup variables. A nonempty block
-contains UTF-8 `name=value` entries separated by NUL and ends with a second
-NUL. Pass zero capacity to query the byte count. A nonzero capacity smaller
-than the block returns `STATUS_BUFFER_TOO_SMALL` and preserves both outputs.
-A successful copy returns the exact byte count and preserves unused capacity.
+in the [command-line contract](commandline.md). `startup_read` selects arguments
+with kind 1 and the environment with kind 2. It writes an 8-byte
+`wani_startup_block` with a 32-bit count followed by a 32-bit byte size. The
+argument count includes `argv[0]`; the environment count is zero. Argument
+strings are UTF-8 and NUL-terminated. An empty environment has zero bytes. A
+nonempty environment contains UTF-8 `name=value` entries separated by NUL and
+ends with a second NUL. Pass zero capacity to query the record without copying
+the block. A nonzero capacity smaller than the block returns
+`STATUS_BUFFER_TOO_SMALL` and preserves both outputs. A successful copy
+preserves unused capacity and writes the information record after the block.
 
 Stream identifiers 1 and 2 select
 stdout and stderr; they are separate from file handles and directory grants.
@@ -290,20 +282,22 @@ worker's process ID. It grants no process access.
 code through normal session completion. The broker releases open file handles
 as it does after `wani_main` returns.
 
-`memory_usage` writes two little-endian 32-bit byte counts. The first is the
-session's commitment quota. The second is the number of bytes charged to
-guest mappings in wasm64, or the complete linear memory length in wasm32.
-The worker reads both from the VM manager.
+`memory_usage` writes four little-endian 32-bit values in one snapshot. They
+give the commitment quota, current charge, peak charge, and supported memory
+features. In wasm32 the charge includes the complete linear memory length.
+Releasing or decommitting a wasm64 mapping reduces current charge and keeps
+the peak. A wasm32 release returns storage for reuse and keeps both counts.
+Both modes support counted transfers. wasm64 also reports native addresses,
+page protection and section views. The feature flags are defined in the
+guest ABI header.
 
-`memory_peak` writes one little-endian 32-bit count of bytes. The VM manager
-records the highest mapping charge when an operation increases it. Releasing
-or decommitting a wasm64 mapping reduces the current charge and preserves the
-peak. wasm32 release returns storage for reuse and preserves both counts.
-
-`vm_copy` runs inside the worker. It requires a readable source and a writable
-destination in managed guest memory. It holds the VM lock for validation and
-the copy. An inaccessible range returns `STATUS_ACCESS_VIOLATION` and preserves
-the destination. A zero length succeeds without accessing either address.
+`vm_transfer` holds the VM lock while it validates and copies managed
+guest memory. An inaccessible source returns `STATUS_PARTIAL_COPY` with a
+zero count. When only a prefix of the destination is writable, the transfer
+copies that prefix and returns `STATUS_PARTIAL_COPY`. The count is a
+little-endian 64-bit byte count in both guest modes. Guard pages end the valid
+range and keep their protection. Overlap is allowed. Wasm bulk instructions
+continue to validate both complete ranges before copying.
 
 `address_wait` compares a naturally aligned 1-, 2-, 4-, or 8-byte guest word
 with the low bytes of an expected value and enrolls the caller if they match.
@@ -358,39 +352,23 @@ input grant on first use and keeps the result for the session. Changing a
 slot can select a handle the guest already has. It leaves the broker's
 stream grants and budgets in effect.
 
-Terminal operations require an actual terminal. Stream 0 (stdin) requires
-`--console-input`. Queries accept any of the three stream numbers.
-Query selector 1 returns the Windows console mode. Selector 2 returns the
-input or output code page for the selected stream. Selector 3 counts pending
-input events and accepts only stream 0. On failure, the result word is
-preserved. `terminal_read` uses stream 0. Terminal writes accept
-stream 1 (stdout) or 2 (stderr) and share the cumulative byte-stream output
-budget. Terminal reads and writes use encoding 1 for bytes in the terminal
-code page and 2 for UTF-16LE. Lengths, capacities, and transfer results count
-bytes. UTF-16 lengths and capacities are even. The transfer limit is 65,536
-bytes. The broker checks the input grant before issuing a native read.
+The stream encoding selects raw bytes (0), terminal code-page bytes (1), or
+UTF-16LE terminal text (2). Encodings 1 and 2 require an actual terminal;
+terminal input also requires `--console-input`. Writes to stream 1 (stdout)
+or 2 (stderr) share the cumulative output budget across all encodings.
+Lengths, capacities, and transfer results count bytes. UTF-16 lengths and
+capacities are even. The transfer limit is 65,536 bytes. The broker checks
+the input grant before issuing a native read.
 
-Selectors 4 through 7 query inherited console output handles. Selector 4
-returns a 24-byte screen record with the buffer extent, cursor position,
-maximum window extent for the buffer, viewport edges, and text attributes.
-Each coordinate and edge is a signed 16-bit value in character cells.
-The viewport edges describe an inclusive rectangle. The text attributes
-and reserved zero that follow are unsigned 16-bit fields. Selector 5
-extends that record with 16-bit popup attributes and a 16-bit fullscreen
-flag followed by sixteen 32-bit palette entries in Windows `COLORREF`
-format. Selector 6 returns two 32-bit values for cursor size in percent
-and visibility. Selector 7 returns the maximum window extent as two
-signed 16-bit coordinates. The worker validates the complete output
-record before dispatch. Errors preserve that record.
-
-For event input, set bit 2 (4) in the read mode. Set bit 3 (8) to peek
-without blocking or consuming records. The capacity and transfer result must
-be multiples of 20 bytes. Each event has a little-endian 16-bit type, a zero
-16-bit reserved field, and a 16-byte payload. The payload uses the Windows
-`INPUT_RECORD` fields for key, mouse, resize, menu, and focus events. Unused
-bytes are zero. For ANSI key events the character is in the first byte of
-the character field. Without the peek bit, a read with nonzero capacity
-waits for a record under the session deadline.
+`terminal_query` accepts any of the three stream numbers for selector 1
+(Windows console mode) and selector 2 (input or output code page). Selector 4
+accepts output streams and returns a 24-byte screen record with the buffer
+extent, cursor position, maximum window extent for the buffer, viewport edges,
+and text attributes. Each coordinate and edge is a signed 16-bit value in
+character cells. The viewport edges describe an inclusive rectangle. The text
+attributes and reserved zero that follow are unsigned 16-bit fields. The
+worker validates the complete output record before dispatch. Errors preserve
+the result.
 
 `file_query` and `volume_query` take an open session handle and a selector
 from `guest_abi.h`. Selectors are specific to each import. An unknown selector
@@ -407,9 +385,8 @@ unaligned. A failed request preserves it.
 | `WANI_FILE_COMPRESSION` (5) | `wani_file_storage` with stored size, compression format, and unit, chunk, and cluster shifts | 24 |
 | `WANI_FILE_SUMMARY` (6) | `wani_file_summary` with basic metadata, index, and alignment | 80 |
 | `WANI_FILE_SUMMARY_WITH_VOLUME` (7) | Same summary with the 32-bit volume serial number when available | 80 |
-| `WANI_FILE_STAT` (8) | `wani_file_stat` with sizes, timestamps, attributes, link count, file IDs, and volume and device information | 104 |
+| `WANI_FILE_STAT` (8) | `wani_file_stat` with basic file facts and the 64-bit index and volume and file identities | 88 |
 | `WANI_FILE_CASE_SENSITIVITY` (9) | A 32-bit flags word with bit 0 set for a case-sensitive directory | 4 |
-| `WANI_FILE_STAT_LX` (10) | `wani_file_stat_lx` with file stat fields and optional Linux metadata | 96 |
 | `WANI_FILE_LINKS` (12) | `wani_file_links` with accessible and total link counts, deletion and directory flags, and a zero reserved field | 12 |
 
 The remote protocol selector forwards the filesystem's status for local
@@ -422,48 +399,46 @@ metadata, and alignment to succeed. The serial field is zero when omitted or
 when the optional volume query fails. The guest uses the summary for
 `FileAllInformation` and includes the volume serial for
 `GetFileInformationByHandle`, with one broker round trip for each call.
-The stat records each carry metadata from one native query and have a zero
-reserved field. The guest supplies its access mask when it constructs
-`FileStatInformation` or `FileStatLxInformation`. In the LX record, flag
-bits 0 through 3 indicate the presence of UID, GID, mode, and device IDs,
-respectively. Bit 4 indicates a case-sensitive directory. Absent fields
-are zero. To query LX data, the Windows backend opens the same object with
-EA read access for the duration of the query.
+The Windows backend obtains stat facts with one native query. The guest
+builds `FileStatInformation` and `FileStatBasicInformation` from those facts
+and supplies its own access mask and device information.
 
 | Volume selector | Result | Bytes |
 | --- | --- | ---: |
-| `WANI_VOLUME_INFO` (1) | `wani_volume_info` with creation time, serial, object support, and counted UTF-16 label | 528 |
-| `WANI_VOLUME_FILESYSTEM` (2) | `wani_filesystem_info` with attribute flags, maximum component length, and counted UTF-16 name | 524 |
-| `WANI_VOLUME_SPACE` (3) | `wani_volume_space` with total and available allocation units and sector geometry | 24 |
-| `WANI_VOLUME_USAGE` (4) | `wani_volume_usage` with volume and caller views, quota, reserve and pool counts, and sector geometry | 96 |
+| `WANI_VOLUME_SERIAL` (1) | A 32-bit volume serial number | 4 |
+| `WANI_VOLUME_FILESYSTEM` (2) | `wani_filesystem_info` with feature flags and maximum component length | 8 |
+| `WANI_VOLUME_SPACE` (3) | `wani_volume_space` with total and available allocation units for the volume and caller, plus allocation geometry | 40 |
 | `WANI_VOLUME_SECTORS` (6) | `wani_volume_sectors` with logical and physical sector sizes, NT storage flags, and sector and partition alignment offsets | 28 |
-| `WANI_VOLUME_ATTRIBUTES` (7) | `wani_volume_attributes` with volume information, filesystem attributes, and the separate filesystem query status | 1056 |
-| `WANI_VOLUME_FULL_SPACE` (8) | `wani_volume_full_space` with total units, caller-available units, actual free units, and sector geometry | 32 |
+| `WANI_VOLUME_ATTRIBUTES` (7) | `wani_volume_attributes` with the serial, filesystem query status, and filesystem facts | 16 |
 
-Volume labels and filesystem names fit up to 256 UTF-16 code units. Sector
-sizes and offsets are in bytes. An unknown offset is `UINT32_MAX`. Available
-space and filesystem features describe the backing volume. The broker enforces
+The guest supplies `WANI` as the volume label and filesystem name. Filesystem
+feature bits report sparse-file support (1) and a read-only backing volume
+(2). Sector sizes and offsets are in bytes. An unknown offset is `UINT32_MAX`.
+Available space and filesystem features describe the backing volume. The broker enforces
 the session write budget separately. The combined attributes query requires
-volume information to succeed and reports a separate NTSTATUS for filesystem
+the serial query to succeed and reports a separate NTSTATUS for filesystem
 attributes. Wine uses this result when `GetVolumeInformationByHandleW` asks
 for both groups, so it can preserve the first group's outputs if the second
 group fails or has a short buffer.
 
-`path_info` uses bits 0 through 15 of `options` for the grant ID. Bits 16
-through 31 select `WANI_PATH_BASIC` (0), `WANI_FILE_COMPRESSION` (5),
-`WANI_FILE_STAT` (8), `WANI_FILE_CASE_SENSITIVITY` (9), or
-`WANI_FILE_STAT_LX` (10). Basic returns
-`wani_file_info`. The other selectors return the same records as `file_query`.
-`path_info_at` takes a full session handle ID and the same selector in a
-separate argument. The handle must name a directory opened for listing.
+The guest uses the capacity record to build the three NT volume size records.
+The guest describes one allocation pool and reports zero in the storage pool
+and reserve fields. Capacity and available space are available separately for
+the caller and the volume.
+
+`path_info` takes a grant ID or a full session directory handle, with a
+separate result selector. Use `WANI_FILE_BASIC` (1) to get `wani_file_info`.
+`WANI_FILE_COMPRESSION` (5), `WANI_FILE_STAT` (8),
+and `WANI_FILE_CASE_SENSITIVITY` (9) return the
+same records as `file_query`. A directory handle must have listing access.
 The broker keeps that directory and its ancestors open without delete sharing
 for the lifetime of the handle. A metadata-only directory handle can query
 its own records through `file_query` and `volume_query`.
 
-Both imports use the same broker request. UTF-8 paths use the same components
-as `open`. An empty path selects the starting directory. A trailing slash or
-backslash requires a directory. The broker opens the object with metadata
-access, queries it, and closes it within the request. The query consumes no
+UTF-8 paths use the same components as `open`. An empty path selects the
+starting directory. A trailing slash or backslash requires a directory. The
+broker opens the object with metadata access, queries it, and closes it
+within the request. The query consumes no
 session handle. The worker validates both buffers and copies the path before
 writing the result. A failed query preserves the destination.
 
@@ -540,13 +515,15 @@ to the writable output handle.
 
 Open mode 3 opens existing directories under either grant; an empty path opens
 the grant root with a new independent cursor. Directory queries accept a mask
-of at most 510 UTF-16 bytes and at most 65,536 output bytes. Options encode
-the NT record class in bits 8–15 and use bits 0–3 for single-entry, restart,
-mask presence, and querying without updating the cursor. Returned records
-contain no host pointers. Success and buffer-overflow results copy the
+of at most 510 UTF-16 bytes and a capacity from 640 through 65,536 bytes.
+Options use bit 0 to restart and bit 1 to query without updating the cursor.
+A nonempty mask supplies a filter. Each complete portable entry has a
+112-byte `wani_directory_entry`, its counted UTF-16 name, and zero padding
+to an 8-byte boundary. Entries contain no host pointers. Success copies the
 returned bytes. Other dispatched errors preserve the buffer and write a zero
-count. See [directory enumeration](directory-enumeration.md) for the twelve
-supported record classes and cursor semantics.
+count. The guest formats the twelve NT record classes from these facts and
+shares buffered entries across duplicate handles. See
+[directory enumeration](directory-enumeration.md) for cursor semantics.
 
 `clock_read` writes two little-endian signed 64-bit fields, ticks and ticks
 per second. Modes 1 and 2 read standard and precise UTC respectively, at

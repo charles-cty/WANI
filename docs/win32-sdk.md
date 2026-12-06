@@ -384,12 +384,8 @@ with `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` returns
 
 `GetFileInformationByName` queries a file or directory under either grant
 without a guest handle. Use `FileStatByNameInfo`, `FileStatBasicByNameInfo`,
-`FileStatLxByNameInfo`, or `FileCaseSensitiveByNameInfo`. Include
-`winternl.h` for the stat record types. The LX record includes Linux file
-metadata when the filesystem reports it. Use `LxFlags` to identify the
-available fields. Direct NT callers can query the same LX record with
-`NtQueryInformationFile(FileStatLxInformation)` on a handle with
-`FILE_READ_EA`.
+or `FileCaseSensitiveByNameInfo`. Include `winternl.h` for the stat record
+types. WANI rejects the LX stat information class.
 `GetFileInformationByHandleEx(FileCaseSensitiveInfo)` returns the directory
 case-sensitivity flag from an open handle. These queries require a buffer
 at least as large as the selected record. A short buffer returns
@@ -631,8 +627,11 @@ a page locked more than once. Unlocking an unlocked page returns
 current guest process. Use the process pseudohandle or a guest process handle
 with `PROCESS_VM_READ` for reads. For writes through a regular handle, use
 `PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE`.
-An inaccessible range returns `ERROR_PARTIAL_COPY`, reports zero bytes, and
-preserves the destination. `FlushInstructionCache` checks the process handle
+An inaccessible source returns `ERROR_PARTIAL_COPY` and reports zero bytes.
+If the destination becomes inaccessible partway through the range, the
+operation copies and reports the writable prefix before returning the same
+error. Guard pages keep their protection during both operations.
+`FlushInstructionCache` checks the process handle
 and succeeds. The AOT runtime keeps executable code outside guest mappings.
 
 `PrefetchVirtualMemory` accepts a nonempty range list and flags 0 or 1.

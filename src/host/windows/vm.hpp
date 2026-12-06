@@ -59,13 +59,13 @@ public:
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
     bool can_access(std::uintptr_t address, std::size_t bytes, bool write);
-    void usage(std::size_t& budget, std::size_t& committed);
-    std::size_t peak_commitment();
+    wani_memory_usage usage();
     // Host buffers must be outside the guest mappings. These operations hold
     // the VM lock from validation through the final access.
     NTSTATUS read(std::uintptr_t address, void* output, std::size_t bytes);
     NTSTATUS write(std::uintptr_t address, const void* input, std::size_t bytes);
     NTSTATUS copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes);
+    NTSTATUS transfer(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes, std::size_t& copied);
     NTSTATUS fill(std::uintptr_t destination, unsigned char value, std::size_t bytes);
 
     NTSTATUS wait(std::uintptr_t address, std::uint64_t expected, std::uint32_t bytes,
@@ -97,6 +97,8 @@ private:
     NTSTATUS split(Region* region, std::uintptr_t boundary);
     NTSTATUS restore(Region* region);
     bool accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
+    std::size_t accessible_prefix(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const;
+    bool distinct_section_views(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes) const;
     void coalesce();
     void trim_placeholders();
     void cancel_offers(Region* region, std::uintptr_t address, std::size_t bytes);

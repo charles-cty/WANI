@@ -113,16 +113,16 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
         }
         case wani::Operation::directory_query: {
             // The output shares the transport buffer, so retain the mask first.
-            const std::vector<unsigned char> mask(payload.begin(), payload.begin() + request.length);
-            result = files.query_directory(request.handle, request.flags, mask.data(), request.length,
+            unsigned char mask[WANI_DIRECTORY_MAX_NAME_BYTES];
+            memcpy(mask, payload.data(), request.length);
+            result = files.query_directory(request.handle, request.flags, mask, request.length,
                 payload.data(), static_cast<std::uint32_t>(request.offset));
             payload_size = result.value;
             break;
         }
         case wani::Operation::path_info: {
             const std::string_view path(reinterpret_cast<char*>(payload.data()), request.length);
-            result = request.offset ? files.path_information_at(request.handle, path, request.flags, payload.data())
-                                    : files.path_information(request.handle, path, request.flags, payload.data());
+            result = files.path_information(request.handle, path, request.flags, payload.data());
             if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
             break;
         }

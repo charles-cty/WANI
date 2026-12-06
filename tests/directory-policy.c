@@ -69,6 +69,7 @@ int main(void)
     HANDLE search = FindFirstFileW(L"input/junction", &data);
     CHECK(search != INVALID_HANDLE_VALUE);
     CHECK(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    CHECK(data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT);
     CHECK(FindClose(search));
     CHECK(FindFirstFileW(L"input/junction/*", &data) == INVALID_HANDLE_VALUE);
     CHECK(FindFirstFileW(L"input/../external/*", &data) == INVALID_HANDLE_VALUE);
@@ -81,10 +82,6 @@ int main(void)
     stat.FileId.QuadPart = -1;
     CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatBasicByNameInfo, &stat, sizeof(stat)));
     CHECK(stat.FileId.QuadPart == -1);
-    FILE_STAT_LX_INFORMATION lx;
-    lx.FileId.QuadPart = -1;
-    CHECK(!GetFileInformationByName(L"output/junction/secret", FileStatLxByNameInfo, &lx, sizeof(lx)));
-    CHECK(lx.FileId.QuadPart == -1);
     HANDLE root = CreateFileW(L"input", GENERIC_READ, FILE_SHARE_READ, NULL,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     CHECK(root != INVALID_HANDLE_VALUE);

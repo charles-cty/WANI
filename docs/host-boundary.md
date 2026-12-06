@@ -28,7 +28,7 @@ while keeping WANI's operations above the native syscall layer.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the `wani_v4` imports. Guest pointers and
+It reduces those calls to the `wani_v5` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -136,8 +136,8 @@ the caller's output buffer. Existing metadata queries remain aggregated behind
 one guest request.
 
 The Windows build uses direct calls and link-time optimization. File and
-directory implementations consume the existing ABI types. There is no NT-to-new-
-format-to-NT conversion. This controls abstraction cost on Windows; the cost of
+directory implementations consume the existing ABI types. This controls
+abstraction cost on Windows; the cost of
 emulating NT behavior on another host depends on that host's mechanisms.
 
 Acceptance includes the existing native/WASM integration tests, quota and

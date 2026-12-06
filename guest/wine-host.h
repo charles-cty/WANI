@@ -23,12 +23,14 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
     ULONG* source_key, ULONG* destination_key, ULONG flags);
 LONG wani_process_base_priority(void);
 extern const ULONG_PTR wani_guest_affinity;
-static inline uint32_t wani_thread_handle_id(HANDLE handle)
-{
-    const uintptr_t value = (uintptr_t)handle;
-    return value > WANI_THREAD_HANDLE_BASE && value < WANI_PSEUDOHANDLE_BASE ?
-        (uint32_t)(value - WANI_THREAD_HANDLE_BASE) : 0;
-}
+typedef enum {
+    WANI_OBJECT_THREAD,
+    WANI_OBJECT_SECTION
+} WaniObjectType;
+typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
+NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
+    WaniObjectCreate create, const void* context, uint32_t* id, HANDLE* result);
+NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id);
 
 typedef struct {
     LONG state;

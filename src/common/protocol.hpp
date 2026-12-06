@@ -7,7 +7,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 8;
+constexpr std::uint32_t transport_version = 9;
 constexpr std::uint32_t max_module_bytes = 16 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -21,25 +21,21 @@ static_assert(sizeof(wani_zone_years) == 8);
 static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
-static_assert(sizeof(wani_terminal_event) == 20 && offsetof(wani_terminal_event, payload) == 4);
-static_assert(sizeof(wani_terminal_extent) == 4 && sizeof(wani_terminal_cursor) == 8);
-static_assert(sizeof(wani_terminal_screen) == 24 && sizeof(wani_terminal_screen_ex) == 92 &&
-    offsetof(wani_terminal_screen_ex, colors) == 28);
+static_assert(sizeof(wani_terminal_extent) == 4);
+static_assert(sizeof(wani_terminal_screen) == 24);
 static_assert(sizeof(wani_file_info) == 56);
+static_assert(sizeof(wani_directory_entry) == 112 && offsetof(wani_directory_entry, short_name) == 84);
 static_assert(sizeof(wani_file_standard) == 24 && offsetof(wani_file_standard, delete_pending) == 20);
-static_assert(sizeof(wani_file_stat) == 104 && offsetof(wani_file_stat, volume_serial) == 80);
-static_assert(sizeof(wani_file_stat_lx) == 96 && offsetof(wani_file_stat_lx, flags) == 68);
+static_assert(sizeof(wani_file_stat) == 88 && offsetof(wani_file_stat, identity) == 56 &&
+    offsetof(wani_file_stat, index) == 80);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
-static_assert(sizeof(wani_volume_info) == 528 && offsetof(wani_volume_info, label) == 16);
-static_assert(sizeof(wani_filesystem_info) == 524 && offsetof(wani_filesystem_info, name) == 12);
-static_assert(sizeof(wani_volume_space) == 24 && offsetof(wani_volume_space, sectors_per_unit) == 16);
-static_assert(sizeof(wani_volume_full_space) == 32 && offsetof(wani_volume_full_space, sectors_per_unit) == 24);
-static_assert(sizeof(wani_volume_usage) == 96 && offsetof(wani_volume_usage, sectors_per_unit) == 88);
+static_assert(sizeof(wani_filesystem_info) == 8);
+static_assert(sizeof(wani_volume_space) == 40 && offsetof(wani_volume_space, sectors_per_unit) == 32);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_summary) == 80 && offsetof(wani_file_summary, serial) == 72);
 static_assert(sizeof(wani_file_links) == 12 && offsetof(wani_file_links, delete_pending) == 8);
-static_assert(sizeof(wani_volume_attributes) == 1056 && offsetof(wani_volume_attributes, filesystem_status) == 1052);
+static_assert(sizeof(wani_volume_attributes) == 16 && offsetof(wani_volume_attributes, filesystem) == 8);
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
     offsetof(wani_file_basic_update, attributes) == 32);
 
@@ -207,14 +203,10 @@ inline bool valid_allocation_query(std::uint64_t offset, std::uint64_t length, s
 inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
 {
     if (operation == Operation::path_info) {
-        switch (kind) {
-        case WANI_PATH_BASIC: return sizeof(wani_file_info);
-        case WANI_FILE_COMPRESSION: return sizeof(wani_file_storage);
-        case WANI_FILE_STAT: return sizeof(wani_file_stat);
-        case WANI_FILE_STAT_LX: return sizeof(wani_file_stat_lx);
-        case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
-        }
-    } else if (operation == Operation::file_query) {
+        if (kind != WANI_FILE_BASIC && kind != WANI_FILE_COMPRESSION &&
+            kind != WANI_FILE_STAT && kind != WANI_FILE_CASE_SENSITIVITY) return 0;
+    }
+    if (operation == Operation::path_info || operation == Operation::file_query) {
         switch (kind) {
         case WANI_FILE_BASIC: return sizeof(wani_file_info);
         case WANI_FILE_IDENTITY: return sizeof(wani_file_identity);
@@ -224,7 +216,6 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_SUMMARY:
         case WANI_FILE_SUMMARY_WITH_VOLUME: return sizeof(wani_file_summary);
         case WANI_FILE_STAT: return sizeof(wani_file_stat);
-        case WANI_FILE_STAT_LX: return sizeof(wani_file_stat_lx);
         case WANI_FILE_CASE_SENSITIVITY: return sizeof(std::uint32_t);
         case WANI_FILE_LINKS: return sizeof(wani_file_links);
         case WANI_FILE_STANDARD: return sizeof(wani_file_standard);
@@ -232,11 +223,9 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         }
     } else if (operation == Operation::volume_query) {
         switch (kind) {
-        case WANI_VOLUME_INFO: return sizeof(wani_volume_info);
+        case WANI_VOLUME_SERIAL: return sizeof(std::uint32_t);
         case WANI_VOLUME_FILESYSTEM: return sizeof(wani_filesystem_info);
         case WANI_VOLUME_SPACE: return sizeof(wani_volume_space);
-        case WANI_VOLUME_FULL_SPACE: return sizeof(wani_volume_full_space);
-        case WANI_VOLUME_USAGE: return sizeof(wani_volume_usage);
         case WANI_VOLUME_SECTORS: return sizeof(wani_volume_sectors);
         case WANI_VOLUME_ATTRIBUTES: return sizeof(wani_volume_attributes);
         }
@@ -253,14 +242,9 @@ inline bool valid_stream_transfer(std::uint32_t encoding, std::uint32_t length)
 inline std::uint32_t stream_read_unit(std::uint32_t mode)
 {
     switch (mode) {
-    case 0:
+    case WANI_STREAM_BYTES:
     case WANI_TERMINAL_ANSI: return 1;
     case WANI_TERMINAL_UTF16: return sizeof(std::uint16_t);
-    case WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI:
-    case WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16:
-    case WANI_TERMINAL_EVENT | WANI_TERMINAL_ANSI | WANI_TERMINAL_PEEK:
-    case WANI_TERMINAL_EVENT | WANI_TERMINAL_UTF16 | WANI_TERMINAL_PEEK:
-        return sizeof(wani_terminal_event);
     default: return 0;
     }
 }
@@ -271,13 +255,16 @@ inline std::uint32_t terminal_query_size(std::uint32_t stream, std::uint32_t kin
     switch (kind) {
     case WANI_TERMINAL_MODE:
     case WANI_TERMINAL_CODE_PAGE: return sizeof(std::uint32_t);
-    case WANI_TERMINAL_EVENT_COUNT: return stream == 0 ? sizeof(std::uint32_t) : 0;
     case WANI_TERMINAL_SCREEN: return stream ? sizeof(wani_terminal_screen) : 0;
-    case WANI_TERMINAL_SCREEN_EX: return stream ? sizeof(wani_terminal_screen_ex) : 0;
-    case WANI_TERMINAL_CURSOR: return stream ? sizeof(wani_terminal_cursor) : 0;
-    case WANI_TERMINAL_LARGEST_WINDOW: return stream ? sizeof(wani_terminal_extent) : 0;
     default: return 0;
     }
+}
+
+inline bool valid_directory_query(std::uint32_t flags, std::uint32_t mask_bytes, std::uint64_t capacity)
+{
+    return capacity >= WANI_DIRECTORY_MIN_BATCH_BYTES && capacity <= WANI_MAX_TRANSFER_BYTES &&
+        mask_bytes <= WANI_DIRECTORY_MAX_NAME_BYTES && !(mask_bytes & 1) &&
+        !(flags & ~WANI_DIRECTORY_FLAGS);
 }
 
 inline bool valid_request(const Request& request, std::uint32_t expected_sequence)
@@ -294,15 +281,13 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_copy_range:
         return request.offset <= INT64_MAX && request.length == sizeof(FileCopyRange);
     case Operation::path_info:
-        return request.offset <= 1 && request.length <= WANI_MAX_PATH_BYTES &&
+        return request.offset == 0 && request.length <= WANI_MAX_PATH_BYTES &&
             metadata_size(request.operation, request.flags) != 0;
     case Operation::file_name:
         return request.flags == 0 && request.offset == 0 && request.length <= WANI_MAX_FILE_NAME_BYTES &&
             !(request.length & 1);
     case Operation::directory_query:
-        return request.offset <= WANI_MAX_TRANSFER_BYTES && request.length <= 510 &&
-            !(request.length & 1) && !(request.flags & ~(0xff00u | WANI_DIRECTORY_FLAGS)) &&
-            ((request.flags & WANI_DIRECTORY_MASK) || !request.length);
+        return valid_directory_query(request.flags, request.length, request.offset);
     case Operation::read:
     case Operation::write:
         return request.flags == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&

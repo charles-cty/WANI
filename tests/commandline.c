@@ -76,32 +76,24 @@ static int check_environment(void)
 
 static int check_nt_command_line(const WCHAR* line, SIZE_T units)
 {
-    typedef NTSTATUS (NTAPI *QueryFn)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
-#ifdef __wasm__
-    const PROCESSINFOCLASS kind = ProcessCommandLineInformation;
-    const QueryFn query = NtQueryInformationProcess;
-#else
-#pragma warning(suppress:4191)
-    const QueryFn query = (QueryFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
-    if (!query) return 16;
     const PROCESSINFOCLASS kind = (PROCESSINFOCLASS)60;
-#endif
     const NTSTATUS length_mismatch = (NTSTATUS)0xc0000004;
     const NTSTATUS access_violation = (NTSTATUS)0xc0000005;
     const HANDLE process = GetCurrentProcess();
     const ULONG bytes = (ULONG)(units * sizeof(WCHAR));
     const ULONG expected = sizeof(UNICODE_STRING) + bytes + sizeof(WCHAR);
     ULONG returned = 0;
-    if (query(process, kind, NULL, 0, &returned) != length_mismatch || returned != expected) return 17;
+    if (NtQueryInformationProcess(process, kind, NULL, 0, &returned) != length_mismatch || returned != expected) return 17;
     returned = 0;
-    if (query(process, kind, NULL, expected, &returned) != access_violation || returned != expected) return 16;
+    if (NtQueryInformationProcess(process, kind, NULL, expected, &returned) != access_violation ||
+        returned != expected) return 16;
     const HANDLE heap = GetProcessHeap();
     UNICODE_STRING* output = HeapAlloc(heap, 0, expected + sizeof(WCHAR));
     if (!output) return 18;
     output->Length = 1;
-    if (query(process, kind, output, expected - 1, &returned) != length_mismatch ||
+    if (NtQueryInformationProcess(process, kind, output, expected - 1, &returned) != length_mismatch ||
         returned != expected || output->Length != 1) return 19;
-    if (query(process, kind, output, expected + sizeof(WCHAR), &returned) || returned != expected ||
+    if (NtQueryInformationProcess(process, kind, output, expected + sizeof(WCHAR), &returned) || returned != expected ||
         output->Length != bytes || output->MaximumLength != bytes + sizeof(WCHAR) ||
         output->Buffer != (WCHAR*)(output + 1)) return 20;
     for (SIZE_T i = 0; i <= units; ++i)

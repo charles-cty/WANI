@@ -51,7 +51,7 @@ bool exchange(wani::Request request, wani::Response& response)
             response.value % wani::stream_read_unit(request.flags)) return false;
     } else if (request.operation == wani::Operation::directory_query) {
         if (response.value > request.offset || response.payload_bytes != response.value ||
-            (response.status != 0 && response.status != 0x80000005 && response.value)) return false;
+            (response.status && response.value)) return false;
     } else if (request.operation == wani::Operation::file_allocated_ranges) {
         if (response.value > request.flags || response.payload_bytes != response.value ||
             response.value % sizeof(wani_file_range) ||
@@ -121,37 +121,24 @@ bool write_word(GuestVm& vm, std::uintptr_t address, std::uint32_t value)
     return vm.write(address, &value, sizeof(value)) >= 0;
 }
 
-const char* arguments_size(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
-    const auto count = arguments[0];
-    const auto bytes = arguments[1];
-    if (!vm.can_access(count, 4, true) || !vm.can_access(bytes, 4, true)) return invalid_memory;
-    if (!write_word(vm, count, argument_count)) return invalid_memory;
-    if (!write_word(vm, bytes, argument_bytes)) return invalid_memory;
-    return complete(result_status, WANI_STATUS_SUCCESS);
-}
-const char* arguments_get(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    const auto buffer = arguments[0];
-    const auto capacity = static_cast<std::uint32_t>(arguments[1]);
-    if (!vm.can_access(buffer, capacity, true)) return invalid_memory;
-    if (capacity < argument_bytes) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
-    if (vm.write(buffer, argument_data, argument_bytes) < 0) return invalid_memory;
-    return complete(result_status, WANI_STATUS_SUCCESS);
-}
-
-const char* environment_get(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    const auto buffer = arguments[0];
-    const auto capacity = static_cast<std::uint32_t>(arguments[1]);
-    const auto result = arguments[2];
-    if (!vm.can_access(buffer, capacity, true) || !vm.can_access(result, sizeof(std::uint32_t), true)) return invalid_memory;
+    const auto kind = static_cast<std::uint32_t>(arguments[0]);
+    if (kind != WANI_STARTUP_ARGUMENTS && kind != WANI_STARTUP_ENVIRONMENT)
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    const auto buffer = arguments[1];
+    const auto capacity = static_cast<std::uint32_t>(arguments[2]);
+    const auto result = arguments[3];
+    const bool argv = kind == WANI_STARTUP_ARGUMENTS;
+    const wani_startup_block info{argv ? argument_count : 0, argv ? argument_bytes : environment_bytes};
+    if (!vm.can_access(result, sizeof(info), true) ||
+        (capacity && !vm.can_access(buffer, capacity, true))) return invalid_memory;
     if (capacity) {
-        if (capacity < environment_bytes) return complete(result_status, WANI_STATUS_BUFFER_TOO_SMALL);
-        if (vm.write(buffer, environment_data, environment_bytes) < 0) return invalid_memory;
+        if (capacity < info.bytes) return complete(status, WANI_STATUS_BUFFER_TOO_SMALL);
+        if (vm.write(buffer, argv ? argument_data : environment_data, info.bytes) < 0) return invalid_memory;
     }
-    if (!write_word(vm, result, environment_bytes)) return invalid_memory;
-    return complete(result_status, WANI_STATUS_SUCCESS);
+    if (vm.write(result, &info, sizeof(info)) < 0) return invalid_memory;
+    return complete(status, WANI_STATUS_SUCCESS);
 }
 
 const char* process_id(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
@@ -210,17 +197,9 @@ const char* process_cycles(GuestVm& vm, const std::uint64_t* arguments, std::uin
 const char* memory_usage(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto result = arguments[0];
-    static_assert(sizeof(wani_memory_usage) == 8);
-    std::size_t budget, committed;
-    vm.usage(budget, committed);
-    const wani_memory_usage usage{static_cast<std::uint32_t>(budget), static_cast<std::uint32_t>(committed)};
+    static_assert(sizeof(wani_memory_usage) == 16);
+    const auto usage = vm.usage();
     if (vm.write(result, &usage, sizeof(usage)) < 0) return invalid_memory;
-    return complete(result_status, WANI_STATUS_SUCCESS);
-}
-
-const char* memory_peak(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    if (!write_word(vm, arguments[0], static_cast<std::uint32_t>(vm.peak_commitment()))) return invalid_memory;
     return complete(result_status, WANI_STATUS_SUCCESS);
 }
 
@@ -369,9 +348,15 @@ const char* vm_offer(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t&
     return complete(status, vm.offer(arguments[0], arguments[1]));
 }
 
-const char* vm_copy(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+const char* vm_transfer(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
-    return complete(status, vm.copy(arguments[0], arguments[1], arguments[2]));
+    const auto output = arguments[3];
+    if (!vm.can_access(output, sizeof(std::uint64_t), true)) return invalid_memory;
+    std::size_t copied;
+    const auto result = vm.transfer(arguments[0], arguments[1], arguments[2], copied);
+    const std::uint64_t count = copied;
+    if (vm.write(output, &count, sizeof(count)) < 0) return invalid_memory;
+    return complete(status, result);
 }
 
 const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, ULONG protect,
@@ -716,22 +701,10 @@ const char* write_stream(GuestVm& vm, std::uint32_t stream, std::uint32_t encodi
 const char* stream_write(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto stream = static_cast<std::uint32_t>(arguments[0]);
-    const auto buffer = arguments[1];
-    const auto length = static_cast<std::uint32_t>(arguments[2]);
-    const auto result = arguments[3];
-    std::uint32_t status;
-    if (const auto error = write_stream(vm, stream, 0, buffer, length, result, status)) return error;
-    return complete(result_status, status);
-}
-
-const char* terminal_write(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    const auto stream = static_cast<std::uint32_t>(arguments[0]);
     const auto encoding = static_cast<std::uint32_t>(arguments[1]);
     const auto buffer = arguments[2];
     const auto length = static_cast<std::uint32_t>(arguments[3]);
     const auto result = arguments[4];
-    if (!encoding) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     std::uint32_t status;
     if (const auto error = write_stream(vm, stream, encoding, buffer, length, result, status)) return error;
     return complete(result_status, status);
@@ -784,21 +757,10 @@ const char* read_stream(GuestVm& vm, std::uint32_t mode, std::uintptr_t buffer, 
 
 const char* stream_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
-    const auto buffer = arguments[0];
-    const auto capacity = static_cast<std::uint32_t>(arguments[1]);
-    const auto result = arguments[2];
-    std::uint32_t status;
-    if (const auto error = read_stream(vm, 0, buffer, capacity, result, status)) return error;
-    return complete(result_status, status);
-}
-
-const char* terminal_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
     const auto mode = static_cast<std::uint32_t>(arguments[0]);
     const auto buffer = arguments[1];
     const auto capacity = static_cast<std::uint32_t>(arguments[2]);
     const auto result = arguments[3];
-    if (!mode) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     std::uint32_t status;
     if (const auto error = read_stream(vm, mode, buffer, capacity, result, status)) return error;
     return complete(result_status, status);
@@ -875,55 +837,27 @@ const char* file_reopen(GuestVm& vm, const std::uint64_t* arguments, std::uint32
     return complete(result_status, response.status);
 }
 
-const char* query_path(GuestVm& vm, std::uint32_t directory, std::uint32_t kind, std::uintptr_t path,
-    std::uint32_t length, std::uintptr_t result, bool relative, std::uint32_t& status)
-{
-    const auto size = wani::metadata_size(wani::Operation::path_info, kind);
-    if (!size) {
-        status = WANI_STATUS_INVALID_PARAMETER;
-        return nullptr;
-    }
-    if (!vm.can_access(path, length, false) || !vm.can_access(result, size, true)) return invalid_memory;
-    if (length > WANI_MAX_PATH_BYTES) {
-        status = WANI_STATUS_INVALID_PARAMETER;
-        return nullptr;
-    }
-    if (vm.read(path, channel.payload, length) < 0) return invalid_memory;
-    wani::Request request{};
-    request.operation = wani::Operation::path_info;
-    request.handle = directory;
-    request.flags = kind;
-    request.offset = relative;
-    request.length = length;
-    wani::Response response{};
-    if (!exchange(request, response)) return failed_channel;
-    if (!response.status && vm.write(result, channel.payload, size) < 0) return invalid_memory;
-    status = response.status;
-    return nullptr;
-}
-
-const char* path_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
-{
-    const auto options = static_cast<std::uint32_t>(arguments[0]);
-    const auto path = arguments[1];
-    const auto length = static_cast<std::uint32_t>(arguments[2]);
-    const auto result = arguments[3];
-    std::uint32_t status;
-    if (const auto error = query_path(vm, options & WANI_PATH_GRANT_MASK, options >> WANI_PATH_QUERY_SHIFT,
-        path, length, result, false, status)) return error;
-    return complete(result_status, status);
-}
-
-const char* path_info_at(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+const char* path_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto directory = static_cast<std::uint32_t>(arguments[0]);
     const auto kind = static_cast<std::uint32_t>(arguments[1]);
     const auto path = arguments[2];
     const auto length = static_cast<std::uint32_t>(arguments[3]);
     const auto result = arguments[4];
-    std::uint32_t status;
-    if (const auto error = query_path(vm, directory, kind, path, length, result, true, status)) return error;
-    return complete(result_status, status);
+    const auto size = wani::metadata_size(wani::Operation::path_info, kind);
+    if (!size) return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(path, length, false) || !vm.can_access(result, size, true)) return invalid_memory;
+    if (length > WANI_MAX_PATH_BYTES) return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (vm.read(path, channel.payload, length) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::path_info;
+    request.handle = directory;
+    request.flags = kind;
+    request.length = length;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status && vm.write(result, channel.payload, size) < 0) return invalid_memory;
+    return complete(status, response.status);
 }
 
 const char* file_io(const std::uint64_t* arguments, GuestVm& vm, std::uint32_t& result_status, bool writing)
@@ -993,8 +927,7 @@ const char* directory_query(GuestVm& vm, const std::uint64_t* arguments, std::ui
     const auto result = arguments[6];
     if (!vm.can_access(mask, mask_bytes, false) || !vm.can_access(buffer, capacity, true) || !vm.can_access(result, 4, true))
         return invalid_memory;
-    if (mask_bytes > 510 || (mask_bytes & 1) || capacity > WANI_MAX_TRANSFER_BYTES ||
-        (options & ~(0xff00u | WANI_DIRECTORY_FLAGS)) || (!(options & WANI_DIRECTORY_MASK) && mask_bytes))
+    if (!wani::valid_directory_query(options, mask_bytes, capacity))
         return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     if (vm.read(mask, channel.payload, mask_bytes) < 0) return invalid_memory;
     wani::Request request{};
@@ -1241,16 +1174,13 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"close", {"ii", broker_import<close_file>}},
         {"file_duplicate", {"iip", broker_import<file_duplicate>}},
         {"file_reopen", {"iiip", broker_import<file_reopen>}},
-        {"arguments_size", {"ipp", arguments_size}},
-        {"arguments_get", {"ipi", arguments_get}},
-        {"environment_get", {"ipip", environment_get}},
+        {"startup_read", {"iipip", startup_read}},
         {"process_id", {"ip", process_id}},
         {"process_exit", {"xi", process_exit}},
         {"process_times", {"ip", process_times}},
         {"process_cycles", {"ip", process_cycles}},
         {"thread_yield", {"i", thread_yield}},
         {"memory_usage", {"ip", memory_usage}},
-        {"memory_peak", {"ip", memory_peak}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},
         {"vm_offer", {"ipp", vm_offer}},
@@ -1259,7 +1189,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
         {"vm_readable", {"ipp", vm_readable}},
-        {"vm_copy", {"ippp", vm_copy}},
+        {"vm_transfer", {"ipppp", vm_transfer}},
         {"section_create", {"iIiiip", section_create}},
         {"section_map", {"iipIi", section_map}},
         {"section_unmap", {"ip", section_unmap}},
@@ -1269,9 +1199,8 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"address_wait", {"ipIiIp", address_wait}},
         {"address_wake", {"ipip", address_wake}},
         {"random_bytes", {"ipi", broker_import<random_bytes>}},
-        {"stream_write", {"iipip", broker_import<stream_write>}},
-        {"path_info", {"iipip", broker_import<path_info>}},
-        {"path_info_at", {"iiipip", broker_import<path_info_at>}},
+        {"stream_write", {"iiipip", broker_import<stream_write>}},
+        {"path_info", {"iiipip", broker_import<path_info>}},
         {"file_name", {"iipip", broker_import<file_name>}},
         {"resize", {"iiI", broker_import<resize_file>}},
         {"file_flush", {"iii", broker_import<file_flush>}},
@@ -1295,11 +1224,9 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"file_set_basic", {"iip", broker_import<file_set_basic>}},
         {"file_delete_pending", {"iii", broker_import<file_delete_pending>}},
         {"file_rename", {"iipi", broker_import<file_rename>}},
-        {"stream_read", {"ipip", broker_import<stream_read>}},
+        {"stream_read", {"iipip", broker_import<stream_read>}},
         {"stream_kind", {"iip", broker_import<stream_kind>}},
         {"terminal_query", {"iiip", broker_import<terminal_query>}},
-        {"terminal_write", {"iiipip", broker_import<terminal_write>}},
-        {"terminal_read", {"iipip", broker_import<terminal_read>}},
     };
     const std::string_view requested(reinterpret_cast<const char*>(name), bytes);
     for (const auto& entry : imports)

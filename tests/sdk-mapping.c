@@ -29,8 +29,14 @@ static int check_anonymous_flush(void)
     SECTION_BASIC_INFORMATION info;
     if (NtQuerySection(section, SectionBasicInformation, &info, sizeof(info), NULL) ||
         info.BaseAddress || info.Attributes != SEC_COMMIT || info.Size.QuadPart != 8192) return 26;
+    HANDLE query;
+    const HANDLE self = GetCurrentProcess();
+    if (!DuplicateHandle(self, section, self, &query, SECTION_QUERY, FALSE, 0)) return 68;
+    if (MapViewOfFile(query, FILE_MAP_READ, 0, 0, 0) || GetLastError() != ERROR_ACCESS_DENIED) return 69;
     unsigned char* view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
     if (!view || !CloseHandle(section)) return 27;
+    if (NtQuerySection(query, SectionBasicInformation, &info, sizeof(info), NULL) ||
+        info.Size.QuadPart != 8192 || !CloseHandle(query)) return 70;
     view[4095] = 67;
     const void* address = view + 4095;
     SIZE_T bytes = 1;

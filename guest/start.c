@@ -75,11 +75,14 @@ static WCHAR* append_argument(WCHAR* out, const unsigned char** text)
 
 static unsigned char* read_original_arguments(uint32_t* count, uint32_t* bytes)
 {
-    if (wani_arguments_size(count, bytes) || *count > WANI_MAX_ARGUMENTS ||
-        *bytes > WANI_MAX_ARGUMENT_BYTES) __builtin_trap();
-
-    unsigned char* arguments = RtlAllocateHeap(GetProcessHeap(), 0, *bytes);
-    if (arguments && wani_arguments_get((char*)arguments, *bytes)) __builtin_trap();
+    wani_startup_block block;
+    if (wani_startup_read(WANI_STARTUP_ARGUMENTS, NULL, 0, &block) ||
+        block.count > WANI_MAX_ARGUMENTS || block.bytes > WANI_MAX_ARGUMENT_BYTES) __builtin_trap();
+    *count = block.count;
+    *bytes = block.bytes;
+    unsigned char* arguments = RtlAllocateHeap(GetProcessHeap(), 0, block.bytes);
+    if (arguments && wani_startup_read(WANI_STARTUP_ARGUMENTS, (char*)arguments, block.bytes, &block))
+        __builtin_trap();
     return arguments;
 }
 
@@ -203,14 +206,15 @@ void WINAPI GetStartupInfoA(STARTUPINFOA* output)
 
 static void load_environment(void)
 {
-    uint32_t bytes;
-    if (wani_environment_get(NULL, 0, &bytes)) __builtin_trap();
+    wani_startup_block block_info;
+    if (wani_startup_read(WANI_STARTUP_ENVIRONMENT, NULL, 0, &block_info)) __builtin_trap();
+    const uint32_t bytes = block_info.bytes;
     if (!bytes) return;
 
     HANDLE heap = GetProcessHeap();
     char* input = RtlAllocateHeap(heap, 0, bytes);
-    uint32_t received;
-    if (!input || wani_environment_get(input, bytes, &received) || received != bytes) __builtin_trap();
+    if (!input || wani_startup_read(WANI_STARTUP_ENVIRONMENT, input, bytes, &block_info) ||
+        block_info.bytes != bytes) __builtin_trap();
 
     const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, bytes, NULL, 0);
     WCHAR* block = units ? RtlAllocateHeap(heap, 0, units * sizeof(WCHAR)) : NULL;
@@ -223,10 +227,10 @@ static void load_environment(void)
 uint32_t wani_main(void)
 {
     wani_initialize_process();
-    uint32_t count = 0, size = 0;
-    if (wani_arguments_size(&count, &size) || count > WANI_MAX_ARGUMENTS || size > sizeof(argument_bytes))
-        __builtin_trap();
-    if (wani_arguments_get(argument_bytes, size)) __builtin_trap();
+    wani_startup_block block;
+    if (wani_startup_read(WANI_STARTUP_ARGUMENTS, argument_bytes, sizeof(argument_bytes), &block) ||
+        block.count > WANI_MAX_ARGUMENTS || block.bytes > sizeof(argument_bytes)) __builtin_trap();
+    const uint32_t count = block.count, size = block.bytes;
     uint32_t offset = 0;
     for (uint32_t index = 0; index < count; ++index) {
         if (offset >= size) __builtin_trap();

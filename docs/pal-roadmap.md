@@ -78,7 +78,7 @@ the SDK and tests and keep one supported ABI.
 ## Work in progress
 
 - Stages 1 and 2 began with the baseline and the local disk description.
-  `wani_v4` has 74 function imports. The guest handles device type, remote
+  `wani_v5` has 68 function imports. The guest handles device type, remote
   protocol and extended attribute size. The PAL has one sparse control and
   one flush import. Physical capacity, sector details, and the other file
   facts still come from the backend.
@@ -86,3 +86,22 @@ the SDK and tests and keep one supported ABI.
   widths. The Win32, directory, and argument suites share process launch and
   timeout handling. The SDK uses a dedicated unresolved symbol in the
   missing import check.
+- Stage 3 converges the path query imports and volume capacity records in
+  `wani_v5`. The capacity record keeps separate volume and caller limits.
+  The SDK formats the three NT size records locally and reports a single
+  allocation pool. The Release build passed all
+  19 CTest suites in 63.16 seconds, including the unified Win32 comparison and
+  the workload performance oracles.
+- Stage 8 sampled native current-process transfers with 3, 4, and 5 bytes
+  starting 3 bytes before a page boundary. On the Windows validation host,
+  both NT APIs copied all 3 bytes for the exact fit. For 4 and 5 bytes,
+  an inaccessible source produced a zero count and an inaccessible
+  destination produced a count of 3. An attempted write to a native
+  destination guard page cleared its guard. The `wani_v5` transfer uses
+  the same counted boundary behavior and leaves guest guard protection
+  in place. The Wasm bulk copy contract stays separate. The memory snapshot
+  includes current and peak charge and mode features.
+- Stage 3 also removes LX stat queries in `wani_v5`. The shared stat record
+  contains basic file facts, the index, and the object identity. The guest
+  builds the NT records and supplies the virtual device fields. Path and
+  handle queries share one broker dispatch.

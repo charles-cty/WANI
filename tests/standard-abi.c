@@ -13,7 +13,9 @@ uint32_t wani_main(void)
     if (data[0] || data[65536]) return 2;
     data[0] = 71;
     data[65536] = 93;
-    if (wani_copy_guest_memory(data + 1, data, 65537) || data[1] != 71 || data[65537] != 93) return 3;
+    uint64_t copied;
+    if (wani_vm_transfer(data + 1, data, 65537, &copied) || copied != 65537 ||
+        data[1] != 71 || data[65537] != 93) return 3;
     uint32_t previous = 17;
     if (wani_vm_protect(&range, 2, &previous) != unsupported || previous != 17) return 4;
     const size_t grown = __builtin_wasm_memory_size(0);
@@ -24,6 +26,7 @@ uint32_t wani_main(void)
     if (wani_vm_allocate(&next, 0x3000, 4) || next.address != (uintptr_t)data || data[0] || data[65536]) return 7;
     if (__builtin_wasm_memory_grow(0, 1) != grown) return 8;
     wani_memory_usage usage;
-    if (wani_get_memory_usage(&usage) || usage.committed_bytes != (grown + 1) * WANI_PAGE_BYTES) return 9;
+    if (wani_get_memory_usage(&usage) || usage.committed_bytes != (grown + 1) * WANI_PAGE_BYTES ||
+        usage.peak_bytes != usage.committed_bytes || usage.features != WANI_MEMORY_COUNTED_TRANSFER) return 9;
     return 0;
 }

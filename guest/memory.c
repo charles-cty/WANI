@@ -10,11 +10,9 @@ static NTSTATUS copy_process_memory(HANDLE process, ACCESS_MASK access, void* de
     const void* source, SIZE_T size, SIZE_T* transferred)
 {
     NTSTATUS status = wani_check_process_access(process, access);
-    if (!status) {
-        status = (NTSTATUS)wani_copy_guest_memory(destination, source, size);
-        if (status == STATUS_ACCESS_VIOLATION) status = STATUS_PARTIAL_COPY;
-    }
-    if (transferred) *transferred = status ? 0 : size;
+    uint64_t copied = 0;
+    if (!status) status = (NTSTATUS)wani_vm_transfer(destination, source, size, &copied);
+    if (transferred) *transferred = (SIZE_T)copied;
     return status;
 }
 
@@ -87,6 +85,19 @@ void WINAPI WakeByAddressAll(void* address)
     RtlWakeAddressAll(address);
 }
 
+typedef struct SectionCreate {
+    uint64_t bytes;
+    ULONG protection;
+    ACCESS_MASK access;
+    uint32_t file;
+} SectionCreate;
+
+static NTSTATUS create_section_object(const void* context, uint32_t* id)
+{
+    const SectionCreate* options = context;
+    return (NTSTATUS)wani_section_create(options->bytes, options->protection, options->access, options->file, id);
+}
+
 NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const LARGE_INTEGER* size, ULONG protect, ULONG type, HANDLE file)
 {
@@ -98,15 +109,14 @@ NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJEC
         attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
 
-    uint32_t id, file_id = 0;
+    uint32_t file_id = 0;
     if (file) {
         const NTSTATUS status = wani_section_file_id(file, &file_id);
         if (status) return status;
     }
-    const NTSTATUS status = (NTSTATUS)wani_section_create(size ? size->QuadPart : 0, protect, access,
-        file_id, &id);
-    if (!status) *section = (HANDLE)(uintptr_t)id;
-    return status;
+    if (sizeof(void*) == 4) return STATUS_NOT_SUPPORTED;
+    const SectionCreate options = {size ? (uint64_t)size->QuadPart : 0, protect, access, file_id};
+    return wani_create_object(WANI_OBJECT_SECTION, 0, access, 0, create_section_object, &options, NULL, section);
 }
 
 NTSTATUS WINAPI NtCreateSectionEx(HANDLE* section, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
@@ -126,11 +136,12 @@ NTSTATUS WINAPI NtQuerySection(HANDLE section, SECTION_INFORMATION_CLASS kind, v
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (length < required) return STATUS_INFO_LENGTH_MISMATCH;
-    if ((uintptr_t)section <= WANI_SECTION_HANDLE_BASE || (uintptr_t)section >= WANI_THREAD_HANDLE_BASE)
-        return STATUS_INVALID_HANDLE;
+    uint32_t id;
+    const NTSTATUS rights = wani_object_id(section, WANI_OBJECT_SECTION, SECTION_QUERY, &id);
+    if (rights) return rights;
 
     wani_section_info info;
-    const NTSTATUS status = (NTSTATUS)wani_section_query(HandleToULong(section), &info);
+    const NTSTATUS status = (NTSTATUS)wani_section_query(id, &info);
     if (status) return status;
     if (kind == SectionImageInformation) return STATUS_SECTION_NOT_IMAGE;
     if (!buffer) return STATUS_ACCESS_VIOLATION;
@@ -150,10 +161,12 @@ NTSTATUS WINAPI NtMapViewOfSectionEx(HANDLE section, HANDLE process, void** base
     if (access) return access;
     if (!base || !size || (offset && offset->QuadPart < 0)) return STATUS_INVALID_PARAMETER;
     if (flags || parameters || count) return STATUS_NOT_SUPPORTED;
-    if ((uintptr_t)section <= WANI_SECTION_HANDLE_BASE || (uintptr_t)section >= WANI_THREAD_HANDLE_BASE)
-        return STATUS_INVALID_HANDLE;
+    uint32_t id;
+    const ACCESS_MASK required = protect == PAGE_READWRITE ? SECTION_MAP_WRITE : SECTION_MAP_READ;
+    const NTSTATUS rights = wani_object_id(section, WANI_OBJECT_SECTION, required, &id);
+    if (rights) return rights;
     wani_vm_range range = {(uintptr_t)*base, *size};
-    const NTSTATUS status = (NTSTATUS)wani_section_map(HandleToULong(section), &range, offset ? offset->QuadPart : 0, protect);
+    const NTSTATUS status = (NTSTATUS)wani_section_map(id, &range, offset ? offset->QuadPart : 0, protect);
     if (!status) {
         *base = (void*)(uintptr_t)range.address;
         *size = (SIZE_T)range.bytes;

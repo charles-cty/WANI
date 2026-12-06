@@ -8,11 +8,16 @@ static int equal(const char* actual, const char* expected)
 }
 uint32_t wani_main(void)
 {
-    uint32_t count = 0, bytes = 0;
-    if (wani_arguments_size(&count, &bytes) || count != 6 || !bytes || bytes > sizeof(data)) return 1;
+    wani_startup_block info;
+    if (wani_startup_read(WANI_STARTUP_ARGUMENTS, 0, 0, &info) ||
+        info.count != 6 || !info.bytes || info.bytes > sizeof(data)) return 1;
+    const uint32_t bytes = info.bytes;
     data[0] = 'X';
-    if (wani_arguments_get(data, bytes - 1) != WANI_STATUS_INVALID_PARAMETER || data[0] != 'X') return 2;
-    if (wani_arguments_get(data, bytes)) return 3;
+    info = (wani_startup_block){91, 73};
+    if (wani_startup_read(WANI_STARTUP_ARGUMENTS, data, bytes - 1, &info) != WANI_STATUS_BUFFER_TOO_SMALL ||
+        data[0] != 'X' || info.count != 91 || info.bytes != 73) return 2;
+    if (wani_startup_read(WANI_STARTUP_ARGUMENTS, data, bytes, &info) || info.count != 6 || info.bytes != bytes)
+        return 3;
     const char* expected[] = {"", "two words", "a\"b\\", "\xce\xa9\xf0\x9f\x98\x80", "--gas"};
     uint32_t offset = 0;
     while (offset < bytes && data[offset]) ++offset;
@@ -25,17 +30,20 @@ uint32_t wani_main(void)
     }
     if (offset != bytes) return 6;
     const char environment[] = "WANI_FIRST=\xce\xa9\xf0\x9f\x98\x80\0WANI_EMPTY=\0";
-    if (wani_environment_get(0, 0, &bytes) || bytes != sizeof(environment)) return 10;
+    if (wani_startup_read(WANI_STARTUP_ENVIRONMENT, 0, 0, &info) ||
+        info.count || info.bytes != sizeof(environment)) return 10;
     data[0] = 'X';
-    if (wani_environment_get(data, bytes - 1, &count) != WANI_STATUS_BUFFER_TOO_SMALL ||
-        data[0] != 'X' || count != 6) return 11;
-    if (wani_environment_get(data, bytes, &count) || count != bytes) return 12;
-    for (uint32_t i = 0; i < bytes; ++i)
+    info = (wani_startup_block){37, 71};
+    if (wani_startup_read(WANI_STARTUP_ENVIRONMENT, data, sizeof(environment) - 1, &info) !=
+        WANI_STATUS_BUFFER_TOO_SMALL || data[0] != 'X' || info.count != 37 || info.bytes != 71) return 11;
+    if (wani_startup_read(WANI_STARTUP_ENVIRONMENT, data, sizeof(environment), &info) ||
+        info.count || info.bytes != sizeof(environment)) return 12;
+    for (uint32_t i = 0; i < info.bytes; ++i)
         if (data[i] != environment[i]) return 13;
     uint32_t transferred = 123;
-    if (wani_stream_write(0, "bad", 3, &transferred) != WANI_STATUS_INVALID_PARAMETER || transferred != 123) return 7;
+    if (wani_stream_write(0, WANI_STREAM_BYTES, "bad", 3, &transferred) != WANI_STATUS_INVALID_PARAMETER || transferred != 123) return 7;
     const unsigned char output[] = {0, 255, 'O', '\n'};
-    if (wani_stream_write(1, output, sizeof(output), &transferred) || transferred != sizeof(output)) return 8;
-    if (wani_stream_write(2, "stderr", 6, &transferred) || transferred != 6) return 9;
+    if (wani_stream_write(1, WANI_STREAM_BYTES, output, sizeof(output), &transferred) || transferred != sizeof(output)) return 8;
+    if (wani_stream_write(2, WANI_STREAM_BYTES, "stderr", 6, &transferred) || transferred != 6) return 9;
     return 0;
 }

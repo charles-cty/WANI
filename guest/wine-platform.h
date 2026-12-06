@@ -6,6 +6,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
+#include "common/guest_abi.h"
 NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE*);
 BOOL wani_heap_contains(const void*, size_t);
 NTSTATUS wani_query_file_all(HANDLE, IO_STATUS_BLOCK*, FILE_ALL_INFORMATION*, ULONG*);

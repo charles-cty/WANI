@@ -95,6 +95,17 @@ uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
     return entry((void*)argument);
 }
 
+typedef struct ThreadCreate {
+    uint32_t function;
+    uintptr_t argument;
+} ThreadCreate;
+
+static NTSTATUS create_thread_object(const void* context, uint32_t* id)
+{
+    const ThreadCreate* options = context;
+    return (NTSTATUS)wani_thread_spawn(options->function, options->argument, id);
+}
+
 NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     HANDLE process, PRTL_THREAD_START_ROUTINE entry, void* argument, ULONG flags, ULONG_PTR zero_bits,
     SIZE_T stack_commit, SIZE_T stack_reserve, PS_ATTRIBUTE_LIST* list)
@@ -124,12 +135,13 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 
     const NTSTATUS permission = wani_check_process_access(process, PROCESS_CREATE_THREAD);
     if (permission) return permission;
+    const ThreadCreate options = {(uint32_t)(uintptr_t)entry, (uintptr_t)argument};
     uint32_t thread;
-    const NTSTATUS status = (NTSTATUS)wani_thread_spawn((uint32_t)(uintptr_t)entry, (uintptr_t)argument, &thread);
+    const NTSTATUS status = wani_create_object(WANI_OBJECT_THREAD, 0, access, 0,
+        create_thread_object, &options, &thread, result);
     if (status) return status;
     if (client) *client = (CLIENT_ID){NtCurrentTeb()->ClientId.UniqueProcess, ULongToHandle(thread)};
     if (returned) *returned = sizeof(*client);
-    *result = (HANDLE)(uintptr_t)(WANI_THREAD_HANDLE_BASE + thread);
     return STATUS_SUCCESS;
 }
 
@@ -176,16 +188,16 @@ void WINAPI ExitThread(DWORD code)
     __builtin_unreachable();
 }
 
-static NTSTATUS thread_exit_status(HANDLE handle, uint32_t* code)
+static NTSTATUS thread_exit_status(HANDLE handle, uint32_t* id, uint32_t* code)
 {
     if (handle == NtCurrentThread()) {
+        *id = wani_thread_id();
         *code = STILL_ACTIVE;
         return STATUS_SUCCESS;
     }
     if (handle == NtCurrentProcess()) return STATUS_OBJECT_TYPE_MISMATCH;
-    const uint32_t thread = wani_thread_handle_id(handle);
-    if (!thread) return STATUS_INVALID_HANDLE;
-    return (NTSTATUS)wani_thread_exit_code(thread, code);
+    const NTSTATUS status = wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_QUERY_LIMITED_INFORMATION, id);
+    return status ? status : (NTSTATUS)wani_thread_exit_code(*id, code);
 }
 
 NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, void* result,
@@ -200,19 +212,17 @@ NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, vo
     }
     if (length != size) return STATUS_INFO_LENGTH_MISMATCH;
     if (!result) return STATUS_ACCESS_VIOLATION;
-    uint32_t code;
-    const NTSTATUS status = thread_exit_status(handle, &code);
+    uint32_t id, code;
+    const NTSTATUS status = thread_exit_status(handle, &id, &code);
     if (status) return status;
 
     if (kind == ThreadBasicInformation) {
         TEB* current = NtCurrentTeb();
-        const uint32_t thread = wani_thread_handle_id(handle);
-        const BOOL is_current = !thread || ULongToHandle(thread) == current->ClientId.UniqueThread;
+        const BOOL is_current = ULongToHandle(id) == current->ClientId.UniqueThread;
         const THREAD_BASIC_INFORMATION info = {
             .ExitStatus = (NTSTATUS)code,
             .TebBaseAddress = is_current ? current : NULL,
-            .ClientId = {current->ClientId.UniqueProcess,
-                is_current ? current->ClientId.UniqueThread : ULongToHandle(thread)},
+            .ClientId = {current->ClientId.UniqueProcess, ULongToHandle(id)},
             .AffinityMask = wani_guest_affinity,
             .Priority = wani_process_base_priority(),
             .BasePriority = THREAD_PRIORITY_NORMAL,
@@ -252,8 +262,9 @@ NTSTATUS WINAPI NtSetInformationThread(HANDLE handle, THREADINFOCLASS kind, cons
     }
     default: return STATUS_INVALID_INFO_CLASS;
     }
-    uint32_t code;
-    return thread_exit_status(handle, &code);
+    if (handle == NtCurrentThread()) return STATUS_SUCCESS;
+    uint32_t id;
+    return wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_SET_INFORMATION, &id);
 }
 
 BOOL WINAPI GetExitCodeThread(HANDLE handle, DWORD* code)

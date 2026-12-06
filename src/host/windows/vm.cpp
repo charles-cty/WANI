@@ -23,6 +23,7 @@ __declspec(dllimport) NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE, HANDLE, PVOID*
 __declspec(dllimport) NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE, PVOID, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtFlushVirtualMemory(HANDLE, PVOID*, PSIZE_T, PIO_STATUS_BLOCK);
 __declspec(dllimport) NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
+__declspec(dllimport) NTSTATUS NTAPI NtReadVirtualMemory(HANDLE, LPCVOID, PVOID, SIZE_T, PSIZE_T);
 __declspec(dllimport) void NTAPI RtlAcquireSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockExclusive(PSRWLOCK);
 __declspec(dllimport) NTSTATUS NTAPI RtlSleepConditionVariableSRW(PCONDITION_VARIABLE, PSRWLOCK, const LARGE_INTEGER*, ULONG);
@@ -740,17 +741,29 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
         }
         return false;
     }
+    return accessible_prefix(address, bytes, write, section) == bytes;
+}
+
+std::size_t GuestVm::accessible_prefix(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const
+{
+    if (standard()) {
+        if (address >= linear_size_) return 0;
+        const auto available = linear_size_ - address;
+        return bytes <= available ? bytes : available;
+    }
+    if (bytes > UINTPTR_MAX - address) return 0;
+    const auto start = address;
     const auto end = address + bytes;
     auto* region = containing(address);
     while (address < end) {
         MEMORY_BASIC_INFORMATION pages{};
         if (!region || !region->contains(address) || region->kind == Region::placeholder ||
             read_pages(address, pages) < 0 || pages.State != MEM_COMMIT || (pages.Protect & PAGE_GUARD))
-            return false;
+            break;
         switch (pages.Protect & 0xff) {
         case PAGE_READONLY:
         case PAGE_EXECUTE_READ:
-            if (write) return false;
+            if (write) return address - start;
             break;
         case PAGE_READWRITE:
         case PAGE_WRITECOPY:
@@ -758,7 +771,7 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
         case PAGE_EXECUTE_WRITECOPY:
             break;
         default:
-            return false;
+            return address - start;
         }
         section |= region->kind == Region::section_view;
         const auto page_end = reinterpret_cast<std::uintptr_t>(pages.BaseAddress) + pages.RegionSize;
@@ -767,7 +780,7 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
         address = next < end ? next : end;
         if (address == region_end) region = region->next;
     }
-    return true;
+    return address - start;
 }
 
 NTSTATUS GuestVm::read(std::uintptr_t address, void* output, std::size_t bytes)
@@ -788,12 +801,13 @@ bool GuestVm::can_access(std::uintptr_t address, std::size_t bytes, bool write)
     return accessible(address, bytes, write, section);
 }
 
-void GuestVm::usage(std::size_t& budget, std::size_t& committed)
+wani_memory_usage GuestVm::usage()
 {
     VmLock locked(lock_);
     if (standard()) refresh_linear();
-    budget = budget_;
-    committed = charge_;
+    const auto native = WANI_MEMORY_NATIVE_ADDRESS | WANI_MEMORY_PAGE_PROTECTION | WANI_MEMORY_SECTION_VIEWS;
+    return {static_cast<std::uint32_t>(budget_), static_cast<std::uint32_t>(charge_),
+        static_cast<std::uint32_t>(peak_charge_), WANI_MEMORY_COUNTED_TRANSFER | (standard() ? 0u : native)};
 }
 
 VmPoolUsage GuestVm::pool_usage()
@@ -890,13 +904,6 @@ void GuestVm::charge(std::size_t bytes)
     if (charge_ > peak_charge_) peak_charge_ = charge_;
 }
 
-std::size_t GuestVm::peak_commitment()
-{
-    VmLock locked(lock_);
-    if (standard()) refresh_linear();
-    return peak_charge_;
-}
-
 NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t bytes)
 {
     VmLock locked(lock_);
@@ -905,6 +912,12 @@ NTSTATUS GuestVm::write(std::uintptr_t address, const void* input, std::size_t b
     if (!accessible(address, bytes, true, section)) return STATUS_ACCESS_VIOLATION;
     if (!bytes) return STATUS_SUCCESS;
     return write_guest_bytes(reinterpret_cast<void*>(host_address(address)), input, bytes);
+}
+
+bool GuestVm::distinct_section_views(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes) const
+{
+    const auto* view = containing(source);
+    return !view || !view->covers(source, bytes) || !view->covers(destination, bytes);
 }
 
 NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes)
@@ -917,10 +930,7 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
     if (!bytes) return STATUS_SUCCESS;
     auto* output = reinterpret_cast<void*>(host_address(destination));
     auto* input = reinterpret_cast<const void*>(host_address(source));
-    const auto* source_region = source_section ? containing(source) : nullptr;
-    const bool same_view = source_region && source_region->covers(source, bytes) &&
-        source_region->covers(destination, bytes);
-    if (source_section && destination_section && !same_view) {
+    if (source_section && destination_section && distinct_section_views(destination, source, bytes)) {
         // Distinct virtual views can overlap in the section's backing store.
         // Snapshot before any write, since address order cannot resolve that overlap.
         auto* snapshot = realloc(nullptr, bytes);
@@ -931,6 +941,45 @@ NTSTATUS GuestVm::copy(std::uintptr_t destination, std::uintptr_t source, std::s
         return status;
     }
     return copy_guest_bytes(output, input, bytes);
+}
+
+NTSTATUS GuestVm::transfer(std::uintptr_t destination, std::uintptr_t source, std::size_t bytes, std::size_t& copied)
+{
+    VmLock locked(lock_);
+    copied = 0;
+    if (standard() && !refresh_linear()) return STATUS_PARTIAL_COPY;
+    bool source_section = false, destination_section = false;
+    if (!accessible(source, bytes, false, source_section)) return STATUS_PARTIAL_COPY;
+    if (!bytes)
+        return accessible(destination, 0, true, destination_section) ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
+
+    const auto prefix = accessible_prefix(destination, bytes, true, destination_section);
+    if (!prefix) return STATUS_PARTIAL_COPY;
+    auto* output = reinterpret_cast<void*>(host_address(destination));
+    auto* input = reinterpret_cast<const void*>(host_address(source));
+    if (destination == source) {
+        copied = prefix;
+        return prefix == bytes ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
+    }
+
+    const auto distance = destination > source ? destination - source : source - destination;
+    const bool aliased = source_section && destination_section && distinct_section_views(destination, source, prefix);
+    void* snapshot = nullptr;
+    if (distance < prefix || aliased) {
+        snapshot = realloc(nullptr, prefix);
+        if (!snapshot) return STATUS_NO_MEMORY;
+        const auto status = read_guest_bytes(snapshot, input, prefix);
+        if (status < 0) {
+            free(snapshot);
+            return STATUS_PARTIAL_COPY;
+        }
+        input = snapshot;
+    }
+
+    const auto status = NtReadVirtualMemory(current_process(), input, output, prefix, &copied);
+    free(snapshot);
+    if (status == STATUS_ACCESS_VIOLATION || (!status && copied != bytes)) return STATUS_PARTIAL_COPY;
+    return status;
 }
 
 NTSTATUS GuestVm::fill(std::uintptr_t destination, unsigned char value, std::size_t bytes)

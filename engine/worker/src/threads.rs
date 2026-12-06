@@ -488,14 +488,14 @@ pub(crate) fn link(
     };
     let (operation, ty) = match name {
         "thread_id" => {
-            linker.func_wrap("wani_v4", name, |caller: Caller<'_, Session>| {
+            linker.func_wrap("wani_v5", name, |caller: Caller<'_, Session>| {
                 caller.data().thread_id
             })?;
             return Ok(true);
         }
         "thread_stack_bounds" => {
             let ty = FuncType::new(linker.engine(), [pointer()], []);
-            linker.func_new("wani_v4", name, ty, move |caller, args, _| {
+            linker.func_new("wani_v5", name, ty, move |caller, args, _| {
                 #[cfg(feature = "standard")]
                 let mut caller = caller;
                 #[cfg(feature = "standard")]
@@ -516,7 +516,7 @@ pub(crate) fn link(
         }
         "thread_exit" => {
             linker.func_wrap(
-                "wani_v4",
+                "wani_v5",
                 name,
                 |mut caller: Caller<'_, Session>, code: u32| -> Result<()> {
                     caller.data_mut().thread_exit_code = Some(code);
@@ -527,7 +527,7 @@ pub(crate) fn link(
         }
         "thread_wait" => {
             linker.func_wrap(
-                "wani_v4",
+                "wani_v5",
                 name,
                 |mut caller: Caller<'_, Session>, id: u32, mode: u32, ticks: i64| -> Result<u32> {
                     let timeout = match mode {
@@ -557,7 +557,7 @@ pub(crate) fn link(
             return Ok(true);
         }
         "thread_close" => {
-            linker.func_wrap("wani_v4", name, |caller: Caller<'_, Session>, id: u32| {
+            linker.func_wrap("wani_v5", name, |caller: Caller<'_, Session>, id: u32| {
                 caller
                     .data()
                     .threads
@@ -584,7 +584,7 @@ pub(crate) fn link(
         ),
         _ => return Ok(false),
     };
-    linker.func_new("wani_v4", name, ty, move |mut caller, args, results| {
+    linker.func_new("wani_v5", name, ty, move |mut caller, args, results| {
         let id = args[0].unwrap_i32() as u32;
         let output = address(args.last().unwrap()) as usize;
         let status = if let Some(group) = caller.data().threads.clone() {

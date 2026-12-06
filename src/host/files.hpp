@@ -35,16 +35,13 @@ public:
     std::uint32_t read_only_section(std::uint64_t bytes, Object& result) const;
     std::uint32_t open_metadata(std::string_view path, File& result) const;
     FileResult stat(wani_file_stat& result) const;
-    FileResult stat_lx(wani_file_stat_lx& result) const;
     FileResult case_sensitivity(std::uint32_t& result) const;
     FileResult links(wani_file_links& result) const;
     FileResult identity(wani_file_identity& result) const;
     FileResult index(std::uint64_t& result) const;
-    FileResult volume(wani_volume_info& result) const;
+    FileResult volume_serial(std::uint32_t& result) const;
     FileResult filesystem(wani_filesystem_info& result) const;
     FileResult volume_space(wani_volume_space& result) const;
-    FileResult volume_full_space(wani_volume_full_space& result) const;
-    FileResult volume_usage(wani_volume_usage& result) const;
     FileResult volume_sectors(wani_volume_sectors& result) const;
     FileResult normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
@@ -58,7 +55,7 @@ public:
     FileResult set_basic(const wani_file_basic_update& update) const;
     FileResult set_delete_pending(std::uint32_t mode) const;
     FileResult rename(const File& grant, std::string_view path, bool replace = false);
-    // Produces the selected NT records directly in the caller's buffer.
+    // Produces complete directory facts for the requested search.
     FileResult query_directory(std::uint32_t options, const void* mask,
         std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const;
 private:

@@ -123,7 +123,7 @@ fn link_imports(
     for import in module.imports() {
         let name = import.name();
         wasmtime::ensure!(
-            import.module() == "wani_v4",
+            import.module() == "wani_v5",
             "unknown import namespace {}",
             import.module()
         );
@@ -143,7 +143,7 @@ fn link_imports(
             let memory = wasmtime::SharedMemory::new(engine, ty)?;
             #[cfg(feature = "standard")]
             memory::attach_shared(space, memory.clone());
-            linker.define(store, "wani_v4", name, memory)?;
+            linker.define(store, "wani_v5", name, memory)?;
             continue;
         }
         let lookup = find_import.ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
@@ -165,7 +165,7 @@ fn link_imports(
             returns.then_some(ValType::I32),
         );
         let call = binding.call;
-        linker.func_new("wani_v4", name, ty, move |mut _caller, params, results| {
+        linker.func_new("wani_v5", name, ty, move |mut _caller, params, results| {
             #[cfg(feature = "standard")]
             let _binding = memory::bind_caller(space, &mut _caller)?;
             let mut words = [0u64; 7];
@@ -274,10 +274,10 @@ fn execute(
     let pre = linker.instantiate_pre(&module)?;
     let spawns_threads = module
         .imports()
-        .any(|import| import.module() == "wani_v4" && import.name() == "thread_spawn");
+        .any(|import| import.module() == "wani_v5" && import.name() == "thread_spawn");
     if spawns_threads {
         let has_shared_import = module.imports().any(|import| {
-            import.module() == "wani_v4"
+            import.module() == "wani_v5"
                 && import.name() == "memory"
                 && matches!(import.ty(), ExternType::Memory(ty) if ty.is_shared())
         });

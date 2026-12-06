@@ -369,44 +369,18 @@ std::uint32_t File::open_metadata(std::string_view path, File& result) const
 
 FileResult File::stat(wani_file_stat& result) const
 {
-    wani_file_stat info{};
+    FILE_STAT_BASIC_INFORMATION info{};
     IO_STATUS_BLOCK io{};
-    // The bounded record matches the pointer-free FileStatBasicInformation result.
     const auto status = NtQueryInformationFile(NativeAccess::get(object_), &io, &info,
         sizeof(info), static_cast<FILE_INFORMATION_CLASS>(77)); // FileStatBasicInformation
-    if (!status) {
-        info.reserved = 0;
-        result = info;
-    }
-    return {static_cast<std::uint32_t>(status)};
-}
-
-FileResult File::stat_lx(wani_file_stat_lx& result) const
-{
-    constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE;
-    UniqueHandle file;
-    // An empty name opens the same object without resolving its path again.
-    const auto opened = relative_open(NativeAccess::get(object_), L"", WANI_OPEN_METADATA, 0,
-        file, sharing, FILE_READ_EA);
-    if (opened < 0) return {static_cast<std::uint32_t>(opened)};
-    FILE_STAT_LX_INFORMATION info{};
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryInformationFile(file.get(), &io, &info, sizeof(info),
-        static_cast<FILE_INFORMATION_CLASS>(70)); // FileStatLxInformation
     if (status) return {static_cast<std::uint32_t>(status)};
-    const auto flags = info.LxFlags & (LX_FILE_METADATA_HAS_UID | LX_FILE_METADATA_HAS_GID |
-        LX_FILE_METADATA_HAS_MODE | LX_FILE_METADATA_HAS_DEVICE_ID | LX_FILE_CASE_SENSITIVE_DIR);
-    result = {
-        static_cast<std::uint64_t>(info.FileId.QuadPart),
-        info.CreationTime.QuadPart, info.LastAccessTime.QuadPart, info.LastWriteTime.QuadPart, info.ChangeTime.QuadPart,
-        static_cast<std::uint64_t>(info.AllocationSize.QuadPart), static_cast<std::uint64_t>(info.EndOfFile.QuadPart),
-        info.FileAttributes, info.ReparseTag, info.NumberOfLinks, flags,
-        flags & LX_FILE_METADATA_HAS_UID ? info.LxUid : 0,
-        flags & LX_FILE_METADATA_HAS_GID ? info.LxGid : 0,
-        flags & LX_FILE_METADATA_HAS_MODE ? info.LxMode : 0,
-        flags & LX_FILE_METADATA_HAS_DEVICE_ID ? info.LxDeviceIdMajor : 0,
-        flags & LX_FILE_METADATA_HAS_DEVICE_ID ? info.LxDeviceIdMinor : 0, 0
-    };
+    result.info = {static_cast<std::uint64_t>(info.EndOfFile.QuadPart),
+        static_cast<std::uint64_t>(info.AllocationSize.QuadPart), info.CreationTime.QuadPart,
+        info.LastAccessTime.QuadPart, info.LastWriteTime.QuadPart, info.ChangeTime.QuadPart,
+        info.FileAttributes, info.NumberOfLinks};
+    result.identity.volume = static_cast<std::uint64_t>(info.VolumeSerialNumber.QuadPart);
+    memcpy(result.identity.file, info.FileId128.Identifier, sizeof(result.identity.file));
+    result.index = static_cast<std::uint64_t>(info.FileId.QuadPart);
     return {};
 }
 
@@ -462,28 +436,20 @@ FileResult File::index(std::uint64_t& result) const
     return {static_cast<std::uint32_t>(status)};
 }
 
-FileResult File::volume(wani_volume_info& result) const
+FileResult File::volume_serial(std::uint32_t& result) const
 {
     struct Volume {
         LARGE_INTEGER creation;
         ULONG serial, label_bytes;
         BOOLEAN supports_objects;
-        WCHAR label[WANI_MAX_VOLUME_LABEL];
+        WCHAR label[256];
     } volume{};
     static_assert(offsetof(Volume, label) == 18);
     IO_STATUS_BLOCK io{};
     const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
         &volume, sizeof(volume), 1 /* FileFsVolumeInformation */);
-    if (status) return {static_cast<std::uint32_t>(status)};
-    if (volume.label_bytes > sizeof(volume.label) || volume.label_bytes % sizeof(WCHAR))
-        return {WANI_STATUS_INVALID_PARAMETER};
-    result = {};
-    result.creation_time = volume.creation.QuadPart;
-    result.serial = volume.serial;
-    result.label_units = static_cast<std::uint16_t>(volume.label_bytes / sizeof(WCHAR));
-    result.supports_objects = volume.supports_objects != 0;
-    memcpy(result.label, volume.label, volume.label_bytes);
-    return {};
+    if (!status) result = volume.serial;
+    return {static_cast<std::uint32_t>(status)};
 }
 
 FileResult File::filesystem(wani_filesystem_info& result) const
@@ -492,56 +458,31 @@ FileResult File::filesystem(wani_filesystem_info& result) const
         ULONG flags;
         LONG max_component_units;
         ULONG name_bytes;
-        WCHAR name[WANI_MAX_FILESYSTEM_NAME];
+        WCHAR name[256];
     } info{};
     static_assert(offsetof(Attributes, name) == 12);
     IO_STATUS_BLOCK io{};
     const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
         &info, sizeof(info), 5 /* FileFsAttributeInformation */);
     if (status) return {static_cast<std::uint32_t>(status)};
-    if (info.name_bytes > sizeof(info.name) || info.name_bytes % sizeof(WCHAR) || info.max_component_units < 0)
-        return {WANI_STATUS_INVALID_PARAMETER};
-    result = {};
-    result.attributes = info.flags;
-    result.max_component_units = static_cast<std::uint32_t>(info.max_component_units);
-    result.name_units = static_cast<std::uint16_t>(info.name_bytes / sizeof(WCHAR));
-    memcpy(result.name, info.name, info.name_bytes);
+    if (info.max_component_units <= 0) return {WANI_STATUS_INVALID_PARAMETER};
+    result = {0, static_cast<std::uint32_t>(info.max_component_units)};
+    if (info.flags & FILE_SUPPORTS_SPARSE_FILES) result.features |= WANI_FILESYSTEM_SPARSE;
+    if (info.flags & FILE_READ_ONLY_VOLUME) result.features |= WANI_FILESYSTEM_READ_ONLY;
     return {};
 }
 
 FileResult File::volume_space(wani_volume_space& result) const
 {
-    struct Size {
-        LARGE_INTEGER total, available;
-        ULONG sectors_per_unit, bytes_per_sector;
-    } size{};
+    DISK_SPACE_INFORMATION capacity{};
     IO_STATUS_BLOCK io{};
     const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
-        &size, sizeof(size), 3 /* FileFsSizeInformation */);
-    if (status) return {static_cast<std::uint32_t>(status)};
-    result = {static_cast<std::uint64_t>(size.total.QuadPart), static_cast<std::uint64_t>(size.available.QuadPart),
-        size.sectors_per_unit, size.bytes_per_sector};
-    return {};
-}
-
-FileResult File::volume_full_space(wani_volume_full_space& result) const
-{
-    wani_volume_full_space space{};
-    IO_STATUS_BLOCK io{};
-    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
-        &space, sizeof(space), 7 /* FileFsFullSizeInformation */);
-    if (!status) result = space;
-    return {static_cast<std::uint32_t>(status)};
-}
-
-FileResult File::volume_usage(wani_volume_usage& result) const
-{
-    wani_volume_usage usage{};
-    IO_STATUS_BLOCK io{};
-    // The wire record has the fixed-width layout of FileFsFullSizeInformationEx.
-    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
-        &usage, sizeof(usage), 14 /* FileFsFullSizeInformationEx */);
-    if (!status) result = usage;
+        &capacity, sizeof(capacity), 14 /* FileFsFullSizeInformationEx */);
+    if (!status) result = {
+        capacity.ActualTotalAllocationUnits, capacity.ActualAvailableAllocationUnits,
+        capacity.CallerTotalAllocationUnits, capacity.CallerAvailableAllocationUnits,
+        capacity.SectorsPerAllocationUnit, capacity.BytesPerSector
+    };
     return {static_cast<std::uint32_t>(status)};
 }
 
@@ -705,24 +646,73 @@ FileResult File::set_basic(const wani_file_basic_update& update) const
 FileResult File::query_directory(std::uint32_t options, const void* mask,
     std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity) const
 {
-    const auto kind = options >> 8;
+    struct NativeEntry {
+        ULONG next, file_index;
+        std::int64_t creation, access, write, change, size, allocation;
+        ULONG attributes, name_bytes, ea_bytes, reparse_tag;
+        std::uint64_t index;
+        std::uint8_t id[16];
+        UCHAR short_name_bytes;
+        WCHAR short_name[12];
+        WCHAR name[1];
+    };
+    static_assert(offsetof(NativeEntry, name) == 122);
+    static_assert(offsetof(NativeEntry, name) >= sizeof(wani_directory_entry));
+
     std::wstring pattern(mask_bytes / 2, L'\0');
     if (mask_bytes) memcpy(pattern.data(), mask, mask_bytes);
     UNICODE_STRING name{};
     name.Buffer = pattern.data();
     name.Length = name.MaximumLength = static_cast<USHORT>(mask_bytes);
-    constexpr ULONG restart = 0x01, single = 0x02, no_cursor_update = 0x10;
+    constexpr ULONG restart = 0x01, no_cursor_update = 0x10;
     ULONG flags = 0;
     if (options & WANI_DIRECTORY_RESTART) flags |= restart;
-    if (options & WANI_DIRECTORY_SINGLE) flags |= single;
     if (options & WANI_DIRECTORY_PEEK) flags |= no_cursor_update;
     IO_STATUS_BLOCK io{};
-    memset(buffer, 0, capacity); // Do not expose host padding in NT records.
+    constexpr auto all_entry_facts = static_cast<FILE_INFORMATION_CLASS>(81); // FileIdAllExtdBothDirectoryInformation
     const auto status = static_cast<std::uint32_t>(NtQueryDirectoryFileEx(NativeAccess::get(object_),
-        nullptr, nullptr, nullptr, &io, buffer, capacity, static_cast<FILE_INFORMATION_CLASS>(kind), flags,
-        options & WANI_DIRECTORY_MASK ? &name : nullptr));
-    const auto bytes = status == 0 || status == 0x80000005 ? static_cast<std::uint32_t>(io.Information) : 0;
-    if (bytes > capacity) throw std::runtime_error("Invalid NT directory result size");
-    return {status, bytes};
+        nullptr, nullptr, nullptr, &io, buffer, capacity, all_entry_facts, flags,
+        mask_bytes ? &name : nullptr));
+    if (status) return {status};
+    auto output = static_cast<unsigned char*>(buffer);
+    std::uint32_t bytes = 0;
+    auto left = io.Information;
+    if (left > capacity) throw std::runtime_error("Invalid native directory batch size");
+    for (const auto* current = output; left;) {
+        constexpr auto header = offsetof(NativeEntry, name);
+        NativeEntry entry{};
+        if (left < header) throw std::runtime_error("Truncated native directory entry");
+        memcpy(&entry, current, header);
+        if ((entry.name_bytes & 1) || !entry.name_bytes || entry.name_bytes > WANI_DIRECTORY_MAX_NAME_BYTES ||
+            (entry.short_name_bytes & 1) || entry.short_name_bytes > sizeof(entry.short_name) ||
+            header + entry.name_bytes > left ||
+            (entry.next && (entry.next < header + entry.name_bytes || entry.next >= left)))
+            throw std::runtime_error("Invalid native directory entry");
+        wani_directory_entry facts{};
+        facts.creation_time = entry.creation;
+        facts.access_time = entry.access;
+        facts.write_time = entry.write;
+        facts.change_time = entry.change;
+        facts.size = static_cast<std::uint64_t>(entry.size);
+        facts.allocation_size = static_cast<std::uint64_t>(entry.allocation);
+        facts.index = entry.index;
+        memcpy(facts.id, entry.id, sizeof(facts.id));
+        facts.attributes = entry.attributes;
+        facts.reparse_tag = entry.reparse_tag;
+        facts.name_bytes = static_cast<std::uint16_t>(entry.name_bytes);
+        facts.short_name_bytes = entry.short_name_bytes;
+        memcpy(facts.short_name, entry.short_name, facts.short_name_bytes);
+        const auto size = wani_directory_entry_bytes(facts.name_bytes);
+        if (size > capacity - bytes) throw std::runtime_error("Directory batch exceeds its buffer");
+        // Each compacted record ends before the next native record.
+        memmove(output + bytes + sizeof(facts), current + header, facts.name_bytes);
+        memcpy(output + bytes, &facts, sizeof(facts));
+        memset(output + bytes + sizeof(facts) + facts.name_bytes, 0, size - sizeof(facts) - facts.name_bytes);
+        bytes += size;
+        if (!entry.next) break;
+        current += entry.next;
+        left -= entry.next;
+    }
+    return {0, bytes};
 }
 }

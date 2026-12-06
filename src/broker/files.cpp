@@ -32,10 +32,7 @@ FileResult query_file_summary(const host::File& file, bool with_volume, void* bu
     result = file.storage(WANI_FILE_ALIGNMENT, storage);
     if (result.status) return result;
     summary.alignment_bytes = storage.alignment_bytes;
-    if (with_volume) {
-        wani_volume_info volume{};
-        if (!file.volume(volume).status) summary.serial = volume.serial;
-    }
+    if (with_volume) file.volume_serial(summary.serial);
     std::memcpy(buffer, &summary, sizeof(summary));
     return {};
 }
@@ -51,11 +48,29 @@ FileResult query_file_storage(const host::File& file, std::uint32_t kind, void* 
 FileResult query_volume_attributes(const host::File& file, void* buffer)
 {
     wani_volume_attributes attributes{};
-    const auto result = file.volume(attributes.volume);
+    const auto result = file.volume_serial(attributes.serial);
     if (result.status) return result;
     attributes.filesystem_status = file.filesystem(attributes.filesystem).status;
     std::memcpy(buffer, &attributes, sizeof(attributes));
     return {};
+}
+
+FileResult query_metadata(const host::File& file, std::uint32_t kind, void* buffer)
+{
+    switch (kind) {
+    case WANI_FILE_BASIC: return query_record(buffer, file, &host::File::information);
+    case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
+    case WANI_FILE_INDEX: return query_record(buffer, file, &host::File::index);
+    case WANI_FILE_LINKS: return query_record(buffer, file, &host::File::links);
+    case WANI_FILE_STAT: return query_record(buffer, file, &host::File::stat);
+    case WANI_FILE_CASE_SENSITIVITY: return query_record(buffer, file, &host::File::case_sensitivity);
+    case WANI_FILE_ALIGNMENT:
+    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, buffer);
+    case WANI_FILE_SUMMARY:
+    case WANI_FILE_SUMMARY_WITH_VOLUME:
+        return query_file_summary(file, kind == WANI_FILE_SUMMARY_WITH_VOLUME, buffer);
+    }
+    return {WANI_STATUS_INVALID_PARAMETER};
 }
 
 FileResult query_path(const host::File& directory, std::string_view path, std::uint32_t kind, void* result)
@@ -64,14 +79,7 @@ FileResult query_path(const host::File& directory, std::string_view path, std::u
     host::File file;
     const auto status = directory.open_metadata(path, file);
     if (status) return {status};
-    switch (kind) {
-    case WANI_PATH_BASIC: return query_record(result, file, &host::File::information);
-    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, result);
-    case WANI_FILE_STAT: return query_record(result, file, &host::File::stat);
-    case WANI_FILE_STAT_LX: return query_record(result, file, &host::File::stat_lx);
-    case WANI_FILE_CASE_SENSITIVITY: return query_record(result, file, &host::File::case_sensitivity);
-    }
-    return {WANI_STATUS_INVALID_PARAMETER};
+    return query_metadata(file, kind, result);
 }
 }
 
@@ -239,21 +247,7 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     const auto& file = found->second.opened->file;
-    switch (kind) {
-    case WANI_FILE_BASIC: return query_record(buffer, file, &host::File::information);
-    case WANI_FILE_IDENTITY: return query_record(buffer, file, &host::File::identity);
-    case WANI_FILE_INDEX: return query_record(buffer, file, &host::File::index);
-    case WANI_FILE_LINKS: return query_record(buffer, file, &host::File::links);
-    case WANI_FILE_STAT: return query_record(buffer, file, &host::File::stat);
-    case WANI_FILE_STAT_LX: return query_record(buffer, file, &host::File::stat_lx);
-    case WANI_FILE_CASE_SENSITIVITY: return query_record(buffer, file, &host::File::case_sensitivity);
-    case WANI_FILE_ALIGNMENT:
-    case WANI_FILE_COMPRESSION: return query_file_storage(file, kind, buffer);
-    case WANI_FILE_SUMMARY:
-    case WANI_FILE_SUMMARY_WITH_VOLUME:
-        return query_file_summary(file, kind == WANI_FILE_SUMMARY_WITH_VOLUME, buffer);
-    }
-    return {WANI_STATUS_INVALID_PARAMETER};
+    return query_metadata(file, kind, buffer);
 }
 
 FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffer)
@@ -262,11 +256,9 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     const auto& file = found->second.opened->file;
     switch (kind) {
-    case WANI_VOLUME_INFO: return query_record(buffer, file, &host::File::volume);
+    case WANI_VOLUME_SERIAL: return query_record(buffer, file, &host::File::volume_serial);
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
-    case WANI_VOLUME_FULL_SPACE: return query_record(buffer, file, &host::File::volume_full_space);
-    case WANI_VOLUME_USAGE: return query_record(buffer, file, &host::File::volume_usage);
     case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
     case WANI_VOLUME_ATTRIBUTES: return query_volume_attributes(file, buffer);
     }
@@ -275,13 +267,8 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
 
 FileResult Files::path_information(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result)
 {
-    if (directory != WANI_INPUT_DIRECTORY && directory != WANI_OUTPUT_DIRECTORY)
-        return {WANI_STATUS_INVALID_PARAMETER};
-    return query_path(directory == WANI_INPUT_DIRECTORY ? input_ : output_, path, kind, result);
-}
-
-FileResult Files::path_information_at(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result)
-{
+    if (directory == WANI_INPUT_DIRECTORY) return query_path(input_, path, kind, result);
+    if (directory == WANI_OUTPUT_DIRECTORY) return query_path(output_, path, kind, result);
     const auto found = files_.find(directory);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
@@ -448,10 +435,7 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
     if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY
-    if (!wani_directory_class_supported(options >> 8))
-        return {0xc0000003}; // STATUS_INVALID_INFO_CLASS
-    if (options & ~(0xff00u | WANI_DIRECTORY_FLAGS) || mask_bytes > 510 || (mask_bytes & 1) ||
-        (!(options & WANI_DIRECTORY_MASK) && mask_bytes) || capacity > WANI_MAX_TRANSFER_BYTES)
+    if (!valid_directory_query(options, mask_bytes, capacity))
         return {WANI_STATUS_INVALID_PARAMETER};
     // Decode unaligned UTF-16 code units without creating a native string.
     const auto bytes = static_cast<const unsigned char*>(mask);

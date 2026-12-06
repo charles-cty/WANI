@@ -113,10 +113,13 @@ static int check_metadata_buffers(HANDLE file)
     CHECK(QueryVolume(file, &io, result, sizeof(result), 1) == 0);
     const ULONG full_size = (ULONG)io.Information;
     CHECK(full_size >= 18 && full_size <= sizeof(result));
-    emit((const unsigned char*)result + 18, full_size - 18);
+    unsigned char volume[sizeof(result)];
+    memcpy(volume, result, full_size);
     const NTSTATUS status = QueryVolume(file, &io, result, 25, 1);
     CHECK(status == (full_size > 25 ? TEST_BUFFER_OVERFLOW : 0));
     CHECK(io.Information == (full_size > 25 ? 25 : full_size));
+    const unsigned char* truncated = (const unsigned char*)result;
+    for (ULONG i = 18; i < io.Information; ++i) CHECK(truncated[i] == volume[i]);
     return 0;
 }
 
@@ -156,29 +159,13 @@ static int check_file_stat(HANDLE file)
     CHECK(stat.EffectiveAccess == FILE_GENERIC_READ);
 #endif
 
-    FILE_STAT_LX_INFORMATION lx_handle, lx_name;
-    CHECK(QueryFile(file, &io, &lx_handle, sizeof(lx_handle), 70 /* FileStatLxInformation */) == 0);
-    CHECK(io.Information == sizeof(lx_handle) && lx_handle.FileId.QuadPart == by_handle.FileId.QuadPart);
-    lx_name.FileId.QuadPart = -1;
-    CHECK(!GetInfoByName(path, FileStatLxByNameInfo, &lx_name, sizeof(lx_name) - 1) &&
-        GetLastError() == ERROR_BAD_LENGTH && lx_name.FileId.QuadPart == -1);
-    CHECK(GetInfoByName(path, FileStatLxByNameInfo, &lx_name, sizeof(lx_name)));
-    CHECK(lx_name.FileId.QuadPart == lx_handle.FileId.QuadPart &&
-        lx_name.EndOfFile.QuadPart == lx_handle.EndOfFile.QuadPart &&
-        lx_name.NumberOfLinks == lx_handle.NumberOfLinks && lx_name.LxFlags == lx_handle.LxFlags &&
-        lx_name.LxUid == lx_handle.LxUid && lx_name.LxGid == lx_handle.LxGid &&
-        lx_name.LxMode == lx_handle.LxMode && lx_name.LxDeviceIdMajor == lx_handle.LxDeviceIdMajor &&
-        lx_name.LxDeviceIdMinor == lx_handle.LxDeviceIdMinor);
 #ifdef __wasm__
-    CHECK(lx_handle.EffectiveAccess == FILE_GENERIC_READ &&
-        lx_name.EffectiveAccess == (FILE_READ_ATTRIBUTES | SYNCHRONIZE));
+    FILE_STAT_LX_INFORMATION lx = {.FileId.QuadPart = -1};
+    CHECK(QueryFile(file, &io, &lx, sizeof(lx), 70 /* FileStatLxInformation */) == (NTSTATUS)0xc0000003);
+    CHECK(io.Information == 0 && lx.FileId.QuadPart == -1);
+    CHECK(!GetInfoByName(path, FileStatLxByNameInfo, &lx, sizeof(lx)) &&
+        GetLastError() == ERROR_INVALID_PARAMETER && lx.FileId.QuadPart == -1);
 #endif
-    word(lx_name.LxFlags);
-    word(lx_name.LxUid);
-    word(lx_name.LxGid);
-    word(lx_name.LxMode);
-    word(lx_name.LxDeviceIdMajor);
-    word(lx_name.LxDeviceIdMinor);
 
     UNICODE_STRING name;
     CHECK(MakePath(path, &name, NULL, NULL));
@@ -202,11 +189,6 @@ static int check_file_stat(HANDLE file)
     CHECK(GetLastError() == ERROR_BAD_LENGTH && named_case.Flags == UINT32_MAX);
     CHECK(GetInfoByName(L"input", FileCaseSensitiveByNameInfo, &named_case, sizeof(named_case)));
     CHECK(GetFileInformationByHandleEx(directory, FileCaseSensitiveInfo, &handle_case, sizeof(handle_case)));
-    CHECK(GetInfoByName(L"input", FileStatLxByNameInfo, &lx_name, sizeof(lx_name)) &&
-        QueryFile(directory, &io, &lx_handle, sizeof(lx_handle), 70) == 0);
-    CHECK((lx_name.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-        lx_name.FileId.QuadPart == lx_handle.FileId.QuadPart &&
-        (lx_name.LxFlags & LX_FILE_CASE_SENSITIVE_DIR) == (lx_handle.LxFlags & LX_FILE_CASE_SENSITIVE_DIR));
     CHECK(named_case.Flags == handle_case.Flags && CloseHandle(directory));
     word(named_case.Flags);
     return 0;
@@ -311,11 +293,13 @@ static int check_filesystem(HANDLE handle)
         &max_component, &flags, name, ARRAYSIZE(name)));
     CHECK(max_component > 0 && name[0]);
     word(serial);
-    word(max_component);
 #ifdef __wasm__
-    CHECK(!(flags & 0x00800000u)); /* FILE_SUPPORTS_EXTENDED_ATTRIBUTES */
+    CHECK(label[0] == 'W' && label[1] == 'A' && label[2] == 'N' && label[3] == 'I' && !label[4]);
+    CHECK(name[0] == 'W' && name[1] == 'A' && name[2] == 'N' && name[3] == 'I' && !name[4]);
+    const DWORD expected = FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK;
+    CHECK((flags & expected) == expected);
+    CHECK(!(flags & ~(expected | FILE_SUPPORTS_SPARSE_FILES | FILE_READ_ONLY_VOLUME)));
 #endif
-    word(flags & ~0x00800000u);
 
     struct {
         ULONG flags, max_component, name_bytes;
@@ -327,7 +311,6 @@ static int check_filesystem(HANDLE handle)
     CHECK(name_bytes > 0 && name_bytes < sizeof(info.name) && !(name_bytes & 1));
     CHECK(io.Information == 12 + name_bytes && !name[name_bytes / sizeof(WCHAR)]);
     for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) CHECK(info.name[i] == name[i]);
-    emit(name, name_bytes);
 
     info.name_bytes = UINT32_MAX;
     CHECK(QueryVolume(handle, &io, &info, 15, 5) == TEST_LENGTH_MISMATCH);
@@ -405,6 +388,14 @@ static int check_volume_space(HANDLE file, const WCHAR* root, const char* narrow
     CHECK(usage.ActualAvailableAllocationUnits <= usage.ActualTotalAllocationUnits);
     CHECK(usage.CallerAvailableAllocationUnits <= usage.CallerTotalAllocationUnits);
     CHECK(usage.SectorsPerAllocationUnit == sectors && usage.BytesPerSector == bytes);
+#ifdef __wasm__
+    CHECK(usage.CallerTotalAllocationUnits == (uint64_t)space.total.QuadPart);
+    CHECK(usage.UsedAllocationUnits == usage.ActualTotalAllocationUnits - usage.ActualAvailableAllocationUnits);
+    CHECK(usage.AvailableCommittedAllocationUnits == usage.ActualAvailableAllocationUnits);
+    CHECK(!usage.ActualPoolUnavailableAllocationUnits && !usage.CallerPoolUnavailableAllocationUnits &&
+        !usage.TotalReservedAllocationUnits && !usage.VolumeStorageReserveAllocationUnits &&
+        !usage.PoolAvailableAllocationUnits);
+#endif
     emit(&usage.ActualTotalAllocationUnits, sizeof(usage.ActualTotalAllocationUnits));
     emit(&usage.CallerTotalAllocationUnits, sizeof(usage.CallerTotalAllocationUnits));
     CHECK(GetDiskSpaceInformationW(root, &wide) == S_OK);
@@ -447,8 +438,8 @@ static int check_volume_paths(HANDLE file)
     const UINT drive_type = GetDriveTypeW(root);
     CHECK(drive_type >= DRIVE_REMOVABLE && drive_type <= DRIVE_RAMDISK);
     CHECK(GetDriveTypeA(narrow) == drive_type && GetDriveTypeW(NULL) == drive_type);
-    word(drive_type);
 #ifdef __wasm__
+    CHECK(drive_type == DRIVE_FIXED);
     CHECK(GetDriveTypeW(L"I:") == drive_type && GetDriveTypeA("o:\\") == drive_type);
     CHECK(GetDriveTypeW(L"C:\\") == DRIVE_NO_ROOT_DIR);
     CHECK(GetDriveTypeW(L"I:\\missing\\") == DRIVE_NO_ROOT_DIR);
@@ -613,11 +604,6 @@ static int check_metadata_opens(void)
             CHECK(info.EndOfFile.QuadPart == 1);
             CHECK(!ReadFile(handle, &byte, 1, &count, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
         }
-        FILE_STAT_LX_INFORMATION lx;
-        lx.FileId.QuadPart = -1;
-        IO_STATUS_BLOCK io;
-        CHECK(QueryFile(handle, &io, &lx, sizeof(lx), 70) == (NTSTATUS)0xc0000022 &&
-            lx.FileId.QuadPart == -1);
         CHECK(CloseHandle(handle));
     }
     CHECK(CreateFileW(L"input/file001.txt/", 0, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -704,6 +690,43 @@ static int check_extended_query(void)
     return 0;
 }
 
+static int check_directory_lookahead(void)
+{
+    HANDLE handle = directory(), copy;
+    HANDLE process = GetCurrentProcess();
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    CHECK(DuplicateHandle(process, handle, process, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    UNICODE_STRING mask;
+    WCHAR pattern[] = L"file00?.txt";
+    mask.Buffer = pattern;
+    mask.Length = mask.MaximumLength = sizeof(pattern) - sizeof(WCHAR);
+    IO_STATUS_BLOCK io;
+    /* The next complete record would end at byte 74. */
+    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, buffer, 73, 12, FALSE, &mask, FALSE) == 0);
+    CHECK(io.Information == 34);
+    for (unsigned i = 0; i < 22; ++i)
+        CHECK(buffer[12 + i] == ((const unsigned char*)L"file000.txt")[i]);
+    CHECK(QueryDirectory(copy, NULL, NULL, NULL, &io, buffer, 19, 12, TRUE, NULL, FALSE) == TEST_BUFFER_OVERFLOW);
+    CHECK(io.Information == 19);
+    for (unsigned i = 0; i < 7; ++i)
+        CHECK(buffer[12 + i] == ((const unsigned char*)L"file001.txt")[i]);
+    CHECK(QueryDirectory(copy, NULL, NULL, NULL, &io, buffer, 512, 60, TRUE, NULL, FALSE) == 0);
+    CHECK(io.Information == 110);
+    for (unsigned i = 0; i < 22; ++i)
+        CHECK(buffer[88 + i] == ((const unsigned char*)L"file001.txt")[i]);
+    WCHAR replacement[] = L"plain";
+    mask.Buffer = replacement;
+    mask.Length = mask.MaximumLength = sizeof(replacement) - sizeof(WCHAR);
+    CHECK(QueryDirectory(copy, NULL, NULL, NULL, &io, buffer, 512, 12, TRUE, &mask, TRUE) == 0);
+    CHECK(io.Information == 22);
+    for (unsigned i = 0; i < 10; ++i)
+        CHECK(buffer[12 + i] == ((const unsigned char*)replacement)[i]);
+    CHECK(QueryDirectory(handle, NULL, NULL, NULL, &io, buffer, 512, 12, TRUE, NULL, FALSE) ==
+        (NTSTATUS)0x80000006);
+    CHECK(CloseHandle(copy) && CloseHandle(handle));
+    return 0;
+}
+
 static NTSTATUS query(HANDLE handle, ULONG kind, ULONG capacity, BOOLEAN single, const WCHAR* pattern, BOOLEAN restart)
 {
     UNICODE_STRING mask;
@@ -777,6 +800,8 @@ int main(void)
 #endif
     const int extended_error = check_extended_query();
     if (extended_error) return extended_error;
+    const int lookahead_error = check_directory_lookahead();
+    if (lookahead_error) return lookahead_error;
     const int narrow_error = check_narrow_file_names();
     if (narrow_error) return narrow_error;
     const int final_name_error = check_final_name();
@@ -852,7 +877,7 @@ int main(void)
             CHECK(handle != INVALID_HANDLE_VALUE);
             query(handle, classes[c], capacities[n], TRUE, L"file001.txt", TRUE);
             query(handle, classes[c], 512, TRUE, NULL, FALSE);
-            query(handle, classes[c], 512, TRUE, L"plain", TRUE); /* captured mask stays fixed */
+            query(handle, classes[c], 512, TRUE, L"plain", TRUE); /* replace the mask on restart */
             CHECK(CloseHandle(handle));
         }
         HANDLE handle = directory();
