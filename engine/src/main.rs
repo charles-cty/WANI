@@ -10,7 +10,7 @@ mod config;
 #[path = "../standard_config.rs"]
 mod standard_config;
 
-const MAX_MODULE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MODULE_BYTES: usize = 256 * 1024 * 1024;
 
 fn address_bits(module: &[u8]) -> Result<u32, Box<dyn Error>> {
     let mut memory = None;

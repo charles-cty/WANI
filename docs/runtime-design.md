@@ -722,6 +722,10 @@ Each component is opened relative to its parent handle through `NtCreateFile`, w
 
 ## Transport
 
+Module input is limited to 256 MiB. This permits generated code and optional
+debug sections. The compiled artifact limit remains 64 MiB, and the guest
+linear-memory quota is separate from both file-size limits.
+
 `src/common/protocol.hpp` defines fixed-width little-endian records. Startup
 carries the module size, linear-memory limit, instruction budget, argument
 count, and byte counts for the argument and environment blocks. The module

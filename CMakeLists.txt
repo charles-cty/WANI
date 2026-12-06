@@ -305,6 +305,9 @@ if(WASI_SDK_DIR)
         add_test(NAME aot_cache COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot-cache.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(aot_cache PROPERTIES TIMEOUT 60)
+        add_test(NAME large_modules COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/large-modules.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(large_modules PROPERTIES TIMEOUT 60)
         wani_abi_guest(standard_overflow tests/aot-offset.S 32)
         foreach(width IN ITEMS 32 64)
             foreach(operation IN ITEMS copy source fill init)
