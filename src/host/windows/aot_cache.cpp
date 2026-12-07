@@ -148,6 +148,18 @@ void store_entry(const std::filesystem::path& path, const CompiledGuest& guest, 
 }
 }
 
+std::string file_sha256(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    check(static_cast<bool>(input), "Cannot open a package component");
+    Hash hash;
+    std::array<char, 65536> buffer;
+    while (input.read(buffer.data(), buffer.size()) || input.gcount())
+        hash.add(buffer.data(), static_cast<std::size_t>(input.gcount()));
+    check(input.eof(), "Cannot read a package component");
+    return hex(hash.finish());
+}
+
 CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOptions& options, RunMetrics& metrics)
 {
     const auto start = Clock::now();

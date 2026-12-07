@@ -72,7 +72,8 @@ signatures require explicit adapters and execution-profile support.
 Both PE32 and PE32+ native-address engines link the wasm64 SDK. PE32 null-address
 allocations use WANI's `WANI_VM_ADDRESS32` constraint. Logical execute
 permissions are specified in [native address memory](native-address-memory.md).
-The SDK exposes a catalog ABI for checks against the compiled execution engine.
+The SDK exposes a catalog ABI for checks against the compiled engine and the
+[application package](host-translation.md#application-packages).
 
 ## Threads
 

@@ -6,11 +6,41 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <fstream>
 
 namespace {
 void check(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+std::filesystem::path package(const std::filesystem::path& directory, wani::Limits& limits)
+{
+    std::ifstream manifest(directory / L"package.txt");
+    std::string schema;
+    check(static_cast<bool>(std::getline(manifest, schema)) && schema == "WANI-PE-PACKAGE 2", "Invalid WANI application package");
+    const wchar_t* names[] = {L"program.wasm", L"model.ir", L"translator.exe", L"pe-exports.json", L"tools/zig/zig.exe", L"tools/wasm-ld.exe", L"tools/wasm-opt.exe"};
+    std::string model_identity;
+    for (unsigned index = 0; index < std::size(names); ++index) {
+        std::string expected;
+        check(static_cast<bool>(std::getline(manifest, expected)) && expected.size() == 64, "Invalid package identity");
+        check(wani::host::file_sha256(directory / names[index]) == expected, "Package component identity mismatch");
+        if (index == 1) model_identity = expected;
+    }
+    std::string abi, trailing;
+    check(static_cast<bool>(std::getline(manifest, abi)) && !abi.empty() &&
+        abi.find_first_not_of("0123456789") == std::string::npos && !std::getline(manifest, trailing), "Invalid package SDK ABI");
+    limits.sdk_abi = std::stoull(abi);
+    check(limits.sdk_abi != 0, "Invalid package SDK ABI");
+    check(limits.translator.empty() && limits.translation_model.empty(), "A package supplies its own translator and model");
+    limits.translator = directory / L"translator.exe";
+    limits.translation_model = directory / L"model.ir";
+    if (limits.translation_cache.empty()) {
+        wchar_t local[32768];
+        const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(std::size(local)));
+        check(length && length < std::size(local), "Cannot locate the translation cache directory");
+        limits.translation_cache = std::filesystem::path(local) / L"WANI" / L"translation-v1" / model_identity;
+    }
+    return directory / L"program.wasm";
 }
 std::uint64_t positive_integer(std::wstring_view text, std::uint64_t maximum)
 {
@@ -70,7 +100,7 @@ int wmain(int argc, wchar_t** argv)
     }
     const bool compile_only = argc >= 3 && std::wstring_view(argv[1]) == L"compile";
     if (!compile_only && (argc < 5 || std::wstring_view(argv[1]) != L"run")) {
-        std::cerr << "Usage: wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]\n"
+        std::cerr << "Usage: wani run <module.wasm|package-directory> <input-directory> <output-directory> [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH\n"
@@ -127,7 +157,9 @@ int wmain(int argc, wchar_t** argv)
             wani::host::write_metrics(limits.aot.metrics, metrics);
             return 0;
         }
-        return wani::run(argv[2], argv[3], argv[4], limits, arguments, encode_environment(environment));
+        auto module = std::filesystem::absolute(argv[2]);
+        if (std::filesystem::is_directory(module)) module = package(module, limits);
+        return wani::run(module, argv[3], argv[4], limits, arguments, encode_environment(environment));
     }
     catch (const std::exception& error) {
         std::cerr << "wani: " << error.what() << '\n';

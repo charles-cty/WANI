@@ -5,7 +5,7 @@ Addresses use the application memory width. The request is a bounded byte string
 with a maximum of 32768 bytes. Win32Wasmify defines the request contents and
 instruction guard semantics. WANI treats those contents as compiler input.
 
-The broker requires three launcher options: `--translator`,
+For a loose Wasm module, the broker requires three launcher options: `--translator`,
 `--translation-model`, and `--translation-cache`. Each identifies a Windows-local
 path. The translator must be a native Windows executable. Its tools inherit the
 broker environment. The broker starts `serve-binary MODEL CACHE PROFILE` once
@@ -16,9 +16,33 @@ with a 4 GiB aggregate memory limit and the session timeout. Closing the job
 terminates its process tree.
 
 The broker precompiles the code module with the same engine configuration as
-the application. Transport version 10 carries the Wasm allocation header and
+the application. Transport version 11 carries the Wasm allocation header and
 trusted precompiled artifact to the worker in bounded chunks. The worker does
 not parse model IR or invoke a compiler.
+
+## Application packages
+
+`wani run PACKAGE_DIRECTORY INPUT_DIRECTORY OUTPUT_DIRECTORY` accepts a
+Win32Wasmify package directory. Format 2 includes `program.wasm`, `model.ir`,
+`translator.exe`, `pe-exports.json`, the full `tools/zig/` distribution,
+`tools/wasm-ld.exe`, `tools/wasm-opt.exe` and `package.txt`. Package format 2 records seven component
+SHA-256 values and the required PE SDK ABI. The hashes cover the application,
+model, translator, catalog and the three tool executables. Zig support files are
+copied with the distribution and remain outside those seven hashes.
+
+The broker checks component identities before launch, selects the package
+translator and model, and uses
+`%LOCALAPPDATA%\WANI\translation-v1\MODEL_HASH` as the default code cache.
+`--translation-cache` overrides that directory. Explicit translator and model
+options are rejected for a package. The translator selects tools beside its
+executable. The package requires a matching installed WANI runtime.
+
+Transport version 11 supplies the package SDK ABI to the worker. The
+`wani_v5.sdk_abi(result_pointer) -> i32` service writes that 64-bit value.
+Zero denotes a loose module with no package ABI requirement. A package requires
+a nonzero value. The application compares it with its compiled catalog before
+guest initialization and checks the linked SDK separately. Native engine
+configuration identity is `wani-native64-3`.
 
 ## Registration ABI
 
@@ -33,6 +57,9 @@ and immutable `env.__memory_base` and `env.__table_base` globals. Base globals
 use the corresponding memory/table index width. The loader reserves data and
 table storage, instantiates, compares `w32w_code_abi()` with the application,
 applies data relocations and runs constructors.
+Code modules can also import normal `wani_v5` services such as `vm_query`.
+The worker uses the application service binder for those imports, then binds
+the shared memory, table and globals.
 
 `w32w_code_enter(context, address)` returns zero after execution, one on a
 validity miss before effects, and an application-defined error status otherwise.

@@ -20,4 +20,5 @@ struct RunMetrics {
 CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOptions& options,
     RunMetrics& metrics);
 void write_metrics(const std::filesystem::path& path, const RunMetrics& metrics);
+std::string file_sha256(const std::filesystem::path& path);
 }
