@@ -474,6 +474,9 @@ WANI_IMPORT("text_convert") uint32_t wani_text_convert(uint32_t direction, const
 /* Compare counted UTF-16 strings. Return -1, 0, or 1 through order. */
 WANI_IMPORT("text_compare") uint32_t wani_text_compare(uint32_t ignore_case, const uint16_t* left,
     uint32_t left_units, const uint16_t* right, uint32_t right_units, int32_t* order);
+/* Bounded NLS requests use the fixed-width records in text_service.h. */
+WANI_IMPORT("text_service") uint32_t wani_text_service(const void* request, uint32_t bytes,
+    void* output, uint32_t capacity, void* result);
 #ifdef __cplusplus
 }
 #endif

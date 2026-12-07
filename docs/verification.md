@@ -70,6 +70,7 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, disk stdin queries, seeking and copy-on-write mapping, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | Process image name | `win32_application` compare `ProcessImageFileName` buffer sizing, query rights, and `UNICODE_STRING` layout with native Windows |
 | Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
+| Guest C runtime | `c_runtime` compares native Windows, wasm32 and wasm64 allocation, strings, formatting, scanning, files, errno, threads, locale, constructors and exit behavior. `text_service` checks NLS queries and malformed records against Windows |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |

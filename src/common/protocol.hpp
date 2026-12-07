@@ -4,12 +4,13 @@
 #include <cstddef>
 #include <type_traits>
 #include "common/guest_abi.h"
+#include "common/text_service.h"
 #include "common/file_modes.h"
 #include "common/file_modes.h"
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 12;
+constexpr std::uint32_t transport_version = 13;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -17,9 +18,10 @@ enum class Operation : std::uint32_t {
     path_info, io_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
     io_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
-    translation_compile, translation_read
+    translation_compile, translation_read, text_service
 };
 static_assert(sizeof(wani_calendar_time) == 16);
+static_assert(sizeof(wani_text_request) == 32 && sizeof(wani_text_result) == 16 && sizeof(wani_locale_entry) == 8);
 static_assert(sizeof(wani_zone_years) == 8);
 static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name) == 172 &&
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
@@ -107,7 +109,8 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
         operation == Operation::file_copy_range ||
         operation == Operation::file_rename || operation == Operation::clock_calendar ||
-        operation == Operation::clock_zone_lookup || operation == Operation::text_code_page || operation == Operation::finish;
+        operation == Operation::clock_zone_lookup || operation == Operation::text_code_page ||
+        operation == Operation::text_service || operation == Operation::finish;
 }
 inline std::uint32_t zone_lookup_input_bytes(std::uint32_t kind)
 {
@@ -362,6 +365,9 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.handle == 0 && request.flags >= WANI_ANSI_TO_UTF16 && request.flags <= WANI_UTF16_TO_OEM &&
             request.offset <= UINT16_MAX && request.length <= UINT16_MAX &&
             !((request.flags <= WANI_OEM_TO_UTF16 ? request.offset : request.length) & 1);
+    case Operation::text_service:
+        return request.handle == 0 && request.flags == 0 && request.length >= sizeof(wani_text_request) &&
+            request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= WANI_MAX_TRANSFER_BYTES - sizeof(wani_text_result);
     case Operation::finish:
         return request.flags == 0 && request.offset <= UINT32_MAX && request.length <= 1024;
     }

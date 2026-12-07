@@ -14,8 +14,18 @@ The Win32 guest library and Win32 example contain WINE code from revision `7384c
 
 The guest library also compiles the complete `dlls/bcryptprimitives/main.c` translation unit. Copyright 2023 Christopher S. Denton.
 
+The guest C runtime compiles Wine's UCRT C implementation from `dlls/msvcrt`
+and `dlls/ucrtbase`, and the NT bitmap implementation. These files retain their
+LGPL-2.1-or-later notices. The source manifest is `sdk/crt-sources.txt`.
+The math implementation also uses the pinned Wine `libs/musl` sources under
+their MIT and file-specific notices; see `third_party/wine/libs/musl/COPYRIGHT`.
+The SDK includes a separate Zig compiler-rt archive under Zig's MIT license.
+SDK builds copy these license notices into `sdk/licenses`.
+
 `guest/file-policy.c` adapts Wine's file copy and temporary file operations.
 It uses the same LGPL-2.1-or-later license as the source file.
+`guest/crt-signals.c` adapts the explicit C signal operations from Wine's
+`dlls/msvcrt/except.c` under the same license.
 
 The checkout includes original WINE sources and headers under `third_party/wine`, patches under `patches/wine`, adapters under `guest`, and build scripts under `scripts`. `build/win32/sdk/lib/wani-win32.a` can be replaced or rebuilt. The example application source is included, and `scripts/compile-win32.ps1` relinks it with the library. See `docs/win32-sdk.md` for rebuilding and relinking. WANI places no additional restriction on modifying the WINE portion or reverse engineering a combined application to debug such modifications. Applications distributed by other parties must supply their own applicable relinking material.
 

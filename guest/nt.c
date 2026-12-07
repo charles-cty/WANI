@@ -1355,7 +1355,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const BOOL overwrite = disposition == FILE_OVERWRITE || disposition == FILE_OVERWRITE_IF;
     const BOOL open_file = !directory && disposition == FILE_OPEN;
     const ULONG all_sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    const ULONG allowed_attributes = create_file || overwrite ? WANI_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
+    const ULONG allowed_attributes = create_file || overwrite || open_file ? WANI_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
     const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     const BOOL delete_open = disposition == FILE_OPEN && access == (DELETE | SYNCHRONIZE);
     const BOOL directory_metadata = directory && disposition == FILE_OPEN &&

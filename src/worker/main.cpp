@@ -86,6 +86,9 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::terminal_query) {
         const auto size = wani::terminal_query_size(request.handle, request.flags);
         if (response.payload_bytes != (response.status || size == sizeof(std::uint32_t) ? 0 : size)) return false;
+    } else if (request.operation == wani::Operation::text_service) {
+        if (response.status || response.payload_bytes < sizeof(wani_text_result) ||
+            response.payload_bytes > sizeof(wani_text_result) + request.offset) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset))))
             return false;
@@ -630,6 +633,35 @@ const char* clock_calendar(GuestVm& vm, const std::uint64_t* arguments, std::uin
     if (!exchange(request, response)) return failed_channel;
     if (!response.status && vm.write(result, channel.payload, size) < 0) return invalid_memory;
     return complete(result_status, response.status);
+}
+
+const char* text_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+{
+    const auto input = arguments[0];
+    const auto bytes = static_cast<std::uint32_t>(arguments[1]);
+    const auto output = arguments[2];
+    const auto capacity = static_cast<std::uint32_t>(arguments[3]);
+    const auto result = arguments[4];
+    if (!vm.can_access(input, bytes, false) || !vm.can_access(output, capacity, true) ||
+        !vm.can_access(result, sizeof(wani_text_result), true)) return invalid_memory;
+    if (bytes < sizeof(wani_text_request) || bytes > WANI_MAX_TRANSFER_BYTES ||
+        capacity > WANI_MAX_TRANSFER_BYTES - sizeof(wani_text_result))
+        return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    if (vm.read(input, channel.payload, bytes) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::text_service;
+    request.length = bytes;
+    request.offset = capacity;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (response.status) return complete(result_status, response.status);
+    if (response.payload_bytes < sizeof(wani_text_result)) return failed_channel;
+    wani_text_result nls;
+    memcpy(&nls, channel.payload, sizeof(nls));
+    if (nls.bytes > capacity || response.payload_bytes != sizeof(nls) + nls.bytes) return failed_channel;
+    if (vm.write(output, channel.payload + sizeof(nls), nls.bytes) < 0 ||
+        vm.write(result, &nls, sizeof(nls)) < 0) return invalid_memory;
+    return complete(result_status, 0);
 }
 
 const char* text_convert(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
@@ -1209,6 +1241,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"clock_zone_lookup", {"iiipp", broker_import<clock_zone_lookup>}},
         {"clock_calendar", {"iippp", broker_import<clock_calendar>}},
         {"text_convert", {"iipipip", broker_import<text_convert>}},
+        {"text_service", {"ipipip", broker_import<text_service>}},
         {"text_compare", {"iipipip", broker_import<text_compare>}},
         {"file_set_basic", {"iip", broker_import<file_set_basic>}},
         {"file_delete_pending", {"iii", broker_import<file_delete_pending>}},

@@ -1,0 +1,134 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#define _NO_CRT_STDIO_INLINE
+#include "wine-host.h"
+#include "crt-hooks.h"
+#include <stdlib.h>
+#include <process.h>
+#include <stdio.h>
+#include <wchar.h>
+#include "consoleapi.h"
+#include "winnls.h"
+
+extern BOOL WINAPI wani_crt_dll_main(HINSTANCE, DWORD, void*);
+extern int CDECL MSVCRT_atexit(void (CDECL*)(void));
+
+int CDECL atexit(void (CDECL* callback)(void)) { return MSVCRT_atexit(callback); }
+
+void wani_crt_exit(int code)
+{
+    _cexit();
+    _flushall();
+    ExitProcess(code);
+    __builtin_unreachable();
+}
+
+void wani_crt_report_error(const WCHAR* lead, const WCHAR* message)
+{
+    fwprintf(stderr, L"%ls: %ls\n", lead, message);
+}
+
+void WINAPI RaiseException(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments)
+{
+    (void)code;
+    (void)flags;
+    (void)count;
+    (void)arguments;
+    /* Native SEH frames cannot unwind a Wasm stack. Terminate with an engine trap. */
+    __builtin_trap();
+}
+
+int CDECL swprintf(WCHAR* output, size_t capacity, const WCHAR* format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    const int result = __stdio_common_vswprintf(0, output, capacity, format, NULL, arguments);
+    va_end(arguments);
+    return result;
+}
+
+void WINAPI RtlRaiseStatus(NTSTATUS status)
+{
+    (void)status;
+    __builtin_trap();
+}
+
+BOOLEAN WINAPI RtlIsProcessorFeaturePresent(UINT feature)
+{
+    (void)feature;
+    return FALSE;
+}
+
+BOOL WINAPI VerifyConsoleIoHandle(HANDLE handle)
+{
+    DWORD mode;
+    return GetConsoleMode(handle, &mode);
+}
+
+DWORD WINAPI GetModuleFileNameW(HMODULE module, WCHAR* output, DWORD capacity)
+{
+    if (module) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+    if (!capacity || !output) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    const char* name = wani_guest_arguments()[0];
+    const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+    WCHAR* wide = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)units * 2);
+    if (!wide) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide, units)) {
+        RtlFreeHeap(GetProcessHeap(), 0, wide); return 0;
+    }
+    const DWORD copied = min((DWORD)units, capacity);
+    memcpy(output, wide, copied * 2);
+    RtlFreeHeap(GetProcessHeap(), 0, wide);
+    if ((DWORD)units > capacity) {
+        output[capacity - 1] = 0;
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return capacity;
+    }
+    return units - 1;
+}
+
+DWORD WINAPI GetModuleFileNameA(HMODULE module, char* output, DWORD capacity)
+{
+    if (module) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+    if (!capacity || !output) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    const DWORD wide_capacity = strlen(wani_guest_arguments()[0]) + 1;
+    WCHAR* wide = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)wide_capacity * 2);
+    if (!wide) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    const DWORD units = GetModuleFileNameW(module, wide, wide_capacity);
+    if (!units) { RtlFreeHeap(GetProcessHeap(), 0, wide); return 0; }
+    const int bytes = WideCharToMultiByte(CP_ACP, 0, wide, units + 1, NULL, 0, NULL, NULL);
+    if (!bytes) { RtlFreeHeap(GetProcessHeap(), 0, wide); return 0; }
+    char* encoded = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
+    if (!encoded) {
+        RtlFreeHeap(GetProcessHeap(), 0, wide);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    DWORD result = 0;
+    if (WideCharToMultiByte(CP_ACP, 0, wide, units + 1, encoded, bytes, NULL, NULL)) {
+        memcpy(output, encoded, min((DWORD)bytes, capacity));
+        if ((DWORD)bytes > capacity) {
+            output[capacity - 1] = 0;
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            result = capacity;
+        } else result = bytes - 1;
+    }
+    RtlFreeHeap(GetProcessHeap(), 0, encoded);
+    RtlFreeHeap(GetProcessHeap(), 0, wide);
+    return result;
+}
+
+void wani_crt_initialize(void)
+{
+    if (!wani_crt_dll_main(NULL, DLL_PROCESS_ATTACH, NULL)) __builtin_trap();
+}
+
+void wani_crt_thread_detach(void)
+{
+    wani_crt_dll_main(NULL, DLL_THREAD_DETACH, NULL);
+}
+
+void wani_crt_finish(void)
+{
+    _cexit();
+    wani_crt_dll_main(NULL, DLL_PROCESS_DETACH, (void*)1);
+}

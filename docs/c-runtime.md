@@ -1,0 +1,91 @@
+# Guest C runtime
+
+The SDK builds Wine's UCRT C implementation as WebAssembly and links it through
+the existing Win32 and NT guest adapters. `sdk/crt-sources.txt` selects the C
+translation units from the pinned Wine checkout. The build also compiles Wine's
+musl math dependencies and NT bitmap operations. It applies source patches to
+build-tree copies; the Wine submodule remains unchanged.
+
+Both guest widths use Wine CRT headers. The final link uses `wani-win32.a`.
+Zig builds `wani-compiler-rt.a`, including wide integer arithmetic helpers needed
+by the allocator. Its members are also included in `wani-win32.a`, so existing
+SDK consumers retain a single-library link. The application compiler
+uses a WASI target to give both Clang and Zig the same standard-main symbol
+convention, with `-nostdlibinc` and the Wine headers. The linker is invoked
+directly and does not link WASI libc or its system calls.
+Manual links export `__wasm_call_ctors`; SDK initialization calls it after CRT
+attachment. `compile-win32.ps1` sets this option.
+
+## Initialization and lifetime
+
+`wani_initialize_guest` initializes the SDK process, arguments and environment,
+then attaches the CRT. CRT attachment initializes its heap, locks, TLS index,
+locale, streams, arguments and clock state. Repeated SDK initialization preserves
+that state. Custom entries use the same initialization path.
+
+The standard C entry runs exit callbacks and flushes streams when main returns.
+Wasm constructors run after CRT attachment and before the call to main.
+`exit` also runs callbacks and flushes streams. `_exit` ends the process directly.
+Wine creates thread data lazily and preserves the SDK's LastError field.
+Returning from a guest thread or calling `ExitThread` releases its CRT thread
+data. `guest/crt-thread.c` publishes thread handles through an atomic start
+handshake and uses the existing guest thread facility. Wine retains `_endthread`
+handle closure and TLS cleanup. Stack-size, suspended
+creation and process-creation limits follow the underlying SDK interfaces.
+
+## Services
+
+Memory, string, conversion, sorting, formatting, scanning, environment, locale,
+time, math, allocation and stream implementations come from the compiled Wine
+sources. There is no public symbol allowlist at application link time. Missing
+dependencies remain link errors.
+
+CRT allocation uses the existing guest process heap. Standard streams and file
+descriptors use the existing guest handles. File I/O retains mount, access,
+sharing, write-budget and memory limits. Opening an existing file accepts the
+supported file-attribute bits, as required by CRT read-only opens.
+
+NLS queries, Unicode classification, case mapping, collation and code-page
+conversion use a bounded broker text service. Its records contain fixed-width
+fields and counted data. The worker validates guest memory; the broker validates
+record lengths, alignment requirements and locale termination before calling
+Windows. Locale enumeration invokes application callbacks in the guest.
+The worker remains NT-only in the native-address configuration.
+
+The C ABI follows the Wasm compiler's data model with Windows interface types
+from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Native Windows machine code,
+SEH, C++ unwinding and native register contexts require separate execution
+support. Hardware traps retain the engine's existing trap behavior; explicit
+`signal` and `raise` use the Wine-derived C signal adapter in `guest/crt-signals.c`.
+The native `except.c` translation unit is outside the source manifest; it has no
+large conditional exclusion patches. The native `setjmp`/`longjmp`
+implementations are architecture-specific and are not supplied by this port.
+Wine's numeric conversion and formatting retain Windows CRT precision.
+The adapter consumes and stores the compiler's `long double` representation for
+`%L` conversions, with Wine's double-precision conversion algorithms.
+
+The [patch maintenance guide](../patches/wine/README.md) records the small CRT
+platform hooks, independent varargs patch and Wine update procedure. SDK version
+queries live in `guest/version.c`, with shared constants in `guest/version.h`;
+logging policy lives in `guest/wine-debug.h`.
+The CRT port leaves Wine's debug header, version initialization and invalid-
+parameter implementation unchanged.
+
+## Verification
+
+The `c_runtime` CTest case builds the same C source with MSVC and for both guest
+widths. It checks allocation growth, shrink, overflow and failed-reallocation
+preservation; overlapping moves; string conversion, sorting and floating-point
+formatting; binary and CRLF file I/O; EOF, seek and pushback; concurrent CRT
+threads and independent errno; locale changes and code-page conversion; and
+callback, flush and immediate-exit behavior. Each process has a separate test
+directory. File bytes, process output and exit values have explicit expectations.
+
+The `text_service` case compares broker NLS results with Windows for several
+locales, size queries, exact and short capacities, numeric locale results,
+Unicode case mapping, invalid UTF-8 and malformed request records.
+
+Run the normal Windows build and CTest suites as described in
+[verification](verification.md). Both `scripts/build-sdk.sh` and the Windows SDK
+build require Zig on PATH for compiler-rt. The Windows SDK build accepts
+`-ZigExecutable` to select its executable.

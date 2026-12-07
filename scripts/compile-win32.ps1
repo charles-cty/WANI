@@ -21,28 +21,27 @@ if ($OutputFile.StartsWith('\\') -or $SdkDirectory.StartsWith('\\') -or $WasiSdk
     throw 'Use Windows-local source, SDK, and output paths.'
 }
 $compiler = "$WasiSdkDirectory\bin\clang.exe"
-$targetFlags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot")
+$targetFlags = @("--target=wasm$AddressBits-wasip1", '-nostdlibinc')
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # wasm32 uses standard linear memory; wasm64 includes an inaccessible low page.
 $maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
+    '--export=__wasm_call_ctors',
     '--shared-memory', '--import-memory=wani_v6,memory', '--export-table', "--max-memory=$maximumMemory",
     '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
     '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')
 if ($ZigExecutable) {
-    $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop).Path
+    $zig = (Get-Command -Name $ZigExecutable -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path
     if ($zig.StartsWith('\\')) { throw 'Use a Windows-local Zig executable.' }
     $compiler = $zig
-    $targetFlags = @('cc', '-target', "wasm$AddressBits-wasi")
-    if ($AddressBits -eq 32) { $targetFlags += '-lc' }
+    $targetFlags = @('cc', '-target', "wasm$AddressBits-wasi", '-nostdlibinc')
 }
 if ($AddressBits -eq 64) {
-    if (!$ZigExecutable) { $targetFlags = @('--target=wasm64-unknown-unknown', '-nostdlibinc') }
-    $targetFlags += @('-D_WIN64', '-D_NO_CRT_STDIO_INLINE', '-isystem', "$SdkDirectory\include\msvcrt")
+    $targetFlags += '-D_WIN64'
 }
 $compileFlags = $targetFlags + @('-O2', '-matomics', '-mbulk-memory', '-fno-builtin', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
-    "-I$SdkDirectory\include")
+    "-I$SdkDirectory\include\msvcrt", "-I$SdkDirectory\include")
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('wani-compile-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $temporary | Out-Null
 try {

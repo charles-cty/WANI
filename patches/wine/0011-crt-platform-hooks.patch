@@ -1,0 +1,82 @@
+Subject: [PATCH] msvcrt: delegate Wasm process and thread operations
+
+Keep heap, TLS data, locks and onexit algorithms in Wine. WANI owns thread
+creation, process termination and console error reporting. The early platform
+calls return or terminate; native loader and GUI code remains unchanged.
+CPU exception initialization requires native register contexts.
+
+The SDK force-includes guest/crt-platform.h for these translation units.
+Remove a hook when the SDK implements the corresponding native facility.
+
+--- a/dlls/msvcrt/main.c
++++ b/dlls/msvcrt/main.c
+@@ -97,7 +97,9 @@
+   switch (fdwReason)
+   {
+   case DLL_PROCESS_ATTACH:
++#ifndef __wasm__
+     msvcrt_init_exception(hinstDLL);
++#endif
+     if(!msvcrt_init_heap())
+         return FALSE;
+     if(!msvcrt_init_tls()) {
+--- a/dlls/msvcrt/thread.c
++++ b/dlls/msvcrt/thread.c
+@@ -93,6 +93,10 @@
+ void CDECL _endthreadex(
+   unsigned int retval) /* [in] Thread exit code */
+ {
++#ifdef __wasm__
++  ExitThread(retval);
++#endif
++
+   TRACE("(%d)\n", retval);
+ 
+ #if _MSVCR_VER >= 140
+@@ -136,6 +140,10 @@
+   unsigned int stack_size, /* [in] Stack size for new thread or 0 */
+   void *arglist)           /* [in] Argument list to be passed to new thread or NULL */
+ {
++#ifdef __wasm__
++  return wani_crt_beginthread(start_address, stack_size, arglist);
++#endif
++
+   _beginthread_trampoline_t* trampoline;
+   HANDLE thread;
+ 
+@@ -212,6 +220,10 @@
+   unsigned int initflag,   /* [in] Initial state of new thread (0 for running or CREATE_SUSPEND for suspended) */
+   unsigned int *thrdaddr)  /* [out] Points to a 32-bit variable that receives the thread identifier */
+ {
++#ifdef __wasm__
++  return wani_crt_beginthreadex(security, stack_size, start_address, arglist, initflag, thrdaddr);
++#endif
++
+   _beginthread_trampoline_t* trampoline;
+   HANDLE thread;
+ 
+--- a/dlls/msvcrt/exit.c
++++ b/dlls/msvcrt/exit.c
+@@ -193,6 +193,11 @@
+ /* Print out an error message with an option to debug */
+ static void DoMessageBoxW(const wchar_t *lead, const wchar_t *message)
+ {
++#ifdef __wasm__
++  wani_crt_report_error(lead, message);
++  return;
++#endif
++
+   MSGBOXPARAMSW msgbox;
+   wchar_t text[2048];
+   INT ret;
+@@ -368,6 +373,10 @@
+  */
+ void CDECL exit(int exitcode)
+ {
++#ifdef __wasm__
++  wani_crt_exit(exitcode);
++#endif
++
+   HMODULE hmscoree;
+   void (WINAPI *pCorExitProcess)(int);
+ 

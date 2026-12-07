@@ -73,7 +73,7 @@ target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
 add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
-    src/host/windows/process.cpp src/host/windows/aot_cache.cpp)
+    src/host/windows/process.cpp src/host/windows/aot_cache.cpp src/host/windows/text.cpp)
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv crypt32 shell32 ole32)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_options(wani PRIVATE /LTCG)
@@ -96,6 +96,11 @@ if(WANI_BUILD_BENCHMARKS)
 endif()
 if(BUILD_TESTING)
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
+    add_executable(wani_text_tests tests/text-service.cpp src/host/windows/text.cpp)
+    target_include_directories(wani_text_tests PRIVATE src)
+    target_compile_definitions(wani_text_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(wani_text_tests PRIVATE /W4 /WX /utf-8 /EHsc)
+    add_test(NAME text_service COMMAND wani_text_tests)
     find_program(DUMPBIN_EXECUTABLE dumpbin REQUIRED)
     foreach(case IN ITEMS valid invalid)
         add_executable(cookie_${case} tests/security-cookie.cpp src/host/windows/security.asm)
@@ -189,10 +194,11 @@ if(WASI_SDK_DIR)
     set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
     file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
     set(WANI_WIN32_APPLICATIONS uppercase win32-tests win32-policy commandline streams
-        file-operations nt-files directory nt-directory directory-policy scan)
+        file-operations nt-files directory nt-directory directory-policy scan crt)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
         set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a"
+            "${sdk_output}/sdk/lib/wani-compiler-rt.a"
             "${sdk_output}/sdk/pe-exports.json" "${sdk_output}/sdk/include/wani-pe.h")
         foreach(application IN LISTS WANI_WIN32_APPLICATIONS)
             list(APPEND guest_outputs "${sdk_output}/${application}.wasm")
@@ -202,12 +208,13 @@ if(WASI_SDK_DIR)
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width}
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
-                sdk/pe/exports.inc sdk/pe/catalog.c
+                sdk/pe/exports.inc sdk/pe/catalog.c sdk/crt-sources.txt
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-                src/common/guest_abi.h src/common/file_modes.h tests/win32-check.h
+                src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
+                tests/crt.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
@@ -231,10 +238,15 @@ if(WASI_SDK_DIR)
         add_executable(directory-native tests/directory.c)
         add_executable(nt-directory-native tests/nt-directory.c)
         add_executable(scan-native examples/win32/scan.c)
-        foreach(target IN ITEMS uppercase-native win32-tests-native commandline-native streams-native console-native file-operations-native nt-files-native directory-native nt-directory-native scan-native)
+        add_executable(crt-native tests/crt.c)
+        target_compile_definitions(crt-native PRIVATE _CRT_SECURE_NO_WARNINGS)
+        foreach(target IN ITEMS uppercase-native win32-tests-native commandline-native streams-native console-native file-operations-native nt-files-native directory-native nt-directory-native scan-native crt-native)
             set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/win32")
             target_compile_options(${target} PRIVATE /W4 /WX /utf-8)
         endforeach()
+        add_test(NAME c_runtime COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/crt.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(c_runtime PROPERTIES TIMEOUT 180)
         add_test(NAME win32_application COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Runtime "$<TARGET_FILE:wani>")

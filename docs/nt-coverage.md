@@ -530,9 +530,9 @@ snapshots. The metadata patch keeps the single broker request for a file
 summary or a paired volume query.
 
 WIDL generates COM headers from the pinned Wine IDL files. The
-`guest/wine-platform.h` preinclude declares the UTF-16 CRT interface expected
-by WINE and selects Windows NT version semantics. WINE's debug trace and warning
-messages are disabled with its own build switches.
+`guest/wine-platform.h` includes the Wine UTF-16 CRT headers and selects Windows
+NT version semantics. The [C runtime](c-runtime.md) supplies the implementations.
+Wine debug messages are disabled in the Wasm build.
 
 When updating Wine, check the upstream implementations for the file and
 environment fixes and the upstream headers for the added declarations.

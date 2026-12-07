@@ -15,8 +15,9 @@ if (git.exe -C $WineDirectory status --porcelain) {
 }
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
-$winePaths = @('include', 'dlls/kernelbase/file.c', 'dlls/kernelbase/volume.c', 'dlls/kernelbase/memory.c',
-    'dlls/kernelbase/process.c', 'dlls/kernelbase/sync.c', 'dlls/kernelbase/kernelbase.h', 'dlls/bcryptprimitives/main.c')
+$winePaths = @('COPYING.LIB', 'include', 'dlls/kernelbase/file.c', 'dlls/kernelbase/volume.c', 'dlls/kernelbase/memory.c',
+    'dlls/kernelbase/process.c', 'dlls/kernelbase/sync.c', 'dlls/kernelbase/kernelbase.h', 'dlls/bcryptprimitives/main.c',
+    'dlls/msvcrt', 'dlls/ucrtbase', 'dlls/ntdll/rtlbitmap.c', 'libs/musl')
 $patchDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine'
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('wani-prepare-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null

@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef WANI_CRT_HOOKS_H
+#define WANI_CRT_HOOKS_H
+
+#include "windef.h"
+#include <stdint.h>
+
+/* The Wine algorithms call these WANI-owned process and thread operations. */
+DECLSPEC_NORETURN void wani_crt_exit(int code);
+void wani_crt_report_error(const WCHAR* lead, const WCHAR* message);
+uintptr_t wani_crt_beginthread(void (CDECL* entry)(void*), unsigned stack_size, void* argument);
+uintptr_t wani_crt_beginthreadex(void* security, unsigned stack_size, unsigned (CDECL* entry)(void*),
+    void* argument, unsigned flags, unsigned* thread_id);
+
+#endif

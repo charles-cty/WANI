@@ -2,28 +2,29 @@ param(
     [Parameter(Mandatory)][string]$WineDirectory,
     [Parameter(Mandatory)][string]$WasiSdkDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet(32, 64)][int]$AddressBits = 32
+    [ValidateSet(32, 64)][int]$AddressBits = 32,
+    [string]$ZigExecutable = 'zig.exe'
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+$zig = (Get-Command $ZigExecutable -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $source = Split-Path $PSScriptRoot -Parent
 & "$PSScriptRoot\prepare-wine.ps1" -WineDirectory $WineDirectory -OutputDirectory "$OutputDirectory\generated"
-$flags = @('--target=wasm32-wasip1', "--sysroot=$WasiSdkDirectory\share\wasi-sysroot",
-    '-O2', '-ffreestanding', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
+$flags = @("--target=wasm$AddressBits-unknown-unknown", '-nostdlibinc',
+    '-O2', '-ffreestanding', '-fno-builtin', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
-    "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
+    "-I$OutputDirectory\generated\include\msvcrt", "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
 if ($AddressBits -eq 64) {
-    $flags[0] = '--target=wasm64-unknown-unknown'
-    $flags[1] = '-nostdlibinc'
-    $flags += @('-D_WIN64', '-D_NO_CRT_STDIO_INLINE', '-isystem', "$OutputDirectory\generated\include\msvcrt")
+    $flags += '-D_WIN64'
 }
 $wineSources = "$OutputDirectory\generated\dlls"
 $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
     "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\bcryptprimitives\main.c")
 $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
-    "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c")
+    "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
+    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\nls.c", "$source\guest\version.c")
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($unit)
@@ -34,9 +35,32 @@ foreach ($unit in ($wineUnits + $guestUnits)) {
         $internal = @('-D__WINESRC__', '-include', "$source\guest\wine-platform.h")
     } elseif ($name -in @('nt', 'process')) {
         $internal = @('-D__WINESRC__')
+    } elseif ($name -in @('crt-thread', 'crt-signals')) {
+        $internal = @('-D__WINESRC__', '-D_CORECRT_BUILD', '-D_MSVCR_VER=140', "-I$OutputDirectory\generated\dlls\msvcrt")
     }
     $object = Join-Path $OutputDirectory "$name.o"
     & "$WasiSdkDirectory\bin\clang.exe" @flags @internal -c $unit -o $object
+    $objects += $object
+}
+foreach ($unit in Get-Content -LiteralPath "$source\sdk\crt-sources.txt") {
+    $name = $unit.Replace('/', '-').Replace('.c', '')
+    $object = Join-Path $OutputDirectory "$name.o"
+    $internal = @()
+    if ($unit -eq 'dlls/msvcrt/main.c') { $internal = @('-DDllMain=wani_crt_dll_main') }
+    & "$WasiSdkDirectory\bin\clang.exe" @flags @internal -D__WINESRC__ -D_CORECRT_BUILD -D_MSVCR_VER=140 `
+        "-I$OutputDirectory\generated\dlls\msvcrt" `
+        -include "$source\guest\crt-platform.h" -c "$OutputDirectory\generated\$unit" -o $object
+    $objects += $object
+}
+$mathSources = Get-Content -LiteralPath "$OutputDirectory\generated\libs\musl\Makefile.in"
+foreach ($line in $mathSources) {
+    if ($line -notmatch '^\s+(src/\S+\.c)') { continue }
+    $unit = $Matches[1]
+    $name = 'musl-' + $unit.Replace('/', '-').Replace('.c', '')
+    $object = Join-Path $OutputDirectory "$name.o"
+    & "$WasiSdkDirectory\bin\clang.exe" @flags -D_ACRTIMP= -D_NO_CRT_MATH_INLINE `
+        "-I$OutputDirectory\generated\libs\musl\src\internal" "-I$OutputDirectory\generated\libs\musl\arch\generic" `
+        -c "$OutputDirectory\generated\libs\musl\$unit" -o $object
     $objects += $object
 }
 $sdk = Join-Path $OutputDirectory 'sdk'
@@ -50,6 +74,14 @@ $archive = "$OutputDirectory\wani-win32.a"
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
 & "$WasiSdkDirectory\bin\llvm-ar.exe" rcs $archive @objects
 Move-Item -LiteralPath $archive -Destination "$sdk\lib\wani-win32.a" -Force
-foreach ($application in @(@('directory-policy', "$source\tests\directory-policy.c"), @('nt-directory', "$source\tests\nt-directory.c"), @('directory', "$source\tests\directory.c"), @('scan', "$source\examples\win32\scan.c"), @('nt-files', "$source\tests\nt-files.c"), @('file-operations', "$source\tests\file-operations.c"), @('uppercase', "$source\examples\win32\uppercase.c"), @('win32-tests', "$source\tests\win32.c"), @('win32-policy', "$source\tests\win32-policy.c"), @('commandline', "$source\tests\commandline.c"), @('streams', "$source\tests\streams.c"))) {
+& $zig build-lib -target "wasm$AddressBits-freestanding" -mcpu=baseline+atomics+bulk_memory `
+    -O ReleaseFast -fstrip -fcompiler-rt "-femit-bin=$sdk\lib\wani-compiler-rt.a"
+& "$WasiSdkDirectory\bin\llvm-ar.exe" qLs "$sdk\lib\wani-win32.a" "$sdk\lib\wani-compiler-rt.a"
+New-Item -ItemType Directory -Force "$sdk\licenses" | Out-Null
+Copy-Item -LiteralPath "$OutputDirectory\generated\COPYING.LIB" -Destination "$sdk\licenses\Wine-LGPL-2.1.txt" -Force
+Copy-Item -LiteralPath "$OutputDirectory\generated\libs\musl\COPYRIGHT" -Destination "$sdk\licenses\musl-COPYRIGHT.txt" -Force
+$zigRoot = Split-Path $zig -Parent
+Copy-Item -LiteralPath "$zigRoot\LICENSE" -Destination "$sdk\licenses\Zig-LICENSE.txt" -Force
+foreach ($application in @(@('crt', "$source\tests\crt.c"), @('directory-policy', "$source\tests\directory-policy.c"), @('nt-directory', "$source\tests\nt-directory.c"), @('directory', "$source\tests\directory.c"), @('scan', "$source\examples\win32\scan.c"), @('nt-files', "$source\tests\nt-files.c"), @('file-operations', "$source\tests\file-operations.c"), @('uppercase', "$source\examples\win32\uppercase.c"), @('win32-tests', "$source\tests\win32.c"), @('win32-policy', "$source\tests\win32-policy.c"), @('commandline', "$source\tests\commandline.c"), @('streams', "$source\tests\streams.c"))) {
     & "$PSScriptRoot\compile-win32.ps1" -SourceFiles $application[1] -OutputFile "$OutputDirectory\$($application[0]).wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk -AddressBits $AddressBits
 }

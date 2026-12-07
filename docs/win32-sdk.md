@@ -1,12 +1,14 @@
 # Build and run Win32 C programs
 
-The guest SDK builds wasm32 and wasm64 C programs that use integer
-operations and define either `int main(void)` or `int main(int argc, char** argv)`.
+The guest SDK builds wasm32 and wasm64 C programs that define either
+`int main(void)` or `int main(int argc, char** argv)`.
 It supports a subset of Win32 for files, directories, volumes, standard streams,
 the current process, memory, threads, clocks, and system random numbers. The
 [NT coverage guide](nt-coverage.md#coverage-audit) describes the supported
-operation modes and their limits. The SDK lacks a general C or C++ runtime
-and a native DLL or PE loader. See [command-line interfaces](commandline.md)
+operation modes and their limits. The SDK links Wine UCRT C sources and its
+musl math dependencies into the guest library. See [the C runtime guide](c-runtime.md)
+for initialization, threading, I/O and toolchain details. A native DLL or PE loader
+requires an execution adapter. See [command-line interfaces](commandline.md)
 for arguments, the environment, streams, and exit codes.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
@@ -159,8 +161,8 @@ $compileOptions = @{
 .\scripts\compile-win32.ps1 @compileOptions
 ```
 
-The script uses `zig cc` with `wasm32-wasi` or `wasm64-wasi`. The wasm64
-build uses the SDK's WINE CRT headers. The WASI SDK linker links the
+The script uses `zig cc` with `wasm32-wasi` or `wasm64-wasi`. Both widths
+use the SDK's Wine CRT headers. The WASI SDK linker links the
 application with the matching `wani-win32.a`, exports `wani_main`, and
 sets a 64 KiB stack. The resulting module uses the WANI runtime.
 Run the resulting `.wasm` with the same `wani.exe run` command as above.

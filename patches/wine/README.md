@@ -1,0 +1,61 @@
+# Wine patch maintenance
+
+Build scripts export the pinned Wine revision and apply these patches in filename
+order. Patch only the build-tree copies. Keep platform policy in `guest` and
+use Wine changes for algorithm corrections or explicit architecture boundaries.
+
+## C runtime boundary
+
+`0011-crt-platform-hooks.patch` changes three CRT files at six function boundaries:
+
+- `main.c` skips native CPU exception initialization. The build renames `DllMain`
+  for that translation unit with `-DDllMain=wani_crt_dll_main`.
+- `thread.c` delegates `_beginthread` and `_beginthreadex` to `guest/crt-thread.c`.
+  `_endthreadex` uses the SDK's `ExitThread`. Wine still owns lazy thread data,
+  `_endthread` handle closure, heap allocation, locks and thread-data cleanup.
+- `exit.c` delegates normal termination and error reporting to `guest/crt.c`.
+  Wine still owns onexit registration and execution. The WANI exit hook calls
+  `_cexit`, flushes streams and calls the SDK's `ExitProcess`.
+
+The hooks return or terminate before the native body. This keeps native Wine
+code intact and avoids edits around each module-reference or GUI operation.
+The build force-includes `guest/crt-platform.h` to declare these hooks and to
+provide Wine's internal `FILE` definition before its public stdio headers.
+
+`0012-crt-wasm-varargs.patch` is independent of WANI services. It changes only
+the CRT internal header, wide formatting implementation and shared printf/scanf
+templates. Its long-double type discriminator is declared in `msvcrt.h`.
+It consumes the compiler's argument layout and retains Wine conversion precision.
+
+The following upstream files remain unchanged by the CRT port:
+
+- `include/wine/debug.h`: `guest/wine-debug.h` selects the WANI build's logging
+  policy after including the upstream header.
+- `dlls/msvcrt/data.c`: SDK `GetVersion`, `GetVersionExA` and `GetVersionExW`
+  provide the guest NT contract through `guest/version.c`. `guest/version.h`
+  is also used by the Wine preinclude to eliminate Win9x branches at compile time.
+- `dlls/msvcrt/errno.c`: fatal native raises use the SDK's `RaiseException` trap
+  boundary. Installed invalid-parameter handlers remain Wine-owned.
+- `dlls/msvcrt/except.c`: native SEH and C++ unwinding are excluded at the source
+  manifest boundary. Explicit C signals use the small Wine-derived
+  `guest/crt-signals.c` adapter. There are no conditional ranges hiding arbitrary
+  additions to the upstream exception file.
+
+Keep these ownership boundaries explicit. Do not reduce patch counts by copying
+whole Wine files or extracting source fragments during the build.
+
+## Update procedure
+
+1. Review upstream changes in the patched files and the CRT source list, including
+   `except.c` and its signal code. Compare the signal adapter when that code changes.
+2. Export the new revision into a fresh build directory and apply the full patch
+   series. Resolve each hunk against the new implementation. Remove patches when
+   upstream provides the required behavior.
+3. Build both SDK widths with the Windows and WSL paths. Check that logging,
+   version data, signal state and thread policy remain in the WANI adapters.
+4. Run `c_runtime`, both SDK suites and the full Windows CTest suite. The CRT
+   fixture checks constructors, thread handle ownership, errno, explicit signals,
+   signal context restoration, exit callbacks, flush behavior and `%L` varargs.
+
+The build can validate only the pinned revision. Applying cleanly to a later Wine
+revision does not establish semantic compatibility with that revision.

@@ -33,7 +33,7 @@ Only `wani_v6` is supported.
 | Threads | `thread_spawn`, `thread_join`, `thread_id`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
 | Terminals | `terminal_read`, `terminal_write`, `terminal_query` |
 | Clocks | `clock_read`, `clock_wait`, `clock_adjustment`, `clock_zone`, `clock_zone_lookup`, `clock_convert`, `clock_calendar` |
-| Text and entropy | `text_convert`, `text_compare`, `random_bytes` |
+| Text and entropy | `text_convert`, `text_compare`, `text_service`, `random_bytes` |
 
 Most functions return NTSTATUS as an unsigned 32-bit value. Guest pointers use
 the module's address width; IDs and bounded transfer counts are 32-bit in both
@@ -135,7 +135,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 12 uses fixed-width little-endian records. `Request` is
+Transport version 13 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 72 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace byte size and inherited I/O IDs. Data follows in artifact, argument,

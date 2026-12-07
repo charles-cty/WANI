@@ -9,6 +9,7 @@ static char argument_bytes[WANI_MAX_ARGUMENT_BYTES];
 static char* argument_values[WANI_MAX_ARGUMENTS + 1];
 static uint32_t argument_count;
 static BOOL startup_initialized;
+extern void __wasm_call_ctors(void);
 
 HANDLE WINAPI GetCurrentProcess(void)
 {
@@ -243,7 +244,9 @@ uint32_t wani_initialize_guest(void)
     argument_values[count] = 0;
     load_environment();
     argument_count = count;
+    wani_crt_initialize();
     startup_initialized = TRUE;
+    __wasm_call_ctors();
     return count;
 }
 

@@ -1,0 +1,96 @@
+Subject: [PATCH] msvcrt: consume Wasm long double variadic arguments
+
+Wasm uses a distinct long double layout. Keep the type discriminator in the
+CRT internal header and consume the actual compiler type for both sequential
+and positional printf arguments and scanf destinations. Wine retains its
+conversion precision. No WANI header or service is required by this patch.
+
+--- a/dlls/msvcrt/msvcrt.h
++++ b/dlls/msvcrt/msvcrt.h
+@@ -371,6 +371,11 @@
+ 
+ typedef int (*puts_clbk_a)(void*, int, const char*);
+ typedef int (*puts_clbk_w)(void*, int, const wchar_t*);
++#ifdef __wasm__
++/* Wasm long double arguments occupy a distinct slot from Windows double. */
++enum { MSVCRT_ARG_LONG_DOUBLE = 0x1000 };
++#endif
++
+ typedef union _printf_arg
+ {
+     void *get_ptr;
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -39,6 +39,9 @@
+     enum { LEN_DEFAULT, LEN_SHORT, LEN_LONG } IntegerLength;
+     BOOLEAN IntegerDouble, IntegerNative, LeftAlign, Alternate, PadZero;
+     BOOLEAN WideString, NaturalString;
++#ifdef __wasm__
++    BOOLEAN LongDouble;
++#endif
+     int FieldLength, Precision;
+     char Sign, Format;
+ } pf_flags;
+@@ -851,6 +854,10 @@
+         ret.get_int = va_arg(*valist, int);
+     else if(type == VT_R8)
+         ret.get_double = va_arg(*valist, double);
++#ifdef __wasm__
++    else if(type == MSVCRT_ARG_LONG_DOUBLE)
++        ret.get_double = (double)va_arg(*valist, long double);
++#endif
+     else if(type == VT_PTR)
+         ret.get_ptr = va_arg(*valist, void*);
+     else {
+--- a/dlls/msvcrt/printf.h
++++ b/dlls/msvcrt/printf.h
+@@ -1136,6 +1136,10 @@
+             else if(*p == 'T')
+                 flags.NaturalString = TRUE;
+ #endif
++#ifdef __wasm__
++            else if(*p == 'L')
++                flags.LongDouble = TRUE;
++#endif
+             else if(*p != 'L' && ((*p != 'F' && *p != 'N') || !legacy_msvcrt_compat))
+                 break;
+             p++;
+@@ -1230,7 +1234,12 @@
+             if(tmp != buf)
+                 HeapFree(GetProcessHeap(), 0, tmp);
+         } else if(flags.Format && strchr("aAeEfFgG", flags.Format)) {
+-            double val = pf_args(args_ctx, pos, VT_R8, valist).get_double;
++#ifdef __wasm__
++            const int type = flags.LongDouble ? MSVCRT_ARG_LONG_DOUBLE : VT_R8;
++#else
++            const int type = VT_R8;
++#endif
++            double val = pf_args(args_ctx, pos, type, valist).get_double;
+ 
+             if(signbit(val)) {
+                 flags.Sign = '-';
+@@ -1327,6 +1336,11 @@
+         case VT_R8:
+             args[j].get_double = va_arg(valist, double);
+             break;
++#ifdef __wasm__
++        case MSVCRT_ARG_LONG_DOUBLE:
++            args[j].get_double = (double)va_arg(valist, long double);
++            break;
++#endif
+         case VT_PTR:
+             args[j].get_ptr = va_arg(valist, void*);
+             break;
+--- a/dlls/msvcrt/scanf.h
++++ b/dlls/msvcrt/scanf.h
+@@ -438,6 +438,10 @@
+ 
+                     st = 1;
+                     if (!suppress) {
++#ifdef __wasm__
++                        if (L_prefix) _SET_NUMBER_(long double);
++                        else
++#endif
+                         if (L_prefix || l_prefix) _SET_NUMBER_(double);
+                         else _SET_NUMBER_(float);
+                     }

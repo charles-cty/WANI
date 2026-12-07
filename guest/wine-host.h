@@ -17,6 +17,9 @@ const WCHAR* wani_process_image_name(void);
 WCHAR* file_name_AtoW(const char* name, BOOL allocate);
 DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);
+void wani_crt_initialize(void);
+void wani_crt_thread_detach(void);
+void wani_crt_finish(void);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 NTSTATUS wani_section_file_id(HANDLE file, uint32_t* id);
 NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,

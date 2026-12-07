@@ -3,26 +3,18 @@
 #define WANI_WINE_PLATFORM_H
 #include <stddef.h>
 #include <stdarg.h>
+#include <wchar.h>
+#include <wctype.h>
 #include "windef.h"
 #include "winbase.h"
 #include "winternl.h"
 #include "common/guest_abi.h"
+#include "wine-debug.h"
+#include "version.h"
+/* Discard Wine's Win9x paths when compiling the SDK's fixed NT contract. */
+#define GetVersion() wani_guest_version
 NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE*);
 BOOL wani_heap_contains(const void*, size_t);
 NTSTATUS wani_query_file_all(HANDLE, IO_STATUS_BLOCK*, FILE_ALL_INFORMATION*, ULONG*);
 NTSTATUS wani_query_volume_attributes(HANDLE, void*, ULONG, void*, ULONG, NTSTATUS*);
-/* WINE normally gets these UTF-16 CRT declarations from its native toolchain.
- * WASI's wide-character library has a different ABI and is not linked here. */
-size_t wcslen(const WCHAR*);
-size_t wcsspn(const WCHAR*, const WCHAR*);
-WCHAR* wcschr(const WCHAR*, WCHAR);
-WCHAR* wcsrchr(const WCHAR*, WCHAR);
-WCHAR* wcspbrk(const WCHAR*, const WCHAR*);
-int wcsncmp(const WCHAR*, const WCHAR*, size_t);
-int wcsnicmp(const WCHAR*, const WCHAR*, size_t);
-int wcsicmp(const WCHAR*, const WCHAR*);
-int swprintf(WCHAR*, size_t, const WCHAR*, ...);
-WCHAR towupper(WCHAR);
-/* The guest platform implements Windows NT 10 semantics. */
-#define GetVersion() 0x00000a00u
 #endif

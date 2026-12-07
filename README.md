@@ -93,7 +93,7 @@ for the internal `wani_v6` imports.
 
 ## Build on Windows
 
-Required tools: PowerShell 7.4+, Visual Studio 2022 with x64 C++ tools, CMake 3.25+, Ninja, Git, Windows WASI SDK 34, and `widl.exe` (available in MSYS2's MinGW-w64 tools).
+Required tools: PowerShell 7.4+, Visual Studio 2022 with x64 C++ tools, CMake 3.25+, Ninja, Git, Windows WASI SDK 34, Zig, and `widl.exe` (available in MSYS2's MinGW-w64 tools).
 
 Keep the source and build directories on a Windows filesystem. From the source checkout:
 

@@ -4,6 +4,7 @@
 #include "host/process.hpp"
 #include "host/channel.hpp"
 #include "common/protocol.hpp"
+#include "host/text.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -255,6 +256,15 @@ int run(const std::filesystem::path& module,
             }
             break;
         }
+        case wani::Operation::text_service: {
+            alignas(std::uint64_t) unsigned char converted[WANI_MAX_TRANSFER_BYTES]{};
+            const auto nls = host::text_service(payload.data(), request.length, converted,
+                static_cast<std::uint32_t>(request.offset));
+            memcpy(payload.data(), &nls, sizeof(nls));
+            memcpy(payload.data() + sizeof(nls), converted, nls.bytes);
+            payload_size = sizeof(nls) + nls.bytes;
+            break;
+        }
         case wani::Operation::finish: break;
         }
         check(!worker.expired(), "Session deadline exceeded");
@@ -266,7 +276,9 @@ int run(const std::filesystem::path& module,
             metrics.worker_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - worker_start).count();
             host::write_metrics(config.aot.metrics, metrics);
-            check(exit_code == request.handle, "Worker completion status mismatch");
+            if (exit_code != request.handle)
+                throw std::runtime_error("Worker completion status mismatch: expected " +
+                    std::to_string(request.handle) + ", received " + std::to_string(exit_code));
             if (exit_code) {
                 std::cerr << "wani: worker failed (code " << exit_code << ")";
                 if (request.length) std::cerr << ": " << std::string_view(reinterpret_cast<char*>(payload.data()), request.length);
