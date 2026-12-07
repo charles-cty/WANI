@@ -188,7 +188,8 @@ if(WASI_SDK_DIR)
         file-operations nt-files directory nt-directory directory-policy scan)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
-        set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a")
+        set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a"
+            "${sdk_output}/sdk/pe-exports.json" "${sdk_output}/sdk/include/wani-pe.h")
         foreach(application IN LISTS WANI_WIN32_APPLICATIONS)
             list(APPEND guest_outputs "${sdk_output}/${application}.wasm")
         endforeach()
@@ -197,6 +198,7 @@ if(WASI_SDK_DIR)
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width}
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
+                sdk/pe/exports.inc sdk/pe/catalog.c
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
                 src/common/guest_abi.h examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c

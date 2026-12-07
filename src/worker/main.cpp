@@ -29,6 +29,7 @@ alignas(std::uint16_t) unsigned char text_destination[WANI_MAX_TRANSFER_BYTES];
 std::uint32_t argument_count, argument_bytes;
 std::uint32_t environment_bytes;
 std::uint32_t application_exit;
+std::uint64_t package_sdk_abi;
 constexpr auto invalid_memory = "WANI: invalid guest memory";
 constexpr auto failed_channel = "WANI: broker connection failed";
 
@@ -220,6 +221,9 @@ bool vm_protection(std::uint32_t protect)
     case PAGE_NOACCESS:
     case PAGE_READONLY:
     case PAGE_READWRITE:
+    case PAGE_EXECUTE:
+    case PAGE_EXECUTE_READ:
+    case PAGE_EXECUTE_READWRITE:
         return true;
     default:
         return false;
@@ -229,7 +233,9 @@ bool vm_protection(std::uint32_t protect)
 const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto record = arguments[0];
-    const auto type = static_cast<std::uint32_t>(arguments[1]);
+    const auto raw_type = static_cast<std::uint32_t>(arguments[1]);
+    const auto type = raw_type & ~WANI_VM_ADDRESS32;
+    const auto address32 = (raw_type & WANI_VM_ADDRESS32) != 0;
     const auto protect = static_cast<std::uint32_t>(arguments[2]);
     wani_vm_range range;
     if (!vm.can_access(record, sizeof(range), true) || vm.read(record, &range, sizeof(range)) < 0)
@@ -243,7 +249,9 @@ const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32
     if (!round_range(range, reserve ? wani::host::host_allocation_granularity : wani::host::host_page_bytes))
         return complete(status, STATUS_INVALID_PARAMETER);
     std::uintptr_t address = range.address;
-    const auto result = reserve ? vm.reserve(address, range.bytes, protect, (type & MEM_COMMIT) != 0) :
+    if (address32 && (range.address > UINT32_MAX || range.bytes - 1 > UINT32_MAX - range.address))
+        return complete(status, STATUS_INVALID_PARAMETER);
+    const auto result = reserve ? vm.reserve(address, range.bytes, protect, (type & MEM_COMMIT) != 0, false, address32 ? UINT32_MAX : UINTPTR_MAX) :
         vm.commit(address, range.bytes, protect);
     if (result < 0) return complete(status, result == STATUS_QUOTA_EXCEEDED ? STATUS_NO_MEMORY : result);
     range.address = address;
@@ -321,6 +329,12 @@ const char* vm_reset(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t&
     if (!discard && !round_range(range, wani::host::host_page_bytes))
         return complete(status, STATUS_INVALID_PARAMETER);
     return complete(status, vm.reset(range.address, range.bytes, discard));
+}
+
+const char* sdk_abi(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    if (vm.write(arguments[0], &package_sdk_abi, sizeof(package_sdk_abi)) < 0) return invalid_memory;
+    return complete(status, STATUS_SUCCESS);
 }
 
 const char* vm_query(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
@@ -1188,6 +1202,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"vm_pin", {"ipi", vm_pin}},
         {"vm_reset", {"ipi", vm_reset}},
         {"vm_query", {"ipp", vm_query}},
+        {"sdk_abi", {"ip", sdk_abi}},
         {"vm_readable", {"ipp", vm_readable}},
         {"vm_transfer", {"ipppp", vm_transfer}},
         {"section_create", {"iIiiip", section_create}},
@@ -1250,6 +1265,7 @@ std::uint32_t execute()
         !channel.connection.receive(argument_data, startup.argument_bytes) ||
         !channel.connection.receive(environment_data, startup.environment_bytes)) { free(bytes); return 10; }
     argument_count = 0;
+    package_sdk_abi = startup.sdk_abi;
     argument_bytes = startup.argument_bytes;
     for (std::uint32_t index = 0; index < argument_bytes; ++index)
         if (!argument_data[index]) ++argument_count;

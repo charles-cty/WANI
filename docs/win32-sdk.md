@@ -44,6 +44,36 @@ the saved selection before releasing its storage. Each thread has its own
 selection. This interface permits PE32 and PE32+ execution engines to use their
 own TEB layout with the same wasm64 SDK.
 
+## PE execution adapters
+
+The SDK also exposes `wani-pe.h` and `pe-exports.json` for an embedded PE
+execution engine. `sdk/pe/exports.inc` is the common source for typed C
+invocation and catalog data. The build compiles `guest/pe.c` into
+`wani-win32.a` and runs the host catalog utility. The Windows SDK build uses
+MSVC for that utility and requires the initialized Visual Studio environment
+provided by `scripts/build.ps1`.
+
+The initial catalog contains 37 exports with integer, pointer, handle and size
+parameters. Nine entries describe execution-engine services for LastError,
+process exit and guest module loading and lookup. Ordinary SDK entries use
+`wani_pe_invoke(context, id, arguments, count, result)`. The adapter owns
+PE32 nested structure conversion and pseudohandle conversion. It calls the
+same Wine functions as SDK C applications. The catalog describes a supported
+subset of the available Wine declarations.
+
+Context version 1 supplies guest address width and a synchronous guest callback
+entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a
+32-bit scalar and 8 for a 64-bit scalar. `CopyFileExW` uses this interface for
+its nine progress arguments. The execution engine constructs guest callback
+frames and restores suspended registers. A callback can call the SDK and
+trigger another callback synchronously. Asynchronous and other callback
+signatures require explicit adapters and execution-profile support.
+
+Both PE32 and PE32+ native-address engines link the wasm64 SDK. PE32 null-address
+allocations use WANI's `WANI_VM_ADDRESS32` constraint. Logical execute
+permissions are specified in [native address memory](native-address-memory.md).
+The SDK exposes a catalog ABI for checks against the compiled execution engine.
+
 ## Threads
 
 `CreateThread` accepts a start routine and an argument. Pass zero for stack
@@ -639,7 +669,10 @@ space. A null address selects a free region. Pass `PAGE_NOACCESS` or
 `PAGE_READWRITE` for the reservation. Commit all or part of the region with
 `MEM_COMMIT` and `PAGE_READWRITE`, or reserve and commit in one call.
 Reservation bases use 64 KiB granularity. Commit, decommit, and protection
-operate on 4 KiB pages. `VirtualProtect` changes data page access.
+operate on 4 KiB pages. `VirtualProtect` changes guest page access. Native
+private allocations also accept `PAGE_EXECUTE`, `PAGE_EXECUTE_READ` and
+`PAGE_EXECUTE_READWRITE` as logical permissions for translated code. Physical
+Windows pages remain nonexecutable; query returns the logical permission.
 `VirtualAllocEx` and `VirtualFreeEx` accept
 `GetCurrentProcess()` or a guest process handle with `PROCESS_VM_OPERATION`.
 `VirtualAlloc2` accepts the same handles and a null process handle. Pass a

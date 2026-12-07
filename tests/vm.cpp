@@ -94,6 +94,50 @@ void guarded_access()
     expect(read_guest_bytes(&value, second, 1), 0, "Windows clears a consumed guard");
 }
 
+void translated_code_permissions()
+{
+    GuestVm vm(GuestAddressWidth::wasm64, 4 * page);
+    expect(vm.initialize(), 0, "Initialize translated-code VM");
+    std::uintptr_t base = 0;
+    expect(vm.reserve(base, 2 * page, PAGE_READWRITE, true), 0, "Allocate translated code");
+    ULONG previous = 0;
+    expect(vm.protect(base, page, PAGE_EXECUTE_READ, previous), 0, "Set logical execute permission");
+    require(previous == PAGE_READWRITE, "First logical protection differs");
+    VmRegion logical{};
+    expect(vm.query(base, logical), 0, "Query translated code");
+    require(logical.pages.Protect == PAGE_EXECUTE_READ && logical.pages.RegionSize == page,
+        "Logical query merged pages with different execute permissions");
+    MEMORY_BASIC_INFORMATION physical{};
+    require(VirtualQuery(reinterpret_cast<void*>(base), &physical, sizeof(physical)) &&
+        physical.Protect == PAGE_READONLY, "Guest x86 bytes acquired host execute permission");
+    expect(vm.protect(base, page, PAGE_EXECUTE_READ | PAGE_GUARD, previous), 0, "Guard translated code");
+    expect(vm.query(base, logical), 0, "Query guarded translated code");
+    require(logical.pages.Protect == (PAGE_EXECUTE_READ | PAGE_GUARD), "Query lost the active guard");
+    require(access(base, false) == STATUS_GUARD_PAGE_VIOLATION && access(base, false) == 0,
+        "Translated code guard did not fault once");
+    expect(vm.query(base, logical), 0, "Query consumed translated-code guard");
+    require(logical.pages.Protect == PAGE_EXECUTE_READ, "Query retained a consumed guard");
+    expect(vm.protect(base, page, PAGE_READWRITE, previous), 0, "Restore writable code");
+    require(previous == PAGE_EXECUTE_READ, "Previous guest execute permission was lost");
+    expect(vm.decommit(base, page), 0, "Decommit translated code");
+    expect(vm.query(base, logical), 0, "Query decommitted translated code");
+    require(logical.pages.State == MEM_RESERVE && logical.pages.Protect == 0, "Decommit retained access");
+    expect(vm.commit(base, page, PAGE_EXECUTE_READWRITE), 0, "Recommit translated code");
+    expect(vm.query(base, logical), 0, "Query recommitted code");
+    require(logical.pages.Protect == PAGE_EXECUTE_READWRITE, "Recommit lost logical permission");
+    expect(vm.release(base), 0, "Release translated code");
+    base = 0;
+    expect(vm.reserve(base, page, PAGE_READWRITE, true, false, UINT32_MAX), 0, "Allocate PE32 guest memory");
+    require(base >= granularity && base + page <= UINT64_C(0x100000000), "PE32 allocation exceeds its address width");
+    expect(vm.release(base), 0, "Release PE32 guest memory");
+    base = UINT64_C(0x100000000);
+    expect(vm.reserve(base, page, PAGE_READWRITE, true, false, UINT32_MAX), STATUS_INVALID_PARAMETER,
+        "Reject PE32 allocation above the address limit");
+    base = UINT32_MAX & ~(granularity - 1);
+    expect(vm.reserve(base, 2 * granularity, PAGE_READWRITE, false, false, UINT32_MAX), STATUS_INVALID_PARAMETER,
+        "Reject PE32 allocation crossing the address limit");
+}
+
 void linear_bulk_access()
 {
     GuestVm vm(GuestAddressWidth::wasm64, 4 * page);
@@ -572,6 +616,7 @@ int main()
         address_waits();
         bulk_boundaries();
         linear_bulk_access();
+        translated_code_permissions();
         guarded_access();
         offered_backing();
         offer_boundaries();

@@ -348,7 +348,9 @@ typedef struct wani_vm_region {
 typedef struct wani_vm_range {
     uint64_t address, bytes;
 } wani_vm_range;
+#define WANI_VM_ADDRESS32 UINT32_C(0x80000000)
 WANI_IMPORT("vm_allocate") uint32_t wani_vm_allocate(wani_vm_range* range, uint32_t type, uint32_t protect);
+WANI_IMPORT("sdk_abi") uint32_t wani_package_sdk_abi(uint64_t* result);
 WANI_IMPORT("vm_free") uint32_t wani_vm_free(wani_vm_range* range, uint32_t type);
 /* Offer complete unused private pages for quota recovery. Commit before reuse. */
 WANI_IMPORT("vm_offer") uint32_t wani_vm_offer(uintptr_t address, uintptr_t bytes);

@@ -46,6 +46,21 @@ private:
     SRWLOCK& lock_;
 };
 
+ULONG physical_protection(ULONG protection)
+{
+    switch (protection & 0xff) {
+    case PAGE_EXECUTE: case PAGE_EXECUTE_READ: return (protection & ~0xffu) | PAGE_READONLY;
+    case PAGE_EXECUTE_READWRITE: return (protection & ~0xffu) | PAGE_READWRITE;
+    default: return protection;
+    }
+}
+
+ULONG logical_protection(ULONG protection, ULONG physical)
+{
+    // Windows clears PAGE_GUARD when an access consumes its one-shot fault.
+    return (protection & ~PAGE_GUARD) | (physical & PAGE_GUARD);
+}
+
 bool page_range(std::uintptr_t address, std::size_t bytes)
 {
     return bytes && !(address % host_page_bytes) && !(bytes % host_page_bytes) && bytes <= UINTPTR_MAX - address;
@@ -105,6 +120,16 @@ struct GuestVm::Region {
     Kind kind;
     Section* section = nullptr;
     unsigned char* offered = nullptr;
+    ULONG* guest_protection = nullptr;
+    ULONG allocation_protection = 0;
+
+    void record_protection(std::uintptr_t address, std::size_t size, ULONG protection)
+    {
+        if (!guest_protection) return;
+        const auto first = (address - base) / host_page_bytes;
+        for (std::size_t page = 0; page < size / host_page_bytes; ++page)
+            guest_protection[first + page] = protection;
+    }
     std::size_t linear_read_write_prefix = 0;
     bool linear_protection_changed = false;
 
@@ -181,6 +206,7 @@ GuestVm::~GuestVm()
             : free_range(region->base, 0, MEM_RELEASE);
         if (status < 0) __fastfail(7);
         free(region->offered);
+        free(region->guest_protection);
         free(region);
     }
     while (sections_) {
@@ -300,16 +326,19 @@ void GuestVm::coalesce()
     }
 }
 
-NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& region)
+NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& region, std::uintptr_t highest_address)
 {
     if (!initialized_ || !page_range(address, bytes) || address % host_allocation_granularity)
         return STATUS_INVALID_PARAMETER;
     if (address && address < host_allocation_granularity) return STATUS_CONFLICTING_ADDRESSES;
+    if (highest_address != UINTPTR_MAX && (address > highest_address || bytes - 1 > highest_address - address))
+        return STATUS_INVALID_PARAMETER;
 
     for (auto* candidate = regions_; candidate; candidate = candidate->next) {
         const auto start = address ? address : (candidate->base + host_allocation_granularity - 1) &
             ~(host_allocation_granularity - 1);
         if (!candidate->contains(start)) continue;
+        if (highest_address != UINTPTR_MAX && (start > highest_address || bytes - 1 > highest_address - start)) continue;
         if (candidate->kind != Region::placeholder || !candidate->covers(start, bytes)) {
             if (address) return STATUS_CONFLICTING_ADDRESSES;
             continue;
@@ -337,8 +366,16 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
     constexpr std::size_t batch_bytes = 2 * 1024 * 1024;
     const auto requested = bytes;
     if (!address && bytes < batch_bytes) bytes = batch_bytes;
+    MEM_ADDRESS_REQUIREMENTS requirement{};
+    requirement.LowestStartingAddress = reinterpret_cast<void*>(host_allocation_granularity);
+    requirement.HighestEndingAddress = reinterpret_cast<void*>(highest_address);
+    requirement.Alignment = host_allocation_granularity;
+    MEM_EXTENDED_PARAMETER parameter{};
+    parameter.Type = MemExtendedParameterAddressRequirements;
+    parameter.Pointer = &requirement;
+    const auto constrained = !address && highest_address != UINTPTR_MAX;
     const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
-        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, constrained ? &parameter : nullptr, constrained ? 1 : 0);
     if (status < 0) {
         free(storage);
         return status;
@@ -360,7 +397,7 @@ NTSTATUS GuestVm::place(std::uintptr_t address, std::size_t bytes, Region*& regi
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear)
+NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear, std::uintptr_t highest_address)
 {
     VmLock locked(lock_);
     if (standard()) return committed && !linear ? reserve_standard(address, bytes, protection) : STATUS_NOT_SUPPORTED;
@@ -368,16 +405,24 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
     reclaim_offers(cost);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
-    auto status = place(address, bytes, region);
+    auto status = place(address, bytes, region, highest_address);
     if (status < 0) return status;
+    if (!linear) {
+        region->guest_protection = static_cast<ULONG*>(calloc(region->bytes / host_page_bytes, sizeof(ULONG)));
+        if (!region->guest_protection) { coalesce(); trim_placeholders(); return STATUS_NO_MEMORY; }
+    }
     auto* base = reinterpret_cast<void*>(region->base);
     status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
-        MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0), protection, nullptr, 0);
+        MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0), physical_protection(protection), nullptr, 0);
     if (status < 0) {
+        free(region->guest_protection);
+        region->guest_protection = nullptr;
         coalesce();
         trim_placeholders();
         return status;
     }
+    region->allocation_protection = protection;
+    region->record_protection(region->base, region->bytes, protection);
     region->kind = linear ? Region::linear_memory : Region::private_memory;
     region->linear_protection_changed = protection != PAGE_READWRITE;
     region->linear_read_write_prefix = linear && committed && !region->linear_protection_changed ? bytes : 0;
@@ -575,14 +620,15 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
     // successful claim, so failed optional growth leaves it reclaimable.
     reclaim_offers(cost, address, bytes);
     if (cost > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
-    if (!cost && protection == PAGE_READWRITE) {
+    if (!cost && protection == PAGE_READWRITE && !region->guest_protection) {
         region->record_linear_commit(address, bytes, protection);
         cancel_offers(region, address, bytes);
         return STATUS_SUCCESS;
     }
     auto* base = reinterpret_cast<void*>(address);
-    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, protection, nullptr, 0);
+    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, physical_protection(protection), nullptr, 0);
     if (status < 0) return status;
+    region->record_protection(address, bytes, protection);
     region->record_linear_commit(address, bytes, protection);
     cancel_offers(region, address, bytes);
     region->charge += cost;
@@ -616,7 +662,12 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
     if (!region || region->kind == Region::placeholder || !region->covers(address, bytes))
         return STATUS_CONFLICTING_ADDRESSES;
     auto* base = reinterpret_cast<void*>(address);
-    const auto status = NtProtectVirtualMemory(current_process(), &base, &bytes, protection, &previous);
+    const auto logical_previous = region->guest_protection ? region->guest_protection[(address - region->base) / host_page_bytes] : 0;
+    const auto status = NtProtectVirtualMemory(current_process(), &base, &bytes, physical_protection(protection), &previous);
+    if (status >= 0) {
+        if (region->guest_protection) previous = logical_protection(logical_previous, previous);
+        region->record_protection(address, bytes, protection);
+    }
     if (status >= 0 && region->kind == Region::linear_memory) {
         region->linear_protection_changed = true;
         region->linear_read_write_prefix = 0;
@@ -697,6 +748,8 @@ NTSTATUS GuestVm::restore(Region* region)
     region->kind = Region::placeholder;
     free(region->offered);
     region->offered = nullptr;
+    free(region->guest_protection);
+    region->guest_protection = nullptr;
     coalesce();
     trim_placeholders();
     return STATUS_SUCCESS;
@@ -742,6 +795,19 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
     } else {
         const auto status = read_pages(address, info.pages);
         if (status < 0) return status;
+        if (region->guest_protection) {
+            const auto page = (address - region->base) / host_page_bytes;
+            const auto logical = region->guest_protection[page];
+            auto first = page;
+            auto last = page + 1;
+            while (first && region->guest_protection[first - 1] == logical && region->base + (first - 1) * host_page_bytes >= reinterpret_cast<std::uintptr_t>(info.pages.BaseAddress)) --first;
+            const auto physical_end = reinterpret_cast<std::uintptr_t>(info.pages.BaseAddress) + info.pages.RegionSize;
+            while (last < region->bytes / host_page_bytes && region->base + last * host_page_bytes < physical_end && region->guest_protection[last] == logical) ++last;
+            info.pages.BaseAddress = reinterpret_cast<void*>(region->base + first * host_page_bytes);
+            info.pages.RegionSize = (last - first) * host_page_bytes;
+            info.pages.AllocationProtect = region->allocation_protection;
+            if (info.pages.State == MEM_COMMIT) info.pages.Protect = logical_protection(logical, info.pages.Protect);
+        }
         info.allocation_bytes = region->bytes;
         info.charged_bytes = region->charge;
     }

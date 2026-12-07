@@ -38,7 +38,8 @@ public:
     void attach_linear(void* context, LinearAccess access, LinearRelease release);
     // A zero address requests placement. Otherwise, use the exact address.
     // Sizes use host pages. Reservation bases and section offsets use the allocation granularity.
-    NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed, bool linear = false);
+    NTSTATUS reserve(std::uintptr_t& address, std::size_t bytes, ULONG protection, bool committed,
+        bool linear = false, std::uintptr_t highest_address = UINTPTR_MAX);
     NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
     NTSTATUS create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id);
     // On success the VM owns the incoming read-only section handle.
@@ -86,7 +87,7 @@ private:
     WaitQueue& wait_queue(std::uintptr_t address);
     std::uint32_t wake_locked(std::uintptr_t address, std::uint32_t count);
     Region* containing(std::uintptr_t address) const;
-    NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region);
+    NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region, std::uintptr_t highest_address = UINTPTR_MAX);
     NTSTATUS map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
         ULONG protection, Section* owner);
     Section* find_section(std::uint32_t id) const;

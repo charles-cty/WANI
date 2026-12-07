@@ -45,7 +45,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
         static_cast<std::uint32_t>(compiled.artifact.size()), config.memory_bytes, config.gas,
         arguments.count, static_cast<std::uint32_t>(arguments.bytes.size()),
-        static_cast<std::uint32_t>(environment.size()), compiled.address_bits};
+        static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi};
     if (!(worker.send(&startup, sizeof(startup)) &&
         worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&

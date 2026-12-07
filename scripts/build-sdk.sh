@@ -44,7 +44,7 @@ object="$output_dir/objects/wine-bcryptprimitives.o"
 zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
     -c "$generated_dir/dlls/bcryptprimitives/main.c" -o "$object"
 objects+=("$object")
-for name in nt start entry error memory process thread file-policy; do
+for name in nt start entry error memory process thread file-policy pe; do
     object="$output_dir/objects/$name.o"
     internal=()
     if [[ $name == nt || $name == process ]]; then internal+=(-D__WINESRC__); fi
@@ -55,5 +55,8 @@ zig ar rcs "$output_dir/lib/wani-win32.a" "${objects[@]}"
 mkdir -p -- "$output_dir/include"
 cp -a -- "$generated_dir/include/." "$output_dir/include/"
 cp -- "$source_dir/guest/wani-sdk.h" "$output_dir/include/"
+cp -- "$source_dir/guest/pe.h" "$output_dir/include/wani-pe.h"
+cc -std=c11 -Wall -Wextra -Werror "$source_dir/sdk/pe/catalog.c" -o "$output_dir/objects/pe-catalog"
+"$output_dir/objects/pe-catalog" > "$output_dir/pe-exports.json"
 git -C "$source_dir" rev-parse HEAD > "$output_dir/source-revision.txt"
 printf 'Built WANI wasm%s SDK at %s\n' "$address_bits" "$output_dir"

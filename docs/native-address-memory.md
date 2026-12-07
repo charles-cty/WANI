@@ -53,6 +53,22 @@ reserved bytes, free pool bytes, region counts, system reservations and reuse.
 Decommit retains the reservation. A new private commit after decommit has
 zeroed contents. Section views obey the section's access and share its backing.
 Guest memory APIs report the guest VM manager's records.
+
+Private allocations retain logical guest execute permission. `PAGE_EXECUTE`
+and `PAGE_EXECUTE_READ` use physical `PAGE_READONLY` storage;
+`PAGE_EXECUTE_READWRITE` uses physical `PAGE_READWRITE` storage. Query and
+protection return the logical values. Windows retains enforcement of data
+access, commitment and guards. Queries and previous-protection values reflect
+the clearing of a consumed `PAGE_GUARD`. Guest x86 code executes through
+translation into Wasm; the x86 byte storage has no host execute permission.
+
+`WANI_VM_ADDRESS32` constrains an allocation to the 32-bit address range.
+The VM checks the complete extent and passes an address requirement to Windows
+for automatic placement. The PE adapter uses it for null-address PE32
+allocations, including implicit reservation with `MEM_COMMIT`.
+Embedded translators query this VM state for access and instruction fetch,
+so SDK allocations and protection changes need no second registration.
+
 Anonymous section backing has a separate limit equal to the session's
 guest memory budget. The backing consumes this limit until its last
 view and handle close. Each mapped view also consumes the guest

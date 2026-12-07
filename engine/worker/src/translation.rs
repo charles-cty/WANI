@@ -114,6 +114,7 @@ pub(super) fn link(
     ty: ExternType,
     address_bits: u32,
     space: crate::memory::AddressSpace,
+    find_import: Option<crate::ImportLookup>,
 ) -> wasmtime::Result<bool> {
     if name != "translate" {
         return Ok(false);
@@ -244,7 +245,15 @@ pub(super) fn link(
                 .and_then(|end| end.checked_sub(table.size(&caller)))
                 .ok_or_else(|| wasmtime::format_err!("code table size overflow"))?;
             table.grow(&mut caller, additional, Ref::Func(None))?;
-            let mut imports = Linker::new(caller.engine());
+            let mut imports = crate::link_imports(
+                &caller,
+                caller.engine(),
+                &module,
+                address_bits,
+                space,
+                find_import,
+                true,
+            )?;
             imports.define(&caller, "wani_v5", "memory", memory)?;
             imports.define(&caller, "env", "__indirect_function_table", table)?;
             let width = if address_bits == 64 {

@@ -7,7 +7,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 10;
+constexpr std::uint32_t transport_version = 11;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -91,6 +91,7 @@ struct Startup {
     std::uint32_t argument_bytes;
     std::uint32_t environment_bytes;
     std::uint32_t address_bits;
+    std::uint64_t sdk_abi = 0;
 };
 inline bool request_has_payload(Operation operation)
 {
@@ -137,7 +138,7 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 40);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 48 && offsetof(Startup, sdk_abi) == 40);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)

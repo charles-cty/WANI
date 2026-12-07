@@ -17,8 +17,8 @@ use core::slice;
 #[cfg(feature = "native")]
 use core::{panic::PanicInfo, ptr};
 use wasmtime::{
-    Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder, Val,
-    ValType,
+    AsContext, Engine, ExternType, FuncType, Linker, Module, Mutability, Store, StoreLimitsBuilder,
+    Val, ValType,
 };
 
 #[cfg_attr(feature = "native", path = "../../config.rs")]
@@ -112,17 +112,22 @@ struct Session {
 }
 
 fn link_imports(
-    store: &Store<Session>,
+    store: impl AsContext<Data = Session>,
     engine: &Engine,
     module: &Module,
     address_bits: u32,
     space: memory::AddressSpace,
     find_import: Option<ImportLookup>,
+    code_module: bool,
 ) -> wasmtime::Result<Linker<Session>> {
     let mut linker = Linker::<Session>::new(engine);
     let mut names = BTreeSet::new();
     let vm = space.vm().expose_provenance();
     for import in module.imports() {
+        if code_module && (import.module() == "env" || matches!(import.ty(), ExternType::Memory(_)))
+        {
+            continue;
+        }
         let name = import.name();
         wasmtime::ensure!(
             import.module() == "wani_v5",
@@ -132,7 +137,14 @@ fn link_imports(
         if !names.insert(name) {
             continue;
         }
-        if translation::link(&mut linker, name, import.ty(), address_bits, space)? {
+        if translation::link(
+            &mut linker,
+            name,
+            import.ty(),
+            address_bits,
+            space,
+            find_import,
+        )? {
             continue;
         }
         if threads::link(&mut linker, name, address_bits, space)? {
@@ -148,7 +160,7 @@ fn link_imports(
             let memory = wasmtime::SharedMemory::new(engine, ty)?;
             #[cfg(feature = "standard")]
             memory::attach_shared(space, memory.clone());
-            linker.define(store, "wani_v5", name, memory)?;
+            linker.define(store.as_context(), "wani_v5", name, memory)?;
             continue;
         }
         let lookup = find_import.ok_or_else(|| wasmtime::format_err!("unknown import {name}"))?;
@@ -276,7 +288,15 @@ fn execute(
         space
     };
     let mut store = new_store(&engine, space, 1, fuel)?;
-    let linker = link_imports(&store, &engine, &module, address_bits, space, find_import)?;
+    let linker = link_imports(
+        &store,
+        &engine,
+        &module,
+        address_bits,
+        space,
+        find_import,
+        false,
+    )?;
     let pre = linker.instantiate_pre(&module)?;
     let spawns_threads = module
         .imports()

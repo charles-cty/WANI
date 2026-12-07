@@ -18,6 +18,7 @@ struct Limits {
     std::filesystem::path translator;
     std::filesystem::path translation_model;
     std::filesystem::path translation_cache;
+    std::uint64_t sdk_abi = 0;
 };
 host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
     host::RunMetrics& metrics);
