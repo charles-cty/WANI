@@ -4,10 +4,13 @@
 #include "result.hpp"
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace wani::host {
+bool equal_path(std::string_view left, std::string_view right);
+std::string directory_name(const std::uint16_t* name, std::uint32_t units);
 // The broker checks rights, limits, offsets, and query arguments before calling
 // I/O methods. The backend owns secure opening and native object state.
 class File {
@@ -19,9 +22,9 @@ public:
     File& operator=(const File&) = delete;
     File(File&&) noexcept = default;
     File& operator=(File&&) noexcept = default;
-    static File grant(const std::filesystem::path& path);
+    static File mount_root(const std::filesystem::path& path);
     // Validation and secure resolution are one operation. Empty directory paths
-    // reopen the grant with an independent cursor. Mode uses the existing ABI.
+    // reopen the mount root with an independent cursor. Mode is backend dispatch.
     // Failure leaves result unchanged. Success retains all authority anchors.
     std::uint32_t open(std::string_view path, std::uint32_t mode, File& result, bool* created = nullptr) const;
     static std::uint32_t open_at(std::shared_ptr<const File> directory, std::string_view path,
@@ -43,7 +46,7 @@ public:
     FileResult filesystem(wani_filesystem_info& result) const;
     FileResult volume_space(wani_volume_space& result) const;
     FileResult volume_sectors(wani_volume_sectors& result) const;
-    FileResult normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const;
+    FileResult normalized_name(const File& grant, std::string_view prefix, void* buffer, std::uint32_t capacity) const;
     FileResult storage(std::uint32_t kind, wani_file_storage& result) const;
     FileResult resize(std::uint64_t size) const;
     FileResult allocate(std::uint64_t size) const;

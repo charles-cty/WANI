@@ -67,13 +67,13 @@ if(WANI_WASM3_DIR)
     target_sources(wani-worker32-st-wasm3 PRIVATE src/worker/wasm3.cpp)
     target_include_directories(wani-worker32-st-wasm3 PRIVATE "${WANI_WASM3_DIR}/include")
 endif()
-add_library(wani_files STATIC src/broker/files.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
+add_library(wani_files STATIC src/broker/files.cpp src/broker/namespace.cpp src/host/windows/streams.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
 add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
-    src/host/windows/process.cpp src/host/windows/streams.cpp src/host/windows/aot_cache.cpp)
+    src/host/windows/process.cpp src/host/windows/aot_cache.cpp)
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv crypt32 shell32 ole32)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_options(wani PRIVATE /LTCG)
@@ -115,6 +115,10 @@ if(BUILD_TESTING)
     target_link_libraries(wani_file_tests PRIVATE wani_files)
     target_compile_options(wani_file_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     add_test(NAME file_authority COMMAND wani_file_tests)
+    add_executable(wani_mount_tests tests/mounts.cpp)
+    target_link_libraries(wani_mount_tests PRIVATE wani_files)
+    target_compile_options(wani_mount_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME mount_namespace COMMAND wani_mount_tests)
     set_tests_properties(file_authority PROPERTIES TIMEOUT 30)
     wani_native_worker(wani_worker_probe tests/worker-sandbox.cpp)
     target_sources(wani_worker_probe PRIVATE src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
@@ -200,7 +204,8 @@ if(WASI_SDK_DIR)
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
                 sdk/pe/exports.inc sdk/pe/catalog.c
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-                src/common/guest_abi.h examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
+                src/common/guest_abi.h src/common/file_modes.h tests/win32-check.h
+                examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"

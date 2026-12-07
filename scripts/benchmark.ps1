@@ -134,7 +134,7 @@ try {
                     @("$build\wani-workloads-native.exe") + $guestArgs + @("$root\input\input.bin", "$root\output\performance.bin", "$root\output\scratch.bin")
                 } else {
                     $width = $runtime.Substring(4)
-                    @("$build\wani.exe", 'run', "$build\workloads$width.wasm", "$root\input", "$root\output",
+                    @("$build\wani.exe", 'run', "$build\workloads$width.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
                         '--cache-dir', "$root\cache", '--cache', 'require', '--metrics', "$root\phases.json",
                         '--memory-mib', '64', '--write-mib', '512', '--gas', '100000000000', '--timeout-ms', '120000', '--') +
                         $guestArgs + @('input\input.bin', 'output\performance.bin', 'output\scratch.bin')
@@ -169,7 +169,7 @@ try {
                     @("$build\wani-native-benchmark.exe", "$root\input", "$root\output")
                 } else {
                     $module = if ($runtime -eq 'wasm32') { 'abi-benchmark' } else { 'abi-benchmark64' }
-                    @("$build\wani.exe", 'run', "$build\$module.wasm", "$root\input", "$root\output",
+                    @("$build\wani.exe", 'run', "$build\$module.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
                         '--cache-dir', "$root\cache", '--cache', 'require', '--metrics', "$root\phases.json")
                 }
                 $measurement = Measure-Session $arguments

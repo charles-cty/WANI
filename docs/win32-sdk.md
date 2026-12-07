@@ -20,7 +20,7 @@ following commands from a Windows-local source checkout.
 .\scripts\compile-win32.ps1 -SourceFiles .\examples\win32\uppercase.c -OutputFile .\build\application.wasm -WasiSdkDirectory C:\Tools\wasi-sdk-34.0-x86_64-windows
 New-Item -ItemType Directory input, output
 [IO.File]::WriteAllText("$PWD\input\input.bin", 'Hello, Win32!')
-.\build\wani.exe run .\build\application.wasm .\input .\output
+.\build\wani.exe run .\build\application.wasm --mount-ro 'C:\' $PWD --mount 'C:\output' "$PWD\output" --cwd 'C:\'
 Get-Content .\output\output.bin
 ```
 
@@ -195,7 +195,10 @@ Windows-local WANI runtime.
 
 ## File contract
 
-Relative `input/` and `output/` prefixes identify the input and output directory grants. Drive aliases I: and O: identify the same grants. Other drives are denied. Both slash forms work. Unicode paths are converted from UTF-16 to UTF-8; malformed surrogate sequences fail. Paths remain subject to the broker's traversal, component, and reparse restrictions.
+Paths resolve in the [session mount namespace](namespace.md). The launcher
+configures drives, mount points, access and the initial current directory.
+`input/` and `output/` are ordinary relative directory names. Both separator
+forms work. UTF-16 paths convert to validated UTF-8 at the broker boundary.
 
 The narrow versions of file open, directory creation, path attributes,
 directory enumeration, and path resolution use the host's system ANSI code
@@ -215,7 +218,7 @@ Use `GENERIC_READ` with `OPEN_EXISTING` for input and `GENERIC_WRITE` with `CREA
 
 Use `GENERIC_READ | GENERIC_WRITE` with `CREATE_NEW` to read and write a
 new output file through the same handle. Creation fails if the name exists.
-In the output grant, `OPEN_EXISTING` opens an existing file and `OPEN_ALWAYS`
+In a writable mount, `OPEN_EXISTING` opens an existing file and `OPEN_ALWAYS`
 opens or creates one. With write access, `CREATE_ALWAYS` creates or truncates,
 and `TRUNCATE_EXISTING` truncates an existing file. The latter two truncate
 the securely opened file after validation. For an existing file, the two
@@ -223,7 +226,7 @@ always modes succeed and set last error to `ERROR_ALREADY_EXISTS`.
 File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
-For writable output files, share flags can include `FILE_SHARE_WRITE` and
+For writable files in writable mounts, share flags can include `FILE_SHARE_WRITE` and
 `FILE_SHARE_DELETE`. WANI permits concurrent readers when `FILE_SHARE_READ`
 is set and retains exclusive control of writes and deletion while the output
 handle is open.
@@ -236,10 +239,10 @@ full write handle.
 Ordinary files support `FILE_FLAG_WRITE_THROUGH`, `FILE_FLAG_SEQUENTIAL_SCAN`,
 and `FILE_FLAG_RANDOM_ACCESS` on creation, open, and reopen. The broker passes
 these flags to the host open. A request with `FILE_FLAG_OPEN_REPARSE_POINT`
-still rejects reparse points under the directory grants.
+still rejects reparse points under the directory mounts.
 
 `CopyFileW/A`, `CopyFileExW/A`, and `CopyFile2` copy an ordinary file to
-the output grant. They copy the file data, basic timestamps, and the
+a writable mount. They copy the file data, basic timestamps, and the
 supported attributes. The narrow paths use the selected ANSI or OEM code page.
 Copies without progress or cancellation use `NtCopyFileChunk` to move data
 between the authorized handles in the broker.
@@ -263,13 +266,13 @@ and its duplicates close. Independently opened handles can still access the
 original file with their existing rights.
 
 Use `MoveFileW/A` or `MoveFileExW/A` to rename a file or directory within the
-output grant. For a file move, `MOVEFILE_REPLACE_EXISTING` permits an existing
+same writable mount. For a file move, `MOVEFILE_REPLACE_EXISTING` permits an existing
 destination. An open handle with `DELETE` access can also use
 `SetFileInformationByHandle(FileRenameInfo)` with `ReplaceIfExists`, or
 `FileRenameInfoEx` with zero flags or `FILE_RENAME_REPLACE_IF_EXISTS`.
 Supply a counted DOS path and a null root-directory handle. The destination
 parent must exist. Open handles and their duplicates remain usable after a move.
-`DeleteFileW/A` and `RemoveDirectoryW/A` remove an output file or empty directory by path.
+`DeleteFileW/A` and `RemoveDirectoryW/A` remove a file in a writable mount or empty directory by path.
 
 Use `FILE_FLAG_DELETE_ON_CLOSE` with `CREATE_NEW` to create a disposable
 output file. Use zero sharing for an exclusive handle, and
@@ -279,7 +282,7 @@ session cleanup.
 
 `GetTempPathW/A` and `GetTempPath2W/A` use the first nonempty value of
 `TMP`, `TEMP`, and `USERPROFILE` in the guest environment. The fallback is
-`O:\`, the output grant. Querying a path grants no file access.
+the current guest directory. Querying a path grants no file access.
 `GetTempFileNameW/A` with zero as the unique value creates an empty output
 file. Use a nonzero unique value to obtain a candidate name, then use
 `CREATE_NEW` with `FILE_FLAG_DELETE_ON_CLOSE` when the application needs to
@@ -304,20 +307,20 @@ of the same file return `FALSE` with `ERROR_NOT_SAME_OBJECT`. A closed or
 invalid handle returns `FALSE` with `ERROR_INVALID_HANDLE`.
 
 `ReOpenFile` opens the same ordinary file with its own position, initially
-zero. Use `GENERIC_READ` on input files or on output files when the supplied
+zero. Use `GENERIC_READ` on files in read-only mounts or on files in writable mounts when the supplied
 handle already has data-read access. For metadata, use zero desired access
-under either grant. Supply sharing flags compatible with the other opens.
+under a configured mount. Supply sharing flags compatible with the other opens.
 `GetHandleInformation` and `SetHandleInformation` support inheritance and
 close protection on file, directory, and available standard stream handles.
 The inheritance flag is stored in the guest. The guest has no child processes.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing file under
-either grant for metadata queries. The handle permits metadata queries only.
+a configured mount for metadata queries. The handle permits metadata queries only.
 For existing ordinary files, read and metadata opens accept any combination
 of `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, and `FILE_SHARE_DELETE`.
 
 Add `FILE_FLAG_BACKUP_SEMANTICS` to open a directory for metadata. Use zero
-desired access or `FILE_READ_ATTRIBUTES`. Both grant roots and nested
+desired access or `FILE_READ_ATTRIBUTES`. Both mount roots and nested
 directories support this mode. The same open can query an ordinary file
 when the path has no trailing separator. Directory enumeration requires
 `FILE_LIST_DIRECTORY`.
@@ -327,15 +330,15 @@ when the path has no trailing separator. Directory enumeration requires
 validate the handle and leave the file position unchanged.
 
 `GetCurrentDirectoryW` returns the current guest directory. It starts at
-`I:\`. Use `SetCurrentDirectoryW` to select an existing directory under either
-grant. Unqualified paths and paths beginning with `./` resolve against that
-directory. A leading single separator uses the current drive's root. Explicit
-`input/` and `output/` aliases select their respective grants from any current
-directory. The broker resolves and authorizes each operation. Drive-relative
-forms such as `I:file`, UNC paths, and parent traversal are unsupported.
+`C:\`, or the directory selected by `--cwd`. Use `SetCurrentDirectoryW` to select an existing directory under a configured
+mount. Unqualified paths and paths beginning with `./` resolve against that
+directory. A leading single separator uses the current drive's root. Relative names retain their normal current-directory meaning. Dot components
+are resolved before selecting a mount. The broker resolves and authorizes each operation. Drive-relative
+forms such as `C:file` and UNC paths are unsupported. A path cannot climb above its drive root or outside
+a directory-handle-relative lookup root.
 
 `GetFullPathNameW` computes an absolute guest path without opening a file.
-It normalizes separators and dot components within the selected grant.
+It normalizes separators and dot components within the selected guest drive.
 If the buffer is too small, it returns the normalized length including the
 terminating NUL.
 File operations authorize the resulting path when it is used. `CreateFile2`
@@ -418,15 +421,15 @@ The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandle` and `GetFileInformationByHandleEx` for basic, standard, file name, attribute-tag, file ID,
 alignment, and compression information,
 `GetFileAttributesW` and `GetFileAttributesExW` for files and directories under
-either grant, `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`.
+a configured mount, `SetFilePointerEx`, `SetEndOfFile`, and `FlushFileBuffers`.
 `SetFileTime` sets creation, access, and write times on a
 newly created output file while its writable handle is open. Pass an all-ones
 `FILETIME` to suppress automatic access or write time updates on that open
 file. Duplicate handles share the setting. These calls run the
 original WINE implementations. Seeking and
-resizing are restricted to ordinary file handles; input files remain read-only.
+resizing are restricted to ordinary file handles; files in read-only mounts remain read-only.
 `SetFileInformationByHandle` accepts `FileEndOfFileInfo` and
-`FileBasicInfo` on writable output files. A single `FileBasicInfo` update
+`FileBasicInfo` on writable files in writable mounts. A single `FileBasicInfo` update
 can set timestamps and the read-only, hidden, system, archive, or temporary
 bits. Set `FILE_ATTRIBUTE_NORMAL` alone to clear those bits.
 `FileAllocationInfo` reserves storage beyond EOF without extending the file.
@@ -452,7 +455,7 @@ with `GetFileInformationByHandleEx(FileRemoteProtocolInfo)` returns
 `ERROR_INVALID_PARAMETER`. The guest hides extended attributes, so
 `FileEaInformation` reports zero bytes.
 
-`GetFileInformationByName` queries a file or directory under either grant
+`GetFileInformationByName` queries a file or directory under a configured mount
 without a guest handle. Use `FileStatByNameInfo`, `FileStatBasicByNameInfo`,
 or `FileCaseSensitiveByNameInfo`. Include `winternl.h` for the stat record
 types. WANI rejects the LX stat information class.
@@ -462,8 +465,8 @@ at least as large as the selected record. A short buffer returns
 `ERROR_BAD_LENGTH` for `GetFileInformationByName`. Availability depends
 on support for the corresponding NT query on the host filesystem.
 
-`GetCompressedFileSizeW/A` returns the stored size for a path under either
-grant. On NTFS a sparse file can have a smaller stored size than the logical
+`GetCompressedFileSizeW/A` returns the stored size for a path under a configured
+mount. On NTFS a sparse file can have a smaller stored size than the logical
 size reported by `GetFileSizeEx`. Use the optional high word for files larger
 than 4 GiB. If the low word is `INVALID_FILE_SIZE`, check `GetLastError()`.
 The call preserves the high word on failure and consumes no session handle.
@@ -472,19 +475,19 @@ The call preserves the high word on failure and consumes no session handle.
 the filesystem name. The backing volume supplies the serial number and maximum
 component length. The guest reports case-preserved names and Unicode on disk.
 It also reports sparse-file support and read-only status when the backing
-volume has those features. WANI grants and quotas govern file access and writes.
+volume has those features. WANI mount permissions and quotas govern file access and writes.
 `GetVolumeInformationW` and `GetVolumeInformationA` accept the guest drive
-roots `I:\` and `O:\` or the corresponding `input/` and `output/` aliases.
+roots of configured guest drives.
 A null root selects the current guest drive.
 `GetDriveTypeW/A` returns `DRIVE_FIXED` for an accessible guest drive root
 and accepts bare drive letters such as `I:`. A null root selects the current
 guest drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
-`QueryDosDeviceW` lists `I:` and `O:` when the device name is null. Query a
-single alias to get its guest NT device name, `\Device\WaniInput` or
-`\Device\WaniOutput`. The list ends with a second NUL.
+`QueryDosDeviceW` lists the configured drive aliases. A single alias maps to
+`\Device\WaniVolumeX`, where X is that drive's letter. The list has a final
+double NUL. The [mount namespace](namespace.md) defines path resolution.
 
 `GetVolumePathNameW/A` returns the corresponding guest drive root. Relative
-paths use the current directory or an explicit `input/` or `output/` alias.
+paths use the current guest directory.
 The call resolves the drive from the guest path, including a missing child. A DOS
 prefix `\\?\` or `\\.\` on an absolute drive path is preserved. A buffer
 with room for all characters except the trailing backslash returns the root
@@ -494,8 +497,8 @@ without that backslash. Host mount points are outside the guest namespace.
 NT device path with `VOLUME_NAME_NT`, or a path relative to its guest volume
 with a leading backslash. Use
 `FILE_NAME_OPENED` for the spelling tracked by the handle. The default
-normalizes the path to the backing filesystem spelling within the grant.
-Use the resulting `\\?\I:\` or `\\?\O:\` path with `CreateFileW` to
+normalizes the path to the backing filesystem spelling within the mount.
+Use the resulting `\\?\X:\` for a configured drive X path with `CreateFileW` to
 reopen a granted file.
 Use an NT device path with `NtOpenFile` to reopen a granted file through
 the same access policy. `GetFileInformationByHandleEx(FileNormalizedNameInfo)`
@@ -503,7 +506,7 @@ returns the normalized relative name in a counted `FILE_NAME_INFO` record.
 Volume GUID paths are outside the guest namespace.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
-either grant. They report available space and capacity on the backing volume.
+a configured mount. They report available space and capacity on the backing volume.
 `GetDiskFreeSpaceExW/A` returns separate caller-available and volume-free
 byte counts.
 `GetDiskSpaceInformationW/A` reports total and available allocation units for
@@ -531,10 +534,10 @@ If a later chunk fails, discard the entire result. The earlier chunks can
 already contain data. Custom and named algorithm handles are outside this
 contract.
 
-## Discover input files
+## Discover files in read-only mounts
 
 `FindFirstFileW`, `FindFirstFileExW`, `FindNextFileW`, and `FindClose` enumerate
-existing directories under either grant. `CreateFileW` can open a directory with
+existing directories under a configured mount. `CreateFileW` can open a directory with
 `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and `FILE_FLAG_BACKUP_SEMANTICS`.
 `GetFileInformationByHandleEx` supports the full, ID-both, and ID-extended
 directory query classes and their restart variants on these handles.

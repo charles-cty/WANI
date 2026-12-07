@@ -4,16 +4,18 @@
 #include <cstddef>
 #include <type_traits>
 #include "common/guest_abi.h"
+#include "common/file_modes.h"
+#include "common/file_modes.h"
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 11;
+constexpr std::uint32_t transport_version = 12;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
-    open = 1, read, write, close, finish, stream_write, resize, flush, directory_query, stream_read, stream_kind,
-    path_info, file_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
-    file_query, volume_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
+    open = 1, read, write, close, finish, terminal_write, resize, flush, directory_query, terminal_read,
+    path_info, io_duplicate, file_set_basic, file_delete_pending, file_rename, file_name, file_reopen,
+    io_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read
 };
@@ -92,11 +94,15 @@ struct Startup {
     std::uint32_t environment_bytes;
     std::uint32_t address_bits;
     std::uint64_t sdk_abi = 0;
+    std::uint32_t namespace_bytes = 0;
+    std::uint32_t reserved = 0;
+    wani_standard_handles standard{};
+    std::uint32_t padding = 0;
 };
 inline bool request_has_payload(Operation operation)
 {
     return operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
-        operation == Operation::write || operation == Operation::stream_write ||
+        operation == Operation::write || operation == Operation::terminal_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
         operation == Operation::file_copy_range ||
@@ -138,7 +144,7 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 48 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 72 && offsetof(Startup, sdk_abi) == 40);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)
@@ -149,7 +155,7 @@ inline bool valid_open_mode(std::uint32_t open_mode)
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const auto flags = open_mode & WANI_OPEN_FLAGS;
-    const auto disposition = flags & WANI_OUTPUT_DISPOSITION_MASK;
+    const auto disposition = flags & WANI_DISPOSITION_MASK;
     switch (mode) {
     case WANI_OPEN_READ:
     case WANI_OPEN_METADATA:
@@ -157,13 +163,13 @@ inline bool valid_open_mode(std::uint32_t open_mode)
         const auto sharing = flags & WANI_OPEN_SHARE_FLAGS;
         if (mode == WANI_OPEN_DIRECTORY_METADATA && (flags & WANI_OPEN_IO_FLAGS)) return false;
         return !(flags & WANI_CREATE_FLAGS) &&
-            (!disposition || (mode == WANI_OPEN_READ && disposition == WANI_OPEN_OR_CREATE_OUTPUT)) &&
+            (!disposition || (mode == WANI_OPEN_READ && disposition == WANI_OPEN_OR_CREATE)) &&
             (!sharing || (sharing & WANI_OPEN_SHARING));
     }
     case WANI_CREATE_NEW:
     case WANI_CREATE_READ_WRITE:
-        return !(flags & WANI_OPEN_SHARE_FLAGS) && disposition <= WANI_TRUNCATE_OUTPUT &&
-            (disposition < WANI_OVERWRITE_OUTPUT || !(flags & WANI_CREATE_APPEND_ONLY));
+        return !(flags & WANI_OPEN_SHARE_FLAGS) && disposition <= WANI_TRUNCATE_EXISTING &&
+            (disposition < WANI_OVERWRITE_EXISTING || !(flags & WANI_CREATE_APPEND_ONLY));
     case WANI_OPEN_DELETE_FILE:
         return !(flags & ~WANI_CREATE_DELETE_ON_CLOSE);
     case WANI_OPEN_DELETE_DIRECTORY:
@@ -184,7 +190,7 @@ inline bool valid_reopen_mode(std::uint32_t open_mode)
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     return (mode == WANI_OPEN_READ || mode == WANI_OPEN_METADATA) &&
-        !(open_mode & WANI_OUTPUT_DISPOSITION_MASK) && valid_open_mode(open_mode);
+        !(open_mode & WANI_DISPOSITION_MASK) && valid_open_mode(open_mode);
 }
 inline bool valid_lock_mode(std::uint32_t mode)
 {
@@ -202,13 +208,13 @@ inline bool valid_allocation_query(std::uint64_t offset, std::uint64_t length, s
 {
     return offset <= INT64_MAX && length <= INT64_MAX - offset && capacity <= WANI_MAX_TRANSFER_BYTES;
 }
-inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
+inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind, std::uint32_t domain = WANI_QUERY_FILE)
 {
     if (operation == Operation::path_info) {
         if (kind != WANI_FILE_BASIC && kind != WANI_FILE_COMPRESSION &&
             kind != WANI_FILE_STAT && kind != WANI_FILE_CASE_SENSITIVITY) return 0;
     }
-    if (operation == Operation::path_info || operation == Operation::file_query) {
+    if (operation == Operation::path_info || (operation == Operation::io_query && domain == WANI_QUERY_FILE)) {
         switch (kind) {
         case WANI_FILE_BASIC: return sizeof(wani_file_info);
         case WANI_FILE_IDENTITY: return sizeof(wani_file_identity);
@@ -223,7 +229,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_FILE_STANDARD: return sizeof(wani_file_standard);
         case WANI_FILE_POSITION: return sizeof(std::uint64_t);
         }
-    } else if (operation == Operation::volume_query) {
+    } else if (operation == Operation::io_query && domain == WANI_QUERY_VOLUME) {
         switch (kind) {
         case WANI_VOLUME_SERIAL: return sizeof(std::uint32_t);
         case WANI_VOLUME_FILESYSTEM: return sizeof(wani_filesystem_info);
@@ -232,6 +238,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind)
         case WANI_VOLUME_ATTRIBUTES: return sizeof(wani_volume_attributes);
         }
     }
+    if (operation == Operation::io_query && domain == WANI_QUERY_OBJECT && kind == WANI_OBJECT_KIND) return 4;
     return 0;
 }
 inline bool valid_stream_transfer(std::uint32_t encoding, std::uint32_t length)
@@ -253,11 +260,11 @@ inline std::uint32_t stream_read_unit(std::uint32_t mode)
 
 inline std::uint32_t terminal_query_size(std::uint32_t stream, std::uint32_t kind)
 {
-    if (stream > 2) return 0;
+    (void)stream;
     switch (kind) {
     case WANI_TERMINAL_MODE:
     case WANI_TERMINAL_CODE_PAGE: return sizeof(std::uint32_t);
-    case WANI_TERMINAL_SCREEN: return stream ? sizeof(wani_terminal_screen) : 0;
+    case WANI_TERMINAL_SCREEN: return sizeof(wani_terminal_screen);
     default: return 0;
     }
 }
@@ -298,10 +305,11 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return valid_directory_query(request.flags, request.length, request.offset);
     case Operation::read:
     case Operation::write:
-        return request.flags == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
-            request.offset <= INT64_MAX && request.length <= INT64_MAX - request.offset;
+        return request.flags <= (request.operation == Operation::read ? WANI_IO_SEQUENTIAL : WANI_IO_APPEND) &&
+            request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= INT64_MAX &&
+            request.length <= INT64_MAX - request.offset && (!request.flags || !request.offset);
     case Operation::close:
-    case Operation::file_duplicate:
+    case Operation::io_duplicate:
         return request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::file_set_sparse:
         return request.flags <= 1 && request.offset == 0 && request.length == 0;
@@ -318,28 +326,26 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_allocated_ranges:
         return request.flags <= WANI_MAX_TRANSFER_BYTES && request.offset <= INT64_MAX &&
             request.length == sizeof(std::uint64_t);
-    case Operation::file_query:
-    case Operation::volume_query:
-        return request.offset == 0 && request.length == 0 && metadata_size(request.operation, request.flags) != 0;
+    case Operation::io_query:
+        return request.offset <= WANI_QUERY_OBJECT && request.length == 0 &&
+            metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset)) != 0;
     case Operation::file_set_basic:
         return request.flags == 0 && request.offset == 0 && request.length == sizeof(wani_file_basic_update);
     case Operation::file_delete_pending:
         return request.flags <= WANI_DELETE_ON_OPEN_RELEASE && request.offset == 0 && request.length == 0;
     case Operation::file_rename:
         return request.flags <= 1 && request.offset == 0 && request.length && request.length <= WANI_MAX_PATH_BYTES;
-    case Operation::stream_write:
-        return (request.handle == 1 || request.handle == 2) && request.offset == 0 &&
+    case Operation::terminal_write:
+        return request.flags && request.offset == 0 &&
             valid_stream_transfer(request.flags, request.length);
-    case Operation::stream_read: {
+    case Operation::terminal_read: {
         const auto unit = stream_read_unit(request.flags);
-        return request.handle == 0 && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
+        return request.flags && request.offset == 0 && request.length <= WANI_MAX_TRANSFER_BYTES &&
             unit && request.length % unit == 0;
     }
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
-    case Operation::stream_kind:
-        return request.handle <= 2 && request.flags == 0 && request.offset == 0 && request.length == 0;
     case Operation::terminal_query:
         return request.offset == 0 && request.length == 0 && terminal_query_size(request.handle, request.flags) != 0;
     case Operation::clock_zone:

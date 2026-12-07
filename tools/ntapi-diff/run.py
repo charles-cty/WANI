@@ -164,7 +164,7 @@ def build_workload(args, case):
     module = out / "workload.wasm"
     carrier = out / "workload-carrier.wasm"
     link = [wasi / "bin/wasm-ld.exe", "-m", f"wasm{args.bits}", "--no-entry", "--export=wani_main",
-            "--export-memory", "--shared-memory", "--import-memory=wani_v5,memory",
+            "--export-memory", "--shared-memory", "--import-memory=wani_v6,memory",
             "--max-memory=268500992", "--export-if-defined=wani_thread_start", "--export=__stack_pointer",
             "--export=__wasm_init_tls", "--export=__tls_size", "--export=__tls_align",
             "--global-base=65536", "--no-stack-first", "-z", "stack-size=65536"]
@@ -318,7 +318,7 @@ def capture_native(args, case, executable, directory):
 
 def capture_guest(args, case, module, directory, events=None):
     prepare_workload(directory, args, case)
-    argv = [args.build / "wani.exe", "run", module, directory / "input", directory / "output",
+    argv = [args.build / "wani.exe", "run", module, "--mount-ro", "C:/", directory, "--mount", "C:/output", directory / "output", "--cwd", "C:/",
             "--timeout-ms", str(args.timeout * 1000)]
     if "stdin" in case:
         argv += ["--stdin"]

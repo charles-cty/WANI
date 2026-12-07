@@ -37,22 +37,22 @@ int main(int argc, char** argv) {
     [IO.File]::WriteAllText("$root\application\message.c", 'const char* message(void) { return "SDK"; }')
     $sources = @("$root\application\main.c", "$root\application\message.c")
     & $compile -SourceFiles $sources -OutputFile "$root\user.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\user.wasm" "$root\input" "$root\output" -- x
+    & "$build\wani.exe" run "$root\user.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' -- x
     if ([IO.File]::ReadAllText("$root\output\sdk.bin") -cne 'SDK') { throw 'Build-output SDK output mismatch' }
     & $compile -SourceFiles "$source\tests\sdk-entry.c" -OutputFile "$root\custom.wasm" -EntryPoint wani_main @compileOptions
-    & "$build\wani.exe" run "$root\custom.wasm" "$root\input" "$root\output"
+    & "$build\wani.exe" run "$root\custom.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     Remove-Item -LiteralPath "$root\output\sdk.bin"
     [IO.File]::WriteAllBytes("$root\input\input.bin", [byte[]](97,66,0,122,255))
     $uppercaseSource = "$source\examples\win32\uppercase.c"
     & $compile -SourceFiles $uppercaseSource -OutputFile "$root\uppercase.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\uppercase.wasm" "$root\input" "$root\output"
+    & "$build\wani.exe" run "$root\uppercase.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\output.bin")) -ne '4142005AFF') { throw 'Build-output Win32 example failed' }
     $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
-    foreach ($argument in @('run', "$guestBuild\commandline.wasm", "$root\input", "$root\output",
+    foreach ($argument in @('run', "$guestBuild\commandline.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
         '--env', "WANI_TEST_STARTUP=$unicode = value", '--env', 'WANI_TEST_EMPTY=',
         '--', '', 'two words', '--option', 'a"b\', $unicode)) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)
@@ -99,7 +99,7 @@ int main(void) { return wani_test_missing_symbol(); }
         }
     }
     & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output"
+    & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     $records = [IO.File]::ReadAllText("$root\output\threads.bin")
     if ($records.Length -ne 1152 -or [regex]::Matches($records, 'M').Count -ne 576 -or
         [regex]::Matches($records, 'C').Count -ne 576) {
@@ -107,9 +107,9 @@ int main(void) { return wani_test_missing_symbol(); }
     }
     & {
         $PSNativeCommandUseErrorActionPreference = $false
-        & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- main
+        & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --timeout-ms 5000 -- main
         if ($LASTEXITCODE -ne 71) { throw 'ExitProcess on the main thread failed' }
-        & "$build\wani.exe" run "$root\thread.wasm" "$root\input" "$root\output" --timeout-ms 5000 -- child
+        & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --timeout-ms 5000 -- child
         if ($LASTEXITCODE -ne 73) { throw 'ExitProcess on a secondary thread failed' }
     }
     $mapped = [byte[]]::new(65539)
@@ -120,17 +120,17 @@ int main(void) { return wani_test_missing_symbol(); }
     [IO.File]::WriteAllBytes("$root\input\mapped.bin", $mapped)
     $memoryTest = if ($AddressBits -eq 32) { 'standard-memory.c' } else { 'sdk-mapping.c' }
     & $compile -SourceFiles "$source\tests\$memoryTest" -OutputFile "$root\mapping.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output"
+    & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\sdk-heap.c" -OutputFile "$root\heap.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 64 --gas 10000000000
+    & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 64 --gas 10000000000
     if ($AddressBits -eq 64) {
-        & "$build\wani.exe" run "$root\mapping.wasm" "$root\input" "$root\output" --handles 2 -- quota
-        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- quota
-        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- exact
-        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 8 -- private
-        & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib 64 --gas 10000000000 -- xpressure
+        & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --handles 2 -- quota
+        & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 8 -- quota
+        & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 8 -- exact
+        & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 8 -- private
+        & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 64 --gas 10000000000 -- xpressure
         foreach ($budget in @(8, 32, 64, 128)) {
-            & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --memory-mib $budget --gas 10000000000 -- reuse
+            & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib $budget --gas 10000000000 -- reuse
         }
     }
     if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\input\mapped.bin")) -ne [Convert]::ToHexString($mapped)) {

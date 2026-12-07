@@ -57,7 +57,7 @@ try {
         for ($position = 0; $position -lt $Scenarios.Count; ++$position) {
             $name = $Scenarios[($position + $sample) % $Scenarios.Count]
             $scenario = [Array]::IndexOf($names, $name)
-            & "$build\wani.exe" run "$root\heap.wasm" "$root\input" "$root\output" --cache-dir "$root\cache" --cache require --memory-mib $MemoryMiB --gas 100000000000 --timeout-ms 60000 -- $scenario
+            & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --cache-dir "$root\cache" --cache require --memory-mib $MemoryMiB --gas 100000000000 --timeout-ms 60000 -- $scenario
             $bytes = [IO.File]::ReadAllBytes("$root\output\heap-workloads.bin")
             if ($bytes.Length -ne 16 * 16 * 8) { throw 'Invalid heap benchmark record length' }
             [IO.File]::WriteAllBytes("$output\$name-$sample.bin", $bytes)

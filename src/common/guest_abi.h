@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_MODULE "wani_v5"
+#define WANI_ABI_MODULE "wani_v6"
 #define WANI_PAGE_BYTES 65536u
 #define WANI_VM_PAGE_BYTES 4096u
 #define WANI_VM_ALLOCATION_GRANULARITY 65536u
@@ -20,27 +20,7 @@
 #define WANI_SECTION_HANDLE_BASE UINT32_C(0xa0000000)
 #define WANI_THREAD_HANDLE_BASE UINT32_C(0xc0000000)
 #define WANI_PSEUDOHANDLE_BASE UINT32_C(0xfffffff0)
-#define WANI_INPUT_DIRECTORY 1u
-#define WANI_OUTPUT_DIRECTORY 2u
-/* Read-only disk stdin capability for read and section_create. */
-#define WANI_DISK_STDIN UINT32_MAX
-#define WANI_OPEN_READ 1u
-#define WANI_CREATE_NEW 2u
-#define WANI_OPEN_DIRECTORY 3u
-#define WANI_OPEN_METADATA 4u
-#define WANI_CREATE_DIRECTORY 5u
-#define WANI_OPEN_DIRECTORY_METADATA 6u
-#define WANI_CREATE_READ_WRITE 7u
-#define WANI_OPEN_DELETE_FILE 8u
-#define WANI_OPEN_DELETE_DIRECTORY 9u
-#define WANI_OPEN_DELETE_PATH 10u
-#define WANI_OPEN_EXISTING_OUTPUT 0x10000000u
-#define WANI_OPEN_OR_CREATE_OUTPUT 0x20000000u
-#define WANI_OVERWRITE_OUTPUT 0x30000000u
-#define WANI_TRUNCATE_OUTPUT 0x40000000u
-#define WANI_OUTPUT_DISPOSITION_MASK 0x70000000u
-/* Output opens with an explicit disposition set this bit when they create a file. */
-#define WANI_OUTPUT_CREATED WANI_LOCAL_HANDLE_BASE
+#define WANI_NAMESPACE_ROOT 0u
 /* File attribute subset using NT bit values. */
 #define WANI_FILE_ATTR_READONLY 0x0001u
 #define WANI_FILE_ATTR_HIDDEN 0x0002u
@@ -51,26 +31,30 @@
 #define WANI_FILE_ATTR_SPARSE 0x0200u
 #define WANI_CREATE_ATTRIBUTES (WANI_FILE_ATTR_READONLY | WANI_FILE_ATTR_HIDDEN | WANI_FILE_ATTR_SYSTEM | WANI_FILE_ATTR_ARCHIVE)
 #define WANI_FILE_ATTRIBUTES (WANI_CREATE_ATTRIBUTES | WANI_FILE_ATTR_NORMAL | WANI_FILE_ATTR_TEMPORARY)
-/* Optional bits for exclusive creation of a new output file. */
-#define WANI_CREATE_DELETE_ON_CLOSE 0x0100u
-#define WANI_CREATE_NO_SHARING 0x0200u
-#define WANI_CREATE_TEMPORARY 0x0400u
-#define WANI_CREATE_DELETE_ACCESS 0x8000u
-#define WANI_CREATE_APPEND_ONLY 0x08000000u
-#define WANI_CREATE_ATTR_SHIFT 16u
-#define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY | WANI_CREATE_DELETE_ACCESS | \
-    WANI_CREATE_APPEND_ONLY | (WANI_CREATE_ATTRIBUTES << WANI_CREATE_ATTR_SHIFT))
-/* Optional explicit sharing mask for existing ordinary files. */
-#define WANI_OPEN_SHARING 0x0800u
-#define WANI_OPEN_SHARE_READ 0x1000u
-#define WANI_OPEN_SHARE_WRITE 0x2000u
-#define WANI_OPEN_SHARE_DELETE 0x4000u
-#define WANI_OPEN_SHARE_FLAGS (WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE)
-#define WANI_OPEN_WRITE_THROUGH 0x01000000u
-#define WANI_OPEN_SEQUENTIAL 0x02000000u
-#define WANI_OPEN_RANDOM 0x04000000u
-#define WANI_OPEN_IO_FLAGS (WANI_OPEN_WRITE_THROUGH | WANI_OPEN_SEQUENTIAL | WANI_OPEN_RANDOM)
-#define WANI_OPEN_FLAGS (WANI_CREATE_FLAGS | WANI_OPEN_SHARE_FLAGS | WANI_OPEN_IO_FLAGS | WANI_OUTPUT_DISPOSITION_MASK)
+#define WANI_ACCESS_READ 1u
+#define WANI_ACCESS_WRITE 2u
+#define WANI_ACCESS_DELETE 4u
+#define WANI_ACCESS_METADATA 8u
+#define WANI_ACCESS_LIST 16u
+#define WANI_OBJECT_FILE 0u
+#define WANI_OBJECT_DIRECTORY 1u
+#define WANI_OBJECT_ANY 2u
+#define WANI_DISPOSITION_OPEN 0u
+#define WANI_DISPOSITION_CREATE 1u
+#define WANI_DISPOSITION_OPEN_IF 2u
+#define WANI_DISPOSITION_OVERWRITE_IF 3u
+#define WANI_DISPOSITION_OVERWRITE 4u
+#define WANI_SHARE_READ 1u
+#define WANI_SHARE_WRITE 2u
+#define WANI_SHARE_DELETE 4u
+#define WANI_OPTION_DELETE_ON_CLOSE 1u
+#define WANI_OPTION_APPEND 2u
+#define WANI_OPTION_WRITE_THROUGH 4u
+#define WANI_OPTION_SEQUENTIAL 8u
+#define WANI_OPTION_RANDOM 16u
+typedef struct wani_open_options {
+    uint32_t access, disposition, type, attributes, sharing, flags;
+} wani_open_options;
 #define WANI_LOCK_SHARED 1u
 #define WANI_LOCK_EXCLUSIVE 2u
 #define WANI_UNLOCK 3u
@@ -179,25 +163,34 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Paths are UTF-8 relative paths. Results are written only on success, except
+/* Paths are counted UTF-8 guest paths. Results are written only on success, except
  * read also writes a zero byte count on end-of-file. Handles are session-local.
  * Pointers use the module's address width and identify managed guest mappings.
  * Transfer lengths, result counts and handles are 32-bit in both widths.
  */
-/* Open from an input or output grant ID or a session directory listing handle. */
+#define WANI_IO_AT 0u
+#define WANI_IO_SEQUENTIAL 1u
+#define WANI_IO_APPEND 2u
+#define WANI_QUERY_FILE 1u
+#define WANI_QUERY_VOLUME 2u
+#define WANI_QUERY_OBJECT 3u
+#define WANI_OBJECT_KIND 1u
+typedef struct wani_standard_handles { uint32_t input, output, error; } wani_standard_handles;
+
+/* Open an absolute guest path from root 0, or a path relative to a directory handle. */
 WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
-    uint32_t path_bytes, uint32_t mode, uint32_t* handle);
-WANI_IMPORT("read") uint32_t wani_read(uint32_t handle, uint64_t offset,
+    uint32_t path_bytes, const wani_open_options* options, uint32_t* handle);
+WANI_IMPORT("io_read") uint32_t wani_io_read(uint32_t handle, uint32_t mode, uint64_t offset,
     void* buffer, uint32_t capacity, uint32_t* transferred);
-WANI_IMPORT("write") uint32_t wani_write(uint32_t handle, uint64_t offset,
+WANI_IMPORT("io_write") uint32_t wani_io_write(uint32_t handle, uint32_t mode, uint64_t offset,
     const void* buffer, uint32_t length, uint32_t* transferred);
 /* Copy between open files at explicit byte offsets. Success writes the byte count. */
 WANI_IMPORT("file_copy_range") uint32_t wani_file_copy_range(uint32_t source, uint32_t destination,
     uint64_t source_offset, uint64_t destination_offset, uint32_t length, uint32_t* transferred);
 WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
-WANI_IMPORT("file_duplicate") uint32_t wani_file_duplicate(uint32_t handle, uint32_t* new_handle);
-/* Open the same ordinary file with independent state using a read or metadata mode. */
-WANI_IMPORT("file_reopen") uint32_t wani_file_reopen(uint32_t handle, uint32_t mode, uint32_t* new_handle);
+WANI_IMPORT("io_duplicate") uint32_t wani_io_duplicate(uint32_t handle, uint32_t* new_handle);
+/* Reopen the same ordinary file with independent state and explicit options. */
+WANI_IMPORT("file_reopen") uint32_t wani_file_reopen(uint32_t handle, const wani_open_options* options, uint32_t* new_handle);
 /* Fixed-width file metadata, with NT timestamps in 100 ns units since 1601. */
 typedef struct wani_file_info {
     uint64_t size, allocation_size;
@@ -209,7 +202,7 @@ typedef struct wani_file_standard {
     uint32_t links;
     uint8_t delete_pending, directory, reserved[2];
 } wani_file_standard;
-/* Select a grant root or a live directory listing handle, as for open. */
+/* Select namespace root 0 or a live directory handle with lookup access. */
 WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t directory, uint32_t kind,
     const char* path, uint32_t path_bytes, void* info);
 /* Opaque volume and file identities for an open object. Compare for equality. */
@@ -244,8 +237,7 @@ typedef struct wani_volume_attributes {
     uint32_t serial, filesystem_status;
     wani_filesystem_info filesystem;
 } wani_volume_attributes;
-WANI_IMPORT("volume_query") uint32_t wani_volume_query(uint32_t handle, uint32_t kind, void* result);
-/* Counted UTF-16 name within the grant, starting with a separator. */
+/* Counted UTF-16 name within the guest drive, including its mount prefix. */
 WANI_IMPORT("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
     uint32_t capacity, uint32_t* name_bytes);
 /* The selected fields are returned on success. All other fields are zero. */
@@ -267,8 +259,8 @@ typedef struct wani_file_links {
     uint8_t delete_pending, directory;
     uint16_t reserved;
 } wani_file_links;
-/* Handle 0 queries granted disk stdin with WANI_FILE_STANDARD or WANI_FILE_POSITION. */
-WANI_IMPORT("file_query") uint32_t wani_file_query(uint32_t handle, uint32_t kind, void* result);
+/* Query a live I/O object in the selected object, file or volume domain. */
+WANI_IMPORT("io_query") uint32_t wani_io_query(uint32_t handle, uint32_t domain, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. Access and write accept -1 to suppress
  * automatic updates for this open file. */
 typedef struct wani_file_basic_update {
@@ -305,6 +297,8 @@ WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
     void* buffer, uint32_t capacity, uint32_t* transferred);
 #define WANI_STARTUP_ARGUMENTS 1u
 #define WANI_STARTUP_ENVIRONMENT 2u
+#define WANI_STARTUP_NAMESPACE 3u
+#define WANI_STARTUP_IO 4u
 typedef struct wani_startup_block {
     uint32_t count, bytes;
 } wani_startup_block;
@@ -313,6 +307,13 @@ typedef struct wani_startup_block {
 WANI_IMPORT("startup_read") uint32_t wani_startup_read(uint32_t kind, char* buffer,
     uint32_t capacity, wani_startup_block* info);
 /* Opaque identifier of the current guest process. */
+static inline uint32_t wani_inherited_handle(uint32_t slot)
+{
+    wani_standard_handles handles;
+    wani_startup_block block;
+    if (slot > 2 || wani_startup_read(WANI_STARTUP_IO, (char*)&handles, sizeof(handles), &block)) return 0;
+    return slot == 0 ? handles.input : slot == 1 ? handles.output : handles.error;
+}
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
 /* End the current guest with a 32-bit application exit code. */
 #if defined(__cplusplus)
@@ -410,13 +411,12 @@ WANI_IMPORT("thread_exit") void wani_thread_exit(uint32_t exit_code);
 
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
-/* Stream 1 is stdout, stream 2 is stderr. The broker owns the host handles. */
-WANI_IMPORT("stream_write") uint32_t wani_stream_write(uint32_t stream, uint32_t encoding, const void* buffer,
+/* Terminal text uses an I/O handle and an explicit ANSI or UTF-16 encoding. */
+WANI_IMPORT("terminal_write") uint32_t wani_terminal_write(uint32_t handle, uint32_t encoding, const void* buffer,
     uint32_t length, uint32_t* transferred);
-/* Read the granted stdin stream. A zero capacity checks the grant without reading. */
-WANI_IMPORT("stream_read") uint32_t wani_stream_read(uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
-/* Stream 0 is stdin, 1 is stdout, and 2 is stderr. */
-WANI_IMPORT("stream_kind") uint32_t wani_stream_kind(uint32_t stream, uint32_t* kind);
+/* A zero capacity validates the terminal without consuming input. */
+WANI_IMPORT("terminal_read") uint32_t wani_terminal_read(uint32_t handle, uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
+/* Terminal dimensions use character cells. */
 typedef struct wani_terminal_extent {
     int16_t columns, rows;
 } wani_terminal_extent;

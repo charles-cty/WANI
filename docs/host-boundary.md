@@ -28,7 +28,7 @@ while keeping WANI's operations above the native syscall layer.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements guest file positions,
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the `wani_v5` imports. Guest pointers and
+It reduces those calls to the `wani_v6` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -106,13 +106,13 @@ statuses, and buffer boundaries follow the [directory contract](directory-enumer
 Each host must resolve requests from an authorized root, reject link traversal,
 and preserve the authority of an opened object during use. Path validation and
 opening form one host operation; checking a string and reopening it later is
-insufficient. The output grant permits creation, mutation, and removal of
+insufficient. A writable mount permits creation, mutation, and removal of
 ordinary objects inside the root. The Windows backend checks the link count
 of an existing file before granting a data-write open. Select a trusted output
 directory whose objects other host principals cannot relink during execution.
 
 The current Windows implementation retains ancestors without delete sharing.
-It blocks their rename and excludes external writers to output files. Another
+It blocks their rename and excludes external writers to files in writable mounts. Another
 host must establish equivalent guarantees before claiming this contract; merely
 retaining a directory descriptor or using advisory locks is insufficient.
 

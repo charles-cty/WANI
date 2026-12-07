@@ -99,8 +99,8 @@ int wmain(int argc, wchar_t** argv)
         return 0;
     }
     const bool compile_only = argc >= 3 && std::wstring_view(argv[1]) == L"compile";
-    if (!compile_only && (argc < 5 || std::wstring_view(argv[1]) != L"run")) {
-        std::cerr << "Usage: wani run <module.wasm|package-directory> <input-directory> <output-directory> [options] [-- arguments...]\n"
+    if (!compile_only && (argc < 3 || std::wstring_view(argv[1]) != L"run")) {
+        std::cerr << "Usage: wani run <module.wasm|package-directory> [--mount GUEST HOST | --mount-ro GUEST HOST] [--cwd GUEST] [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH\n"
@@ -112,7 +112,7 @@ int wmain(int argc, wchar_t** argv)
         wani::Arguments arguments;
         std::vector<const wchar_t*> environment;
         append(arguments, argv[2]);
-        for (int index = compile_only ? 3 : 5; index < argc;) {
+        for (int index = 3; index < argc;) {
             const std::wstring_view name = argv[index++];
             if (name == L"--cache" || name == L"--cache-dir" || name == L"--metrics") {
                 check(index < argc, "Missing option value");
@@ -129,6 +129,20 @@ int wmain(int argc, wchar_t** argv)
             if (name == L"--") {
                 for (; index < argc; ++index) append(arguments, argv[index]);
                 break;
+            }
+            if (name == L"--mount" || name == L"--mount-ro") {
+                check(index + 1 < argc, "Mount requires a guest path and a host directory");
+                std::vector<char> encoded;
+                append_utf8(encoded, argv[index++], WANI_MAX_PATH_BYTES, "Mount path exceeds byte limit");
+                limits.mounts.push_back({wani::guest_path(encoded.data()), std::filesystem::absolute(argv[index++]), name == L"--mount"});
+                continue;
+            }
+            if (name == L"--cwd") {
+                check(index < argc, "Missing current directory");
+                std::vector<char> encoded;
+                append_utf8(encoded, argv[index++], WANI_MAX_PATH_BYTES, "Current directory exceeds byte limit");
+                limits.current_directory = wani::guest_path(encoded.data());
+                continue;
             }
             if (name == L"--stdin") {
                 limits.stdin_enabled = true;
@@ -159,7 +173,7 @@ int wmain(int argc, wchar_t** argv)
         }
         auto module = std::filesystem::absolute(argv[2]);
         if (std::filesystem::is_directory(module)) module = package(module, limits);
-        return wani::run(module, argv[3], argv[4], limits, arguments, encode_environment(environment));
+        return wani::run(module, limits, arguments, encode_environment(environment));
     }
     catch (const std::exception& error) {
         std::cerr << "wani: " << error.what() << '\n';

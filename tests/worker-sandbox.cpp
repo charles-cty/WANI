@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "common/file_modes.h"
 #include <cstdint>
 #include <windows.h>
 #include <winternl.h>
@@ -181,8 +182,8 @@ int main()
         for (const auto width : {32u, 64u}) {
             wani::host::Worker worker(5000, width);
             {
-                wani::Files files(root, root, 1, 1);
-                const auto file = files.open(WANI_INPUT_DIRECTORY, "private", WANI_OPEN_READ);
+                wani::Files files({{"I:/", root, false}, {"O:/", root, true}}, 1, 1);
+                const auto file = files.open(0, std::string("I:/") + "private", WANI_OPEN_READ);
                 check(!file.status, "Broker cannot open private file");
                 wani::host::Object section;
                 const auto mapped = files.read_only_section(file.value, 0, WANI_VM_PAGE_BYTES, section);

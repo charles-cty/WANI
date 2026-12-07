@@ -2,7 +2,14 @@
 
 WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
-`wani run module.wasm input output [runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero is the module path supplied to the command. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
+`wani run module.wasm [mount and runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero is the module path supplied to the command. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
+
+Use `--mount GUEST HOST` for a writable directory mount, or `--mount-ro GUEST HOST`
+for a read-only mount. Repeat the option to build the session namespace.
+`--cwd GUEST` selects the initial absolute guest directory, default `C:\`.
+Nested mount points must be existing directories in their parent mount. The
+last mount at a point wins; more specific mounts own their subtrees. Missing
+entries do not fall through. See [mount semantics](namespace.md).
 
 SDK startup uses the internal `startup_read` import with the argument selector to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Both standard C main forms are supported through Clang's wasm entry symbols. The compiler uses hosted C entry lowering without linking a host C runtime. All external calls still require an explicit implementation.
 

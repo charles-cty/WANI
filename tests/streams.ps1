@@ -10,7 +10,7 @@ try {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         $start.RedirectStandardInput = $mode -in @('input', 'wait-input', 'ungranted')
-        foreach ($argument in @('run', "$BuildDirectory\win32\streams.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($argument) }
+        foreach ($argument in @('run', "$BuildDirectory\win32\streams.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')) { $start.ArgumentList.Add($argument) }
         if ($mode -in @('input', 'wait-input')) { $start.ArgumentList.Add('--stdin') }
         if ($mode -eq 'ungranted') { $start.ArgumentList.Add('--console-input') }
         $timeout = switch ($mode) {
@@ -57,7 +57,7 @@ try {
     if ($LASTEXITCODE) { throw "Native disk input check failed: $LASTEXITCODE" }
     foreach ($width in 32, 64) {
         $guest = "$BuildDirectory\win$width\streams.wasm"
-        $arguments = @('--disk-input', "$BuildDirectory\wani.exe", $disk, 'run', $guest, "$root\input", "$root\output")
+        $arguments = @('--disk-input', "$BuildDirectory\wani.exe", $disk, 'run', $guest, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')
         & $launcher @arguments --stdin -- file
         if ($LASTEXITCODE) { throw "wasm$width disk input check failed: $LASTEXITCODE" }
         & $launcher @arguments -- ungranted

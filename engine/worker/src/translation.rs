@@ -123,7 +123,7 @@ pub(super) fn link(
         wasmtime::bail!("translate import must be a function")
     };
     linker.func_new(
-        "wani_v5",
+        "wani_v6",
         "translate",
         ty,
         move |mut caller, params, results| {
@@ -254,7 +254,7 @@ pub(super) fn link(
                 find_import,
                 true,
             )?;
-            imports.define(&caller, "wani_v5", "memory", memory)?;
+            imports.define(&caller, "wani_v6", "memory", memory)?;
             imports.define(&caller, "env", "__indirect_function_table", table)?;
             let width = if address_bits == 64 {
                 ValType::I64

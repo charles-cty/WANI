@@ -72,7 +72,7 @@ try {
         foreach ($width in 32, 64) {
             $directory = "$root\$case-wasm$width"
             New-ApplicationFixture $directory $case
-            $arguments = @('run', "$BuildDirectory\win$width\$case.wasm", "$directory\input", "$directory\output")
+            $arguments = @('run', "$BuildDirectory\win$width\$case.wasm", '--mount-ro', 'C:\', "$directory", '--mount', 'C:\output', "$directory\output", '--mount-ro', 'I:\', "$directory\input", '--mount', 'O:\', "$directory\output", '--cwd', 'C:\')
             if ($case -eq 'win32-tests') { $arguments += '--memory-mib', '3' }
             Invoke-Application $Runtime $arguments $directory
             $guest = Read-ApplicationOutput $directory $case $true
@@ -123,8 +123,8 @@ try {
             $boundaryDirectory = Join-Path $boundaryDirectory ([string][char]0x03a9 * 200)
             [IO.Directory]::CreateDirectory($boundaryDirectory) | Out-Null
         }
-        [IO.File]::WriteAllText((Join-Path $boundaryDirectory ('a' * 86)), 'X')
-        Invoke-Application $Runtime @('run', "$BuildDirectory\win$width\win32-policy.wasm", "$policy\input", "$policy\output") $policy
+        [IO.File]::WriteAllText((Join-Path $boundaryDirectory ('a' * 77)), 'X')
+        Invoke-Application $Runtime @('run', "$BuildDirectory\win$width\win32-policy.wasm", '--mount-ro', 'C:\', "$policy", '--mount', 'C:\output', "$policy\output", '--mount-ro', 'I:\', "$policy\input", '--mount', 'O:\', "$policy\output", '--cwd', 'C:\') $policy
         if (@(Get-ChildItem "$policy\output" -File).Count) { throw 'Denied operation created output' }
         if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$policy\input\input.bin")) -cne '6142007AFF') {
             throw 'Denied operation changed input'
@@ -132,7 +132,7 @@ try {
         $quota = Join-Path $root "quota$width"
         New-Item -ItemType Directory "$quota\input", "$quota\output" | Out-Null
         [IO.File]::WriteAllBytes("$quota\input\large.bin", [byte[]]::new(1MB + 1))
-        Invoke-Application $Runtime @('run', "$BuildDirectory\win$width\file-operations.wasm", "$quota\input", "$quota\output",
+        Invoke-Application $Runtime @('run', "$BuildDirectory\win$width\file-operations.wasm", '--mount-ro', 'C:\', "$quota", '--mount', 'C:\output', "$quota\output", '--mount-ro', 'I:\', "$quota\input", '--mount', 'O:\', "$quota\output", '--cwd', 'C:\',
             '--write-mib', '1', '--', 'quota') $quota
         if ((Get-Item -LiteralPath "$quota\output\partial.bin").Length -ne 1MB) {
             throw 'Copy exceeded the write quota or lost an earlier successful transfer'

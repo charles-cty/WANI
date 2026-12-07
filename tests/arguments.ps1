@@ -7,7 +7,7 @@ New-Item -ItemType Directory "$root\input", "$root\output" | Out-Null
 try {
     $runtime = "$BuildDirectory\wani.exe"
     $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
-    $arguments = @('run', "$BuildDirectory\arguments.wasm", "$root\input", "$root\output",
+    $arguments = @('run', "$BuildDirectory\arguments.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
         '--env', "WANI_FIRST=$unicode", '--env', 'WANI_EMPTY=', '--', '', 'two words', 'a"b\', $unicode, '--gas')
     $result = Invoke-TestProcess $runtime $arguments -CaptureOutput
     if ($result.ExitCode) { throw "Argument transport failed: $($result.ExitCode) $($result.Stderr)" }
@@ -19,7 +19,7 @@ try {
     $wide = [string][char]0x0800 * [int][Math]::Floor($remaining / 3)
     $wide += 'x' * ($remaining % 3)
     foreach ($case in @('count-limit', 'count-over', 'bytes-limit', 'bytes-over')) {
-        $arguments = @('run', $module, "$root\input", "$root\output", '--')
+        $arguments = @('run', $module, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\', '--')
         if ($case.StartsWith('count')) {
             $count = if ($case -eq 'count-limit') { 1023 } else { 1024 }
             $arguments += @('') * $count

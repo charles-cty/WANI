@@ -240,9 +240,9 @@ DWORD WINAPI GetTempPathW(DWORD capacity, WCHAR* output)
     DWORD length = GetEnvironmentVariableW(L"TMP", path, ARRAYSIZE(path));
     if (!length) length = GetEnvironmentVariableW(L"TEMP", path, ARRAYSIZE(path));
     if (!length) length = GetEnvironmentVariableW(L"USERPROFILE", path, ARRAYSIZE(path));
-    if (!length) {
-        memcpy(path, L"O:\\", sizeof(L"O:\\"));
-    } else if (length >= ARRAYSIZE(path)) {
+    if (!length) length = GetCurrentDirectoryW(ARRAYSIZE(path), path);
+    if (!length) return 0;
+    if (length >= ARRAYSIZE(path)) {
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return 0;
     }

@@ -27,6 +27,15 @@ struct Result {
 #include "host/windows/memory_access.hpp"
 #include <cstdlib>
 
+// This engine fixture has no broker translation service. A request must fail.
+extern "C" unsigned char* wani_translation_compile(const unsigned char*, std::size_t,
+    std::uint32_t, std::size_t* bytes)
+{
+    *bytes = 0;
+    return nullptr;
+}
+extern "C" void wani_translation_free(unsigned char*) {}
+
 extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtCreateThreadEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE,
     PVOID, PVOID, ULONG, SIZE_T, SIZE_T, SIZE_T, PVOID);

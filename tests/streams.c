@@ -7,6 +7,10 @@ static unsigned char block[65536];
 
 static int check_disk_input(HANDLE input)
 {
+    HANDLE duplicate;
+    if (!DuplicateHandle(GetCurrentProcess(), input, GetCurrentProcess(), &duplicate, 0, FALSE,
+        DUPLICATE_SAME_ACCESS) || duplicate == input || !CloseHandle(input)) return 141;
+    input = duplicate;
     LARGE_INTEGER size = {0};
     DWORD high = 99;
     if (GetFileType(input) != FILE_TYPE_DISK || GetFileSize(input, &high) != 5 || high ||

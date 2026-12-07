@@ -3,11 +3,12 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\process.ps1"
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-directory-' + [guid]::NewGuid().ToString('N'))
+$external = "$root-external"
 function Run([string]$Name, [bool]$Guest, [int]$AddressBits = 32) {
     $executable = if ($Guest) { "$BuildDirectory\wani.exe" } else { "$BuildDirectory\win32\$Name-native.exe" }
     $arguments = @()
     if ($Guest) {
-        $arguments = @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", "$root\input", "$root\output")
+        $arguments = @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')
         if ($Name -eq 'directory-policy') { $arguments += '--memory-mib', '1', '--handles', '4096' }
     }
     $result = Invoke-TestProcess $executable $arguments $root -TimeoutMilliseconds 20000 -CaptureOutput
@@ -63,13 +64,13 @@ try {
         if (!$guest.ContainsKey($entry.Name) -or $guest[$entry.Name] -cne $native[$entry.Name]) { throw "Scan differs: $($entry.Name)" }
         if (!$entry.PSIsContainer -and $guest[$entry.Name] -cne "$($entry.Length)/$([uint32]$entry.Attributes)") { throw "Scan oracle differs: $($entry.Name)" }
     }
-    New-Item -ItemType Directory "$root\external" | Out-Null
-    [IO.File]::WriteAllText("$root\external\secret", 'outside')
-    New-Item -ItemType Junction -Path "$root\input\junction", "$root\output\junction" -Target "$root\external" | Out-Null
+    New-Item -ItemType Directory $external | Out-Null
+    [IO.File]::WriteAllText("$external\secret", 'outside')
+    New-Item -ItemType Junction -Path "$root\input\junction", "$root\output\junction" -Target $external | Out-Null
     $null = Run 'directory-policy' $true
     if ((Test-Path -LiteralPath "$root\input\denied") -or
-        (Test-Path -LiteralPath "$root\external\denied")) {
+        (Test-Path -LiteralPath "$external\denied")) {
         throw 'Directory creation escaped the output grant'
     }
     'Directory search and scanner native/WASM comparisons passed'
-} finally { Remove-Item -LiteralPath $root -Recurse -Force }
+} finally { Remove-Item -LiteralPath $root -Recurse -Force; if (Test-Path -LiteralPath $external) { Remove-Item -LiteralPath $external -Recurse -Force } }

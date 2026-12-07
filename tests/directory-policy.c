@@ -6,11 +6,11 @@
 
 static int check_dos_devices(void)
 {
-    const WCHAR expected_wide[] = L"I:\\\0O:\\\0";
-    const char expected_ansi[] = "I:\\\0O:\\\0";
+    const WCHAR expected_wide[] = L"C:\\\0I:\\\0O:\\\0";
+    const char expected_ansi[] = "C:\\\0I:\\\0O:\\\0";
     WCHAR wide[ARRAYSIZE(expected_wide)] = {0};
     char ansi[ARRAYSIZE(expected_ansi)] = {0};
-    const DWORD expected_mask = (1u << ('I' - 'A')) | (1u << ('O' - 'A'));
+    const DWORD expected_mask = (1u << ('C' - 'A')) | (1u << ('I' - 'A')) | (1u << ('O' - 'A'));
     CHECK(GetLogicalDrives() == expected_mask);
     CHECK(GetLogicalDriveStringsW(0, NULL) == ARRAYSIZE(wide));
     CHECK(GetLogicalDriveStringsA(0, NULL) == ARRAYSIZE(ansi));
@@ -44,18 +44,20 @@ static int check_dos_devices(void)
     CHECK(NtQueryDirectoryObject(duplicate, entries, 0, TRUE, TRUE, &cursor, &size) == (NTSTATUS)0xc0000023);
     CHECK(cursor == 5 && size > 2 * sizeof(*entries) && size < sizeof(storage));
     CHECK(NtQueryDirectoryObject(duplicate, entries, size, FALSE, TRUE, &cursor, &size) == (NTSTATUS)0x00000105);
-    CHECK(cursor == 1 && entries[0].ObjectName.Length == 4 && entries[0].ObjectName.Buffer[0] == L'I' &&
+    CHECK(cursor == 1 && entries[0].ObjectName.Length == 4 && entries[0].ObjectName.Buffer[0] == L'C' &&
         entries[0].ObjectName.Buffer[1] == L':' && !entries[0].ObjectName.Buffer[2] && !entries[1].ObjectName.Buffer);
     CHECK(NtQueryDirectoryObject(duplicate, entries, sizeof(storage), TRUE, FALSE, &cursor, &size) == 0);
-    CHECK(cursor == 2 && entries[0].ObjectName.Length == 4 && entries[0].ObjectName.Buffer[0] == L'O');
+    CHECK(cursor == 2 && entries[0].ObjectName.Length == 4 && entries[0].ObjectName.Buffer[0] == L'I');
+    CHECK(NtQueryDirectoryObject(duplicate, entries, sizeof(storage), TRUE, FALSE, &cursor, &size) == 0);
+    CHECK(cursor == 3 && entries[0].ObjectName.Buffer[0] == L'O');
     CHECK(NtQueryDirectoryObject(duplicate, entries, sizeof(storage), TRUE, FALSE, &cursor, &size) == (NTSTATUS)0x8000001a);
-    CHECK(cursor == 2 && !entries[0].ObjectName.Buffer && CloseHandle(duplicate));
+    CHECK(cursor == 3 && !entries[0].ObjectName.Buffer && CloseHandle(duplicate));
     RtlInitUnicodeString(&name, L"\\??");
     HANDLE alias;
     CHECK(NtOpenDirectoryObject(&alias, 1, &attributes) == 0 && alias != duplicate && alias != directory);
     CHECK(NtQueryDirectoryObject(alias, entries, sizeof(storage), FALSE, TRUE, &cursor, &size) == 0);
-    CHECK(cursor == 2 && entries[0].ObjectName.Buffer[0] == L'I' &&
-        entries[1].ObjectName.Buffer[0] == L'O' && !entries[2].ObjectName.Buffer);
+    CHECK(cursor == 3 && entries[0].ObjectName.Buffer[0] == L'C' &&
+        entries[1].ObjectName.Buffer[0] == L'I' && entries[2].ObjectName.Buffer[0] == L'O' && !entries[3].ObjectName.Buffer);
     CHECK(CloseHandle(alias));
     CHECK(GetProcessHandleCount(process, &count) && count == handles);
     return 0;
@@ -97,17 +99,17 @@ int main(void)
     CHECK(!CreateDirectoryW(L"output/junction/denied", NULL));
     CHECK(!CreateDirectoryW(L"output/../external/denied", NULL));
     WCHAR current[4];
-    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'I' && current[3] == 0);
+    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'C' && current[3] == 0);
     CHECK(!SetCurrentDirectoryW(L"output/junction"));
     CHECK(!SetCurrentDirectoryW(L"output/../external"));
     CHECK(!SetCurrentDirectoryW(L"input/plain"));
-    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'I' && current[3] == 0);
+    CHECK(GetCurrentDirectoryW(4, current) == 3 && current[0] == L'C' && current[3] == 0);
     CHECK(!CreateDirectoryW(L"denied", NULL) && GetLastError() == ERROR_ACCESS_DENIED);
     WCHAR full[MAX_PATH];
     WCHAR* part = full;
     CHECK(GetFullPathNameW(L"output/../../", MAX_PATH, full, &part) == 3);
-    CHECK(full[0] == L'O' && full[1] == L':' && full[2] == L'\\' && !full[3] && !part);
-    CHECK(!GetFullPathNameW(L"C:\\outside", MAX_PATH, full, &part));
+    CHECK(full[0] == L'C' && full[1] == L':' && full[2] == L'\\' && !full[3] && !part);
+    CHECK(!GetFullPathNameW(L"X:\\outside", MAX_PATH, full, &part));
     CHECK(!GetFullPathNameW(L"\\\\host\\share\\outside", MAX_PATH, full, &part));
     /* Invalid heap pointers must report invalid handles without touching memory. */
     CHECK(!FindClose((HANDLE)(ULONG_PTR)0xfffffff0) && GetLastError() == ERROR_INVALID_HANDLE);

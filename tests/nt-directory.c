@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
+#include "win32-check.h"
 #define TEST_LENGTH_MISMATCH ((NTSTATUS)0xc0000004)
 #define TEST_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
 #ifdef __wasm__
@@ -424,16 +424,16 @@ static int check_volume_paths(HANDLE file)
     CHECK(narrow_result[0] == narrow[0] && narrow_result[1] == ':' && narrow_result[2] == '\\' &&
         !narrow_result[3] && narrow_result[4] == '!');
 #ifdef __wasm__
-    CHECK(root[0] == L'I' && root[1] == L':' && root[2] == L'\\' && !root[3]);
+    CHECK(root[0] == L'C' && root[1] == L':' && root[2] == L'\\' && !root[3]);
     WCHAR extended[8];
     const WCHAR expected_qualified[] = L"\\\\?\\o:\\";
     CHECK(GetVolumePathNameW(L"\\\\?\\o:\\missing", extended, ARRAYSIZE(extended)));
     for (unsigned i = 0; i < ARRAYSIZE(expected_qualified); ++i) CHECK(extended[i] == expected_qualified[i]);
-    CHECK(!GetVolumePathNameW(L"C:\\Windows", extended, ARRAYSIZE(extended)) && GetLastError() == ERROR_FILE_NOT_FOUND);
-    CHECK(!GetVolumePathNameW(L"\\??\\C:\\Windows", extended, ARRAYSIZE(extended)));
+    CHECK(!GetVolumePathNameW(L"X:\\Windows", extended, ARRAYSIZE(extended)) && GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(!GetVolumePathNameW(L"\\??\\X:\\Windows", extended, ARRAYSIZE(extended)));
     CHECK(SetCurrentDirectoryW(L"output/"));
-    CHECK(GetVolumePathNameW(L"relative\\missing", extended, ARRAYSIZE(extended)) && extended[0] == L'O');
-    CHECK(SetCurrentDirectoryW(L"input/"));
+    CHECK(GetVolumePathNameW(L"relative\\missing", extended, ARRAYSIZE(extended)) && extended[0] == L'C');
+    CHECK(SetCurrentDirectoryW(L"C:\\"));
 #endif
     const UINT drive_type = GetDriveTypeW(root);
     CHECK(drive_type >= DRIVE_REMOVABLE && drive_type <= DRIVE_RAMDISK);
@@ -441,7 +441,7 @@ static int check_volume_paths(HANDLE file)
 #ifdef __wasm__
     CHECK(drive_type == DRIVE_FIXED);
     CHECK(GetDriveTypeW(L"I:") == drive_type && GetDriveTypeA("o:\\") == drive_type);
-    CHECK(GetDriveTypeW(L"C:\\") == DRIVE_NO_ROOT_DIR);
+    CHECK(GetDriveTypeW(L"X:\\") == DRIVE_NO_ROOT_DIR);
     CHECK(GetDriveTypeW(L"I:\\missing\\") == DRIVE_NO_ROOT_DIR);
 #endif
     DWORD expected, maximum, flags;
@@ -451,9 +451,9 @@ static int check_volume_paths(HANDLE file)
     CHECK(serial == expected && max_component == maximum && attributes == flags);
     CHECK(GetVolumeInformationW(NULL, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
 #ifdef __wasm__
-    CHECK(GetVolumeInformationA("output/", NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
+    CHECK(GetVolumeInformationA("O:/", NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
     CHECK(!GetVolumeInformationW(L"I:\\nested\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
-    CHECK(!GetVolumeInformationW(L"C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
+    CHECK(!GetVolumeInformationW(L"X:\\", NULL, 0, &serial, NULL, NULL, NULL, 0));
 #else
     CHECK(GetVolumeInformationA(narrow, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == expected);
 #endif
@@ -513,16 +513,16 @@ static int check_device_name(HANDLE file, WCHAR drive)
     LARGE_INTEGER size;
     CHECK(GetFileSizeEx(reopened, &size) && size.QuadPart == 1 && CloseHandle(reopened));
 #ifdef __wasm__
-    const WCHAR devices[] = {L'I', L':', 0, L'O', L':', 0, 0};
+    const WCHAR devices[] = {L'C', L':', 0, L'I', L':', 0, L'O', L':', 0, 0};
     CHECK(QueryDosDeviceW(NULL, exact, ARRAYSIZE(devices)) == ARRAYSIZE(devices));
     for (DWORD i = 0; i < ARRAYSIZE(devices); ++i) CHECK(exact[i] == devices[i]);
-    CHECK(!QueryDosDeviceW(L"C:", exact, ARRAYSIZE(exact)) && GetLastError() == ERROR_FILE_NOT_FOUND);
-    const WCHAR output[] = L"\\Device\\WaniOutput";
+    CHECK(!QueryDosDeviceW(L"X:", exact, ARRAYSIZE(exact)) && GetLastError() == ERROR_FILE_NOT_FOUND);
+    const WCHAR output[] = L"\\Device\\WaniVolumeO";
     CHECK(QueryDosDeviceW(L"o:", exact, ARRAYSIZE(exact)) == ARRAYSIZE(output) + 1);
     for (DWORD i = 0; i < ARRAYSIZE(output); ++i) CHECK(exact[i] == output[i]);
     name = (UNICODE_STRING){sizeof(output) - sizeof(WCHAR), sizeof(output), exact};
     CHECK(OpenDirectory(&reopened, SYNCHRONIZE, &attributes, &io, 0, 0x21) == 0 && CloseHandle(reopened));
-    WCHAR outside[] = L"\\Device\\WaniInputExternal\\file001.txt";
+    WCHAR outside[] = L"\\Device\\WaniVolumeIExternal\\file001.txt";
     name = (UNICODE_STRING){sizeof(outside) - sizeof(WCHAR), sizeof(outside), outside};
     CHECK(OpenDirectory(&reopened, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0x60) ==
         (NTSTATUS)0xc000003a);
@@ -564,11 +564,12 @@ static int check_final_name(void)
     CHECK(QueryFile(file, &io, &normalized, sizeof(normalized), 48 /* FileNormalizedNameInformation */) == 0);
     CHECK(normalized.bytes >= sizeof(suffix) - sizeof(WCHAR) && normalized.bytes <= sizeof(normalized.name));
 #ifdef __wasm__
-    CHECK(required == ARRAYSIZE(suffix) + 6 && path[4] == L'I');
-    CHECK(normalized.bytes == sizeof(suffix) - sizeof(WCHAR));
+    CHECK(required == ARRAYSIZE(suffix) + 12 && path[4] == L'C');
+    const WCHAR mounted_suffix[] = L"\\input\\file001.txt";
+    CHECK(normalized.bytes == sizeof(mounted_suffix) - sizeof(WCHAR));
     CHECK(GetFileInformationByHandleEx(file, FileNormalizedNameInfo, &normalized, sizeof(normalized)));
-    for (DWORD i = 0; i < ARRAYSIZE(suffix) - 1; ++i) CHECK(normalized.name[i] == suffix[i]);
-    const WCHAR opened[] = L"\\FILE001.TXT";
+    for (DWORD i = 0; i < ARRAYSIZE(mounted_suffix) - 1; ++i) CHECK(normalized.name[i] == mounted_suffix[i]);
+    const WCHAR opened[] = L"\\input\\FILE001.TXT";
     CHECK(GetFinalPathNameByHandleW(file, path, ARRAYSIZE(path), FILE_NAME_OPENED | VOLUME_NAME_NONE) == ARRAYSIZE(opened) - 1);
     for (DWORD i = 0; i < ARRAYSIZE(opened); ++i) CHECK(path[i] == opened[i]);
 #endif
@@ -885,7 +886,7 @@ int main(void)
     CHECK(units >= suffix_units && units <= sizeof(full_name.name) / sizeof(full_name.name[0]));
     for (size_t i = 0; i < suffix_units; ++i) CHECK(full_name.name[units - suffix_units + i] == suffix[i]);
 #ifdef __wasm__
-    CHECK(units == suffix_units);
+    CHECK(units == suffix_units + 6); /* Ordinary C:\input component. */
 #endif
     CHECK(!GetFileInformationByHandleEx(file, FileNameInfo, &full_name, sizeof(DWORD) + sizeof(WCHAR)));
     DWORD alignment = 0;

@@ -1,6 +1,6 @@
 # WANI
 
-WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. A session broker owns file access and resource policy. An isolated worker executes the guest and forwards permitted operations to the broker.
+WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. A session broker owns the mount namespace, I/O handles and resource policy. An isolated worker executes the guest and forwards permitted operations to the broker.
 
 WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, CheerpX, and Drawbridge. The guest SDK runs simple Win32 C file programs through WINE functions compiled to WebAssembly. See the [Win32 SDK guide](docs/win32-sdk.md) to compile your own program.
 
@@ -51,14 +51,14 @@ The current runtime targets Windows x64. Validation is performed on Windows Serv
 ```powershell
 New-Item -ItemType Directory input, output
 [IO.File]::WriteAllText("$PWD\input\input.bin", 'Hello, Windows!')
-.\build\wani.exe run .\build\win32\uppercase.wasm .\input .\output
+.\build\wani.exe run .\build\win32\uppercase.wasm --mount-ro 'C:\' $PWD --mount 'C:\output' "$PWD\output" --cwd 'C:\'
 Get-Content .\output\output.bin
 ```
 
 The example converts ASCII lowercase letters to uppercase. All other bytes are preserved. The output directory must exist, and `output.bin` must not already exist. A failed run can leave a partial newly created output file.
 
 ```text
-wani run <module.wasm> <input-directory> <output-directory> [options] [-- arguments...]
+wani run <module.wasm|package-directory> [--mount GUEST HOST | --mount-ro GUEST HOST] [--cwd GUEST] [options] [-- arguments...]
 wani --version
 ```
 
@@ -80,15 +80,16 @@ Applications use a standard C `main` and the [Win32 SDK](docs/win32-sdk.md).
 The application build script uses Clang from Windows WASI SDK 34 by default.
 Pass `-ZigExecutable` to compile the application with `zig cc`.
 Win32 file, directory, and stream operations go through WINE and the guest NT
-adapter to the broker. Application paths use the `input/` and `output/` grant
-prefixes. The input grant permits reads. The output grant permits file creation,
-mutation, and removal. Both grants permit directory enumeration.
+adapter to the broker. Explicit mounts construct the guest namespace. More
+specific mounts shadow their parent; at the same point the last mount wins.
+Paths such as `input/` and `output/` are ordinary relative paths. No drive or
+host directory is exposed by default. See the [mount namespace](docs/namespace.md).
 
 The SDK links functions
 from the complete WINE file, volume, memory, process, synchronization, and
 bcryptprimitives translation units. See the [NT coverage guide](docs/nt-coverage.md)
 for supported entry points and modes, and the [runtime contract](docs/runtime-design.md)
-for the internal `wani_v5` imports.
+for the internal `wani_v6` imports.
 
 ## Build on Windows
 

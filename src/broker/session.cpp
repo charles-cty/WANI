@@ -34,27 +34,32 @@ host::CompiledGuest prepare_module(const std::filesystem::path& module, const ho
     metrics.module_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return host::prepare_aot(bytes, options, metrics);
 }
-int run(const std::filesystem::path& module, const std::filesystem::path& input, const std::filesystem::path& output,
+int run(const std::filesystem::path& module,
     const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
 {
     host::RunMetrics metrics;
     const auto compiled = prepare_module(module, config.aot, metrics);
     const auto worker_start = std::chrono::steady_clock::now();
-    wani::Files files(input, output, config.handles, config.write_bytes);
+    wani::Files files(config.mounts, config.handles, config.write_bytes, config.stdin_enabled, config.console_input_enabled);
+    const auto cwd = guest_path(config.current_directory);
+    std::string namespace_data = cwd;
+    namespace_data += '\0';
+    for (const auto& mount : config.mounts) { namespace_data += guest_path(mount.path); namespace_data += '\0'; }
+    check(namespace_data.size() <= WANI_MAX_TRANSFER_BYTES, "Mount table exceeds startup limit");
     host::Worker worker(config.timeout_ms, compiled.address_bits);
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
         static_cast<std::uint32_t>(compiled.artifact.size()), config.memory_bytes, config.gas,
         arguments.count, static_cast<std::uint32_t>(arguments.bytes.size()),
-        static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi};
+        static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi, static_cast<std::uint32_t>(namespace_data.size()), 0, files.standard_handles()};
     if (!(worker.send(&startup, sizeof(startup)) &&
         worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
-        worker.send(environment.data(), startup.environment_bytes)))
+        worker.send(environment.data(), startup.environment_bytes) &&
+        worker.send(namespace_data.data(), startup.namespace_bytes)))
         throw std::runtime_error("Worker disconnected during startup (exit " +
             std::to_string(worker.wait()) + ")");
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
     std::uint32_t sequence = 0;
-    std::uint64_t stream_budget = config.write_bytes;
     std::vector<unsigned char> translated;
     std::optional<host::TranslationCompiler> translator;
     // A compromised worker can retain granted mappings until process exit.
@@ -100,13 +105,11 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 std::string_view(reinterpret_cast<char*>(payload.data()), request.length), request.flags);
             break;
         case wani::Operation::read:
-            result = request.handle == WANI_DISK_STDIN
-                ? host::read_stdin_at(config.stdin_enabled, request.offset, payload.data(), request.length)
-                : files.read(request.handle, request.offset, payload.data(), request.length);
+            result = files.io_read(request.handle, request.flags, request.offset, payload.data(), request.length);
             payload_size = result.value;
             break;
         case wani::Operation::write:
-            result = files.write(request.handle, request.offset, payload.data(), request.length);
+            result = files.io_write(request.handle, request.flags, request.offset, payload.data(), request.length);
             break;
         case wani::Operation::file_copy_range: {
             FileCopyRange range;
@@ -115,7 +118,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             break;
         }
         case wani::Operation::close: result = files.close(request.handle); break;
-        case wani::Operation::file_duplicate: result = files.duplicate(request.handle); break;
+        case wani::Operation::io_duplicate: result = files.duplicate(request.handle); break;
         case wani::Operation::file_reopen: result = files.reopen(request.handle, request.flags); break;
         case wani::Operation::file_section: {
             if (!remaining_sections) {
@@ -123,9 +126,7 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
                 break;
             }
             host::Object section;
-            const auto prepared = request.handle == WANI_DISK_STDIN
-                ? host::stdin_read_only_section(config.stdin_enabled, request.offset, remaining_section_bytes, section)
-                : files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
+            const auto prepared = files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
             result.status = prepared.status;
             if (result.status) break;
             FileSectionGrant grant{prepared.value, 0};
@@ -153,17 +154,9 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
             break;
         }
-        case wani::Operation::file_query:
-        case wani::Operation::volume_query:
-            if (request.operation == wani::Operation::volume_query)
-                result = files.query_volume(request.handle, request.flags, payload.data());
-            else if (!request.handle && request.flags == WANI_FILE_STANDARD)
-                result = host::stdin_file_standard(config.stdin_enabled, payload.data());
-            else if (!request.handle && request.flags == WANI_FILE_POSITION)
-                result = host::stdin_file_position(config.stdin_enabled, payload.data());
-            else
-                result = files.query_file(request.handle, request.flags, payload.data());
-            if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags);
+        case wani::Operation::io_query:
+            result = files.query(request.handle, static_cast<std::uint32_t>(request.offset), request.flags, payload.data());
+            if (!result.status) payload_size = wani::metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset));
             break;
         case wani::Operation::file_name:
             result = files.normalized_name(request.handle, payload.data(), request.length);
@@ -206,25 +199,16 @@ int run(const std::filesystem::path& module, const std::filesystem::path& input,
             result = files.set_basic(request.handle, update);
             break;
         }
-        case wani::Operation::stream_write: {
-            if (request.length > stream_budget) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }
-            result = host::write_stream(request.handle, payload.data(), request.length, request.flags);
-            stream_budget -= result.value;
+        case wani::Operation::terminal_write:
+            result = files.terminal_write(request.handle, request.flags, payload.data(), request.length);
             break;
-        }
-        case wani::Operation::stream_read:
-            result = host::read_stdin(payload.data(), request.length, request.flags, config.stdin_enabled,
-                config.console_input_enabled);
+        case wani::Operation::terminal_read:
+            result = files.terminal_read(request.handle, request.flags, payload.data(), request.length);
             payload_size = result.value;
-            break;
-        case wani::Operation::stream_kind:
-            result = request.handle ? host::stream_kind(request.handle) :
-                host::stdin_kind(config.stdin_enabled, config.console_input_enabled);
             break;
         case wani::Operation::terminal_query: {
             const auto size = terminal_query_size(request.handle, request.flags);
-            result = request.handle || config.console_input_enabled ?
-                host::query_terminal(request.handle, request.flags, payload.data()) : FileResult{WANI_STATUS_INVALID_HANDLE};
+            result = files.terminal_query(request.handle, request.flags, payload.data());
             if (!result.status && size > sizeof(std::uint32_t)) payload_size = size;
             break;
         }

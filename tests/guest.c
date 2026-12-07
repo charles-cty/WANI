@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <stddef.h>
 #include "common/guest_abi.h"
+#include "common/file_modes.h"
 static unsigned char data[32];
 static unsigned char entries[WANI_DIRECTORY_MIN_BATCH_BYTES];
 #if defined(WANI_TEST_UNKNOWN_IMPORT)
@@ -52,11 +53,11 @@ uint32_t wani_main(void)
     /* The wasm64 address would refer to a valid guest buffer if truncated. */
     const uintptr_t invalid = sizeof(uintptr_t) == 8 ?
         (uintptr_t)((UINT64_C(1) << 32) + (uintptr_t)"input.bin") : UINTPTR_MAX;
-    wani_open(1, (const char*)invalid, 9, 1, &handle);
+    wani_open_mode(0, (const char*)invalid, 9, 1, &handle);
     return 0; /* A missing trap must fail the host integration assertion. */
 #elif defined(WANI_TEST_BAD_INFO_POINTER)
     const size_t end = __builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
-    wani_file_query(0, WANI_FILE_STAT, (void*)(uintptr_t)(end - sizeof(wani_file_stat) + 1));
+    wani_io_query(0, WANI_QUERY_FILE, WANI_FILE_STAT, (void*)(uintptr_t)(end - sizeof(wani_file_stat) + 1));
     return 0;
 #elif defined(WANI_TEST_BAD_DIRECTORY_POINTER)
     uint32_t count;
@@ -72,20 +73,20 @@ uint32_t wani_main(void)
     for (;;) ++*counter;
 #else
     uint32_t first = 0, second = 0, count = 123;
-    if (wani_open(1, "../secret", 9, 1, &first) == 0) return 1;
-    if (wani_open(1, "input.bin", 9, 2, &first) != WANI_STATUS_ACCESS_DENIED) return 2;
-    if (wani_open(1, "input.bin", 9, 1, &first)) return 3;
-    if (wani_read(first, 1, data, 2, &count) || count != 2 || data[0] != 'B' || data[1] != 0) return 4;
-    if (wani_read(first, 5, data, 1, &count) != WANI_STATUS_END_OF_FILE || count != 0) return 5;
+    if (wani_open_mode(0, "I:/../secret", 12, 1, &first) == 0) return 1;
+    if (wani_open_mode(0, "I:/input.bin", 12, 2, &first) != WANI_STATUS_ACCESS_DENIED) return 2;
+    if (wani_open_mode(0, "I:/input.bin", 12, 1, &first)) return 3;
+    if (wani_io_read(first, WANI_IO_AT, 1, data, 2, &count) || count != 2 || data[0] != 'B' || data[1] != 0) return 4;
+    if (wani_io_read(first, WANI_IO_AT, 5, data, 1, &count) != WANI_STATUS_END_OF_FILE || count != 0) return 5;
     if (wani_close(first)) return 6;
-    if (wani_open(1, "input.bin", 9, 1, &second) || second == first) return 7;
-    if (wani_read(first, 0, data, 1, &count) != WANI_STATUS_INVALID_HANDLE) return 8;
-    if (wani_read(second, UINT64_MAX, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER) return 9;
-    if (wani_write(second, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 10;
+    if (wani_open_mode(0, "I:/input.bin", 12, 1, &second) || second == first) return 7;
+    if (wani_io_read(first, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_INVALID_HANDLE) return 8;
+    if (wani_io_read(second, WANI_IO_AT, UINT64_MAX, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER) return 9;
+    if (wani_io_write(second, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 10;
     wani_file_info info;
-    if (wani_file_query(second, WANI_FILE_BASIC, &info) || info.size != 5 || !info.links) return 11;
+    if (wani_io_query(second, WANI_QUERY_FILE, WANI_FILE_BASIC, &info) || info.size != 5 || !info.links) return 11;
     info.size = 123;
-    if (wani_file_query(first, WANI_FILE_BASIC, &info) != WANI_STATUS_INVALID_HANDLE || info.size != 123) return 12;
+    if (wani_io_query(first, WANI_QUERY_FILE, WANI_FILE_BASIC, &info) != WANI_STATUS_INVALID_HANDLE || info.size != 123) return 12;
     if (wani_resize(second, 0) != WANI_STATUS_ACCESS_DENIED) return 13;
     if (wani_file_flush(second, WANI_FLUSH_FULL) != WANI_STATUS_ACCESS_DENIED) return 14;
     if (wani_file_set_sparse(second, 0) != WANI_STATUS_ACCESS_DENIED ||
@@ -94,13 +95,13 @@ uint32_t wani_main(void)
         wani_file_set_sparse(second, 2) != WANI_STATUS_INVALID_PARAMETER ||
         wani_file_flush(second, UINT32_MAX) != WANI_STATUS_INVALID_PARAMETER) return 98;
     uint32_t directory;
-    if (wani_open(1, "", 0, WANI_OPEN_DIRECTORY, &directory)) return 15;
+    if (wani_open_mode(0, "I:/", 3, WANI_OPEN_DIRECTORY, &directory)) return 15;
     uint32_t extra = 99;
-    if (wani_open(1, "input.bin", 9, WANI_OPEN_METADATA, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES) return 35;
-    if (wani_file_duplicate(second, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES || extra != 99) return 54;
-    if (wani_get_path_info(1, WANI_FILE_BASIC, "", 0, &info) || !(info.attributes & 0x10u)) return 36;
-    if (wani_get_path_info(2, WANI_FILE_BASIC, "output.bin", 10, &info) || info.size != 5 || (info.attributes & 0x10u)) return 37;
-    if (wani_get_path_info(1, WANI_FILE_BASIC, "../secret", 9, &info) != WANI_STATUS_INVALID_PARAMETER || info.size != 5) return 38;
+    if (wani_open_mode(0, "I:/input.bin", 12, WANI_OPEN_METADATA, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES) return 35;
+    if (wani_io_duplicate(second, &extra) != WANI_STATUS_TOO_MANY_OPENED_FILES || extra != 99) return 54;
+    if (wani_get_path_info(0, WANI_FILE_BASIC, "I:/", 3, &info) || !(info.attributes & 0x10u)) return 36;
+    if (wani_get_path_info(0, WANI_FILE_BASIC, "O:/output.bin", 13, &info) || info.size != 5 || (info.attributes & 0x10u)) return 37;
+    if (wani_get_path_info(0, WANI_FILE_BASIC, "I:/../secret", 12, &info) != WANI_STATUS_INVALID_PARAMETER || info.size != 5) return 38;
     if (wani_get_path_info(second, WANI_FILE_BASIC, "", 0, &info) != 0xc0000103u || info.size != 5)
         return 105; /* STATUS_NOT_A_DIRECTORY */
     if (wani_get_path_info(directory, WANI_FILE_BASIC, "input.bin", 9, &info) || info.size != 5) return 100;
@@ -119,66 +120,65 @@ uint32_t wani_main(void)
     if (wani_close(directory)) return 18;
     if (wani_get_path_info(directory, WANI_FILE_BASIC, "input.bin", 9, &info) != WANI_STATUS_INVALID_HANDLE ||
         info.size != 5) return 102;
-    if (wani_file_duplicate(first, &extra) != WANI_STATUS_INVALID_HANDLE || extra != 99) return 55;
-    if (wani_file_duplicate(second, &extra) || extra == second || extra == first) return 56;
-    if (wani_read(extra, 1, data, 1, &count) || count != 1 || data[0] != 'B') return 57;
-    if (wani_write(extra, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED || wani_close(extra)) return 58;
+    if (wani_io_duplicate(first, &extra) != WANI_STATUS_INVALID_HANDLE || extra != 99) return 55;
+    if (wani_io_duplicate(second, &extra) || extra == second || extra == first) return 56;
+    if (wani_io_read(extra, WANI_IO_AT, 1, data, 1, &count) || count != 1 || data[0] != 'B') return 57;
+    if (wani_io_write(extra, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED || wani_close(extra)) return 58;
     entries[0] = 99;
     if (wani_directory_query(directory, 0, 0, 0, entries, sizeof(entries), &count) != WANI_STATUS_INVALID_HANDLE ||
         count != 0 || entries[0] != 99) return 19;
     wani_file_stat facts = {.identity.volume = 42};
-    if (wani_file_query(first, WANI_FILE_STAT, &facts) != WANI_STATUS_INVALID_HANDLE ||
+    if (wani_io_query(first, WANI_QUERY_FILE, WANI_FILE_STAT, &facts) != WANI_STATUS_INVALID_HANDLE ||
         facts.identity.volume != 42) return 20;
     wani_clock_reading clock = {42, 99};
     if (wani_clock_read(0, &clock) != WANI_STATUS_INVALID_PARAMETER ||
         clock.ticks != 42 || clock.ticks_per_second != 99) return 21;
-    if (wani_file_query(second, 0, &facts) != WANI_STATUS_INVALID_PARAMETER ||
+    if (wani_io_query(second, WANI_QUERY_FILE, 0, &facts) != WANI_STATUS_INVALID_PARAMETER ||
         facts.identity.volume != 42) return 22;
     wani_volume_attributes volume;
-    if (wani_file_query(second, WANI_FILE_STAT, &facts) || facts.info.size != 5 || !facts.info.links ||
-        wani_volume_query(second, WANI_VOLUME_ATTRIBUTES, &volume) || volume.filesystem_status ||
+    if (wani_io_query(second, WANI_QUERY_FILE, WANI_FILE_STAT, &facts) || facts.info.size != 5 || !facts.info.links ||
+        wani_io_query(second, WANI_QUERY_VOLUME, WANI_VOLUME_ATTRIBUTES, &volume) || volume.filesystem_status ||
         !volume.filesystem.max_component_units) return 82;
     const wani_file_basic_update times = {.creation = 42};
     if (wani_set_file_basic(second, &times) != WANI_STATUS_ACCESS_DENIED) return 24;
     if (wani_set_file_basic(first, &times) != WANI_STATUS_INVALID_HANDLE) return 25;
     uint32_t metadata;
-    if (wani_open(WANI_INPUT_DIRECTORY, "input.bin", 9, WANI_OPEN_METADATA, &metadata)) return 26;
-    if (wani_file_query(metadata, WANI_FILE_BASIC, &info) || info.size != 5) return 27;
-    if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 28;
+    if (wani_open_mode(0, "I:/input.bin", 12, WANI_OPEN_METADATA, &metadata)) return 26;
+    if (wani_io_query(metadata, WANI_QUERY_FILE, WANI_FILE_BASIC, &info) || info.size != 5) return 27;
+    if (wani_io_read(metadata, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED) return 28;
     if (wani_close(metadata)) return 29;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "output.bin", 10, WANI_OPEN_METADATA, &metadata)) return 30;
-    if (wani_file_query(metadata, WANI_FILE_BASIC, &info) || info.size != 5) return 64;
-    if (wani_read(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
-        wani_write(metadata, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
+    if (wani_open_mode(0, "O:/output.bin", 13, WANI_OPEN_METADATA, &metadata)) return 30;
+    if (wani_io_query(metadata, WANI_QUERY_FILE, WANI_FILE_BASIC, &info) || info.size != 5) return 64;
+    if (wani_io_read(metadata, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
+        wani_io_write(metadata, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
         wani_resize(metadata, 0) != WANI_STATUS_ACCESS_DENIED) return 65;
     wani_file_basic_update update = {.attributes = WANI_FILE_ATTR_HIDDEN};
     if (wani_set_file_basic(metadata, &update) != WANI_STATUS_ACCESS_DENIED) return 68;
     if (wani_close(metadata)) return 66;
     metadata = 99;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "share.bin", 9, WANI_CREATE_NEW | WANI_OPEN_SHARING |
+    if (wani_open_mode(0, "O:/share.bin", 12, WANI_CREATE_NEW | WANI_OPEN_SHARING |
         WANI_OPEN_SHARE_WRITE, &metadata) != WANI_STATUS_INVALID_PARAMETER || metadata != 99) return 67;
     uint32_t disposable;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "basic.tmp", 9,
-        WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE, &disposable)) return 69;
+    if (wani_open_mode(0, "O:/basic.tmp", 12, WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE, &disposable)) return 69;
     update.attributes |= WANI_FILE_ATTR_NORMAL;
     if (wani_set_file_basic(disposable, &update) != WANI_STATUS_INVALID_PARAMETER) return 70;
     if (wani_set_file_delete_pending(second, WANI_DELETE_WHEN_UNUSED) != WANI_STATUS_ACCESS_DENIED ||
         wani_set_file_delete_pending(second, WANI_DELETE_ON_OPEN_RELEASE) != WANI_STATUS_ACCESS_DENIED ||
         wani_set_file_delete_pending(disposable, 3) != WANI_STATUS_INVALID_PARAMETER) return 76;
-    if (wani_file_query(disposable, WANI_FILE_BASIC, &info) || (info.attributes & WANI_FILE_ATTR_HIDDEN) ||
+    if (wani_io_query(disposable, WANI_QUERY_FILE, WANI_FILE_BASIC, &info) || (info.attributes & WANI_FILE_ATTR_HIDDEN) ||
         wani_close(disposable)) return 71;
     count = 77;
-    if (wani_stream_read(WANI_STREAM_BYTES, data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
+    if (wani_io_read(wani_inherited_handle(0), WANI_IO_SEQUENTIAL, 0, data, 1, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 31;
     uint32_t stream_kind = 42;
-    if (wani_stream_kind(0, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 33;
-    if (wani_stream_kind(3, &stream_kind) != WANI_STATUS_INVALID_PARAMETER || stream_kind != 42) return 34;
-    if (wani_terminal_query(3, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77) return 91;
-    if (wani_terminal_query(0, WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 93;
+    if (wani_io_query(wani_inherited_handle(0), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 33;
+    if (wani_io_query(wani_inherited_handle(3), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &stream_kind) != WANI_STATUS_INVALID_HANDLE || stream_kind != 42) return 34;
+    if (wani_terminal_query(wani_inherited_handle(3), WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 91;
+    if (wani_terminal_query(wani_inherited_handle(0), WANI_TERMINAL_MODE, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 93;
     wani_terminal_screen screen = {.buffer = {17, 23}, .reserved = 99};
-    if (wani_terminal_query(0, WANI_TERMINAL_SCREEN, &screen) != WANI_STATUS_INVALID_PARAMETER ||
+    if (wani_terminal_query(wani_inherited_handle(0), WANI_TERMINAL_SCREEN, &screen) != WANI_STATUS_INVALID_HANDLE ||
         screen.buffer.columns != 17 || screen.reserved != 99) return 97;
-    if (wani_stream_read(WANI_TERMINAL_UTF16, data, 2, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 94;
-    if (wani_stream_write(1, WANI_TERMINAL_UTF16, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77)
+    if (wani_terminal_read(wani_inherited_handle(0), WANI_TERMINAL_UTF16, data, 2, &count) != WANI_STATUS_INVALID_HANDLE || count != 77) return 94;
+    if (wani_terminal_write(wani_inherited_handle(1), WANI_TERMINAL_UTF16, data, 1, &count) != WANI_STATUS_INVALID_PARAMETER || count != 77)
         return 92;
     uint32_t text_bytes = 99;
     if (wani_text_convert(WANI_OEM_TO_UTF16, "A!", 2, 0, 0, &text_bytes) || text_bytes != 4) return 39;
@@ -193,14 +193,14 @@ uint32_t wani_main(void)
     data[1] = 0xdd;
     if (wani_text_convert(WANI_UTF8_TO_UTF16 | WANI_TEXT_STRICT, "\xff", 1, data, 2, &text_bytes) !=
         WANI_STATUS_NO_UNICODE_TRANSLATION || text_bytes != 1 || data[0] != 0xcc || data[1] != 0xdd) return 72;
-    if (wani_open(WANI_OUTPUT_DIRECTORY, "", 0, WANI_OPEN_DIRECTORY_METADATA | WANI_OPEN_SHARING |
+    if (wani_open_mode(0, "O:/", 3, WANI_OPEN_DIRECTORY_METADATA | WANI_OPEN_SHARING |
         WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE, &directory)) return 45;
     if (wani_directory_query(directory, 0, 0, 0, entries, sizeof(entries), &count) != WANI_STATUS_ACCESS_DENIED)
         return 47;
     if (wani_get_path_info(directory, WANI_FILE_BASIC, "output.bin", 10, &info) != WANI_STATUS_ACCESS_DENIED)
         return 103;
     wani_volume_space space;
-    if (wani_volume_query(directory, WANI_VOLUME_SPACE, &space) || !space.total_units ||
+    if (wani_io_query(directory, WANI_QUERY_VOLUME, WANI_VOLUME_SPACE, &space) || !space.total_units ||
         !space.bytes_per_sector || space.available_units > space.total_units) return 48;
     uint16_t root_name = 0;
     uint32_t name_bytes = 0;
@@ -210,7 +210,7 @@ uint32_t wani_main(void)
     if (wani_get_file_name(directory, &root_name, sizeof(root_name), &name_bytes) != WANI_STATUS_INVALID_HANDLE ||
         name_bytes != sizeof(root_name) || root_name != '\\') return 79;
     space.total_units = 99;
-    if (wani_volume_query(directory, WANI_VOLUME_SPACE, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
+    if (wani_io_query(directory, WANI_QUERY_VOLUME, WANI_VOLUME_SPACE, &space) != WANI_STATUS_INVALID_HANDLE || space.total_units != 99)
         return 50;
     if (wani_clock_wait(0, 0) != WANI_STATUS_INVALID_PARAMETER ||
         wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, UINT64_MAX) != WANI_STATUS_INVALID_PARAMETER) return 59;

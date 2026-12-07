@@ -80,8 +80,8 @@ int wmain(int argc, wchar_t** argv)
         const auto executable = build / "wani.exe";
         const auto quote = [](const fs::path& path) { return L"\"" + path.wstring() + L"\""; };
         const auto module = build / "win32" / "uppercase.wasm";
-        std::wstring command = quote(executable) + L" run " + quote(module) + L" " +
-            quote(root / "input") + L" " + quote(root / "output");
+        std::wstring command = quote(executable) + L" run " + quote(module) + L" --mount-ro C:\\ " + quote(root) +
+            L" --mount C:\\output " + quote(root / "output") + L" --cwd C:\\";
         STARTUPINFOW startup{sizeof(startup)};
         PROCESS_INFORMATION process{};
         check(CreateProcessAsUserW(token.get(), executable.c_str(), command.data(), nullptr, nullptr, FALSE,

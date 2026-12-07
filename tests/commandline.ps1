@@ -14,7 +14,7 @@ try {
             $start.RedirectStandardError = $true
             $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
             if ($kind -eq 'wani') {
-                foreach ($argument in @('run', "$BuildDirectory\win32\commandline.wasm", "$root\input", "$root\output")) { $start.ArgumentList.Add($argument) }
+                foreach ($argument in @('run', "$BuildDirectory\win32\commandline.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')) { $start.ArgumentList.Add($argument) }
                 $start.Environment['WANI_TEST_UNGRANTED'] = 'launcher only'
                 if ($mode -eq 'return') {
                     foreach ($argument in @('--env', "WANI_TEST_STARTUP=$unicode = value", '--env', 'WANI_TEST_EMPTY=')) {

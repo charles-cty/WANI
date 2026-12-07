@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/files.hpp"
+#include "common/file_modes.h"
 #include "handle.hpp"
 #include "native.hpp"
 #include <winternl.h>
@@ -35,6 +36,31 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_
 
 namespace wani::host {
 namespace {
+std::wstring wide_path(std::string_view value)
+{
+    if (value.empty()) return {};
+    const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
+    if (!units) throw std::invalid_argument("Invalid UTF-8 guest path");
+    std::wstring result(units, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), units);
+    return result;
+}
+}
+bool equal_path(std::string_view left, std::string_view right)
+{
+    const auto a = wide_path(left), b = wide_path(right);
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+std::string directory_name(const std::uint16_t* name, std::uint32_t units)
+{
+    const auto wide = reinterpret_cast<const wchar_t*>(name);
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, static_cast<int>(units), nullptr, 0, nullptr, nullptr);
+    if (!bytes) throw std::runtime_error("Invalid directory name");
+    std::string result(bytes, '\0');
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, static_cast<int>(units), result.data(), bytes, nullptr, nullptr);
+    return result;
+}
+namespace {
 constexpr ULONG open_reparse_point = 0x00200000;
 constexpr ULONG synchronous_nonalert = 0x00000020;
 constexpr ULONG directory_file = 0x00000001;
@@ -42,17 +68,17 @@ constexpr ULONG non_directory_file = 0x00000040;
 constexpr ULONG delete_on_close = 0x00001000;
 constexpr ULONG dont_reparse = 0x00001000;
 
-UniqueHandle grant_root(const std::filesystem::path& path)
+UniqueHandle mount_root_handle(const std::filesystem::path& path)
 {
-    UniqueHandle handle(CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | SYNCHRONIZE,
+    UniqueHandle handle(CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (!handle) throw std::runtime_error("Cannot open directory grant");
+    if (!handle) throw std::runtime_error("Cannot open mount source directory");
     FILE_ATTRIBUTE_TAG_INFO attributes{};
     if (!GetFileInformationByHandleEx(handle.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) ||
         !(attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
         (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        throw std::runtime_error("A grant must name an ordinary directory");
+        throw std::runtime_error("A mount source must name an ordinary directory");
     return handle;
 }
 
@@ -88,12 +114,12 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
 {
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY;
     const bool writable = mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
-    const auto disposition = open_flags & WANI_OUTPUT_DISPOSITION_MASK;
+    const auto disposition = open_flags & WANI_DISPOSITION_MASK;
     const bool remove = mode == WANI_OPEN_DELETE_FILE || mode == WANI_OPEN_DELETE_DIRECTORY ||
         mode == WANI_OPEN_DELETE_PATH;
     ULONG native_disposition = writable || mode == WANI_CREATE_DIRECTORY ? 2 /* FILE_CREATE */ : 1 /* FILE_OPEN */;
-    if (disposition == WANI_OPEN_EXISTING_OUTPUT || disposition == WANI_TRUNCATE_OUTPUT) native_disposition = 1;
-    if (disposition == WANI_OPEN_OR_CREATE_OUTPUT || disposition == WANI_OVERWRITE_OUTPUT)
+    if (disposition == WANI_OPEN_EXISTING || disposition == WANI_TRUNCATE_EXISTING) native_disposition = 1;
+    if (disposition == WANI_OPEN_OR_CREATE || disposition == WANI_OVERWRITE_EXISTING)
         native_disposition = 3; // FILE_OPEN_IF. Validate the object before truncating.
     UNICODE_STRING string{};
     string.Buffer = const_cast<PWSTR>(name.data());
@@ -140,7 +166,7 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
             return static_cast<NTSTATUS>(WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX));
         if (standard.NumberOfLinks != 1) return static_cast<NTSTATUS>(WANI_STATUS_ACCESS_DENIED);
     }
-    if ((disposition == WANI_OVERWRITE_OUTPUT || disposition == WANI_TRUNCATE_OUTPUT) && !new_file) {
+    if ((disposition == WANI_OVERWRITE_EXISTING || disposition == WANI_TRUNCATE_EXISTING) && !new_file) {
         FILE_END_OF_FILE_INFO end{};
         if (!SetFileInformationByHandle(opened, FileEndOfFileInfo, &end, sizeof(end)))
             return static_cast<NTSTATUS>(WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX));
@@ -184,10 +210,10 @@ bool same_directory(HANDLE first, HANDLE second)
 }
 }
 
-File File::grant(const std::filesystem::path& path)
+File File::mount_root(const std::filesystem::path& path)
 {
     File result;
-    result.object_ = NativeAccess::adopt(grant_root(path).release());
+    result.object_ = NativeAccess::adopt(mount_root_handle(path).release());
     return result;
 }
 
@@ -497,7 +523,7 @@ FileResult File::volume_sectors(wani_volume_sectors& result) const
     return {static_cast<std::uint32_t>(status)};
 }
 
-FileResult File::normalized_name(const File& grant, void* buffer, std::uint32_t capacity) const
+FileResult File::normalized_name(const File& grant, std::string_view prefix, void* buffer, std::uint32_t capacity) const
 {
     struct Name { ULONG bytes; WCHAR text[32767]; };
     constexpr auto normalized = static_cast<FILE_INFORMATION_CLASS>(48);
@@ -524,9 +550,13 @@ FileResult File::normalized_name(const File& grant, void* buffer, std::uint32_t 
     if (name.empty()) name = L"\\";
     if (name.front() != L'\\') return {WANI_STATUS_ACCESS_DENIED};
 
-    const auto required = static_cast<std::uint32_t>(name.size() * sizeof(WCHAR));
+    auto guest = wide_path(prefix);
+    for (auto& unit : guest) if (unit == L'/') unit = L'\\';
+    if (guest.back() == L'\\') guest.pop_back();
+    if (name != L"\\" || guest.empty()) guest.append(name);
+    const auto required = static_cast<std::uint32_t>(guest.size() * sizeof(WCHAR));
     const auto copied = (std::min)(capacity, required);
-    if (copied) memcpy(buffer, name.data(), copied);
+    if (copied) memcpy(buffer, guest.data(), copied);
     return {copied == required ? WANI_STATUS_SUCCESS : WANI_STATUS_BUFFER_OVERFLOW, required};
 }
 

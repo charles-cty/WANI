@@ -8,7 +8,7 @@ cache. An existing valid entry is reused.
 
 ```powershell
 .\build\wani.exe compile .\program.wasm
-.\build\wani.exe run .\program.wasm .\input .\output
+.\build\wani.exe run .\program.wasm --mount 'C:\' $PWD --cwd 'C:\'
 ```
 
 ## Policies

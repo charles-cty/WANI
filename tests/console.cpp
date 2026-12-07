@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/windows/handle.hpp"
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -10,6 +11,20 @@
 #include <vector>
 
 namespace {
+std::wstring quote(std::wstring_view text)
+{
+    std::wstring result = L"\"";
+    std::size_t slashes = 0;
+    for (const auto character : text) {
+        if (character == L'\\') { ++slashes; continue; }
+        result.append(character == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        result += character;
+        slashes = 0;
+    }
+    result.append(slashes * 2, L'\\');
+    result += L'"';
+    return result;
+}
 void check(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
@@ -39,7 +54,7 @@ int launch_with_file_input(const wchar_t* executable, const wchar_t* path, std::
     startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdInput = input.get();
     startup.hStdOutput = output.get();
-    startup.hStdError = output.get();
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     std::wstring command = L"\"" + std::wstring(executable) + L"\" " + arguments;
     PROCESS_INFORMATION child{};
     check(CreateProcessW(executable, command.data(), nullptr, nullptr, TRUE, 0,
@@ -63,7 +78,9 @@ int launch_with_console_handles(wchar_t** args)
     startup.hStdOutput = output.get();
     startup.hStdError = output.get();
     std::wstring base = L"\"" + std::wstring(args[0]) + L"\" run";
-    for (int index = 1; index < 4; ++index) base += L" \"" + std::wstring(args[index]) + L"\"";
+    base += L" \"" + std::wstring(args[1]) + L"\" --mount-ro C:\\ \"" +
+        std::filesystem::path(args[2]).parent_path().wstring() + L"\" --mount C:\\output \"" +
+        std::wstring(args[3]) + L"\" --cwd C:\\";
     const auto launch = [&](const wchar_t* arguments) {
         std::wstring command = base + arguments;
         PROCESS_INFORMATION child{};
@@ -84,7 +101,7 @@ try {
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
     if (argc >= 4 && std::wstring_view(argv[1]) == L"--disk-input") {
         std::wstring arguments;
-        for (int index = 4; index < argc; ++index) arguments += L" \"" + std::wstring(argv[index]) + L"\"";
+        for (int index = 4; index < argc; ++index) arguments += L" " + quote(argv[index]);
         return launch_with_file_input(argv[2], argv[3], std::move(arguments));
     }
     check(argc == 5, "Expected runtime, module, input and output paths");

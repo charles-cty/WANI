@@ -22,13 +22,13 @@ try {
     New-Item -ItemType Directory "$root\input", "$root\output", "$root\bin" | Out-Null
     $module = "$build\standard_zero.wasm"
     Reject @('compile', $module, '--cache', 'refresh') 'Unknown cache policy'
-    Reject @('run', $module, "$root\input", "$root\output", '--cache', 'refresh') 'Unknown cache policy'
+    Reject @('run', $module, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\', '--cache', 'refresh') 'Unknown cache policy'
     Reject @('compile', $module, '--cache-dir', "$root\cache", '--cache', 'require') 'missing'
     $null = Compile $module '' miss
     $null = Compile $module require hit
     Copy-Item -LiteralPath $module -Destination "$root\renamed.wasm"
     $null = Compile "$root\renamed.wasm" auto hit
-    & "$build\wani.exe" run $module "$root\input" "$root\output" --cache-dir "$root\cache" --cache require --metrics "$root\metrics.json"
+    & "$build\wani.exe" run $module --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --cache-dir "$root\cache" --cache require --metrics "$root\metrics.json"
     $run = Get-Content -LiteralPath "$root\metrics.json" -Raw | ConvertFrom-Json
     if ($run.cache -ne 'hit' -or $run.compile_ms -ne 0 -or $run.worker_ms -le 0) { throw 'Cached execution failed' }
     $first = Get-ChildItem -LiteralPath "$root\cache" -Filter '*.aot' | Select-Object -First 1

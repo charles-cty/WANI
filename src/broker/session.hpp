@@ -4,10 +4,13 @@
 #include <filesystem>
 #include <vector>
 #include "host/aot_cache.hpp"
+#include "namespace.hpp"
 
 namespace wani {
 struct Limits {
     host::AotOptions aot;
+    std::vector<Mount> mounts;
+    std::string current_directory = "C:/";
     std::uint32_t memory_bytes = 16 * 1024 * 1024;
     std::uint32_t handles = 64;
     std::uint32_t timeout_ms = 30000;
@@ -26,7 +29,6 @@ struct Arguments {
     std::vector<char> bytes;
     std::uint32_t count = 0;
 };
-int run(const std::filesystem::path& module, const std::filesystem::path& input,
-    const std::filesystem::path& output, const Limits& config, const Arguments& arguments,
+int run(const std::filesystem::path& module, const Limits& config, const Arguments& arguments,
     const std::vector<char>& environment);
 }

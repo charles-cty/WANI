@@ -41,9 +41,9 @@ uint32_t wani_main(void)
     for (uint32_t i = 0; i < info.bytes; ++i)
         if (data[i] != environment[i]) return 13;
     uint32_t transferred = 123;
-    if (wani_stream_write(0, WANI_STREAM_BYTES, "bad", 3, &transferred) != WANI_STATUS_INVALID_PARAMETER || transferred != 123) return 7;
+    if (wani_io_write(wani_inherited_handle(0), WANI_IO_SEQUENTIAL, 0, "bad", 3, &transferred) != WANI_STATUS_INVALID_HANDLE || transferred != 123) return 7;
     const unsigned char output[] = {0, 255, 'O', '\n'};
-    if (wani_stream_write(1, WANI_STREAM_BYTES, output, sizeof(output), &transferred) || transferred != sizeof(output)) return 8;
-    if (wani_stream_write(2, WANI_STREAM_BYTES, "stderr", 6, &transferred) || transferred != 6) return 9;
+    if (wani_io_write(wani_inherited_handle(1), WANI_IO_SEQUENTIAL, 0, output, sizeof(output), &transferred) || transferred != sizeof(output)) return 8;
+    if (wani_io_write(wani_inherited_handle(2), WANI_IO_SEQUENTIAL, 0, "stderr", 6, &transferred) || transferred != 6) return 9;
     return 0;
 }

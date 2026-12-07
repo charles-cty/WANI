@@ -11,7 +11,7 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
     $start.UseShellExecute = $false
     $start.RedirectStandardError = $true
     $modulePath = if ([IO.Path]::IsPathFullyQualified($Module)) { $Module } else { Join-Path $BuildDirectory $Module }
-    foreach ($argument in @('run', $modulePath, "$root\input", "$root\output")) {
+    foreach ($argument in @('run', $modulePath, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')) {
         $start.ArgumentList.Add($argument)
     }
     if ($Deadline) {

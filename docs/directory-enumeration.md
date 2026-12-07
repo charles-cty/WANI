@@ -5,8 +5,8 @@ The guest supports synchronous `NtQueryDirectoryFile`, `NtQueryDirectoryFileEx`,
 directories. `GetFileInformationByHandleEx` can also enumerate a directory
 opened with `CreateFileW`, `FILE_LIST_DIRECTORY`, `OPEN_EXISTING`, and
 `FILE_FLAG_BACKUP_SEMANTICS`. Use `CreateDirectoryW` with null security
-attributes to create a new directory under the output grant. Rename, delete,
-notifications, and asynchronous queries remain unsupported.
+attributes to create a new directory under a writable mount. Notifications and asynchronous queries remain unsupported. Supported rename
+and deletion modes are listed in [NT coverage](nt-coverage.md).
 
 ## Authority and lifetime
 
@@ -17,9 +17,9 @@ is accepted without adding authority. Sharing can be read-only or all three
 share bits. The broker uses stricter read sharing and holds ancestors without
 delete sharing for the opened handle's lifetime.
 
-Both grants permit listing. The output grant permits creation of
+Configured mounts permit listing. A writable mount permits creation of
 new files and directories. Each opened directory has its own
-host cursor, including repeated opens of a grant root. Directory handles count
+host cursor, including repeated opens of a mount root. Directory handles count
 toward the session handle limit. Close or session exit releases the cursor and
 ancestor handles. File reads, writes, and resizing cannot use directory handles.
 
@@ -90,7 +90,7 @@ then retries, continues, and restarts each search.
 ## Internal WANI ABI
 
 `wani_open` mode `WANI_OPEN_DIRECTORY` (3) opens a directory. An empty relative
-path selects the grant root; other paths use the normal component policy.
+path selects the mount root; other paths use the normal component policy.
 `WANI_CREATE_DIRECTORY` (5) creates one new output directory and opens a cursor
 on it. The relative path must be nonempty and its parent must exist.
 `wani_directory_query(handle, options, mask, mask_bytes, buffer, capacity,
@@ -133,7 +133,7 @@ Recursive critical sections serialize access to each search cursor.
 Run the built guest with:
 
 ```powershell
-.\build\wani.exe run .\build\win32\scan.wasm .\input .\output > scan.bin
+.\build\wani.exe run .\build\win32\scan.wasm --mount-ro 'C:\' $PWD --cwd 'C:\' > scan.bin
 ```
 
 Each binary output record contains three little-endian DWORDs: UTF-16 name

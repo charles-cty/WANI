@@ -22,14 +22,14 @@ fn address_bits(module: &[u8], code_module: bool) -> Result<u32, Box<dyn Error>>
             Payload::ImportSection(imports) => {
                 for import in imports.into_imports() {
                     let import = import?;
-                    spawns_threads |= import.module == "wani_v5" && import.name == "thread_spawn";
+                    spawns_threads |= import.module == "wani_v6" && import.name == "thread_spawn";
                     if let TypeRef::Memory(ty) = import.ty {
-                        if import.module != "wani_v5"
+                        if import.module != "wani_v6"
                             || import.name != "memory"
                             || (!code_module && !ty.shared)
                         {
                             return Err(
-                                "the memory import must be shared and named `wani_v5.memory`"
+                                "the memory import must be shared and named `wani_v6.memory`"
                                     .into(),
                             );
                         }

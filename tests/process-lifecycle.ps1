@@ -8,7 +8,7 @@ $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
 function Start-Session {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $BuildDirectory 'wani.exe'))
     $start.UseShellExecute = $false
-    foreach ($argument in @('run', (Join-Path $BuildDirectory 'spin.wasm'), "$root\input", "$root\output",
+    foreach ($argument in @('run', (Join-Path $BuildDirectory 'spin.wasm'), '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
         '--gas', '9223372036854775807', '--timeout-ms', '20000')) { $start.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($start)
     $processes.Add($process)

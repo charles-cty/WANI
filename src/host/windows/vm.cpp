@@ -795,7 +795,7 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
     } else {
         const auto status = read_pages(address, info.pages);
         if (status < 0) return status;
-        if (region->guest_protection) {
+        if (region->guest_protection && info.pages.State == MEM_COMMIT) {
             const auto page = (address - region->base) / host_page_bytes;
             const auto logical = region->guest_protection[page];
             auto first = page;

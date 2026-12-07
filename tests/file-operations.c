@@ -6,7 +6,7 @@
 #include <winioctl.h>
 #include <stddef.h>
 #include <stdint.h>
-#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#include "win32-check.h"
 #ifndef __wasm__
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE, const void*, ULONG, void*, SIZE_T, SIZE_T*);
 #endif
@@ -296,7 +296,7 @@ static int check_temporary_paths(void)
 {
     WCHAR path[MAX_PATH], output[MAX_PATH];
 #ifdef __wasm__
-    CHECK(GetTempPathW(MAX_PATH, path) == 3 && path[0] == 'O' && path[1] == ':' && path[2] == '\\' && !path[3]);
+    CHECK(GetTempPathW(MAX_PATH, path) == 3 && path[0] == 'C' && path[1] == ':' && path[2] == '\\' && !path[3]);
 #endif
     const DWORD units = GetFullPathNameW(L"output\\", MAX_PATH, output, NULL);
     CHECK(units && units < MAX_PATH);
@@ -352,7 +352,10 @@ static int check_virtual_memory(void)
 
 #ifdef __wasm__
     const SIZE_T backed = __builtin_wasm_memory_size(0);
-    CHECK(!VirtualAlloc(NULL, page, MEM_COMMIT, PAGE_EXECUTE_READWRITE) && GetLastError() == ERROR_INVALID_PARAMETER);
+    void* executable = VirtualAlloc(NULL, page, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    MEMORY_BASIC_INFORMATION executable_info;
+    CHECK(executable && VirtualQuery(executable, &executable_info, sizeof(executable_info)) == sizeof(executable_info) &&
+        executable_info.Protect == PAGE_EXECUTE_READWRITE && VirtualFree(executable, 0, MEM_RELEASE));
     CHECK(!VirtualAlloc(NULL, 17 * 1024 * 1024, MEM_COMMIT, PAGE_READWRITE) &&
         GetLastError() == ERROR_NOT_ENOUGH_MEMORY);
     unsigned char* recycled = VirtualAlloc2(NULL, NULL, page + 3, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, NULL, 0);
