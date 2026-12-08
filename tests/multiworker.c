@@ -83,6 +83,14 @@ static int rejected(const char* image, NTSTATUS expected)
 
 static int leaf(const char* mode, unsigned tag, HANDLE file)
 {
+    if (!strcmp(mode, "blocked-output")) {
+        static const unsigned char bytes[4096] = {13, 81, 0, 255};
+        CHECK(!marker("writing", tag));
+        for (;;) {
+            DWORD count;
+            CHECK(WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes, sizeof(bytes), &count, NULL));
+        }
+    }
     if (!strcmp(mode, "detached")) {
         CHECK(!marker("ready", tag) && !wait_marker("release", tag));
         CHECK(!marker("closed-handles", tag));
@@ -144,10 +152,25 @@ int main(int argc, char** argv)
     }
     if (argc == 4 && !strcmp(argv[1], "compiling")) return compiling();
     if (argc == 4 && !strcmp(argv[1], "branch")) return branch(argv[0], (unsigned)strtoul(argv[2], NULL, 10));
-    if (argc == 4 && strcmp(argv[1], "root") && strcmp(argv[1], "exit") && strcmp(argv[1], "cancel"))
+    if (argc == 4 && strcmp(argv[1], "root") && strcmp(argv[1], "exit") && strcmp(argv[1], "cancel") && strcmp(argv[1], "blocked"))
         return leaf(argv[1], (unsigned)strtoul(argv[2], NULL, 10), (HANDLE)(uintptr_t)strtoull(argv[3], NULL, 10));
-    CHECK(argc == 4 && (!strcmp(argv[1], "root") || !strcmp(argv[1], "exit") || !strcmp(argv[1], "cancel")));
+    CHECK(argc == 4 && (!strcmp(argv[1], "root") || !strcmp(argv[1], "exit") || !strcmp(argv[1], "cancel") || !strcmp(argv[1], "blocked")));
     const char* images[] = {argv[2], argv[3]};
+    if (!strcmp(argv[1], "blocked")) {
+        Child blocked, waiting, sibling;
+        CHECK(!spawn(images[0], "blocked-output", 93, NULL, FALSE, &blocked));
+        CHECK(!wait_marker("writing", 93));
+        Sleep(100);
+        CHECK(!spawn(images[1], "blocked-output", 94, NULL, FALSE, &waiting));
+        CHECK(!wait_marker("writing", 94));
+        Sleep(100);
+        const ULONGLONG started = GetTickCount64();
+        CHECK(TerminateProcess(waiting.process, 74) && !finish(&waiting, 74));
+        CHECK(!spawn(images[1], "quick", 0, NULL, FALSE, &sibling) && !finish(&sibling, 37));
+        CHECK(GetTickCount64() - started < 3000);
+        CHECK(TerminateProcess(blocked.process, 73) && !finish(&blocked, 73));
+        return 0;
+    }
     if (!strcmp(argv[1], "cancel")) {
         Child compiler, sibling;
         CHECK(!spawn(images[0], "compiling", 0, NULL, FALSE, &compiler));

@@ -3,6 +3,8 @@
 #include "common/protocol.hpp"
 #include "host/channel.hpp"
 #include <algorithm>
+#include <chrono>
+#include <functional>
 #include <cstring>
 #include <stdexcept>
 
@@ -132,9 +134,18 @@ Files::~Files()
     while (!files_.empty()) close(files_.begin()->first);
 }
 
+std::unique_lock<std::recursive_timed_mutex> Files::lock_open(const std::shared_ptr<OpenFile>& file) const
+{
+    std::unique_lock<std::recursive_timed_mutex> lock(file->mutex, std::defer_lock);
+    for (;;) {
+        if (cancellation_ && cancellation_->cancelled()) throw std::runtime_error("File operation cancelled");
+        if (lock.try_lock_for(std::chrono::milliseconds(10))) return lock;
+    }
+}
+
 FileResult Files::inherit_from(const Files& parent, const std::vector<std::uint32_t>& handles)
 {
-    std::lock_guard<std::recursive_mutex> lock(parent.shared_->mutex);
+    std::scoped_lock lock(mutex_, parent.mutex_);
     for (const auto id : handles) {
         const auto found = parent.files_.find(id);
         if (found == parent.files_.end()) return {WANI_STATUS_INVALID_HANDLE};
@@ -165,10 +176,10 @@ FileResult Files::inherit_from(const Files& parent, const std::vector<std::uint3
 
 FileResult Files::io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (mode > WANI_IO_AT_UPDATE || mode == WANI_IO_APPEND || (mode == WANI_IO_SEQUENTIAL && offset))
         return {WANI_STATUS_INVALID_PARAMETER};
     auto& opened = *found->second.opened;
@@ -196,10 +207,10 @@ FileResult Files::io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t of
 
 FileResult Files::io_write(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, const void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (mode > WANI_IO_AT_UPDATE || ((mode == WANI_IO_SEQUENTIAL || mode == WANI_IO_APPEND) && offset))
         return {WANI_STATUS_INVALID_PARAMETER};
     auto& opened = *found->second.opened;
@@ -223,10 +234,10 @@ FileResult Files::io_write(std::uint32_t id, std::uint32_t mode, std::uint64_t o
 
 FileResult Files::seek(std::uint32_t id, std::uint64_t position)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (position > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (found->second.opened->stream >= 0) {
         const auto kind = host::stdin_kind(redirected_, console_);
@@ -238,10 +249,10 @@ FileResult Files::seek(std::uint32_t id, std::uint64_t position)
 
 FileResult Files::terminal_read(std::uint32_t id, std::uint32_t encoding, void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (!encoding || found->second.opened->stream != 0) return {0xc0000010};
     if (!length) return host::read_stdin(buffer, length, encoding, redirected_, console_);
     if (!input_read_) input_read_ = std::make_unique<host::InputRead>(length, encoding, redirected_, console_);
@@ -251,10 +262,10 @@ FileResult Files::terminal_read(std::uint32_t id, std::uint32_t encoding, void* 
 }
 FileResult Files::terminal_write(std::uint32_t id, std::uint32_t encoding, const void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     const auto stream = found->second.opened->stream;
     if (!encoding || stream <= 0) return {0xc0000010};
     if (length > stream_budget_) return {WANI_STATUS_QUOTA_EXCEEDED};
@@ -264,25 +275,27 @@ FileResult Files::terminal_write(std::uint32_t id, std::uint32_t encoding, const
 }
 FileResult Files::terminal_query(std::uint32_t id, std::uint32_t kind, void* buffer)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     const auto stream = found->second.opened->stream;
-
+    if (stream >= 0 && host::stream_kind(stream).value != WANI_STREAM_CHARACTER)
+        return {WANI_STATUS_INVALID_HANDLE};
+    auto object_lock = lock_open(found->second.opened);
     return stream < 0 ? FileResult{0xc0000010} : host::query_terminal(stream, kind, buffer);
 }
 FileResult Files::terminal_set_attributes(std::uint32_t id, std::uint16_t attributes)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     const auto stream = found->second.opened->stream;
     return stream <= 0 ? FileResult{0xc0000010} : host::set_terminal_attributes(stream, attributes);
 }
 FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     const auto stream = found->second.opened->stream;
@@ -295,7 +308,7 @@ FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t ki
         if (stream == 0 && domain == WANI_QUERY_FILE) {
             if (kind == WANI_FILE_STANDARD) return host::stdin_file_standard(redirected_, buffer);
             if (kind == WANI_FILE_POSITION) {
-
+                auto object_lock = lock_open(found->second.opened);
                 const auto type = host::stdin_kind(redirected_, console_);
                 if (type.status || type.value != WANI_STREAM_DISK) return {0xc0000010};
                 std::memcpy(buffer, &found->second.opened->position, sizeof(std::uint64_t));
@@ -311,14 +324,16 @@ FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t ki
 
 FileResult Files::resolve(std::uint32_t directory, std::string_view path, Resolved& result) const
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (path.size() > WANI_MAX_PATH_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
     result.trailing_separator = !path.empty() && (path.back() == '/' || path.back() == '\\');
     const File* parent = nullptr;
+    std::unique_lock<std::recursive_timed_mutex> parent_lock;
     if (directory) {
         const auto found = files_.find(directory);
         if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
         parent = &found->second;
+        parent_lock = lock_open(parent->opened);
         if (parent->mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
         if (parent->mode != WANI_OPEN_DIRECTORY) return {0xc0000103};
         if (!path.empty() && (path.front() == '/' || path.front() == '\\' || path.find(':') != path.npos))
@@ -344,7 +359,7 @@ FileResult Files::resolve(std::uint32_t directory, std::string_view path, Resolv
 
 FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint32_t open_mode)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!valid_open_mode(open_mode)) return {WANI_STATUS_INVALID_PARAMETER};
     Resolved resolved;
     if (const auto status = resolve(directory, path, resolved); status.status) return status;
@@ -371,10 +386,10 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
 
 FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.mode == WANI_OPEN_DIRECTORY) return {0xc00000ba}; // STATUS_FILE_IS_A_DIRECTORY
     if (found->second.mode != WANI_OPEN_READ && found->second.mode != WANI_CREATE_READ_WRITE)
         return {WANI_STATUS_ACCESS_DENIED};
@@ -387,10 +402,10 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
 FileResult Files::read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
     host::Object& section) const
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     const auto& entry = found->second;
     if (entry.mode != WANI_OPEN_READ && entry.mode != WANI_CREATE_READ_WRITE) return {WANI_STATUS_ACCESS_DENIED};
     if (entry.opened->stream >= 0) {
@@ -410,10 +425,10 @@ FileResult Files::read_only_section(std::uint32_t id, std::uint64_t requested, s
 
 FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (!writable_file(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     if (length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset)
         return {WANI_STATUS_INVALID_PARAMETER};
@@ -435,11 +450,17 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
 FileResult Files::copy_range(std::uint32_t source, std::uint32_t destination, std::uint64_t source_offset,
     const FileCopyRange& range)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!valid_file_copy_range(source_offset, range)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto input = files_.find(source);
     const auto output = files_.find(destination);
     if (input == files_.end() || output == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    const auto& first = input->second.opened;
+    const auto& second = output->second.opened;
+    const bool input_first = std::less<const OpenFile*>{}(first.get(), second.get());
+    auto first_lock = lock_open(input_first ? first : second);
+    std::unique_lock<std::recursive_timed_mutex> second_lock;
+    if (first != second) second_lock = lock_open(input_first ? second : first);
     if ((input->second.mode != WANI_OPEN_READ && input->second.mode != WANI_CREATE_READ_WRITE) ||
         !writable_file(output->second.mode) || output->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (!range.length) return {};
@@ -456,7 +477,7 @@ FileResult Files::copy_range(std::uint32_t source, std::uint32_t destination, st
 
 FileResult Files::close(std::uint32_t id)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (id == standard_.input || id == standard_.output || id == standard_.error) --inherited_count_;
@@ -466,7 +487,7 @@ FileResult Files::close(std::uint32_t id)
 
 FileResult Files::duplicate(std::uint32_t id)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     if (size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
@@ -477,10 +498,10 @@ FileResult Files::duplicate(std::uint32_t id)
 
 FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!valid_reopen_mode(open_mode)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto mount = found->second.mount;
@@ -502,10 +523,10 @@ FileResult Files::reopen(std::uint32_t id, std::uint32_t open_mode)
 
 FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (kind == WANI_FILE_POSITION) {
         std::memcpy(buffer, &found->second.opened->position, sizeof(std::uint64_t));
@@ -517,10 +538,10 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
 
 FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffer)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second.opened->file;
     switch (kind) {
@@ -535,7 +556,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
 
 FileResult Files::path_information(std::uint32_t directory, std::string_view path, std::uint32_t kind, void* result)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     Resolved resolved;
     if (const auto status = resolve(directory, path, resolved); status.status) return status;
     if (resolved.trailing_separator && !resolved.relative.empty()) resolved.relative += '/';
@@ -544,10 +565,10 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
 
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second;
     return file.opened->file.normalized_name(*mounted_[file.mount].root, mounts_[file.mount].path.substr(2), buffer, capacity);
@@ -555,10 +576,10 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
 
 FileResult Files::set_size(std::uint32_t id, std::uint64_t size, bool allocation)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!writable_file(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (size > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
@@ -577,22 +598,22 @@ FileResult Files::set_size(std::uint32_t id, std::uint64_t size, bool allocation
 
 FileResult Files::resize(std::uint32_t id, std::uint64_t size)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return set_size(id, size, false);
 }
 
 FileResult Files::allocate(std::uint32_t id, std::uint64_t size)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     return set_size(id, size, true);
 }
 
 FileResult Files::set_sparse(std::uint32_t id, bool enabled)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!writable_file(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     const auto& file = found->second.opened->file;
@@ -610,11 +631,11 @@ FileResult Files::set_sparse(std::uint32_t id, bool enabled)
 
 FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_t end)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!valid_zero_range(begin, end)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!writable_file(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (begin == end) return {};
@@ -635,11 +656,11 @@ FileResult Files::zero_range(std::uint32_t id, std::uint64_t begin, std::uint64_
 FileResult Files::allocated_ranges(std::uint32_t id, std::uint64_t offset, std::uint64_t length,
     void* buffer, std::uint32_t capacity)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!valid_allocation_query(offset, length, capacity)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (found->second.mode != WANI_OPEN_READ && found->second.mode != WANI_CREATE_READ_WRITE)
         return {WANI_STATUS_ACCESS_DENIED};
@@ -648,10 +669,10 @@ FileResult Files::allocated_ranges(std::uint32_t id, std::uint64_t offset, std::
 
 FileResult Files::flush(std::uint32_t id, std::uint32_t mode)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!writable_file(found->second.mode)) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.opened->file.flush(mode);
@@ -659,16 +680,17 @@ FileResult Files::flush(std::uint32_t id, std::uint32_t mode)
 
 FileResult Files::lock_range(std::uint32_t id, std::uint64_t offset, std::uint64_t length, std::uint32_t mode)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!valid_lock_mode(mode) || !valid_lock_range(offset, length)) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second;
     if (file.mode != WANI_OPEN_READ && !writable_file(file.mode)) return {WANI_STATUS_ACCESS_DENIED};
 
     auto& opened = *file.opened;
+    std::lock_guard<std::recursive_mutex> quota_lock(shared_->mutex);
     if (mode == WANI_UNLOCK) {
         if (!opened.locks) return {0xc000007eu}; // STATUS_RANGE_NOT_LOCKED
     } else if (shared_->locks == shared_->lock_limit) {
@@ -689,11 +711,11 @@ FileResult Files::lock_range(std::uint32_t id, std::uint64_t offset, std::uint64
 
 FileResult Files::set_delete_pending(std::uint32_t id, std::uint32_t mode)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (mode > WANI_DELETE_ON_OPEN_RELEASE) return {WANI_STATUS_INVALID_PARAMETER};
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.opened->file.set_delete_pending(mode);
@@ -701,10 +723,10 @@ FileResult Files::set_delete_pending(std::uint32_t id, std::uint32_t mode)
 
 FileResult Files::rename(std::uint32_t id, std::string_view path, bool replace)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
     Resolved resolved;
@@ -720,10 +742,10 @@ FileResult Files::rename(std::uint32_t id, std::string_view path, bool replace)
 
 FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& update)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!writable_file(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
     if (update.creation < 0 || update.access < -1 || update.write < -1 || update.change < 0 ||
@@ -737,10 +759,10 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
 FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
     const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity)
 {
-    std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
-
+    auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (found->second.mode == WANI_OPEN_DIRECTORY_METADATA) return {WANI_STATUS_ACCESS_DENIED};
     if (found->second.mode != WANI_OPEN_DIRECTORY) return {0xc0000103}; // STATUS_NOT_A_DIRECTORY

@@ -68,7 +68,10 @@ private:
         std::uint32_t locks = 0;
         std::uint32_t lock_limit;
     };
+    // Session locks protect grants. Open locks protect shared positions and
+    // native operations. The family lock protects only range-lock accounting.
     std::shared_ptr<SharedState> shared_;
+    mutable std::recursive_mutex mutex_;
     FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);
     struct OpenFile {
         explicit OpenFile(std::shared_ptr<SharedState> owner) : state(std::move(owner)) {}
@@ -76,10 +79,11 @@ private:
             : state(std::move(owner)), file(std::move(value)), path(std::move(name)) {}
         ~OpenFile()
         {
-            std::lock_guard<std::recursive_mutex> lock(state->mutex);
             file = host::File{};
+            std::lock_guard<std::recursive_mutex> lock(state->mutex);
             state->locks -= locks;
         }
+        std::recursive_timed_mutex mutex;
         std::shared_ptr<SharedState> state;
         host::File file;
         std::string path;
@@ -87,6 +91,7 @@ private:
         int stream = -1;
         std::uint64_t position = 0;
     };
+    std::unique_lock<std::recursive_timed_mutex> lock_open(const std::shared_ptr<OpenFile>& file) const;
     std::shared_ptr<host::Cancellation> cancellation_;
     struct File {
         std::shared_ptr<OpenFile> opened;

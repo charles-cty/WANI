@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <atomic>
+#include <array>
 #include <thread>
 #include <vector>
 #include <stdexcept>
@@ -103,12 +104,21 @@ FileResult query_terminal(std::uint32_t stream, std::uint32_t kind, void* buffer
 
 FileResult stream_kind(std::uint32_t stream)
 {
-    switch (GetFileType(standard_handle(stream))) {
-    case FILE_TYPE_DISK: return {WANI_STATUS_SUCCESS, WANI_STREAM_DISK};
-    case FILE_TYPE_CHAR: return {WANI_STATUS_SUCCESS, WANI_STREAM_CHARACTER};
-    case FILE_TYPE_PIPE: return {WANI_STATUS_SUCCESS, WANI_STREAM_PIPE};
-    default: return {WANI_STATUS_INVALID_HANDLE};
-    }
+    // Native standard handles stay fixed for the broker lifetime. Query before
+    // guest I/O: a type query can queue behind a blocked synchronous pipe write.
+    static const auto kinds = [] {
+        std::array<FileResult, 3> result{};
+        for (std::uint32_t index = 0; index < result.size(); ++index) {
+            switch (GetFileType(standard_handle(index))) {
+            case FILE_TYPE_DISK: result[index] = {WANI_STATUS_SUCCESS, WANI_STREAM_DISK}; break;
+            case FILE_TYPE_CHAR: result[index] = {WANI_STATUS_SUCCESS, WANI_STREAM_CHARACTER}; break;
+            case FILE_TYPE_PIPE: result[index] = {WANI_STATUS_SUCCESS, WANI_STREAM_PIPE}; break;
+            default: result[index] = {WANI_STATUS_INVALID_HANDLE}; break;
+            }
+        }
+        return result;
+    }();
+    return kinds[stream];
 }
 
 FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attributes)

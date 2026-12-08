@@ -38,6 +38,36 @@ try {
     [IO.File]::WriteAllBytes("$root\model.ir", [byte[]](0))
     foreach ($width in @(32,64)) {
         Get-ChildItem -LiteralPath "$root\output" -File | Remove-Item -Force
+        "WORKERS`t$width`tblocked-output"
+        $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($argument in @('run', "$root\workers$width.wasm", '--mount', 'C:\', $root,
+            '--cwd', 'C:\', '--memory-mib', '256', '--handles', '256', '--workers', '8',
+            '--gas', '4000000000000', '--timeout-ms', '15000', '--process-report', "$root\report.json",
+            '--', 'blocked', 'C:\workers32.wasm', 'C:\workers64.wasm')) {
+            $start.ArgumentList.Add($argument)
+        }
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            $errors = $process.StandardError.ReadToEndAsync()
+            # Leave stdout unread so the child blocks in a native pipe write.
+            if (!$process.WaitForExit(10000)) {
+                $process.Kill($true)
+                $process.WaitForExit()
+                $markers = (Get-ChildItem -LiteralPath "$root\output" -File).Name -join ', '
+                throw "A blocked child output stopped sibling progress ($markers): $($errors.GetAwaiter().GetResult())"
+            }
+            if ($process.ExitCode) { throw "Blocked-output family failed: $($errors.GetAwaiter().GetResult())" }
+            $report = Get-Content -LiteralPath "$root\report.json" -Raw | ConvertFrom-Json
+            if ($report.live -ne 0 -or $report.host_active_processes -ne 0 -or $report.peak_live -lt 3) {
+                throw 'Blocked-output family did not overlap and reclaim its workers.'
+            }
+        } finally { $process.Dispose() }
+    }
+    foreach ($width in @(32,64)) {
+        Get-ChildItem -LiteralPath "$root\output" -File | Remove-Item -Force
         "WORKERS`t$width`tcancel-compilation"
         & "$build\wani.exe" run "$root\workers$width.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 256 --handles 256 --workers 8 --gas 4000000000000 --timeout-ms 60000 --process-report "$root\report.json" --translator "$build\compiler-stall.exe" --translation-model "$root\model.ir" --translation-cache "$root\output" -- cancel 'C:\workers32.wasm' 'C:\workers64.wasm'
         $report = Get-Content -LiteralPath "$root\report.json" -Raw | ConvertFrom-Json
