@@ -63,6 +63,27 @@ wani_text_result text_service(const void* input, std::uint32_t bytes,
     if (utf16_operation && ((request.source_bytes | request.other_bytes) & 1)) return result;
     SetLastError(ERROR_SUCCESS);
     switch (request.operation) {
+    case WANI_TEXT_UNICODE_TEST: {
+        if (request.id || request.argument || request.locale_units || request.other_bytes || capacity) break;
+        int flags = static_cast<int>(request.flags);
+        result.value = IsTextUnicode(source.data(), static_cast<int>(request.source_bytes), &flags);
+        result.detail = static_cast<std::uint32_t>(flags);
+        result.error = ERROR_SUCCESS;
+        return result;
+    }
+    case WANI_TEXT_SYSTEM_MESSAGE:
+        if (request.flags > 2 || request.source_bytes || request.other_bytes || request.locale_units || !wide_capacity) break;
+        result.value = FormatMessageW((request.flags ? FORMAT_MESSAGE_FROM_HMODULE : FORMAT_MESSAGE_FROM_SYSTEM) |
+            FORMAT_MESSAGE_IGNORE_INSERTS, request.flags ? GetModuleHandleW(request.flags == 1 ? L"ntdll.dll" : L"kernelbase.dll") : nullptr,
+            request.id, request.argument, wide_output, wide_capacity, nullptr);
+        if (result.value) result.bytes = (result.value + 1) * 2;
+        break;
+    case WANI_TEXT_DEBUG_OUTPUT:
+        if (request.flags || request.id || request.argument || request.other_bytes || request.locale_units ||
+            !request.source_bytes || (request.source_bytes & 1) || source[source_units - 1]) break;
+        OutputDebugStringW(source.data());
+        result.value = 1;
+        break;
     case WANI_TEXT_CP_INFO: {
         CPINFO info;
         if (capacity < sizeof(info)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); break; }

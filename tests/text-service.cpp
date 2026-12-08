@@ -73,6 +73,23 @@ int main()
         locale_input.back() = 1;
         require(call(locale_input, mapped.data(), sizeof(mapped)).error == ERROR_INVALID_PARAMETER,
             "Unterminated locale name was accepted");
+        std::array<wchar_t, 512> message{}, expected_message{};
+        const DWORD expected_length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+            nullptr, ERROR_FILE_NOT_FOUND, 0, expected_message.data(), static_cast<DWORD>(expected_message.size()), nullptr);
+        require(expected_length != 0, "Native system message lookup failed");
+        const auto system_request = request_bytes({WANI_TEXT_SYSTEM_MESSAGE, 0, ERROR_FILE_NOT_FOUND}, nullptr);
+        const auto system_result = call(system_request, message.data(), static_cast<std::uint32_t>(message.size() * 2));
+        require(!system_result.error && system_result.value == expected_length &&
+            system_result.bytes == (expected_length + 1) * 2 && !wcscmp(message.data(), expected_message.data()),
+            "System message lookup differs from Windows");
+        require(call(system_request, message.data(), expected_length * 2).error == ERROR_INSUFFICIENT_BUFFER,
+            "System message lookup accepted a missing terminator slot");
+        require(call(request_bytes({WANI_TEXT_SYSTEM_MESSAGE, 3, ERROR_FILE_NOT_FOUND}, nullptr),
+            message.data(), sizeof(message)).error == ERROR_INVALID_PARAMETER, "Invalid system module was accepted");
+        const wchar_t unterminated_debug[] = {'x'};
+        require(call(request_bytes({WANI_TEXT_DEBUG_OUTPUT, 0, 0, 0, 0, sizeof(unterminated_debug)},
+            nullptr, unterminated_debug), nullptr, 0).error == ERROR_INVALID_PARAMETER,
+            "Unterminated diagnostic input was accepted");
         std::cout << "Text service integration passed\n";
         return 0;
     } catch (const std::exception& error) {

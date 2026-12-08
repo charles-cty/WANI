@@ -41,6 +41,59 @@ static uint32_t wide_bytes(const WCHAR* text, int units)
     return units > 0 ? (uint32_t)units * sizeof(WCHAR) : 0;
 }
 
+BOOLEAN WINAPI RtlIsTextUnicode(const void* source, INT bytes, INT* flags)
+{
+    if (bytes < 0) return FALSE;
+    const DWORD saved = GetLastError();
+    const unsigned sample = bytes > 512 ? 512 + (bytes & 1) : bytes;
+    const wani_text_request request = {.operation = WANI_TEXT_UNICODE_TEST,
+        .flags = flags ? (uint32_t)*flags : UINT32_MAX, .source_bytes = sample};
+    uint32_t detail = 0;
+    const BOOLEAN result = !!text_call(request, NULL, source, NULL, NULL, 0, &detail);
+    if (flags) *flags = (INT)detail;
+    SetLastError(saved);
+    return result;
+}
+
+DWORD wani_system_message(DWORD module, DWORD id, DWORD language, WCHAR* output, DWORD capacity)
+{
+    const wani_text_request request = {.operation = WANI_TEXT_SYSTEM_MESSAGE, .flags = module, .id = id, .argument = language};
+    return text_call(request, NULL, NULL, NULL, output, capacity * sizeof(WCHAR), NULL);
+}
+
+void WINAPI OutputDebugStringW(const WCHAR* text)
+{
+    const DWORD saved = GetLastError();
+    const SIZE_T units = text ? wcslen(text) : 0;
+    if (units < (WANI_MAX_TRANSFER_BYTES - sizeof(wani_text_request)) / sizeof(WCHAR)) {
+        const wani_text_request request = {.operation = WANI_TEXT_DEBUG_OUTPUT,
+            .source_bytes = (units + 1) * sizeof(WCHAR)};
+        text_call(request, NULL, text ? text : L"", NULL, NULL, 0, NULL);
+    }
+    SetLastError(saved);
+}
+
+void WINAPI OutputDebugStringA(const char* text)
+{
+    const DWORD saved = GetLastError();
+    WCHAR* wide = NULL;
+    if (text) {
+        const int units = MultiByteToWideChar(CP_ACP, 0, text, -1, NULL, 0);
+        if (units > 0 && units <= (int)(WANI_MAX_TRANSFER_BYTES / sizeof(WCHAR))) {
+            wide = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)units * sizeof(WCHAR));
+            if (wide && !MultiByteToWideChar(CP_ACP, 0, text, -1, wide, units)) {
+                RtlFreeHeap(GetProcessHeap(), 0, wide);
+                wide = NULL;
+            }
+        }
+    }
+    if (!text || wide) OutputDebugStringW(wide);
+    RtlFreeHeap(GetProcessHeap(), 0, wide);
+    SetLastError(saved);
+}
+
+void WINAPI DebugBreak(void) { RaiseException(EXCEPTION_BREAKPOINT, 0, 0, NULL); }
+
 int WINAPI MultiByteToWideChar(UINT page, DWORD flags, const char* source, int bytes, WCHAR* output, int capacity)
 {
     if (!source || bytes < -1 || !bytes || capacity < 0 ||
@@ -143,6 +196,7 @@ LCID WINAPI GetSystemDefaultLCID(void)
 }
 LCID WINAPI GetThreadLocale(void) { return GetUserDefaultLCID(); }
 LANGID WINAPI GetUserDefaultLangID(void) { return LANGIDFROMLCID(GetUserDefaultLCID()); }
+LANGID WINAPI GetSystemDefaultLangID(void) { return LANGIDFROMLCID(GetSystemDefaultLCID()); }
 
 BOOL WINAPI EnumSystemLocalesEx(LOCALE_ENUMPROCEX callback, DWORD flags, LPARAM context, void* reserved)
 {

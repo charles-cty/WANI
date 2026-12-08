@@ -2,6 +2,19 @@
 #include "wine-host.h"
 #include "common/guest_abi.h"
 #include "memoryapi.h"
+#include "winnls.h"
+
+HANDLE WINAPI CreateFileMappingA(HANDLE file, SECURITY_ATTRIBUTES* attributes, DWORD protect,
+    DWORD high, DWORD low, const char* name)
+{
+    if (!name) return CreateFileMappingW(file, attributes, protect, high, low, NULL);
+    WCHAR wide[MAX_PATH];
+    if (!MultiByteToWideChar(CP_ACP, 0, name, -1, wide, ARRAYSIZE(wide))) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return NULL;
+    }
+    return CreateFileMappingW(file, attributes, protect, high, low, wide);
+}
 
 _Static_assert(sizeof(wani_vm_range) == 16 && sizeof(wani_vm_region) == 56 &&
     offsetof(wani_vm_region, allocation_protect) == 40, "VM import record layout");
