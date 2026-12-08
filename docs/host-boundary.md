@@ -25,14 +25,17 @@ while keeping WANI's operations above the native syscall layer.
 
 ## Responsibilities
 
+The [calls and events contract](calls-and-events.md) defines downcalls, upcalls,
+guest callbacks, and the required asynchronous console execution rules.
+
 Win32 applications call the WINE functions linked by the guest SDK. The guest
-NT adapter accepts WINE calls and implements guest file positions,
+NT adapter accepts WINE calls and implements
 TEB and last-error state, path aliases, and the supported NT calling conventions.
 It reduces those calls to the `wani_v6` imports. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
-The broker owns authorization, guest handle identity and lifetime, handle limits,
+The broker owns authorization, shared file positions, guest handle identity and lifetime, handle limits,
 cumulative write accounting, and maximum file extent. These rules remain in
 common code and apply to every host implementation.
 

@@ -1,6 +1,6 @@
 # WANI
 
-WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. A session broker owns the mount namespace, I/O handles and resource policy. An isolated worker executes the guest and forwards permitted operations to the broker.
+WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. One broker owns a guest process family, its mount namespace, I/O grants and resource policy. Each guest process runs in its own isolated worker with an independent broker connection and service thread. See the [broker process contract](docs/broker-processes.md) for concurrent workers, process lifetime and family limits.
 
 WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, CheerpX, and Drawbridge. The guest SDK runs simple Win32 C file programs through WINE functions compiled to WebAssembly. See the [Win32 SDK guide](docs/win32-sdk.md) to compile your own program.
 
@@ -36,6 +36,8 @@ heap pages, a bounded Placeholder address pool, and VEH fault diagnostics. See
 Both combinations support basic Win32 threading. SDK programs require shared
 memory, atomics, and bulk memory. The SDK defaults to wasm32; pass
 `-AddressBits 64` to the application build script for wasm64.
+The [calls and events contract](docs/calls-and-events.md) defines downcalls,
+upcalls, guest callbacks, console events, and the API coverage limits.
 
 To support wasm32 WANI programs on a new kernel, a host can use a standard
 runtime with these Wasm features and implement the WANI imports, thread

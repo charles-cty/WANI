@@ -1,5 +1,8 @@
 # Runtime contract
 
+The [calls and events contract](calls-and-events.md) defines execution direction,
+callback lifetime, asynchronous event delivery, and console acceptance checks.
+
 WANI runs wasm32 with standard linear memory and wasm64 with native addresses.
 The [execution modes](execution-modes.md) define the memory capabilities.
 The broker owns the [session mount namespace](namespace.md), I/O handles,
@@ -12,10 +15,10 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 67 `wani_v6` function imports.
-The C++ worker binds 59 and the Rust thread module binds eight. The runtime
+[`guest_abi.h`](../src/common/guest_abi.h) declares 81 `wani_v6` function imports.
+The C++ worker binds 70 and the Rust thread module binds eleven. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
-of 68 function imports. A module can import shared memory as `wani_v6.memory`
+of 82 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.
 SDK modules use shared memory, atomics and bulk memory for thread support.
 Rebuild applications and SDK archives together when changing this internal ABI.
@@ -23,15 +26,17 @@ Only `wani_v6` is supported.
 
 | Family | Imports |
 | --- | --- |
-| I/O objects | `open`, `io_read`, `io_write`, `close`, `io_duplicate`, `file_reopen`, `io_query`, `path_info`, `file_name` |
+| I/O objects | `open`, `io_read`, `io_write`, `io_seek`, `close`, `io_duplicate`, `file_reopen`, `io_query`, `path_info`, `file_name` |
 | File mutation | `file_copy_range`, `file_set_basic`, `file_delete_pending`, `file_rename`, `resize`, `file_allocate`, `file_set_sparse`, `file_zero_range`, `file_allocated_ranges`, `file_flush`, `file_lock` |
 | Directories | `directory_query` |
 | Startup and process | `startup_read`, `sdk_abi`, `process_id`, `process_exit`, `process_times`, `process_cycles` |
 | Memory | `memory_usage`, `vm_allocate`, `vm_free`, `vm_offer`, `vm_protect`, `vm_pin`, `vm_reset`, `vm_query`, `vm_readable`, `vm_transfer` |
 | Sections | `section_create`, `section_map`, `section_unmap`, `section_close`, `section_query`, `view_flush` |
 | Address synchronization | `address_wait`, `address_wake` |
-| Threads | `thread_spawn`, `thread_join`, `thread_id`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
-| Terminals | `terminal_read`, `terminal_write`, `terminal_query` |
+| Threads | `thread_spawn`, `thread_spawn_suspended`, `thread_resume`, `thread_join`, `thread_id`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
+| Control events | `event_start`, `event_wait`, `event_stop` |
+| Shared guest objects | `object_service` |
+| Terminals | `terminal_read`, `terminal_write`, `terminal_query`, `terminal_set_attributes` |
 | Clocks | `clock_read`, `clock_wait`, `clock_adjustment`, `clock_zone`, `clock_zone_lookup`, `clock_convert`, `clock_calendar` |
 | Text and entropy | `text_convert`, `text_compare`, `text_service`, `random_bytes` |
 
@@ -57,9 +62,11 @@ Backend dispatch modes are internal implementation details.
 `io_write(handle, positioning, offset, buffer, length, count_out)` use explicit
 positioning selectors. Explicit positioning permits nonnegative byte offsets.
 Sequential and append positioning require offset zero. Append is write-only.
-Duplicates share sequential position. The NT adapter retains its own synchronous
-file positions and uses explicit offsets. A zero-length transfer preserves
-position. EOF returns `STATUS_END_OF_FILE` with a zero count.
+Duplicates and inherited handles share broker-owned sequential position.
+The explicit synchronous selector also advances that position after a successful
+transfer. `io_seek(handle, position)` changes it without I/O. A zero-length
+transfer and an EOF read preserve position. EOF returns `STATUS_END_OF_FILE`
+with a zero count. Reopened files retain independent positions.
 
 `io_duplicate` shares an open object's state and authority. `file_reopen`
 creates an independent file open with permitted read or metadata access.
@@ -106,6 +113,10 @@ these same IDs. `terminal_read` and `terminal_write` require ANSI or UTF-16
 terminal encoding and count bytes, including for UTF-16. UTF-16 byte lengths
 must be even. `terminal_query` selects mode, code page or screen state.
 Raw byte I/O uses `io_read` and `io_write` instead.
+`terminal_set_attributes` changes a console output handle's text attributes.
+Inherited input waits run on a cancellable broker I/O thread. The worker polls
+pending reads between independent broker exchanges, so control handlers can
+issue downcalls while the application waits for input.
 
 ### Local services
 
@@ -126,6 +137,25 @@ Thread operations use independent instances with shared memory and per-thread
 TLS and stacks. Thread handles support waits, exit-code queries, duplication
 through the guest object layer and close. `thread_yield` is a local scheduling
 request. `address_wait` and `address_wake` use a matched address-wait mechanism.
+`thread_spawn_suspended` creates a thread before its first guest instruction.
+`thread_resume` reports the prior suspended count, initially one or zero.
+Arbitrary suspension of a running Store is outside this interface.
+
+`object_service` uses a 20-byte request header and a 16-byte result for shared
+mutant operations. The broker owns process-family names, grants, owner process
+and thread IDs, recursion and abandonment. Acquisition polls return timeout
+while owned by another thread; the guest implements timed waits between polls.
+The broker never blocks the session RPC path for a mutant wait. Thread exit
+reports abandonment; session cleanup also abandons all remaining ownership.
+Independent root sessions have separate object groups. Inheritance copies only
+granted object references and retains the parent's ownership until release or
+exit. A zero handle count does not release an owned mutant.
+
+`event_start` starts one dispatcher using a sixteenth of the initial session
+fuel reserved before main. Ordinary event handling uses child threads whose
+unused fuel returns to that dispatcher. `event_wait` waits on broker-granted
+console synchronization objects without taking the RPC lock. `event_stop`
+wakes the dispatcher for shutdown. See [calls and events](calls-and-events.md).
 
 ## Path resolution
 
@@ -135,13 +165,20 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 13 uses fixed-width little-endian records. `Request` is
-40 bytes, `Response` is 24 bytes, and `Startup` is 72 bytes. Startup carries
+Transport version 17 uses fixed-width little-endian records. `Request` is
+40 bytes, `Response` is 24 bytes, and `Startup` is 88 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
-namespace byte size and inherited I/O IDs. Data follows in artifact, argument,
-environment and namespace order.
+namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest
+process ID, and two wait-only console event grants.
+Data follows in artifact, argument,
+environment, namespace and inherited-handle order. Inheritance uses a 24-byte
+header and 36-byte handle records followed by padded UTF-16 names. Child-create
+requests use a 28-byte header and include that bounded inheritance block.
 
-One broker exchange is active at a time. Sequence numbers, reserved fields,
+One broker exchange per worker is active at a time. Independent service threads
+permit different workers to progress concurrently. The
+[process manager](broker-processes.md) owns family admission and lifecycle.
+Sequence numbers, reserved fields,
 operation selectors and payload sizes are validated. Payloads are bounded to
 65,536 bytes; paths are bounded to 4,096 UTF-8 bytes. The worker validates guest
 memory before dispatch and checks response sizes before copying. Broker IDs

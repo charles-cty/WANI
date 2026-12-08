@@ -2,6 +2,13 @@
 
 WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
+One invocation owns one [broker process family](broker-processes.md). Use
+`--workers N` to bound simultaneous guest processes, including the root (default
+16, maximum 64). `--memory-mib` and `--handles` bound family guest capacity.
+`--host-memory-mib N` bounds aggregate native worker and compiler job memory
+(default 8192 MiB, maximum 65536 MiB). `--process-report PATH` writes final
+process counts, identities, relationships and exit codes to a native path.
+
 `wani run module.wasm [mount and runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero is the module path supplied to the command. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
 
 Use `--mount GUEST HOST` for a writable directory mount, or `--mount-ro GUEST HOST`

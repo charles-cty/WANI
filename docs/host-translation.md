@@ -10,13 +10,17 @@ For a loose Wasm module, the broker requires three launcher options: `--translat
 path. The translator must be a native Windows executable. Its tools inherit the
 broker environment. The broker starts `serve-binary MODEL CACHE PROFILE` once
 per session. Requests and responses use a little-endian u32 length followed by
-JSON request bytes or Wasm response bytes. The process retains its parsed model
+JSON request bytes or Wasm response bytes. Image requests set the length's high
+bit and carry a u32 UTF-8 basename length, the basename, and PE bytes, with a
+256 MiB frame limit. The broker reads the image under the parent's mounts.
+The compiler uses its matching embedded SDK and atomically publishes the
+translated image cache. The process retains its parsed model
 between requests. Diagnostics use stderr. The compiler job permits 16 processes
 with a 4 GiB aggregate memory limit and the session timeout. Closing the job
 terminates its process tree.
 
 The broker precompiles the code module with the same engine configuration as
-the application. Transport version 12 carries the Wasm allocation header and
+the application. Transport version 17 carries the Wasm allocation header and
 trusted precompiled artifact to the worker in bounded chunks. The worker does
 not parse model IR or invoke a compiler.
 
@@ -37,7 +41,7 @@ translator and model, and uses
 options are rejected for a package. The translator selects tools beside its
 executable. The package requires a matching installed WANI runtime.
 
-Transport version 12 supplies the package SDK ABI to the worker. The
+Transport version 17 supplies the package SDK ABI to the worker. The
 `wani_v6.sdk_abi(result_pointer) -> i32` service writes that 64-bit value.
 Zero denotes a loose module with no package ABI requirement. A package requires
 a nonzero value. The application compares it with its compiled catalog before
@@ -50,6 +54,18 @@ The application exports `memory`, `__indirect_function_table`, `__stack_pointer`
 `w32w_current_pc(context)`, `w32w_application_abi()` and
 `w32w_reserve(bytes, alignment)`. Its allocator returns zeroed storage which
 remains live for the session. The indirect table must be growable.
+
+Each guest Store registers its own translated modules. Console control threads
+have independent x86 machine state, TEB, TLS, native stack and LastError storage.
+Instruction specializations retain dynamic FS/GS bases. New TEB addresses reuse
+the same code while guards retain the other decode-state values. A control
+thread can request missing instructions through the same host service. The
+compiler cache retains the guarded variants. Cold compilation adds event latency.
+
+Binary compiler errors use a length with the high bit set and at most 32768
+UTF-8 bytes. The broker reports those errors and captures compiler startup
+stderr and exit codes. Closing the session terminates the compiler job before
+joining its diagnostic reader.
 
 A code module uses the Wasm `dylink.0` allocation header. It imports application
 memory from `wani_v6.memory`, the shared table and stack pointer from `env`,

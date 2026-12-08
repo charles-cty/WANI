@@ -1,16 +1,16 @@
 # Guest NT API coverage
 
-The guest implements 64 NT APIs and provides guest-local compatibility
-implementations of `NtFlushInstructionCache` and `NtIsProcessInJob`. The count
-includes 23 file and directory APIs. File and directory calls operate under
+The guest implements 77 NT APIs and provides guest-local implementations of
+`NtFlushInstructionCache` and `NtIsProcessInJob`. The count includes the 23
+file and directory APIs below and `NtCreateNamedPipeFile`. File and directory calls operate under
 the configured directory mounts. NT handles are guest-local IDs. Native file handles stay
 in the broker. The API count
 includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
 stubs such as `NtDeviceIoControlFile`.
 
 The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 66 of those names (13.4%), including the
-two compatibility entries. The other 428 names are outside the
+`Nt*` names. The guest supports 79 of those names (16.0%), including the
+two guest-local entries. The other 415 names are outside the
 supported set. The tables describe the supported modes and workflows.
 
 | API | Implemented contract |
@@ -20,13 +20,13 @@ supported set. The tables describe the supported modes and workflows.
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle in nonalertable mode |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle or acquire a guest mutant in nonalertable mode |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
-| `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, or section handle |
-| `NtDuplicateObject` | Duplicate a file, directory, DOS device, process, thread, or section handle within the current guest process. The call can also close the source |
+| `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, section, mutant, or pipe handle |
+| `NtDuplicateObject` | Duplicate a file, directory, DOS device, process, thread, section, mutant, or pipe handle within the current guest process. The call can also close the source |
 | `NtQueryInformationFile` | Basic, standard, position, access, mode, network-open, attribute tag, file name, normalized file name, internal index, all information, file ID, alignment, compression, default data stream, stat, stat basic, case sensitivity, I/O priority hint, remote device, remote protocol, extended attribute size, and standard link classes |
 | `NtSetInformationFile` | Position, EOF, storage allocation, basic attributes, and I/O priority hint, plus deletion and no-replace rename classes on files in writable mounts created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
@@ -215,7 +215,8 @@ flag is clear. `FileRemoteProtocolInformation` returns
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Shared writable file mappings, asynchronous I/O, process creation,
-registry access, and named synchronization objects are outside this implementation.
+registry access, events, and semaphores are outside this implementation. Guest
+named mutexes and byte and message pipes follow the bounded contracts below.
 
 ## Handle attributes
 
@@ -226,7 +227,8 @@ guest handle. Protecting a handle from
 close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
 cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
-for inspection and copying. The guest has no child process creation.
+for inspection and copying. Child creation currently rejects arbitrary handle
+inheritance. Child workers receive the configured mounts and stream authority.
 
 Each process argument to `NtDuplicateObject` can be the current process
 pseudohandle or an open handle with `PROCESS_DUP_HANDLE`. With
@@ -352,17 +354,99 @@ pseudohandle or a guest process handle with `PROCESS_TERMINATE`. The full
 32-bit status becomes the application exit code.
 The broker releases open file handles as part of session completion.
 
+`NtCreateUserProcess` loads a Wasm, PE32, or PE32+ image from the guest mount
+namespace and starts an independent sandbox worker. PE images require the
+configured translator, model and code cache. The broker sends counted image
+bytes to the compiler, which uses its matching embedded SDK. Process parameters supply UTF-16 image,
+command line, environment and current directory. Normalized and relative
+process parameter strings are accepted. The client-ID attribute returns the
+child identities. The initial thread can start suspended, and `NtResumeThread`
+releases it before the first guest instruction. Process and initial-thread
+handles support basic queries and nonalertable completion waits.
+`NtTerminateProcess` also accepts a child handle with termination access.
+Completion is separate from exit code 259.
+
+The broker's [process manager](broker-processes.md) reserves memory, handles
+and worker slots from one family budget. Multiple siblings and nested processes
+can run concurrently. Successful creation transfers half of the calling Store's
+remaining fuel within its monotonic descendant allowance. Write partitions
+return unused capacity after verified cleanup. Failed creation rolls back its
+reservation. Guest process IDs are assigned by the broker; initial thread ID
+is one, independently of native Windows worker IDs.
+Child sessions inherit the parent's explicit mounts and standard-stream permissions.
+`PROCESS_CREATE_FLAGS_INHERIT_HANDLES` copies inheritable file, directory,
+stream and mutant handles. `PS_ATTRIBUTE_HANDLE_LIST` restricts the selected set. The child
+retains handle values, access, close protection and shared open-file identity.
+Shared positions, locks and directory cursors remain broker-owned. Standard
+bindings use `STARTF_USESTDHANDLES`. Parent closure before child resume leaves
+the child grants valid. Section and debug objects still require shared broker
+object support before they can be inherited.
+The default family limit is 16 live workers and can be set with `--workers`.
+Closing the last guest handle releases its control grant. Execution and cleanup
+can continue after that closure. Parent shutdown cancels and joins its subtree;
+siblings remain runnable. Compiler operations share bounded admission and
+receive the same cancellation token as the process being prepared. Additional process
+attributes require further implementation.
+
+`DbgUiConnectToDbg` creates a guest debug object and stores it in the current
+TEB. `DbgUiGetThreadDebugObject` retrieves that handle. Debugger threads can
+attach to the current guest, wait for `DebugBreak` and `RaiseException`, and
+continue or reject the exception. Event client IDs select the issuing thread.
+Closing the debug object wakes waits and pending exceptions; kill-on-close
+ends an attached guest. Cross-session attachment and machine-fault recovery
+require additional debugger integration.
+
+Activation contexts use Wine's manifest parser with guest file reads and PE
+resource lookup. Each guest thread owns its activation stack. External and
+resource manifests support reference ownership, active-context lookup, keyed
+section lookup, and detailed information queries. Translated image loaders
+register mapped module ranges and guest paths for resource and assembly lookup.
+
 ## Guest threads
+
+Guest mutexes support creation and open by name, recursive ownership, release,
+timed and indefinite single-object waits, and abandoned ownership after thread
+return, ExitThread, process return or process termination. The broker shares
+names and objects within one process family. Independent root sessions have
+separate namespaces. A wait keeps its grant live independently of handle
+closure. Mutants retain ownership until release or abandonment. Inherited
+anonymous mutants preserve parent ownership and remain valid after parent
+handle closure.
+
+Guest named pipes support synchronous byte-stream and message connections with independent
+inbound and outbound buffers, each at most 65,536 bytes. Their names use the
+guest `\\.\pipe\` namespace and do not resolve to host pipe names. Clients open
+through CreateFile; servers use NtCreateNamedPipeFile or CreateNamedPipe.
+Listen, disconnect, peek, pipe information, read, write, and duplicate/close are
+supported. Message reads stop at a message boundary; a short read returns
+`STATUS_BUFFER_OVERFLOW` with the transferred byte count and retains the rest.
+Byte reads on message pipes can consume multiple messages. Concurrent writers
+retain their message boundaries, including messages larger than the buffer.
+Peek reports the first message length and the queued message count.
+Pending transfers retain their connection generation. Disconnect cancels old
+operations before a later connection can use their buffered state.
+APCs, overlapped I/O, and cross-session connections
+return explicit unsupported results. Local pipe buffers use guest memory.
+Blocking writes complete the requested byte count as readers free buffer space.
+Nonblocking buffered writes complete the request when it fits and report zero
+when buffer space is insufficient. Direct handoff from a nonblocking writer to
+a pending reader is outside this profile. Empty nonblocking reads return
+`STATUS_PIPE_EMPTY`. Final endpoint
+closure wakes a pending operation before releasing its last object reference.
 
 `NtCreateThreadEx` starts a routine with the Win32 thread entry signature
 `DWORD WINAPI routine(void*)` in the current guest through `thread_spawn`.
 Pass the process pseudohandle or an open guest process handle with
-`PROCESS_CREATE_THREAD`. Use `THREAD_ALL_ACCESS`, zero creation flags, zero
+`PROCESS_CREATE_THREAD`. Use `THREAD_ALL_ACCESS`, zero or
+`THREAD_CREATE_FLAGS_CREATE_SUSPENDED` creation flags, zero
 `ZeroBits`, and zero commit and reserve sizes to select the default stack.
 Pass null or empty object attributes. An optional `PS_ATTRIBUTE_CLIENT_ID`
 output returns the guest process and thread IDs. The returned handle supports
-waits, exit-code queries, and close. Suspended starts, custom access masks,
-and other thread creation attributes are outside this contract.
+waits, exit-code queries, and close. `NtResumeThread` accepts a handle with
+THREAD_SUSPEND_RESUME and returns the previous count. Custom access masks,
+arbitrary running-thread suspension, and other creation attributes are outside
+this contract. A suspended thread left at guest shutdown exits without running
+its entry.
 
 `NtYieldExecution` asks the host scheduler to yield the calling thread's
 remaining time slice. It returns `STATUS_SUCCESS` or
@@ -692,7 +776,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 67
+The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 81
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.
@@ -705,5 +789,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views | Cross-process memory transfers, partial transfers, shared writable file-backed and executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | wasm32 and wasm64 SDK tests cover NT and Win32 thread creation, scheduler yields, process access checks, timed waits, thread IDs, exit status, guest affinity, handle closure, process exit from a child thread, TEB and TLS isolation, and concurrent heap and critical section use | Suspended creation, thread times and descriptions, alertable waits, waits on multiple objects, and named synchronization objects |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, guest named mutex recursion and abandonment, bounded byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. Existing SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, waits on multiple objects, and cross-process synchronization |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

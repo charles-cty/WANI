@@ -57,6 +57,12 @@ from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Native Windows machine code
 SEH, C++ unwinding and native register contexts require separate execution
 support. Hardware traps retain the engine's existing trap behavior; explicit
 `signal` and `raise` use the Wine-derived C signal adapter in `guest/crt-signals.c`.
+Ctrl+C and Ctrl+Break enter through the guest console handler and dispatch
+SIGINT and SIGBREAK on independent guest threads. Disposition changes use
+atomic operations. Console delivery preserves the installed handler; explicit
+`raise` retains its reset behavior. SDK links use `--table-base=2` to reserve
+the null and SIG_IGN function-pointer values. Manual SDK links must use the
+same table base.
 The native `except.c` translation unit is outside the source manifest; it has no
 large conditional exclusion patches. The native `setjmp`/`longjmp`
 implementations are architecture-specific and are not supplied by this port.

@@ -55,7 +55,7 @@ invocation and catalog data. The build compiles `guest/pe.c` into
 MSVC for that utility and requires the initialized Visual Studio environment
 provided by `scripts/build.ps1`.
 
-The initial catalog contains 37 exports with integer, pointer, handle and size
+The catalog contains 45 exports with integer, pointer, handle and size
 parameters. Nine entries describe execution-engine services for LastError,
 process exit and guest module loading and lookup. Ordinary SDK entries use
 `wani_pe_invoke(context, id, arguments, count, result)`. The adapter owns
@@ -68,8 +68,24 @@ entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a
 32-bit scalar and 8 for a 64-bit scalar. `CopyFileExW` uses this interface for
 its nine progress arguments. The execution engine constructs guest callback
 frames and restores suspended registers. A callback can call the SDK and
-trigger another callback synchronously. Asynchronous and other callback
-signatures require explicit adapters and execution-profile support.
+trigger another callback synchronously.
+
+`wani_pe_register_control_executor` installs a process-lifetime executor for
+console handlers. Its `thread_enter` creates independent machine state and
+per-thread code bindings on the guest control thread. `invoke` uses that state
+for the handler chain, and `thread_leave` releases it. The executor context
+must remain live until guest shutdown completes. An unregistered execution
+engine receives ERROR_NOT_SUPPORTED when it registers a PE console handler.
+The adapter tests validate this contract for both PE address widths.
+Win32Wasmify supplies the executor, independent machine state, TEB, TLS, and
+native stack for each control thread. A code specialization can depend on thread
+state, so the host translation service must be available for new thread contexts.
+
+PE message adapters decode machine va_list and argument arrays, including
+reordered strings, 32-bit values and 64-bit values. PE32 uses sequential
+four-byte words; PE32+ uses eight-byte slots. Image message tables supply
+resource templates. Allocated PE32 message
+results are returned only when their address fits in 32 bits.
 
 Both PE32 and PE32+ native-address engines link the wasm64 SDK. PE32 null-address
 allocations use WANI's `WANI_VM_ADDRESS32` constraint. Logical execute
@@ -80,7 +96,9 @@ The SDK exposes a catalog ABI for checks against the compiled engine and the
 ## Threads
 
 `CreateThread` accepts a start routine and an argument. Pass zero for stack
-size and creation flags, and null for security attributes. `CreateRemoteThread`
+size and zero or CREATE_SUSPENDED for creation flags, and null for security
+attributes. `ResumeThread` starts a suspended thread and returns its previous
+count. `CreateRemoteThread`
 and `CreateRemoteThreadEx` accept the same parameters with `GetCurrentProcess()`
 or a current-process handle with `PROCESS_CREATE_THREAD`. Pass a null
 attribute list to `CreateRemoteThreadEx`. Each secondary thread receives a
@@ -314,7 +332,10 @@ handle already has data-read access. For metadata, use zero desired access
 under a configured mount. Supply sharing flags compatible with the other opens.
 `GetHandleInformation` and `SetHandleInformation` support inheritance and
 close protection on file, directory, and available standard stream handles.
-The inheritance flag is stored in the guest. The guest has no child processes.
+Child creation copies selected inheritable file, directory, stream and mutant grants.
+Inherited file handles share position and lock state with their parent handles.
+An explicit handle list restricts inheritance. Section and debug objects
+require shared broker object support before inheritance.
 
 Use zero desired access and `OPEN_EXISTING` to open an existing file under
 a configured mount for metadata queries. The handle permits metadata queries only.

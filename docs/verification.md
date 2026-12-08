@@ -7,6 +7,14 @@ use Windows-local paths.
 
 The [execution modes](execution-modes.md) define separate memory contracts.
 
+The [process contract](broker-processes.md) defines family admission and cleanup.
+`process_registry` checks identity, grants, reservation rollback, suspended
+cancellation and compiler admission. `multiple_workers` checks overlapping
+mixed-width siblings, nested termination, root exit, shared-file contention,
+handle closure, worker exhaustion, blocked output and compiler cancellation.
+The [process validation report](validation-broker-processes-2026-12-08.md)
+records the integration results and their coverage limits.
+
 Memory regression tests also cover private reservation above the commitment
 quota, external allocation and raw linear growth under heap cache pressure,
 failed claims that retain their offers, bitmap page boundaries, concurrent claim
@@ -71,6 +79,8 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Process image name | `win32_application` compare `ProcessImageFileName` buffer sizing, query rights, and `UNICODE_STRING` layout with native Windows |
 | Guest SDK delivery | `guest_sdk` and `wasm64_guest_sdk` compile and run both standard `main` forms and check output preservation on link and entry-point errors |
 | Guest C runtime | `c_runtime` compares native Windows, wasm32 and wasm64 allocation, strings, formatting, scanning, files, errno, threads, locale, constructors and exit behavior. `text_service` checks NLS queries and malformed records against Windows |
+| API families | `native_api_coverage`, `guest_sdk`, and `wasm64_guest_sdk` check module lookup, message formatting and resources, time and path boundaries, process parameter ownership, recursive heap locks, suspended thread start, mutex abandonment, debug event continuation, and byte pipe round trips. Pipe checks include buffer wrap, writes larger than buffer capacity, nonblocking capacity boundaries, reconnect state, empty reads and cancellation. `process_creation` checks all parent/child width combinations; `activation_context` compares external manifests with native Windows, while the SDK suites check PE resource manifests. |
+| Console upcalls | `control_events` sends real Ctrl+C through a pseudoconsole and generates Ctrl+Break from its attached launcher, for native Windows and both Wasm widths. It checks independent thread/TLS/LastError state, reverse handler order, changes to registration during dispatch, ignore-state restoration, repeated delivery, SIGINT/SIGBREAK, default exit, and handler downcalls during blocked input. Supplied PE executors test PE32 and PE32+ callback arguments and context lifetime; translated x86 instruction execution requires separate translator validation. |
 | Functional workload | `runtime`: Win32 binary transform checks all bytes in 5-byte and 200,003-byte cases; existing output remains unchanged on refusal |
 | Performance baseline | Native and WASM builds of the same transform; verified outputs, full-session time, process-tree peak commit, warm-up and repeated runs |
 | Windows delivery | Windows-local build and direct build-output execution |
@@ -78,6 +88,9 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Expanded NT file operations | `win32_application` compare file metadata, timestamp suppression across duplicate handles, seek, resize, flush, direct NT offsets, append, POSIX deletion, output truncation, replacement by rename, deletion by path, and file copy progress and cancellation with native Windows. The suite also checks short range copies, EOF, and file positions. `file_authority` checks resize rights, range copy rights, and write quotas |
 | Volume capacity | `directory`: native, wasm32, and wasm64 volume queries check allocation geometry, caller and volume free-space fields, and short and oversized buffers |
 | Directory enumeration | `directory`: native, wasm32, and wasm64 direct NT comparisons, including queries that preserve a shared cursor. Native and wasm32 Win32 tests check the scanner against a filesystem listing. Guest policy tests check heap exhaustion and recovery and reparse denial |
+
+The [calls and events validation report](validation-calls-events-2026-12-08.md)
+records the API and console results, supported modes, evidence, and scope limits.
 
 Timing-based startup interruption supplements the atomic creation contract.
 The LPAC tests exercise specific Windows object access checks. A read grant
