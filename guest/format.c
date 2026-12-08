@@ -463,4 +463,3 @@ DWORD wani_format_message_pe(DWORD flags, const void* source, DWORD id, DWORD la
     return format_message(flags, source, id, language, output, capacity, NULL, !wide,
         flags & FORMAT_MESSAGE_IGNORE_INSERTS ? NULL : (const unsigned char*)arguments, bits);
 }
-

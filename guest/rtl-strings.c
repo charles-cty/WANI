@@ -151,4 +151,3 @@ ULONG WINAPI RtlUniform(ULONG* seed)
 {
     return *seed = ((ULONGLONG)*seed * 0x7fffffed + 0x7fffffc3) % 0x7fffffff;
 }
-

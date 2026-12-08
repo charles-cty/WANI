@@ -331,4 +331,3 @@ DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output
     SetLastError(ERROR_MR_MID_NOT_FOUND);
     return 0;
 }
-

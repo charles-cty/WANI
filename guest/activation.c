@@ -30,4 +30,3 @@ BOOL WINAPI FindActCtxSectionStringW(DWORD flags, const GUID* extension, ULONG s
     RtlInitUnicodeString(&name, key);
     return set_ntstatus(RtlFindActivationContextSectionString(flags, extension, section, &name, output));
 }
-
