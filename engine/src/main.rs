@@ -79,6 +79,15 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
         &module,
         std::env::args().nth(1).as_deref() == Some("--code-module"),
     )?;
+    let mut creates_processes = false;
+    for payload in Parser::new(0).parse_all(&module) {
+        if let Payload::ImportSection(imports) = payload? {
+            for import in imports.into_imports() {
+                let import = import?;
+                creates_processes |= import.module == "wani_v6" && import.name == "process_spawn";
+            }
+        }
+    }
     let artifact = if address_bits == 32 {
         let engine = wasmtime_standard::Engine::new(&standard_config::aot_config()?)?;
         engine.precompile_module(&module)?
@@ -88,7 +97,7 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
     };
 
     let mut output = io::stdout().lock();
-    output.write_all(&address_bits.to_le_bytes())?;
+    output.write_all(&(address_bits | if creates_processes { 0x100 } else { 0 }).to_le_bytes())?;
     output.write_all(&artifact)?;
     output.flush()?;
     Ok(())

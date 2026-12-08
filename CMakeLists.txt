@@ -72,7 +72,7 @@ target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
-add_executable(wani src/broker/session.cpp src/host/windows/cli.cpp
+add_executable(wani src/broker/session.cpp src/broker/children.cpp src/broker/objects.cpp src/broker/processes.cpp src/host/windows/cli.cpp
     src/host/windows/process.cpp src/host/windows/aot_cache.cpp src/host/windows/text.cpp)
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv crypt32 shell32 ole32)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
@@ -120,6 +120,15 @@ if(BUILD_TESTING)
     target_link_libraries(wani_file_tests PRIVATE wani_files)
     target_compile_options(wani_file_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     add_test(NAME file_authority COMMAND wani_file_tests)
+    add_executable(wani_object_tests tests/objects.cpp src/broker/objects.cpp)
+    target_include_directories(wani_object_tests PRIVATE src)
+    target_compile_options(wani_object_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME object_authority COMMAND wani_object_tests)
+    add_executable(wani_process_tests tests/processes.cpp src/broker/processes.cpp src/host/windows/process.cpp)
+    target_link_libraries(wani_process_tests PRIVATE wani_files advapi32 bcrypt mincore userenv)
+    target_compile_options(wani_process_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME process_registry COMMAND wani_process_tests)
+    set_tests_properties(process_registry PROPERTIES TIMEOUT 20)
     add_executable(wani_mount_tests tests/mounts.cpp)
     target_link_libraries(wani_mount_tests PRIVATE wani_files)
     target_compile_options(wani_mount_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
@@ -176,6 +185,8 @@ if(BUILD_TESTING AND WASI_SDK_DIR)
     add_test(NAME aot_worker COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot-worker.ps1"
         -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
     set_tests_properties(aot_worker PROPERTIES TIMEOUT 60)
+    add_test(NAME console_event_grants COMMAND wani_aot_tests --console-events)
+    set_tests_properties(console_event_grants PROPERTIES TIMEOUT 15)
     add_test(NAME aot_worker_dependencies COMMAND "${PWSH_EXECUTABLE}" -File
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/worker-dependencies.ps1" -Worker "$<TARGET_FILE:wani_aot_probe>"
         -Map "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-worker.map" -Dumpbin "${DUMPBIN_EXECUTABLE}")
@@ -194,7 +205,7 @@ if(WASI_SDK_DIR)
     set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
     file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
     set(WANI_WIN32_APPLICATIONS uppercase win32-tests win32-policy commandline streams
-        file-operations nt-files directory nt-directory directory-policy scan crt)
+        file-operations nt-files directory nt-directory directory-policy scan crt control-events)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
         set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a"
@@ -214,7 +225,7 @@ if(WASI_SDK_DIR)
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
-                tests/crt.c
+                tests/crt.c tests/control-events.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
@@ -239,14 +250,54 @@ if(WASI_SDK_DIR)
         add_executable(nt-directory-native tests/nt-directory.c)
         add_executable(scan-native examples/win32/scan.c)
         add_executable(crt-native tests/crt.c)
+        add_executable(control-events-native tests/control-events.c)
+        add_executable(api-coverage-native tests/api-coverage.c)
+        add_executable(activation-context-native tests/activation-context.c)
+        add_executable(pipe-messages-native tests/pipe-messages.c)
+        add_executable(inherit-process-native tests/inherit-process.c)
+        target_link_libraries(inherit-process-native PRIVATE mincore)
+        target_compile_options(inherit-process-native PRIVATE /W4 /WX /utf-8)
+        add_test(NAME process_inheritance COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/inherit-process.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(process_inheritance PROPERTIES TIMEOUT 120)
+        add_test(NAME process_mutants COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/mutant-process.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(process_mutants PROPERTIES TIMEOUT 90)
+        add_test(NAME multiple_workers COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiworker.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(multiple_workers PROPERTIES TIMEOUT 240)
+        add_executable(compiler-stall tests/compiler-stall.cpp)
+        target_compile_options(compiler-stall PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+        target_compile_options(pipe-messages-native PRIVATE /W4 /WX /utf-8)
+        add_test(NAME pipe_messages COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pipe-messages.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(pipe_messages PROPERTIES TIMEOUT 90)
+        target_compile_options(activation-context-native PRIVATE /W4 /WX /utf-8)
+        add_test(NAME activation_context COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/activation-context.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(activation_context PROPERTIES TIMEOUT 60)
+        add_test(NAME process_creation COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/process-create.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(process_creation PROPERTIES TIMEOUT 180)
+        add_test(NAME native_api_coverage COMMAND api-coverage-native)
+        target_compile_options(api-coverage-native PRIVATE /W4 /WX /utf-8)
         target_compile_definitions(crt-native PRIVATE _CRT_SECURE_NO_WARNINGS)
-        foreach(target IN ITEMS uppercase-native win32-tests-native commandline-native streams-native console-native file-operations-native nt-files-native directory-native nt-directory-native scan-native crt-native)
+        foreach(target IN ITEMS uppercase-native win32-tests-native commandline-native streams-native console-native file-operations-native nt-files-native directory-native nt-directory-native scan-native crt-native control-events-native)
             set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/win32")
             target_compile_options(${target} PRIVATE /W4 /WX /utf-8)
         endforeach()
         add_test(NAME c_runtime COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/crt.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(c_runtime PROPERTIES TIMEOUT 180)
+        add_test(NAME control_events COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/control-events.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(control_events PROPERTIES TIMEOUT 120)
         add_test(NAME win32_application COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Runtime "$<TARGET_FILE:wani>")

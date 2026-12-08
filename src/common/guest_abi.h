@@ -155,6 +155,34 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 /* NTWIN32 facility for errors returned by a host Win32 service. */
 #define WANI_STATUS_WIN32 UINT32_C(0xc0070000)
 
+typedef struct wani_process_start {
+    uint32_t size, flags, image_bytes, command_bytes, directory_bytes, environment_bytes, handle_bytes;
+} wani_process_start;
+/* Records are followed by counted UTF-16 names, padded to four bytes. */
+typedef struct wani_inherited_record {
+    uint32_t id, object, access, mode, flags, type, name_bytes, drive, priority;
+} wani_inherited_record;
+#define WANI_INHERITED_FILE 0u
+#define WANI_INHERITED_DIRECTORY 1u
+#define WANI_INHERITED_STREAM 2u
+#define WANI_INHERITED_MUTANT 5u
+#define WANI_INHERITED_STANDARD 0x80000000u
+#define WANI_INHERITED_STANDARD_HANDLES 1u
+typedef struct wani_inherited_handles {
+    uint32_t size, flags, input, output, error, count;
+} wani_inherited_handles;
+typedef struct wani_process_created { uint32_t handle, process_id, thread_id; } wani_process_created;
+typedef struct wani_process_state { uint32_t process_id, thread_id, exit_code, suspended, complete; } wani_process_state;
+typedef struct wani_object_request { uint32_t operation, object, thread, flags, name_bytes; } wani_object_request;
+typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } wani_object_state;
+#define WANI_MUTANT_CREATE 1u
+#define WANI_MUTANT_OPEN 2u
+#define WANI_MUTANT_QUERY 3u
+#define WANI_MUTANT_RELEASE 4u
+#define WANI_MUTANT_ACQUIRE 5u
+#define WANI_MUTANT_CLOSE 6u
+#define WANI_MUTANT_ABANDON 7u
+
 #if defined(__wasm__)
 #define WANI_IMPORT(name) __attribute__((import_module(WANI_ABI_MODULE), import_name(name)))
 #else
@@ -171,6 +199,8 @@ extern "C" {
 #define WANI_IO_AT 0u
 #define WANI_IO_SEQUENTIAL 1u
 #define WANI_IO_APPEND 2u
+/* An explicit offset also advances the shared synchronous file position. */
+#define WANI_IO_AT_UPDATE 3u
 #define WANI_QUERY_FILE 1u
 #define WANI_QUERY_VOLUME 2u
 #define WANI_QUERY_OBJECT 3u
@@ -188,6 +218,12 @@ WANI_IMPORT("io_write") uint32_t wani_io_write(uint32_t handle, uint32_t mode, u
 WANI_IMPORT("file_copy_range") uint32_t wani_file_copy_range(uint32_t source, uint32_t destination,
     uint64_t source_offset, uint64_t destination_offset, uint32_t length, uint32_t* transferred);
 WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
+WANI_IMPORT("process_spawn") uint32_t wani_process_spawn(const void* request, uint32_t bytes,
+    wani_process_created* result);
+WANI_IMPORT("process_query") uint32_t wani_process_query(uint32_t handle, wani_process_state* result);
+WANI_IMPORT("process_resume") uint32_t wani_process_resume(uint32_t handle, uint32_t* previous);
+WANI_IMPORT("process_terminate") uint32_t wani_process_terminate(uint32_t handle, uint32_t code);
+WANI_IMPORT("process_close") uint32_t wani_process_close(uint32_t handle);
 WANI_IMPORT("io_duplicate") uint32_t wani_io_duplicate(uint32_t handle, uint32_t* new_handle);
 /* Reopen the same ordinary file with independent state and explicit options. */
 WANI_IMPORT("file_reopen") uint32_t wani_file_reopen(uint32_t handle, const wani_open_options* options, uint32_t* new_handle);
@@ -276,6 +312,8 @@ WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_
 WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t length_and_flags);
 WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
+WANI_IMPORT("io_seek") uint32_t wani_io_seek(uint32_t handle, uint64_t position);
+WANI_IMPORT("object_service") uint32_t wani_object_service(const void* request, uint32_t bytes, wani_object_state* result);
 WANI_IMPORT("file_set_sparse") uint32_t wani_file_set_sparse(uint32_t handle, uint32_t enabled);
 /* Zero the half-open interval [begin, end) without extending the file. */
 WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
@@ -299,6 +337,7 @@ WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
 #define WANI_STARTUP_ENVIRONMENT 2u
 #define WANI_STARTUP_NAMESPACE 3u
 #define WANI_STARTUP_IO 4u
+#define WANI_STARTUP_HANDLES 5u
 typedef struct wani_startup_block {
     uint32_t count, bytes;
 } wani_startup_block;
@@ -394,6 +433,9 @@ WANI_IMPORT("address_wake") uint32_t wani_address_wake(const void* address, uint
  * selector followed by an argument in the module's pointer width. */
 WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintptr_t argument,
     uint32_t* thread_id);
+WANI_IMPORT("thread_spawn_suspended") uint32_t wani_thread_spawn_suspended(uint32_t function, uintptr_t argument,
+    uint32_t* thread_id);
+WANI_IMPORT("thread_resume") uint32_t wani_thread_resume(uint32_t thread_id, uint32_t* previous_count);
 WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_id") uint32_t wani_thread_id(void);
 /* Yield the calling worker thread's time slice without blocking. */
@@ -408,6 +450,14 @@ WANI_IMPORT("thread_wait") uint32_t wani_thread_wait(uint32_t thread_id, uint32_
 WANI_IMPORT("thread_close") uint32_t wani_thread_close(uint32_t thread_id);
 WANI_IMPORT("thread_exit_code") uint32_t wani_thread_exit_code(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_exit") void wani_thread_exit(uint32_t exit_code);
+
+/* Start the session control dispatcher with reserved execution capacity.
+ * The guest function selector uses the ordinary thread entry contract. */
+WANI_IMPORT("event_start") uint32_t wani_event_start(uint32_t function, uint32_t* thread_id);
+/* Wait independently of broker RPC. Zero and one denote Ctrl+C and Ctrl+Break.
+ * Shutdown wakes the waiter with STATUS_CANCELLED. */
+WANI_IMPORT("event_wait") uint32_t wani_event_wait(uint32_t* event);
+WANI_IMPORT("event_stop") uint32_t wani_event_stop(void);
 
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
 WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
@@ -426,6 +476,7 @@ typedef struct wani_terminal_screen {
     uint16_t attributes, reserved;
 } wani_terminal_screen;
 WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
+WANI_IMPORT("terminal_set_attributes") uint32_t wani_terminal_set_attributes(uint32_t stream, uint32_t attributes);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

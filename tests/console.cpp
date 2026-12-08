@@ -94,17 +94,61 @@ int launch_with_console_handles(wchar_t** args)
     if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
     return launch(L" --console-input --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
 }
+
+bool convert_control_break;
+BOOL WINAPI preserve_launcher(DWORD event)
+{
+    if (convert_control_break && event == CTRL_C_EVENT) GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
+    return TRUE;
+}
+
+int launch_control_case(wchar_t** args, bool translated)
+{
+    convert_control_break = std::wstring_view(args[2]) == L"break" || std::wstring_view(args[2]) == L"break-signal";
+    check(SetConsoleCtrlHandler(preserve_launcher, TRUE), "Cannot register launcher control handler");
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    wani::UniqueHandle input(CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, sharing,
+        &inheritable, OPEN_EXISTING, 0, nullptr));
+    wani::UniqueHandle output(CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, sharing,
+        &inheritable, OPEN_EXISTING, 0, nullptr));
+    check(input && output, "Cannot open control test console");
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = input.get();
+    startup.hStdOutput = output.get();
+    startup.hStdError = output.get();
+    std::wstring command = quote(args[0]);
+    if (std::wstring_view(args[1]) != L"-") {
+        const auto gas = std::wstring_view(args[2]) == L"fuel" ? L"10000000" : L"9223372036854775807";
+        command += L" run " + quote(args[1]) + L" --console-input --memory-mib 256 --timeout-ms " +
+            (translated ? L"60000" : L"10000") + L" --gas " + gas;
+        if (translated) command += L" --translator " + quote(args[3]) + L" --translation-model " + quote(args[4]) +
+            L" --translation-cache " + quote(args[5]);
+        command += L" --";
+    }
+    command += L" " + quote(args[2]);
+    PROCESS_INFORMATION child{};
+    check(CreateProcessW(args[0], command.data(), nullptr, nullptr, TRUE, 0,
+        nullptr, nullptr, &startup, &child), "Cannot start control test application");
+    return static_cast<int>(child_exit(child, translated ? 72000 : 12000));
+}
 }
 
 int wmain(int argc, wchar_t** argv)
 try {
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
+    if ((argc == 5 || argc == 8) && std::wstring_view(argv[1]) == L"--events-attached")
+        return launch_control_case(argv + 2, argc == 8);
     if (argc >= 4 && std::wstring_view(argv[1]) == L"--disk-input") {
         std::wstring arguments;
         for (int index = 4; index < argc; ++index) arguments += L" " + quote(argv[index]);
         return launch_with_file_input(argv[2], argv[3], std::move(arguments));
     }
-    check(argc == 5, "Expected runtime, module, input and output paths");
+    const bool translated = argc == 8 && std::wstring_view(argv[1]) == L"--translated-events";
+    check(argc == 5 || translated, "Expected runtime, module, input and output paths");
+    const bool control_case = translated || std::wstring_view(argv[1]) == L"--events";
     HANDLE read, write;
     check(CreatePipe(&read, &write, nullptr, 0), "Cannot create console input pipe");
     wani::UniqueHandle input(read), input_writer(write);
@@ -130,19 +174,35 @@ try {
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
-    std::wstring command = L"\"" + std::wstring(argv[0]) + L"\" --attached";
-    for (int index = 1; index < argc; ++index) command += L" \"" + std::wstring(argv[index]) + L"\"";
+    std::wstring command = quote(argv[0]) + (control_case ? L" --events-attached" : L" --attached");
+    for (int index = control_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
     PROCESS_INFORMATION child{};
     check(CreateProcessW(argv[0], command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT,
         nullptr, nullptr, &startup.StartupInfo, &child), "Cannot start console launcher in pseudoconsole");
 
     std::string text;
     bool sent_input = false;
+    bool sent_second = false;
+    bool released_input = false;
     std::thread reader([&] {
         char buffer[4096];
         DWORD count;
         while (ReadFile(output_reader.get(), buffer, sizeof(buffer), &count, nullptr) && count) {
             text.append(buffer, count);
+            if (control_case) {
+                const char control = 3;
+                DWORD written;
+                if (!sent_input && text.find("WANI-CONTROL-READY") != std::string::npos)
+                    sent_input = WriteFile(input_writer.get(), &control, 1, &written, nullptr) && written == 1;
+                if (!sent_second && text.find("WANI-CONTROL-AGAIN") != std::string::npos)
+                    sent_second = WriteFile(input_writer.get(), &control, 1, &written, nullptr) && written == 1;
+                if (!released_input && std::wstring_view(argv[4]) == L"blocked" &&
+                    text.find("WANI-HANDLER-RAN") != std::string::npos) {
+                    const char input_text[] = "x\r";
+                    released_input = WriteFile(input_writer.get(), input_text, 2, &written, nullptr) && written == 2;
+                }
+                continue;
+            }
             if (!sent_input && text.find("WANI-INPUT-READY") != std::string::npos) {
                 const char keys[] = u8"\u03a9\u4e2d\ransi\rbyte\r";
                 DWORD written;
@@ -151,9 +211,22 @@ try {
             }
         }
     });
-    const DWORD code = child_exit(child, 10000);
+    const DWORD code = child_exit(child, translated ? 74000 : control_case ? 14000 : 10000);
     console_owner.reset();
     reader.join();
+    if (control_case) {
+        const bool defaults = std::wstring_view(argv[4]) == L"default";
+        const bool exhausted = std::wstring_view(argv[4]) == L"exhausted";
+        const bool fuel = std::wstring_view(argv[4]) == L"fuel";
+        const DWORD expected = defaults ? 0xc000013au : exhausted ? ERROR_NOT_ENOUGH_QUOTA : fuel ? 1 : 0;
+        if (code != expected || !sent_input || (fuel && text.find("all fuel consumed") == std::string::npos) ||
+            (!defaults && !exhausted && !fuel &&
+            (!sent_second || text.find("WANI-CONTROL-PASSED") == std::string::npos))) {
+            std::cerr << "Control event check failed, child exit " << code << '\n' << text << '\n';
+            return 1;
+        }
+        return 0;
+    }
     const auto first_deadline = text.find("Session deadline exceeded");
     if (code || !sent_input || text.find(u8"WANI-W-\u03a9-\u4e2d") == std::string::npos ||
         text.find("WANI-A") == std::string::npos || text.find("WANI-TIMEOUT-READY") == std::string::npos ||

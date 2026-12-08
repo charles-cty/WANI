@@ -20,11 +20,16 @@ if ($AddressBits -eq 64) {
 }
 $wineSources = "$OutputDirectory\generated\dlls"
 $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
-    "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\bcryptprimitives\main.c")
+    "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\bcryptprimitives\main.c",
+    "$wineSources\ntdll\actctx.c")
 $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
     "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
-    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\nls.c", "$source\guest\version.c")
+    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\nls.c", "$source\guest\version.c",
+    "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
+    "$source\guest\parameters.c", "$source\guest\console.c",
+    "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
+    "$source\guest\debug.c", "$source\guest\child.c", "$source\guest\pipe.c")
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($unit)
@@ -82,6 +87,6 @@ Copy-Item -LiteralPath "$OutputDirectory\generated\COPYING.LIB" -Destination "$s
 Copy-Item -LiteralPath "$OutputDirectory\generated\libs\musl\COPYRIGHT" -Destination "$sdk\licenses\musl-COPYRIGHT.txt" -Force
 $zigRoot = Split-Path $zig -Parent
 Copy-Item -LiteralPath "$zigRoot\LICENSE" -Destination "$sdk\licenses\Zig-LICENSE.txt" -Force
-foreach ($application in @(@('crt', "$source\tests\crt.c"), @('directory-policy', "$source\tests\directory-policy.c"), @('nt-directory', "$source\tests\nt-directory.c"), @('directory', "$source\tests\directory.c"), @('scan', "$source\examples\win32\scan.c"), @('nt-files', "$source\tests\nt-files.c"), @('file-operations', "$source\tests\file-operations.c"), @('uppercase', "$source\examples\win32\uppercase.c"), @('win32-tests', "$source\tests\win32.c"), @('win32-policy', "$source\tests\win32-policy.c"), @('commandline', "$source\tests\commandline.c"), @('streams', "$source\tests\streams.c"))) {
+foreach ($application in @(@('control-events', "$source\tests\control-events.c"), @('crt', "$source\tests\crt.c"), @('directory-policy', "$source\tests\directory-policy.c"), @('nt-directory', "$source\tests\nt-directory.c"), @('directory', "$source\tests\directory.c"), @('scan', "$source\examples\win32\scan.c"), @('nt-files', "$source\tests\nt-files.c"), @('file-operations', "$source\tests\file-operations.c"), @('uppercase', "$source\examples\win32\uppercase.c"), @('win32-tests', "$source\tests\win32.c"), @('win32-policy', "$source\tests\win32-policy.c"), @('commandline', "$source\tests\commandline.c"), @('streams', "$source\tests\streams.c"))) {
     & "$PSScriptRoot\compile-win32.ps1" -SourceFiles $application[1] -OutputFile "$OutputDirectory\$($application[0]).wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk -AddressBits $AddressBits
 }

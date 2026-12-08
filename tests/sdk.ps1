@@ -99,6 +99,12 @@ int main(void) { return wani_test_missing_symbol(); }
         }
     }
     & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
+    & $compile -SourceFiles "$source\tests\api-coverage.c" -OutputFile "$root\coverage.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\coverage.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
+    & $compile -SourceFiles "$source\tests\pe-messages.c" -OutputFile "$root\pe-messages.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\pe-messages.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\'
+    & $compile -SourceFiles "$source\tests\debug-events.c" -OutputFile "$root\debug-events.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\debug-events.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\'
     & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     $records = [IO.File]::ReadAllText("$root\output\threads.bin")
     if ($records.Length -ne 1152 -or [regex]::Matches($records, 'M').Count -ne 576 -or

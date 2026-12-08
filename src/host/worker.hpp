@@ -6,6 +6,9 @@
 namespace wani::host {
 bool initialize_worker(Channel& channel);
 bool worker_modules_valid();
+std::uint32_t initialize_console_events(const std::uint64_t (&events)[2]);
+std::uint32_t wait_console_event(std::uint32_t& event);
+std::uint32_t stop_console_events();
 std::uint32_t current_process_id(std::uint32_t& id);
 std::uint32_t current_process_times(wani_process_times& times);
 std::uint32_t current_process_cycles(wani_process_cycles& cycles);

@@ -5,6 +5,7 @@ use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
+use core::sync::atomic::{AtomicBool, Ordering};
 use wasmtime::{Caller, FuncType, Instance, InstancePre, Linker, Result, Store, Val, ValType};
 
 const STACK_BYTES: usize = 64 * 1024;
@@ -18,6 +19,8 @@ const UNSUCCESSFUL: u32 = 0xc0000001;
 const MAX_THREAD_ID: u32 = 0x3fff_ffef;
 
 unsafe extern "C" {
+    fn wani_control_stop();
+    fn wani_control_failure(message: *const u8, bytes: usize) -> !;
     fn wani_thread_stack(
         vm: *mut c_void,
         bytes: usize,
@@ -29,10 +32,12 @@ unsafe extern "C" {
     fn wani_thread_create(
         entry: unsafe extern "system" fn(*mut c_void) -> u32,
         context: *mut c_void,
+        suspended: bool,
         result: *mut usize,
     ) -> i32;
     fn wani_native_thread_wait(handle: usize, timed: bool, ticks: i64) -> u32;
     fn wani_native_thread_close(handle: usize);
+    fn wani_native_thread_resume(handle: usize, previous: *mut u32) -> u32;
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
 }
@@ -110,9 +115,24 @@ type ThreadOutcome = Result<(u32, u64)>;
 struct Thread {
     handle: usize,
     outcome: Arc<Lock<ThreadExit>>,
+    suspended: Lock<bool>,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Thread {
+    fn resume(&self) -> core::result::Result<u32, u32> {
+        let mut suspended = self.suspended.lock();
+        if !*suspended {
+            return Ok(0);
+        }
+        let mut previous = 0;
+        let status = unsafe { wani_native_thread_resume(self.handle, &mut previous) };
+        if status != 0 {
+            return Err(status);
+        }
+        *suspended = false;
+        Ok(previous)
+    }
     fn wait(&self, timeout: Option<i64>) -> u32 {
         unsafe { wani_native_thread_wait(self.handle, timeout.is_some(), timeout.unwrap_or(0)) }
     }
@@ -156,6 +176,7 @@ pub(crate) struct ThreadGroup {
     space: AddressSpace,
     address_bits: u32,
     tls: Option<TlsLayout>,
+    control_fuel: Lock<Option<u64>>,
 }
 
 pub(crate) struct TlsLayout {
@@ -208,6 +229,7 @@ impl ThreadGroup {
         space: AddressSpace,
         address_bits: u32,
         tls: Option<TlsLayout>,
+        control_fuel: Option<u64>,
     ) -> Self {
         Self {
             instance,
@@ -221,6 +243,7 @@ impl ThreadGroup {
             space,
             address_bits,
             tls,
+            control_fuel: Lock::new(control_fuel),
         }
     }
 
@@ -229,6 +252,8 @@ impl ThreadGroup {
         function: u32,
         argument: u64,
         fuel: u64,
+        suspended: bool,
+        fatal: bool,
     ) -> core::result::Result<u32, u32> {
         let mut registry = self.registry.lock();
         if registry.closing {
@@ -278,6 +303,7 @@ impl ThreadGroup {
             fuel: 0,
             error: None,
         }));
+        let cancelled = Arc::new(AtomicBool::new(false));
         let task = Box::new(Task {
             group: self.clone(),
             outcome: outcome.clone(),
@@ -289,10 +315,13 @@ impl ThreadGroup {
             function,
             argument,
             fuel,
+            cancelled: cancelled.clone(),
+            fatal,
         });
         let context = Box::into_raw(task);
         let mut handle = 0;
-        let status = unsafe { wani_thread_create(thread_entry, context.cast(), &mut handle) };
+        let status =
+            unsafe { wani_thread_create(thread_entry, context.cast(), suspended, &mut handle) };
         if status < 0 {
             drop(unsafe { Box::from_raw(context) });
             return Err(status as u32);
@@ -301,7 +330,12 @@ impl ThreadGroup {
         registry.unreaped += 1;
         registry.threads.push(ThreadEntry {
             id,
-            thread: Arc::new(Thread { handle, outcome }),
+            thread: Arc::new(Thread {
+                handle,
+                outcome,
+                suspended: Lock::new(suspended),
+                cancelled,
+            }),
             open: true,
         });
         Ok(id)
@@ -352,6 +386,7 @@ impl ThreadGroup {
     }
 
     pub(crate) fn finish(&self) -> Result<()> {
+        unsafe { wani_control_stop() };
         let threads: Vec<_> = {
             let mut registry = self.registry.lock();
             registry.closing = true;
@@ -362,6 +397,19 @@ impl ThreadGroup {
                 .collect()
         };
         for thread in threads {
+            {
+                let mut suspended = thread.suspended.lock();
+                if *suspended {
+                    thread.cancelled.store(true, Ordering::Release);
+                    let mut previous = 0;
+                    let status = unsafe { wani_native_thread_resume(thread.handle, &mut previous) };
+                    wasmtime::ensure!(
+                        status == 0,
+                        "cannot stop suspended guest thread: {status:#x}"
+                    );
+                    *suspended = false;
+                }
+            }
             thread.await_exit();
         }
         let mut registry = self.registry.lock();
@@ -383,10 +431,15 @@ struct Task {
     function: u32,
     argument: u64,
     fuel: u64,
+    cancelled: Arc<AtomicBool>,
+    fatal: bool,
 }
 
 impl Task {
     fn run(&self) -> ThreadOutcome {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Ok((0, self.fuel));
+        }
         let group = &self.group;
         let mut store = crate::new_store(
             group.instance.module().engine(),
@@ -442,11 +495,17 @@ unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
             fuel,
             error: None,
         },
-        Err(error) => ThreadExit {
-            code: UNSUCCESSFUL,
-            fuel: 0,
-            error: Some(error),
-        },
+        Err(error) => {
+            if task.fatal {
+                let message = alloc::format!("Control dispatcher failed: {error:#}");
+                unsafe { wani_control_failure(message.as_ptr(), message.len()) };
+            }
+            ThreadExit {
+                code: UNSUCCESSFUL,
+                fuel: 0,
+                error: Some(error),
+            }
+        }
     };
     *task.outcome.lock() = outcome;
     0
@@ -487,6 +546,70 @@ pub(crate) fn link(
         _ => unreachable!(),
     };
     let (operation, ty) = match name {
+        "thread_resume" => {
+            let ty = FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]);
+            linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                #[cfg(feature = "standard")]
+                let mut caller = caller;
+                #[cfg(feature = "standard")]
+                let _binding = crate::memory::bind_caller(space, &mut caller)?;
+                let output = address(&args[1]) as usize;
+                space.check_writable(output, 4)?;
+                let id = args[0].unwrap_i32() as u32;
+                let result = if id == caller.data().thread_id {
+                    Ok(0)
+                } else {
+                    caller
+                        .data()
+                        .threads
+                        .as_ref()
+                        .and_then(|group| group.find(id))
+                        .ok_or(INVALID_HANDLE)
+                        .and_then(|thread| thread.resume())
+                };
+                let status = match result {
+                    Ok(previous) => {
+                        space.write(output, &previous.to_le_bytes())?;
+                        0
+                    }
+                    Err(status) => status,
+                };
+                results[0] = Val::I32(status as i32);
+                Ok(())
+            })?;
+            return Ok(true);
+        }
+        "event_start" => {
+            let ty = FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]);
+            linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                #[cfg(feature = "standard")]
+                let mut caller = caller;
+                #[cfg(feature = "standard")]
+                let _binding = crate::memory::bind_caller(space, &mut caller)?;
+                let output = address(&args[1]) as usize;
+                space.check_writable(output, 4)?;
+                let group = caller.data().threads.clone().ok_or_else(|| {
+                    wasmtime::format_err!("control dispatcher requires guest threads")
+                })?;
+                let mut reserved = group.control_fuel.lock();
+                let status = match *reserved {
+                    None => INVALID_PARAMETER,
+                    Some(fuel) => {
+                        match group.spawn(args[0].unwrap_i32() as u32, 0, fuel, false, true) {
+                            Ok(id) => {
+                                *reserved = None;
+                                space.write(output, &id.to_le_bytes())?;
+                                0
+                            }
+                            Err(status) => status,
+                        }
+                    }
+                };
+                results[0] = Val::I32(status as i32);
+                Ok(())
+            })?;
+            return Ok(true);
+        }
         "thread_id" => {
             linker.func_wrap("wani_v6", name, |caller: Caller<'_, Session>| {
                 caller.data().thread_id
@@ -566,7 +689,7 @@ pub(crate) fn link(
             })?;
             return Ok(true);
         }
-        "thread_spawn" => (
+        "thread_spawn" | "thread_spawn_suspended" => (
             Output::Spawn,
             FuncType::new(
                 linker.engine(),
@@ -584,6 +707,7 @@ pub(crate) fn link(
         ),
         _ => return Ok(false),
     };
+    let suspended = name == "thread_spawn_suspended";
     linker.func_new("wani_v6", name, ty, move |mut caller, args, results| {
         let id = args[0].unwrap_i32() as u32;
         let output = address(args.last().unwrap()) as usize;
@@ -594,7 +718,7 @@ pub(crate) fn link(
                 Output::Spawn => {
                     let fuel = caller.get_fuel()?;
                     let child_fuel = fuel / 2;
-                    let result = group.spawn(id, address(&args[1]), child_fuel);
+                    let result = group.spawn(id, address(&args[1]), child_fuel, suspended, false);
                     if result.is_ok() {
                         caller.set_fuel(fuel - child_fuel)?;
                     }

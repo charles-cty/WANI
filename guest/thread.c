@@ -93,6 +93,8 @@ uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
 {
     LPTHREAD_START_ROUTINE entry = (LPTHREAD_START_ROUTINE)(uintptr_t)function;
     const uint32_t result = entry((void*)argument);
+    wani_abandon_thread_objects(wani_thread_id());
+    RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     return result;
 }
@@ -100,12 +102,14 @@ uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
 typedef struct ThreadCreate {
     uint32_t function;
     uintptr_t argument;
+    BOOL suspended;
 } ThreadCreate;
 
 static NTSTATUS create_thread_object(const void* context, uint32_t* id)
 {
     const ThreadCreate* options = context;
-    return (NTSTATUS)wani_thread_spawn(options->function, options->argument, id);
+    return (NTSTATUS)(options->suspended ? wani_thread_spawn_suspended(options->function, options->argument, id) :
+        wani_thread_spawn(options->function, options->argument, id));
 }
 
 NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
@@ -114,7 +118,7 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 {
     if (!result) return STATUS_ACCESS_VIOLATION;
     if (!entry) return STATUS_INVALID_PARAMETER;
-    if (access != THREAD_ALL_ACCESS || flags || zero_bits || stack_commit || stack_reserve)
+    if (access != THREAD_ALL_ACCESS || (flags & ~THREAD_CREATE_FLAGS_CREATE_SUSPENDED) || zero_bits || stack_commit || stack_reserve)
         return STATUS_NOT_SUPPORTED;
     if (attributes) {
         if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
@@ -137,7 +141,7 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 
     const NTSTATUS permission = wani_check_process_access(process, PROCESS_CREATE_THREAD);
     if (permission) return permission;
-    const ThreadCreate options = {(uint32_t)(uintptr_t)entry, (uintptr_t)argument};
+    const ThreadCreate options = {(uint32_t)(uintptr_t)entry, (uintptr_t)argument, !!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)};
     uint32_t thread;
     const NTSTATUS status = wani_create_object(WANI_OBJECT_THREAD, 0, access, 0,
         create_thread_object, &options, &thread, result);
@@ -145,6 +149,25 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
     if (client) *client = (CLIENT_ID){NtCurrentTeb()->ClientId.UniqueProcess, ULongToHandle(thread)};
     if (returned) *returned = sizeof(*client);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtResumeThread(HANDLE handle, ULONG* previous)
+{
+    if (wani_is_child(handle, TRUE)) return wani_child_resume(handle, previous);
+    uint32_t id, count;
+    NTSTATUS status = handle == NtCurrentThread() ? STATUS_SUCCESS :
+        wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_SUSPEND_RESUME, &id);
+    if (status) return status;
+    if (handle == NtCurrentThread()) id = wani_thread_id();
+    status = (NTSTATUS)wani_thread_resume(id, &count);
+    if (!status && previous) *previous = count;
+    return status;
+}
+
+DWORD WINAPI ResumeThread(HANDLE handle)
+{
+    ULONG previous;
+    return set_ntstatus(NtResumeThread(handle, &previous)) ? previous : UINT32_MAX;
 }
 
 HANDLE WINAPI CreateRemoteThreadEx(HANDLE process, SECURITY_ATTRIBUTES* attributes, SIZE_T stack_size,
@@ -159,6 +182,7 @@ HANDLE WINAPI CreateRemoteThreadEx(HANDLE process, SECURITY_ATTRIBUTES* attribut
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
+    if (flags & ~CREATE_SUSPENDED) { SetLastError(ERROR_NOT_SUPPORTED); return NULL; }
     CLIENT_ID client;
     PS_ATTRIBUTE_LIST list = {
         .TotalLength = sizeof(list),
@@ -166,7 +190,8 @@ HANDLE WINAPI CreateRemoteThreadEx(HANDLE process, SECURITY_ATTRIBUTES* attribut
     };
     HANDLE thread;
     const NTSTATUS status = NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, process,
-        (PRTL_THREAD_START_ROUTINE)entry, argument, flags, 0, stack_size, 0, id ? &list : NULL);
+        (PRTL_THREAD_START_ROUTINE)entry, argument, flags & CREATE_SUSPENDED ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0,
+        0, stack_size, 0, id ? &list : NULL);
     if (!set_ntstatus(status)) return NULL;
     if (id) *id = HandleToULong(client.UniqueThread);
     return thread;
@@ -186,6 +211,8 @@ HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stack_size, L
 
 void WINAPI ExitThread(DWORD code)
 {
+    wani_abandon_thread_objects(wani_thread_id());
+    RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     wani_thread_exit(code);
     __builtin_unreachable();
@@ -206,6 +233,20 @@ static NTSTATUS thread_exit_status(HANDLE handle, uint32_t* id, uint32_t* code)
 NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, void* result,
     ULONG length, ULONG* returned)
 {
+    if (wani_is_child(handle, TRUE)) {
+        if (kind != ThreadBasicInformation) return STATUS_INVALID_INFO_CLASS;
+        if (returned) *returned = sizeof(THREAD_BASIC_INFORMATION);
+        if (length != sizeof(THREAD_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!result) return STATUS_ACCESS_VIOLATION;
+        wani_process_state state;
+        NTSTATUS status = wani_child_query(handle, TRUE, THREAD_QUERY_LIMITED_INFORMATION, &state);
+        if (status) return status;
+        const THREAD_BASIC_INFORMATION info = {.ExitStatus = state.complete ? (NTSTATUS)state.exit_code : STATUS_PENDING,
+            .ClientId = {ULongToHandle(state.process_id), ULongToHandle(state.thread_id)}, .AffinityMask = 1,
+            .Priority = 8, .BasePriority = 8};
+        memcpy(result, &info, sizeof(info));
+        return STATUS_SUCCESS;
+    }
     ULONG size;
     switch (kind) {
     case ThreadBasicInformation: size = sizeof(THREAD_BASIC_INFORMATION); break;

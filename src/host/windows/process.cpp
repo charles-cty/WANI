@@ -155,8 +155,11 @@ private:
     std::unique_ptr<unsigned char[]> storage_;
 };
 
-Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job, bool standard)
+Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE job, bool standard, HANDLE family_job)
 {
+    HANDLE jobs[]{family_job, job};
+    auto* job_list = family_job ? jobs : &job;
+    const auto job_bytes = family_job ? sizeof(jobs) : sizeof(job);
     const auto package = new_package_sid();
     wchar_t system_directory[MAX_PATH];
     const auto system_path_size = GetSystemDirectoryW(system_directory, MAX_PATH);
@@ -173,7 +176,7 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
             DWORD policy = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
             LaunchAttributes attributes(2);
             attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &policy, sizeof(policy));
-            attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job));
+            attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, job_list, job_bytes);
             STARTUPINFOEXW startup{};
             startup.StartupInfo.cb = sizeof(startup);
             startup.lpAttributeList = attributes.get();
@@ -201,7 +204,7 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
         wani::ProcessAttributes process_attributes{};
         process_attributes.size = sizeof(process_attributes);
         process_attributes.attributes[0] = {0x20005 /* image name */, image.Length, image.Buffer, nullptr};
-        process_attributes.attributes[1] = {0x20013 /* job list */, sizeof(job), &job, nullptr};
+        process_attributes.attributes[1] = {0x20013 /* job list */, job_bytes, job_list, nullptr};
         process_attributes.attributes[2] = {0x60002 /* token */, sizeof(HANDLE), token.get(), nullptr};
         ULONG package_policy = 1; // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         process_attributes.attributes[3] = {0x20015 /* all application packages policy */,
@@ -260,21 +263,29 @@ Child launch(const std::wstring& executable, HANDLE input, HANDLE output, HANDLE
 
 class Deadline {
 public:
-    Deadline(HANDLE job, DWORD milliseconds) : stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    Deadline(HANDLE job, DWORD milliseconds, std::shared_ptr<wani::host::Cancellation> cancellation = nullptr,
+        bool interrupt_io = true) : stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
     {
         check(static_cast<bool>(stop_), "Cannot create deadline event");
         HANDLE thread = nullptr;
         check(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
             &thread, THREAD_TERMINATE, FALSE, 0) != 0, "Cannot acquire broker thread handle");
         thread_.reset(thread);
-        watcher_ = std::thread([this, job, milliseconds] {
-            if (WaitForSingleObject(stop_.get(), milliseconds) == WAIT_TIMEOUT) {
-                expired_.store(true);
-                TerminateJobObject(job, 15);
+        watcher_ = std::thread([this, job, milliseconds, cancellation = std::move(cancellation), interrupt_io] {
+            const auto deadline = GetTickCount64() + milliseconds;
+            for (;;) {
+                if (WaitForSingleObject(stop_.get(), 10) != WAIT_TIMEOUT) return;
+                const bool cancelled = cancellation && cancellation->cancelled();
+                const bool expired = GetTickCount64() >= deadline;
+                if (!cancelled && !expired) continue;
+                expired_.store(expired);
+                if (expired && cancellation) cancellation->cancel(15);
+                TerminateJobObject(job, cancelled ? cancellation->code() : 15);
                 // Cancellation must cover a request that starts just after a
                 // previous cancellation. Keep cancelling until the owner stops.
-                do { CancelSynchronousIo(thread_.get()); }
+                do { if (interrupt_io) CancelSynchronousIo(thread_.get()); }
                 while (WaitForSingleObject(stop_.get(), 10) == WAIT_TIMEOUT);
+                return;
             }
         });
     }
@@ -289,6 +300,72 @@ private:
     UniqueHandle stop_, thread_;
     std::thread watcher_;
 };
+
+struct ConsoleTarget {
+    HANDLE events[2];
+    ConsoleTarget* next = nullptr;
+};
+SRWLOCK console_targets_lock = SRWLOCK_INIT;
+ConsoleTarget* console_targets = nullptr;
+
+BOOL WINAPI forward_console_event(DWORD event)
+{
+    return wani::host::ConsoleEvents::broadcast(event);
+}
+
+}
+namespace wani::host {
+struct ConsoleEvents::State {
+    State()
+    {
+        first_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        second_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        check(first_ && second_, "Cannot create console event channel");
+        target_.events[0] = first_.get();
+        target_.events[1] = second_.get();
+        AcquireSRWLockExclusive(&console_targets_lock);
+        const bool registered = console_targets || SetConsoleCtrlHandler(forward_console_event, TRUE);
+        if (registered) { target_.next = console_targets; console_targets = &target_; }
+        ReleaseSRWLockExclusive(&console_targets_lock);
+        check(registered, "Cannot register console event source");
+    }
+    ~State()
+    {
+        AcquireSRWLockExclusive(&console_targets_lock);
+        auto** link = &console_targets;
+        while (*link != &target_) link = &(*link)->next;
+        *link = target_.next;
+        if (!console_targets) SetConsoleCtrlHandler(forward_console_event, FALSE);
+        ReleaseSRWLockExclusive(&console_targets_lock);
+    }
+    void transfer(HANDLE process, std::uint64_t (&events)[2]) const
+    {
+        for (unsigned i = 0; i < 2; ++i) {
+            HANDLE remote = nullptr;
+            check(DuplicateHandle(GetCurrentProcess(), target_.events[i], process, &remote,
+                SYNCHRONIZE, FALSE, 0) != 0, "Cannot transfer console event channel");
+            events[i] = reinterpret_cast<std::uintptr_t>(remote);
+        }
+    }
+    UniqueHandle first_, second_;
+    ConsoleTarget target_{};
+};
+
+ConsoleEvents::ConsoleEvents() : state_(std::make_unique<State>()) {}
+ConsoleEvents::~ConsoleEvents() = default;
+void ConsoleEvents::transfer(void* process, std::uint64_t (&events)[2]) const { state_->transfer(process, events); }
+bool ConsoleEvents::broadcast(std::uint32_t event)
+{
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return false;
+    AcquireSRWLockShared(&console_targets_lock);
+    const bool handled = console_targets != nullptr;
+    for (auto* target = console_targets; target; target = target->next)
+        SetEvent(target->events[event == CTRL_BREAK_EVENT]);
+    ReleaseSRWLockShared(&console_targets_lock);
+    return handled;
+}
+}
+namespace {
 
 std::filesystem::path sibling(const wchar_t* name)
 {
@@ -330,7 +407,26 @@ struct Pipe {
 }
 
 namespace wani::host {
-CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms, bool code_module)
+struct ProcessGroup::State {
+    UniqueHandle job;
+    State(std::uint64_t bytes, std::uint32_t processes) : job(limited_job(static_cast<SIZE_T>(bytes), processes)) {}
+};
+ProcessGroup::ProcessGroup(std::uint64_t bytes, std::uint32_t processes)
+    : state_(std::make_unique<State>(bytes, processes)) {}
+ProcessGroup::~ProcessGroup() = default;
+void* ProcessGroup::native_handle() const { return state_->job.get(); }
+ProcessGroupStats ProcessGroup::statistics() const
+{
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+    check(QueryInformationJobObject(state_->job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits), nullptr) &&
+        QueryInformationJobObject(state_->job.get(), JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), nullptr),
+        "Cannot query process-family job accounting");
+    return {limits.JobMemoryLimit, limits.PeakJobMemoryUsed, accounting.TotalProcesses, accounting.ActiveProcesses};
+}
+
+CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms, bool code_module,
+    std::shared_ptr<Cancellation> cancellation, std::shared_ptr<ProcessGroup> group)
 {
     check(!module.empty() && module.size() <= max_module_bytes, "Module size is outside the supported range");
     const auto compiler = sibling(L"wani-aot.exe");
@@ -345,9 +441,10 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
 
     HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
     HANDLE job_handle = job.get();
+    HANDLE jobs[]{group ? group->native_handle() : nullptr, job_handle};
     LaunchAttributes launch_attributes(2);
     launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
-    launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
+    launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, group ? jobs : &job_handle, group ? sizeof(jobs) : sizeof(job_handle));
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -367,7 +464,7 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
     input.read.reset();
     output.write.reset();
     diagnostics.reset();
-    Deadline deadline(job.get(), timeout_ms);
+    Deadline deadline(job.get(), timeout_ms, std::move(cancellation));
 
     const bool sent = wani::send(input.write.get(), module.data(), static_cast<std::uint32_t>(module.size()));
     input.write.reset();
@@ -391,16 +488,29 @@ CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_
     DWORD code = 1;
     check(GetExitCodeProcess(child.process.get(), &code) && !code && has_width && !guest.artifact.empty(),
         "AOT compilation failed");
+    guest.creates_processes = (guest.address_bits & 0x100) != 0;
+    guest.address_bits &= ~0x100u;
     check(guest.address_bits == 32 || guest.address_bits == 64, "Invalid AOT address width");
     return guest;
 }
 
 struct TranslationCompiler::State {
-    Pipe input{true}, output{false};
+    Pipe input{true}, output{false}, diagnostics{false};
     UniqueHandle job;
     std::optional<Child> child;
+    std::string errors;
+    std::thread error_reader;
+    std::shared_ptr<Cancellation> cancellation;
+    ~State()
+    {
+        if (job) TerminateJobObject(job.get(), 15);
+        child.reset();
+        if (error_reader.joinable()) error_reader.join();
+    }
     State(const std::filesystem::path& compiler, const std::filesystem::path& model,
-        const std::filesystem::path& cache, std::uint32_t address_bits)
+        const std::filesystem::path& cache, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancel,
+        const std::shared_ptr<ProcessGroup>& group)
+        : cancellation(std::move(cancel))
     {
         auto quote = [](const std::wstring& input) {
             std::wstring result = L"\"";
@@ -417,16 +527,13 @@ struct TranslationCompiler::State {
         };
         auto command = quote(compiler.wstring()) + L" serve-binary " + quote(model.wstring()) + L" " +
             quote(cache.wstring()) + (address_bits == 64 ? L" wani-native64" : L" standard32");
-        HANDLE error_handle = nullptr;
-        check(DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_ERROR_HANDLE), GetCurrentProcess(),
-            &error_handle, 0, TRUE, DUPLICATE_SAME_ACCESS) != 0, "Cannot inherit translator diagnostics");
-        UniqueHandle diagnostics(error_handle);
         job = limited_job(4ull * 1024 * 1024 * 1024, 16);
-        HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.get()};
+        HANDLE inherited[]{input.read.get(), output.write.get(), diagnostics.write.get()};
         HANDLE job_handle = job.get();
+        HANDLE jobs[]{group ? group->native_handle() : nullptr, job_handle};
         LaunchAttributes launch_attributes(2);
         launch_attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited));
-        launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle));
+        launch_attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, group ? jobs : &job_handle, group ? sizeof(jobs) : sizeof(job_handle));
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -443,27 +550,71 @@ struct TranslationCompiler::State {
         child->thread.reset();
         input.read.reset();
         output.write.reset();
+        diagnostics.write.reset();
+        error_reader = std::thread([this] {
+            char buffer[4096];
+            DWORD bytes;
+            while (ReadFile(diagnostics.read.get(), buffer, sizeof(buffer), &bytes, nullptr) && bytes)
+                errors.append(buffer, (std::min)(static_cast<std::size_t>(bytes), 32768 - errors.size()));
+        });
     }
 };
 
 TranslationCompiler::TranslationCompiler(const std::filesystem::path& compiler, const std::filesystem::path& model,
-    const std::filesystem::path& cache, std::uint32_t address_bits)
-    : state_(std::make_unique<State>(compiler, model, cache, address_bits)) {}
+    const std::filesystem::path& cache, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancellation,
+    std::shared_ptr<ProcessGroup> group)
+    : state_(std::make_unique<State>(compiler, model, cache, address_bits, std::move(cancellation), group)) {}
 TranslationCompiler::~TranslationCompiler() = default;
 
 std::vector<unsigned char> TranslationCompiler::compile(const unsigned char* request,
     std::uint32_t request_bytes, std::uint32_t timeout_ms)
 {
     check(request_bytes > 0 && request_bytes <= 32768, "Invalid translation request length");
-    Deadline deadline(state_->job.get(), timeout_ms);
+    Deadline deadline(state_->job.get(), timeout_ms, state_->cancellation);
     check(wani::send(state_->input.write.get(), &request_bytes, sizeof(request_bytes)) &&
         wani::send(state_->input.write.get(), request, request_bytes), "Cannot send the translation request");
+    auto module = response();
+    check(!deadline.expired(), "Host translation deadline exceeded");
+    return module;
+}
+
+std::vector<unsigned char> TranslationCompiler::compile_image(const std::vector<unsigned char>& image,
+    std::string_view name, std::uint32_t timeout_ms)
+{
+    check(!image.empty() && image.size() <= max_module_bytes - 1028 && !name.empty() && name.size() <= 1024,
+        "Invalid child image request size");
+    Deadline deadline(state_->job.get(), timeout_ms, state_->cancellation);
+    const auto length = 0x80000000u | static_cast<std::uint32_t>(4 + name.size() + image.size());
+    const auto name_bytes = static_cast<std::uint32_t>(name.size());
+    check(wani::send(state_->input.write.get(), &length, sizeof(length)) &&
+        wani::send(state_->input.write.get(), &name_bytes, sizeof(name_bytes)) &&
+        wani::send(state_->input.write.get(), name.data(), name_bytes) &&
+        wani::send(state_->input.write.get(), image.data(), static_cast<std::uint32_t>(image.size())),
+        "Cannot send the child image request");
+    auto module = response();
+    check(!deadline.expired(), "Child image compilation deadline exceeded");
+    return module;
+}
+
+std::vector<unsigned char> TranslationCompiler::response()
+{
     std::uint32_t bytes = 0;
-    check(wani::receive(state_->output.read.get(), &bytes, sizeof(bytes)), "Cannot read the translation response");
+    if (!wani::receive(state_->output.read.get(), &bytes, sizeof(bytes))) {
+        if (state_->error_reader.joinable()) state_->error_reader.join();
+        DWORD code = 0;
+        GetExitCodeProcess(state_->child->process.get(), &code);
+        throw std::runtime_error("Cannot read the translation response (compiler exit " + std::to_string(code) + "): " + state_->errors);
+    }
+    if (bytes & 0x80000000u) {
+        bytes &= 0x7fffffffu;
+        check(bytes > 0 && bytes <= 32768, "Invalid translation error length");
+        std::string message(bytes, '\0');
+        check(wani::receive(state_->output.read.get(), message.data(), bytes), "Cannot read the translation error");
+        throw std::runtime_error("Host translation failed: " + message);
+    }
     check(bytes > 0 && bytes <= max_module_bytes, "Translated module exceeds the input limit");
     std::vector<unsigned char> module(bytes);
     check(wani::receive(state_->output.read.get(), module.data(), bytes), "Cannot read translated code");
-    check(!deadline.expired(), "Host translation deadline exceeded");
     return module;
 }
 
@@ -522,7 +673,13 @@ struct Worker::State {
     std::optional<Child> child;
     // Destroy cancellation before the child and its job, including on errors.
     std::optional<Deadline> deadline;
-    explicit State(std::uint32_t timeout_ms, std::uint32_t address_bits)
+    ConsoleEvents console;
+    std::uint64_t console_handles[2]{};
+    std::shared_ptr<Cancellation> cancellation;
+    ULONGLONG deadline_at;
+    explicit State(std::uint32_t timeout_ms, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancel,
+        const std::shared_ptr<ProcessGroup>& group)
+        : cancellation(std::move(cancel)), deadline_at(GetTickCount64() + timeout_ms)
     {
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, FALSE};
         HANDLE first = nullptr, second = nullptr;
@@ -536,17 +693,29 @@ struct Worker::State {
         check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
         job = limited_job(512 * 1024 * 1024);
         child.emplace(launch(sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe").wstring(),
-            response_read.get(), request_write.get(), job.get(), address_bits == 32));
+            response_read.get(), request_write.get(), job.get(), address_bits == 32, group ? group->native_handle() : nullptr));
+        console.transfer(child->process.get(), console_handles);
         request_write.reset();
         response_read.reset();
-        deadline.emplace(job.get(), timeout_ms);
+        deadline.emplace(job.get(), timeout_ms, cancellation, false);
         check(NtResumeThread(child->thread.get(), nullptr) >= 0, "Cannot resume native worker");
         child->thread.reset();
     }
 };
 
-Worker::Worker(std::uint32_t timeout_ms, std::uint32_t address_bits) : state_(std::make_unique<State>(timeout_ms, address_bits)) {}
+Worker::Worker(std::uint32_t timeout_ms, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancellation,
+    std::shared_ptr<ProcessGroup> group)
+    : state_(std::make_unique<State>(timeout_ms, address_bits, std::move(cancellation), group)) {}
 Worker::~Worker() = default;
+void Worker::bind_service_thread()
+{
+    state_->deadline.reset();
+    const auto now = GetTickCount64();
+    const auto remaining = state_->deadline_at > now ? state_->deadline_at - now : 1;
+    state_->deadline.emplace(state_->job.get(), static_cast<DWORD>(remaining), state_->cancellation);
+}
+std::uint32_t Worker::process_id() const { return GetProcessId(state_->child->process.get()); }
+void Worker::terminate(std::uint32_t code) const { TerminateJobObject(state_->job.get(), code); }
 bool Worker::receive(void* buffer, std::uint32_t length) const
 {
     return wani::receive(state_->request_read.get(), buffer, length);
@@ -554,6 +723,10 @@ bool Worker::receive(void* buffer, std::uint32_t length) const
 bool Worker::send(const void* buffer, std::uint32_t length) const
 {
     return wani::send(state_->response_write.get(), buffer, length);
+}
+void Worker::console_events(std::uint64_t (&events)[2]) const
+{
+    std::copy(std::begin(state_->console_handles), std::end(state_->console_handles), events);
 }
 std::uint32_t Worker::grant_read_only_section(const Object& section, std::uint64_t& worker_handle) const
 {

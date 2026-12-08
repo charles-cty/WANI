@@ -246,6 +246,7 @@ uint32_t wani_initialize_guest(void)
     argument_count = count;
     wani_crt_initialize();
     startup_initialized = TRUE;
+    wani_console_ready();
     __wasm_call_ctors();
     return count;
 }

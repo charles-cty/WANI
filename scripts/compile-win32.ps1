@@ -27,7 +27,7 @@ $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 $maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }
 $linkFlags = @('-m', "wasm$AddressBits", '--no-entry', '--export=wani_main', '--export-memory',
     '--export=__wasm_call_ctors',
-    '--shared-memory', '--import-memory=wani_v6,memory', '--export-table', "--max-memory=$maximumMemory",
+    '--shared-memory', '--import-memory=wani_v6,memory', '--export-table', '--table-base=2', "--max-memory=$maximumMemory",
     '--export-if-defined=wani_thread_start', '--export=__stack_pointer',
     '--export=__wasm_init_tls', '--export=__tls_size', '--export=__tls_align',
     '--global-base=65536', '--no-stack-first', '-z', 'stack-size=65536')

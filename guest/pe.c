@@ -1,6 +1,102 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "pe.h"
+#include "consoleapi.h"
+#include "wincon.h"
+#include "winnls.h"
+
+typedef struct PeControlHandler {
+    uint64_t address;
+    struct PeControlHandler* next;
+} PeControlHandler;
+static RTL_CRITICAL_SECTION pe_control_lock = {.LockCount = -1};
+static wani_pe_control_executor control_executor;
+static PeControlHandler* control_handlers;
+static BOOL control_bridge_registered;
+
+void wani_pe_shutdown_controls(void)
+{
+    wani_console_shutdown();
+    RtlEnterCriticalSection(&pe_control_lock);
+    while (control_handlers) {
+        PeControlHandler* handler = control_handlers;
+        control_handlers = handler->next;
+        RtlFreeHeap(GetProcessHeap(), 0, handler);
+    }
+    control_executor = (wani_pe_control_executor){0};
+    RtlLeaveCriticalSection(&pe_control_lock);
+}
+
+uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* executor)
+{
+    if (!executor || executor->version != 1 || (executor->address_bits != 32 && executor->address_bits != 64) ||
+        !executor->thread_enter || !executor->invoke || !executor->thread_leave) return ERROR_INVALID_PARAMETER;
+    RtlEnterCriticalSection(&pe_control_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &pe_control_lock;
+    if (control_executor.invoke) return ERROR_ALREADY_INITIALIZED;
+    control_executor = *executor;
+    return ERROR_SUCCESS;
+}
+
+static BOOL WINAPI pe_control_dispatch(DWORD event)
+{
+    RtlEnterCriticalSection(&pe_control_lock);
+    SIZE_T count = 0;
+    for (PeControlHandler* h = control_handlers; h; h = h->next) ++count;
+    uint64_t* addresses = count ? RtlAllocateHeap(GetProcessHeap(), 0, count * sizeof(uint64_t)) : NULL;
+    if (count && !addresses) { RtlLeaveCriticalSection(&pe_control_lock); ExitProcess(ERROR_NOT_ENOUGH_MEMORY); }
+    SIZE_T i = 0;
+    for (PeControlHandler* h = control_handlers; h; h = h->next) addresses[i++] = h->address;
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (!count) return FALSE;
+    void* thread_context = NULL;
+    uint32_t status = executor.thread_enter(executor.context, &thread_context);
+    BOOL handled = FALSE;
+    if (!status) {
+        const uint64_t arguments[] = {event};
+        const uint8_t widths[] = {4};
+        for (i = 0; i < count && !handled; ++i) {
+            uint64_t result = 0;
+            status = executor.invoke(thread_context, addresses[i], arguments, widths, 1, &result);
+            if (status) break;
+            handled = (DWORD)result != 0;
+        }
+        executor.thread_leave(thread_context);
+    }
+    RtlFreeHeap(GetProcessHeap(), 0, addresses);
+    if (status) ExitProcess(status);
+    return handled;
+}
+
+static uint64_t pe_control(wani_pe_context* context, const uint64_t* args)
+{
+    if (!args[0]) return SetConsoleCtrlHandler(NULL, (BOOL)args[1]);
+    RtlEnterCriticalSection(&pe_control_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &pe_control_lock;
+    if (!control_executor.invoke || control_executor.address_bits != context->address_bits) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (!control_bridge_registered) {
+        if (!SetConsoleCtrlHandler(pe_control_dispatch, TRUE)) return FALSE;
+        control_bridge_registered = TRUE;
+    }
+    if (args[1]) {
+        PeControlHandler* h = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*h));
+        if (!h) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+        *h = (PeControlHandler){args[0], control_handlers};
+        control_handlers = h;
+        return TRUE;
+    }
+    PeControlHandler** link = &control_handlers;
+    while (*link && (*link)->address != args[0]) link = &(*link)->next;
+    if (!*link) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    PeControlHandler* h = *link;
+    *link = h->next;
+    RtlFreeHeap(GetProcessHeap(), 0, h);
+    return TRUE;
+}
 
 static HANDLE pe_handle(const wani_pe_context* context, uint64_t value)
 {
@@ -128,6 +224,37 @@ static uint64_t pe_copy(wani_pe_context* context, const uint64_t* a)
     Progress progress = {context, a[2], a[3]};
     return CopyFileExW((const WCHAR*)(uintptr_t)a[0], (const WCHAR*)(uintptr_t)a[1],
         a[2] ? pe_progress : NULL, &progress, (BOOL*)(uintptr_t)a[4], (DWORD)a[5]);
+}
+
+static uint64_t pe_mapping(wani_pe_context* context, const uint64_t* a)
+{
+    SECURITY_ATTRIBUTES temporary, *attributes = (void*)(uintptr_t)a[1];
+    if (attributes && context->address_bits == 32) {
+        const uint32_t* source = (void*)(uintptr_t)a[1];
+        if (source[0] != 12) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+        temporary = (SECURITY_ATTRIBUTES){sizeof(temporary), (void*)(uintptr_t)source[1], source[2]};
+        attributes = &temporary;
+    }
+    return (uintptr_t)CreateFileMappingA(pe_handle(context, a[0]), attributes, (DWORD)a[2],
+        (DWORD)a[3], (DWORD)a[4], (const char*)(uintptr_t)a[5]);
+}
+
+static uint64_t pe_format(wani_pe_context* context, const uint64_t* a, BOOL wide)
+{
+    const DWORD flags = (DWORD)a[0];
+    if ((flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) && !a[4]) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    void* allocated = NULL;
+    void* output = flags & FORMAT_MESSAGE_ALLOCATE_BUFFER ? &allocated : (void*)(uintptr_t)a[4];
+    const DWORD result = wani_format_message_pe(flags, (void*)(uintptr_t)a[1],
+        (DWORD)a[2], (DWORD)a[3], output, (DWORD)a[5], (uintptr_t)a[6], context->address_bits, wide);
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
+        if (context->address_bits == 32) {
+            if ((uintptr_t)allocated > UINT32_MAX) { LocalFree(allocated); SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+            const uint32_t pointer = (uint32_t)(uintptr_t)allocated;
+            memcpy((void*)(uintptr_t)a[4], &pointer, sizeof(pointer));
+        } else memcpy((void*)(uintptr_t)a[4], &allocated, sizeof(allocated));
+    }
+    return result;
 }
 
 #define WANI_PE_EXPORT(name, result, behavior, parameters, expression) \

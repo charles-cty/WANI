@@ -1,0 +1,236 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "wine-host.h"
+
+typedef struct ChildReference {
+    struct ChildReference* next;
+    uint32_t id;
+    unsigned references;
+} ChildReference;
+static RTL_CRITICAL_SECTION child_lock = {.LockCount = -1};
+static ChildReference* children;
+
+static RTL_CRITICAL_SECTION* lock_children(void)
+{
+    RtlEnterCriticalSection(&child_lock);
+    return &child_lock;
+}
+static ChildReference* find_child(uint32_t id)
+{
+    for (ChildReference* child = children; child; child = child->next) if (child->id == id) return child;
+    return NULL;
+}
+static NTSTATUS reference_child(const void* context, uint32_t* id)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+    ChildReference* child = find_child(*(const uint32_t*)context);
+    if (!child) return STATUS_INVALID_HANDLE;
+    ++child->references;
+    *id = child->id;
+    return STATUS_SUCCESS;
+}
+NTSTATUS wani_child_close(uint32_t id)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+    ChildReference** link = &children;
+    while (*link && (*link)->id != id) link = &(*link)->next;
+    if (!*link) return STATUS_INVALID_HANDLE;
+    ChildReference* child = *link;
+    if (!--child->references) {
+        const NTSTATUS status = (NTSTATUS)wani_process_close(id);
+        if (status) return status;
+        *link = child->next;
+        RtlFreeHeap(GetProcessHeap(), 0, child);
+    }
+    return STATUS_SUCCESS;
+}
+BOOL wani_is_child(HANDLE handle, BOOL thread)
+{
+    uint32_t id;
+    return !wani_object_id(handle, thread ? WANI_OBJECT_CHILD_THREAD : WANI_OBJECT_CHILD_PROCESS, 0, &id);
+}
+NTSTATUS wani_child_query(HANDLE handle, BOOL thread, ACCESS_MASK access, wani_process_state* state)
+{
+    uint32_t id;
+    NTSTATUS status = wani_object_id(handle, thread ? WANI_OBJECT_CHILD_THREAD : WANI_OBJECT_CHILD_PROCESS, access, &id);
+    if (status) return status;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+    return find_child(id) ? (NTSTATUS)wani_process_query(id, state) : STATUS_INVALID_HANDLE;
+}
+NTSTATUS wani_child_resume(HANDLE handle, ULONG* previous)
+{
+    uint32_t id, count;
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_CHILD_THREAD, THREAD_SUSPEND_RESUME, &id);
+    if (status) return status;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+    if (!find_child(id)) return STATUS_INVALID_HANDLE;
+    status = (NTSTATUS)wani_process_resume(id, &count);
+    if (!status && previous) *previous = count;
+    return status;
+}
+NTSTATUS wani_child_terminate(HANDLE handle, ULONG code)
+{
+    uint32_t id;
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_CHILD_PROCESS, PROCESS_TERMINATE, &id);
+    if (status) return status;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+    return find_child(id) ? (NTSTATUS)wani_process_terminate(id, code) : STATUS_INVALID_HANDLE;
+}
+NTSTATUS wani_child_wait(HANDLE handle, BOOL thread, const LARGE_INTEGER* timeout)
+{
+    LARGE_INTEGER deadline;
+    if (timeout) {
+        deadline = *timeout;
+        if (timeout->QuadPart < 0) {
+            LARGE_INTEGER now;
+            NtQuerySystemTime(&now);
+            deadline.QuadPart = timeout->QuadPart == INT64_MIN || now.QuadPart > INT64_MAX + timeout->QuadPart ?
+                INT64_MAX : now.QuadPart - timeout->QuadPart;
+        }
+    }
+    for (;;) {
+        wani_process_state state;
+        NTSTATUS status = wani_child_query(handle, thread, SYNCHRONIZE, &state);
+        if (status) return status;
+        if (state.complete) return STATUS_SUCCESS;
+        LARGE_INTEGER delay = {.QuadPart = -10000};
+        if (timeout) {
+            LARGE_INTEGER now;
+            NtQuerySystemTime(&now);
+            if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
+            if (deadline.QuadPart - now.QuadPart < -delay.QuadPart) delay.QuadPart = now.QuadPart - deadline.QuadPart;
+        }
+        status = NtDelayExecution(FALSE, &delay);
+        if (status) return status;
+    }
+}
+
+static const WCHAR* parameter_text(const RTL_USER_PROCESS_PARAMETERS* parameters, const UNICODE_STRING* text)
+{
+    if (!text->Buffer) return NULL;
+    return parameters->Flags & PROCESS_PARAMS_FLAG_NORMALIZED ? text->Buffer :
+        (const WCHAR*)((const unsigned char*)parameters + (uintptr_t)text->Buffer);
+}
+static BOOL valid_attributes(const OBJECT_ATTRIBUTES* attributes)
+{
+    return !attributes || (attributes->Length == sizeof(*attributes) && !attributes->ObjectName &&
+        !attributes->RootDirectory && !attributes->SecurityDescriptor && !attributes->SecurityQualityOfService &&
+        !(attributes->Attributes & ~OBJ_INHERIT));
+}
+
+static void free_inheritance(unsigned char** data)
+{
+    RtlFreeHeap(GetProcessHeap(), 0, *data);
+}
+
+NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK process_access,
+    ACCESS_MASK thread_access, OBJECT_ATTRIBUTES* process_attributes, OBJECT_ATTRIBUTES* thread_attributes,
+    ULONG process_flags, ULONG thread_flags, RTL_USER_PROCESS_PARAMETERS* parameters,
+    PS_CREATE_INFO* information, PS_ATTRIBUTE_LIST* attributes)
+{
+    if (!process || !thread || !parameters || !information) return STATUS_ACCESS_VIOLATION;
+    if (information->Size != sizeof(*information) || information->State != PsCreateInitialState)
+        return STATUS_INVALID_PARAMETER;
+    if (!valid_attributes(process_attributes) || !valid_attributes(thread_attributes)) return STATUS_INVALID_PARAMETER;
+    if ((process_flags & ~PROCESS_CREATE_FLAGS_INHERIT_HANDLES) ||
+        (thread_flags & ~THREAD_CREATE_FLAGS_CREATE_SUSPENDED)) return STATUS_NOT_SUPPORTED;
+    if ((process_access & ~PROCESS_ALL_ACCESS) || (thread_access & ~THREAD_ALL_ACCESS)) return STATUS_ACCESS_DENIED;
+    if (process_access & PROCESS_QUERY_INFORMATION) process_access |= PROCESS_QUERY_LIMITED_INFORMATION;
+    if (thread_access & THREAD_QUERY_INFORMATION) thread_access |= THREAD_QUERY_LIMITED_INFORMATION;
+    UNICODE_STRING image = parameters->ImagePathName;
+    const WCHAR* image_text = parameter_text(parameters, &image);
+    CLIENT_ID* client = NULL;
+    SIZE_T* client_size = NULL;
+    const HANDLE* handle_list = NULL;
+    SIZE_T handle_count = 0;
+    if (attributes) {
+        const SIZE_T header = offsetof(PS_ATTRIBUTE_LIST, Attributes);
+        if (attributes->TotalLength < header || (attributes->TotalLength - header) % sizeof(PS_ATTRIBUTE) ||
+            attributes->TotalLength > header + 16 * sizeof(PS_ATTRIBUTE)) return STATUS_INVALID_PARAMETER;
+        for (SIZE_T i = 0; i < (attributes->TotalLength - header) / sizeof(PS_ATTRIBUTE); ++i) {
+            PS_ATTRIBUTE* item = &attributes->Attributes[i];
+            if (item->Attribute == PS_ATTRIBUTE_CLIENT_ID) {
+                if (client || item->Size != sizeof(*client) || !item->ValuePtr) return STATUS_INVALID_PARAMETER;
+                client = item->ValuePtr;
+                client_size = item->ReturnLength;
+            } else if (item->Attribute == PS_ATTRIBUTE_IMAGE_NAME) {
+                if (!item->ValuePtr || !item->Size || item->Size > UINT16_MAX || (item->Size & 1)) return STATUS_INVALID_PARAMETER;
+                image_text = item->ValuePtr;
+                image.Length = image.MaximumLength = item->Size;
+            } else if (item->Attribute == PS_ATTRIBUTE_HANDLE_LIST) {
+                if (handle_list || !item->Size || item->Size % sizeof(HANDLE) || !item->ValuePtr ||
+                    item->Size / sizeof(HANDLE) > 4096 || !(process_flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES))
+                    return STATUS_INVALID_PARAMETER;
+                handle_list = item->ValuePtr;
+                handle_count = item->Size / sizeof(HANDLE);
+            } else return STATUS_NOT_SUPPORTED;
+        }
+    }
+    const UNICODE_STRING* strings[] = {&image, &parameters->CommandLine, &parameters->CurrentDirectory.DosPath};
+    const WCHAR* values[] = {image_text, parameter_text(parameters, &parameters->CommandLine),
+        parameter_text(parameters, &parameters->CurrentDirectory.DosPath)};
+    uint64_t bytes = sizeof(wani_process_start);
+    for (unsigned i = 0; i < ARRAYSIZE(strings); ++i) {
+        if ((strings[i]->Length & 1) || strings[i]->Length > strings[i]->MaximumLength ||
+            (strings[i]->Length && !values[i])) return STATUS_INVALID_PARAMETER;
+        bytes += strings[i]->Length;
+    }
+    if (!image.Length) return STATUS_INVALID_PARAMETER;
+    static const WCHAR empty[2];
+    const WCHAR* environment = parameters->Environment ? parameters->Environment : empty;
+    SIZE_T units = 0;
+    while (units + 1 < WANI_MAX_ENVIRONMENT_BYTES / sizeof(WCHAR) && (environment[units] || environment[units + 1])) ++units;
+    if (units + 1 == WANI_MAX_ENVIRONMENT_BYTES / sizeof(WCHAR)) return STATUS_NAME_TOO_LONG;
+    const SIZE_T environment_bytes = (units + 2) * sizeof(WCHAR);
+    bytes += environment_bytes;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* inheritance_lock = wani_inheritance_lock();
+    __attribute__((cleanup(free_inheritance))) unsigned char* inherited = NULL;
+    ULONG inherited_bytes;
+    NTSTATUS status = wani_inheritance_pack((process_flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES) && !handle_list,
+        handle_list, handle_count, parameters, &inherited, &inherited_bytes);
+    if (status) return status;
+    bytes += inherited_bytes;
+    if (bytes > WANI_MAX_TRANSFER_BYTES) return STATUS_NAME_TOO_LONG;
+    unsigned char* request = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
+    if (!request) return STATUS_NO_MEMORY;
+    const wani_process_start header = {sizeof(header), !!(thread_flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED),
+        image.Length, parameters->CommandLine.Length, parameters->CurrentDirectory.DosPath.Length,
+        environment_bytes, inherited_bytes};
+    memcpy(request, &header, sizeof(header));
+    unsigned char* cursor = request + sizeof(header);
+    for (unsigned i = 0; i < ARRAYSIZE(strings); ++i) {
+        if (strings[i]->Length) memcpy(cursor, values[i], strings[i]->Length);
+        cursor += strings[i]->Length;
+    }
+    memcpy(cursor, environment, environment_bytes);
+    memcpy(cursor + environment_bytes, inherited, inherited_bytes);
+    ChildReference* reference = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*reference));
+    if (!reference) { RtlFreeHeap(GetProcessHeap(), 0, request); return STATUS_NO_MEMORY; }
+    wani_process_created child;
+    status = (NTSTATUS)wani_process_spawn(request, bytes, &child);
+    RtlFreeHeap(GetProcessHeap(), 0, request);
+    if (status) { RtlFreeHeap(GetProcessHeap(), 0, reference); return status; }
+    {
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
+        *reference = (ChildReference){children, child.handle, 1};
+        children = reference;
+    }
+    HANDLE process_handle = NULL, thread_handle = NULL;
+    status = wani_create_object(WANI_OBJECT_CHILD_PROCESS, 0, process_access,
+        process_attributes ? process_attributes->Attributes : 0, reference_child, &child.handle, NULL, &process_handle);
+    if (!status) status = wani_create_object(WANI_OBJECT_CHILD_THREAD, 0, thread_access,
+        thread_attributes ? thread_attributes->Attributes : 0, reference_child, &child.handle, NULL, &thread_handle);
+    if (status) {
+        wani_process_terminate(child.handle, ERROR_NOT_ENOUGH_MEMORY);
+        if (process_handle) NtClose(process_handle);
+    } else {
+        *process = process_handle;
+        *thread = thread_handle;
+        information->State = PsCreateSuccess;
+        memset(&information->SuccessState, 0, sizeof(information->SuccessState));
+        information->SuccessState.CurrentParameterFlags = parameters->Flags;
+        if (client) *client = (CLIENT_ID){ULongToHandle(child.process_id), ULongToHandle(child.thread_id)};
+        if (client_size) *client_size = sizeof(CLIENT_ID);
+    }
+    wani_child_close(child.handle);
+    return status;
+}

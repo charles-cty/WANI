@@ -13,6 +13,21 @@ typedef struct {
     uint32_t callback_status;
 } wani_pe_context;
 
+/* Process-lifetime executor. Each asynchronous event gets fresh machine state
+ * on the calling guest control thread. thread_enter installs per-thread code
+ * bindings and TEB state; thread_leave releases them after the handler chain. */
+typedef struct {
+    uint32_t version, address_bits;
+    void* context;
+    uint32_t (*thread_enter)(void* process, void** thread);
+    wani_pe_callback invoke;
+    void (*thread_leave)(void* thread);
+} wani_pe_control_executor;
+uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* executor);
+uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* path);
+uint32_t wani_pe_unregister_image(uint64_t base);
+void wani_pe_shutdown_controls(void);
+
 uint64_t wani_pe_abi(void);
 uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id,
     const uint64_t* arguments, uint32_t count, uint64_t* result);

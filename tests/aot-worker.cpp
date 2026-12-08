@@ -35,6 +35,10 @@ extern "C" unsigned char* wani_translation_compile(const unsigned char*, std::si
     return nullptr;
 }
 extern "C" void wani_translation_free(unsigned char*) {}
+extern "C" [[noreturn]] void wani_control_failure(const unsigned char*, std::size_t)
+{
+    wani::host::exit_worker(12);
+}
 
 extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtCreateThreadEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE,
@@ -120,15 +124,56 @@ extern "C" WANI_NOINLINE void worker_main()
 }
 #else
 #include "host/process.hpp"
+#include "host/windows/handle.hpp"
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
+#include <thread>
+
+static int check_console_events()
+{
+    using wani::host::ConsoleEvents;
+    const auto require = [](bool condition) { if (!condition) throw std::runtime_error("Console event grant check failed"); };
+    require(!ConsoleEvents::broadcast(CTRL_C_EVENT));
+    auto first = std::make_unique<ConsoleEvents>();
+    ConsoleEvents second;
+    require(ConsoleEvents::broadcast(CTRL_C_EVENT));
+    std::uint64_t first_grants[2], second_grants[2];
+    first->transfer(GetCurrentProcess(), first_grants);
+    second.transfer(GetCurrentProcess(), second_grants);
+    wani::UniqueHandle first_c(reinterpret_cast<HANDLE>(first_grants[0])), first_break(reinterpret_cast<HANDLE>(first_grants[1]));
+    wani::UniqueHandle second_c(reinterpret_cast<HANDLE>(second_grants[0])), second_break(reinterpret_cast<HANDLE>(second_grants[1]));
+    /* Startup latches retain an event until the receiving worker begins waiting. */
+    require(WaitForSingleObject(first_c.get(), 0) == WAIT_OBJECT_0);
+    require(WaitForSingleObject(second_c.get(), 0) == WAIT_OBJECT_0);
+    require(!SetEvent(first_c.get()) && GetLastError() == ERROR_ACCESS_DENIED);
+    for (unsigned i = 0; i < 3; ++i) require(ConsoleEvents::broadcast(CTRL_C_EVENT));
+    require(WaitForSingleObject(first_c.get(), 0) == WAIT_OBJECT_0 && WaitForSingleObject(first_c.get(), 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(second_c.get(), 0) == WAIT_OBJECT_0 && WaitForSingleObject(second_c.get(), 0) == WAIT_TIMEOUT);
+    first.reset();
+    require(ConsoleEvents::broadcast(CTRL_BREAK_EVENT));
+    require(WaitForSingleObject(first_break.get(), 0) == WAIT_TIMEOUT);
+    require(WaitForSingleObject(second_break.get(), 0) == WAIT_OBJECT_0);
+    require(!ConsoleEvents::broadcast(CTRL_CLOSE_EVENT));
+    /* Subscription shutdown and source delivery use the same lifetime lock. */
+    std::atomic<bool> stop{false};
+    std::thread source([&] { while (!stop.load()) ConsoleEvents::broadcast(CTRL_C_EVENT); });
+    for (unsigned i = 0; i < 100; ++i) { ConsoleEvents temporary; }
+    stop.store(true);
+    source.join();
+    return 0;
+}
 
 int wmain(int argc, wchar_t** argv)
 {
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--console-events") {
+        try { return check_console_events(); }
+        catch (const std::exception& failure) { std::cerr << failure.what() << '\n'; return 1; }
+    }
     if (argc != 4) return 1;
     const std::wstring_view expected(argv[2]);
     const std::wstring_view target(argv[3]);

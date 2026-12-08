@@ -17,7 +17,8 @@ New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $winePaths = @('COPYING.LIB', 'include', 'dlls/kernelbase/file.c', 'dlls/kernelbase/volume.c', 'dlls/kernelbase/memory.c',
     'dlls/kernelbase/process.c', 'dlls/kernelbase/sync.c', 'dlls/kernelbase/kernelbase.h', 'dlls/bcryptprimitives/main.c',
-    'dlls/msvcrt', 'dlls/ucrtbase', 'dlls/ntdll/rtlbitmap.c', 'libs/musl')
+    'dlls/msvcrt', 'dlls/ucrtbase', 'dlls/ntdll/rtlbitmap.c', 'dlls/ntdll/actctx.c',
+    'dlls/ntdll/ntdll_misc.h', 'dlls/ntdll/unixlib.h', 'dlls/ntdll/error.h', 'libs/musl')
 $patchDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine'
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('wani-prepare-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temporary | Out-Null
@@ -26,6 +27,7 @@ try {
     $archive = Join-Path $temporary 'wine.zip'
     git.exe -C $WineDirectory archive --format=zip "--output=$archive" HEAD -- @winePaths
     Expand-Archive -LiteralPath $archive -DestinationPath $OutputDirectory -Force
+    Copy-Item -LiteralPath "$OutputDirectory\dlls\ntdll\error.h" -Destination "$OutputDirectory\include\wani-nt-error-table.h" -Force
 
     # Keep Git from discovering a parent checkout and filtering patch paths.
     $apply = @('-C', $OutputDirectory, "--git-dir=$OutputDirectory\.git", 'apply', '--no-index')

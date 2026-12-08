@@ -7,6 +7,12 @@
 #include <intrin.h>
 #include "aot_platform.hpp"
 #include "vm.hpp"
+#include "host/worker.hpp"
+
+extern "C" void wani_control_stop()
+{
+    wani::host::stop_console_events();
+}
 
 struct TrapContinuation {
     std::uintptr_t pc, sp, fp;
@@ -14,6 +20,7 @@ struct TrapContinuation {
 using TrapHandler = bool (*)(std::uintptr_t, std::uintptr_t, bool, std::uintptr_t, TrapContinuation*);
 
 extern "C" {
+__declspec(dllimport) NTSTATUS NTAPI NtResumeThread(HANDLE, PULONG);
 #ifndef WANI_STANDARD_RUNTIME
 int _fltused = 0x9875;
 #endif
@@ -180,11 +187,11 @@ extern "C" void wani_thread_stack_release(wani::host::GuestVm* vm, std::uintptr_
     if (vm->release(address) < 0) wani_engine_abort();
 }
 
-extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* context, std::uintptr_t* result)
+extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* context, bool suspended, std::uintptr_t* result)
 {
     HANDLE thread = nullptr;
-    const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE, nullptr, current_process(),
-        reinterpret_cast<void*>(entry), context, 0, 0, 0, 0, nullptr);
+    const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE | THREAD_SUSPEND_RESUME, nullptr, current_process(),
+        reinterpret_cast<void*>(entry), context, suspended ? 1 : 0, 0, 0, 0, nullptr);
     if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(thread);
     return status;
 }
@@ -194,6 +201,11 @@ extern "C" NTSTATUS wani_native_thread_wait(std::uintptr_t handle, bool timed, s
     LARGE_INTEGER timeout{};
     timeout.QuadPart = ticks;
     return NtWaitForSingleObject(reinterpret_cast<HANDLE>(handle), FALSE, timed ? &timeout : nullptr);
+}
+
+extern "C" NTSTATUS wani_native_thread_resume(std::uintptr_t handle, std::uint32_t* previous)
+{
+    return NtResumeThread(reinterpret_cast<HANDLE>(handle), reinterpret_cast<PULONG>(previous));
 }
 
 extern "C" void wani_native_thread_close(std::uintptr_t handle)

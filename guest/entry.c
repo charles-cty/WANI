@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wani-sdk.h"
 extern void wani_crt_finish(void);
+extern void wani_console_shutdown(void);
 
 /* WASI-targeted Clang uses separate symbols for the two standard main forms. */
 extern int __main_argc_argv(int, char**) __attribute__((weak));
@@ -13,6 +14,7 @@ uint32_t wani_main(void)
     if (__main_argc_argv) result = (uint32_t)__main_argc_argv((int)count, wani_guest_arguments());
     else if (__main_void) result = (uint32_t)__main_void();
     else __builtin_trap();
+    wani_console_shutdown();
     wani_crt_finish();
     return result;
 }

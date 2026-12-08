@@ -108,6 +108,8 @@ CompiledGuest read_entry(HANDLE file, DATA_BLOB& entropy)
         "Invalid AOT cache payload");
     CompiledGuest result{};
     std::memcpy(&result.address_bits, plain.value.pbData, sizeof(result.address_bits));
+    result.creates_processes = (result.address_bits & 0x100) != 0;
+    result.address_bits &= ~0x100u;
     check(result.address_bits == 32 || result.address_bits == 64, "Invalid cached AOT width");
     result.artifact.assign(plain.value.pbData + sizeof(result.address_bits), plain.value.pbData + plain.value.cbData);
     return result;
@@ -115,7 +117,8 @@ CompiledGuest read_entry(HANDLE file, DATA_BLOB& entropy)
 void store_entry(const std::filesystem::path& path, const CompiledGuest& guest, DATA_BLOB& entropy)
 {
     std::vector<unsigned char> bytes(sizeof(guest.address_bits) + guest.artifact.size());
-    std::memcpy(bytes.data(), &guest.address_bits, sizeof(guest.address_bits));
+    const auto metadata = guest.address_bits | (guest.creates_processes ? 0x100u : 0u);
+    std::memcpy(bytes.data(), &metadata, sizeof(metadata));
     std::memcpy(bytes.data() + sizeof(guest.address_bits), guest.artifact.data(), guest.artifact.size());
     DATA_BLOB input{static_cast<DWORD>(bytes.size()), bytes.data()};
     LocalBytes sealed;

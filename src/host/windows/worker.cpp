@@ -16,10 +16,14 @@ extern "C" __declspec(dllimport) BOOLEAN NTAPI RtlQueryUnbiasedInterruptTime(PUL
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlSystemTimeToLocalTime(const LARGE_INTEGER*, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUTF8ToUnicodeN(PWSTR, ULONG, PULONG, PCCH, ULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUnicodeToUTF8N(PCHAR, ULONG, PULONG, PCWCH, ULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateEvent(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, BOOLEAN);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtSetEvent(HANDLE, PLONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtWaitForMultipleObjects(ULONG, HANDLE*, ULONG, BOOLEAN, const LARGE_INTEGER*);
 bool initialize_heap();
 void destroy_heap();
 
 namespace {
+HANDLE console_events[3]{};
 bool native_modules_only(PEB* peb)
 {
     unsigned images = 0, libraries = 0;
@@ -69,6 +73,29 @@ bool parse_handles(const UNICODE_STRING& command, wani::host::Channel& channel)
 }
 
 namespace wani::host {
+std::uint32_t initialize_console_events(const std::uint64_t (&events)[2])
+{
+    if (!events[0] || !events[1]) return WANI_STATUS_INVALID_HANDLE;
+    HANDLE stop = nullptr;
+    const auto status = NtCreateEvent(&stop, SYNCHRONIZE | EVENT_MODIFY_STATE, nullptr, 0, FALSE);
+    if (status < 0) return static_cast<std::uint32_t>(status);
+    console_events[0] = stop;
+    console_events[1] = reinterpret_cast<HANDLE>(events[0]);
+    console_events[2] = reinterpret_cast<HANDLE>(events[1]);
+    return 0;
+}
+std::uint32_t wait_console_event(std::uint32_t& event)
+{
+    if (!console_events[0]) return 0xc00000bbu;
+    const auto status = NtWaitForMultipleObjects(3, console_events, 1, FALSE, nullptr);
+    if (!status) return 0xc0000120u;
+    if (status == 1 || status == 2) { event = status - 1; return 0; }
+    return static_cast<std::uint32_t>(status);
+}
+std::uint32_t stop_console_events()
+{
+    return console_events[0] ? static_cast<std::uint32_t>(NtSetEvent(console_events[0], nullptr)) : 0;
+}
 bool initialize_worker(Channel& channel)
 {
     const auto peb = reinterpret_cast<PEB*>(__readgsqword(0x60));

@@ -179,6 +179,94 @@ static void lock_tests(const fs::path& root)
         "Metadata-only handle locked a range");
 }
 
+static void inheritance_tests(const fs::path& root)
+{
+    const std::vector<wani::Mount> mounts{{"I:/", root / "input", false}, {"O:/", root / "output", true}};
+    constexpr std::uint32_t words = 4096;
+    {
+        std::ofstream source(root / "input" / "positions", std::ios::binary);
+        for (std::uint32_t i = 0; i < words; ++i) {
+            const auto value = i ^ 0x81378059u;
+            source.write(reinterpret_cast<const char*>(&value), sizeof(value));
+        }
+    }
+    wani::Files parent(mounts, 8, 65536), child(mounts, 8, 3);
+    const auto input = parent.open(0, "I:/positions", WANI_OPEN_READ);
+    const auto output = parent.open(0, "O:/inherited-quota", WANI_CREATE_READ_WRITE);
+    const auto hidden = parent.open(0, "I:/nested/data", WANI_OPEN_READ);
+    require(!input.status && !output.status && !hidden.status, "Cannot open inheritance fixtures");
+    require(child.inherit_from(parent, {input.value, output.value}).status == 0, "Cannot inherit file grants");
+    unsigned char byte;
+    require(child.read(hidden.value, 0, &byte, 1).status == WANI_STATUS_INVALID_HANDLE,
+        "Child obtained an unselected file grant");
+    require(child.write(input.value, 0, "x", 1).status == WANI_STATUS_ACCESS_DENIED,
+        "Inheritance increased file access");
+    require(child.write(output.value, 0, "abc", 3).value == 3 &&
+        child.write(output.value, 0, "x", 1).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Child write partition was bypassed");
+    require(parent.write(output.value, 0, "z", 1).value == 1, "Child exhausted the parent's write partition");
+    std::vector<std::uint32_t> parent_values, child_values;
+    std::atomic<bool> failed{false};
+    std::atomic<unsigned> first_reads{0};
+    const auto consume = [&](wani::Files& files, std::vector<std::uint32_t>& values) {
+        std::uint32_t random = 0x138081u;
+        bool first_read = true;
+        for (;;) {
+            random = random * 1664525u + 1013904223u;
+            std::uint32_t data[9];
+            const auto wanted = 1 + random % 9;
+            const auto result = files.io_read(input.value, WANI_IO_SEQUENTIAL, 0, data, wanted * sizeof(*data));
+            if (first_read) {
+                first_read = false;
+                ++first_reads;
+                while (first_reads != 2) SwitchToThread();
+            }
+            if (result.status == WANI_STATUS_END_OF_FILE) break;
+            if (result.status || !result.value || result.value % sizeof(*data)) { failed = true; break; }
+            values.insert(values.end(), data, data + result.value / sizeof(*data));
+        }
+    };
+    std::thread first(consume, std::ref(parent), std::ref(parent_values));
+    std::thread second(consume, std::ref(child), std::ref(child_values));
+    first.join();
+    second.join();
+    require(!failed && !parent_values.empty() && !child_values.empty() &&
+        parent_values.size() + child_values.size() == words, "Shared position lost or repeated a read");
+    parent_values.insert(parent_values.end(), child_values.begin(), child_values.end());
+    for (auto& value : parent_values) value ^= 0x81378059u;
+    std::sort(parent_values.begin(), parent_values.end());
+    for (std::uint32_t i = 0; i < words; ++i)
+        require(parent_values[i] == i, "Concurrent inherited reads did not partition the source");
+    require(!parent.seek(input.value, 7).status, "Parent seek failed");
+    std::uint64_t position;
+    require(!child.query_file(input.value, WANI_FILE_POSITION, &position).status && position == 7,
+        "Child did not observe the parent position");
+    require(child.io_read(input.value, WANI_IO_AT_UPDATE, 65537, &byte, 1).status == WANI_STATUS_END_OF_FILE &&
+        !parent.query_file(input.value, WANI_FILE_POSITION, &position).status && position == 7,
+        "EOF at an explicit offset changed the shared position");
+    require(!child.io_read(input.value, WANI_IO_AT_UPDATE, 31, &byte, 0).status &&
+        !parent.query_file(input.value, WANI_FILE_POSITION, &position).status && position == 7,
+        "Zero-byte transfer changed the shared position");
+    require(!parent.close(input.value).status && child.io_read(input.value, WANI_IO_SEQUENTIAL, 0, &byte, 1).value == 1,
+        "Parent close invalidated the child's open file");
+    require(!parent.lock_range(output.value, 1, 1, WANI_LOCK_EXCLUSIVE).status &&
+        !child.lock_range(output.value, 1, 1, WANI_UNLOCK).status,
+        "Inherited lock ownership or accounting changed");
+    wani::Files limited(mounts, 1, 3);
+    require(limited.inherit_from(parent, {output.value, hidden.value}).status == WANI_STATUS_TOO_MANY_OPENED_FILES &&
+        limited.read(hidden.value, 0, &byte, 1).status == WANI_STATUS_INVALID_HANDLE,
+        "Failed inheritance changed the child grant table");
+    wani::Files absent_input(mounts, 8, 8, false, false), redirected_input(mounts, 8, 8, true, false);
+    const auto low_file = absent_input.open(0, "I:/positions", WANI_OPEN_READ);
+    require(!low_file.status && !redirected_input.inherit_from(absent_input, {low_file.value}).status,
+        "Cannot inherit low-ID file across different startup stream grants");
+    const auto standards = redirected_input.standard_handles();
+    require(low_file.value != standards.input && low_file.value != standards.output && low_file.value != standards.error,
+        "Inherited file collided with a startup stream ID");
+    require(!redirected_input.read(low_file.value, 0, &byte, 1).status && byte == 0x59,
+        "Low-ID file lost its grant during inheritance");
+}
+
 static void allocation_tests(const fs::path& root)
 {
     constexpr std::uint64_t budget = 65536;
@@ -373,6 +461,7 @@ int main()
         reparse_tests(root);
         share_tests(root);
         lock_tests(root);
+        inheritance_tests(root);
         allocation_tests(root);
         zero_range_tests(root);
         sparse_clear_quota_tests(root);

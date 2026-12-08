@@ -26,12 +26,15 @@ char argument_data[WANI_MAX_ARGUMENT_BYTES];
 char environment_data[WANI_MAX_ENVIRONMENT_BYTES];
 char namespace_data[WANI_MAX_TRANSFER_BYTES];
 std::uint32_t namespace_bytes;
+char inherited_data[WANI_MAX_TRANSFER_BYTES];
+std::uint32_t inherited_bytes;
 alignas(std::uint16_t) unsigned char text_source[WANI_MAX_TRANSFER_BYTES];
 alignas(std::uint16_t) unsigned char text_destination[WANI_MAX_TRANSFER_BYTES];
 std::uint32_t argument_count, argument_bytes;
 std::uint32_t environment_bytes;
 std::uint32_t application_exit;
 std::uint64_t package_sdk_abi;
+std::uint32_t guest_process_id;
 wani_standard_handles standard_handles;
 constexpr auto invalid_memory = "WANI: invalid guest memory";
 constexpr auto failed_channel = "WANI: broker connection failed";
@@ -68,6 +71,11 @@ bool exchange(wani::Request request, wani::Response& response)
                 fits != (response.status == WANI_STATUS_SUCCESS) ||
                 response.payload_bytes != (fits ? response.value : request.length)) return false;
         } else if (response.value || response.payload_bytes) return false;
+    } else if (request.operation == wani::Operation::process_spawn ||
+        request.operation == wani::Operation::process_query || request.operation == wani::Operation::process_resume) {
+        const auto bytes = request.operation == wani::Operation::process_spawn ? sizeof(wani_process_created) :
+            request.operation == wani::Operation::process_query ? sizeof(wani_process_state) : sizeof(std::uint32_t);
+        if (response.value || response.payload_bytes != (response.status ? 0 : bytes)) return false;
     } else if (request.operation == wani::Operation::file_section) {
         if (response.value || response.payload_bytes != (response.status ? 0 : sizeof(wani::FileSectionGrant)))
             return false;
@@ -89,6 +97,8 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::text_service) {
         if (response.status || response.payload_bytes < sizeof(wani_text_result) ||
             response.payload_bytes > sizeof(wani_text_result) + request.offset) return false;
+    } else if (request.operation == wani::Operation::object_service) {
+        if (response.payload_bytes != (response.status ? 0u : sizeof(wani_object_state))) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset))))
             return false;
@@ -130,18 +140,24 @@ bool write_word(GuestVm& vm, std::uintptr_t address, std::uint32_t value)
 const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto kind = static_cast<std::uint32_t>(arguments[0]);
-    if (kind != WANI_STARTUP_ARGUMENTS && kind != WANI_STARTUP_ENVIRONMENT && kind != WANI_STARTUP_NAMESPACE && kind != WANI_STARTUP_IO)
+    if (kind != WANI_STARTUP_ARGUMENTS && kind != WANI_STARTUP_ENVIRONMENT && kind != WANI_STARTUP_NAMESPACE &&
+        kind != WANI_STARTUP_IO && kind != WANI_STARTUP_HANDLES)
         return complete(status, WANI_STATUS_INVALID_PARAMETER);
     const auto buffer = arguments[1];
     const auto capacity = static_cast<std::uint32_t>(arguments[2]);
     const auto result = arguments[3];
     const bool argv = kind == WANI_STARTUP_ARGUMENTS;
-    const wani_startup_block info{argv ? argument_count : 0, argv ? argument_bytes : kind == WANI_STARTUP_NAMESPACE ? namespace_bytes : kind == WANI_STARTUP_IO ? sizeof(standard_handles) : environment_bytes};
+    const wani_startup_block info{argv ? argument_count : 0, argv ? argument_bytes :
+        kind == WANI_STARTUP_NAMESPACE ? namespace_bytes : kind == WANI_STARTUP_IO ? sizeof(standard_handles) :
+        kind == WANI_STARTUP_HANDLES ? inherited_bytes : environment_bytes};
     if (!vm.can_access(result, sizeof(info), true) ||
         (capacity && !vm.can_access(buffer, capacity, true))) return invalid_memory;
     if (capacity) {
         if (capacity < info.bytes) return complete(status, WANI_STATUS_BUFFER_TOO_SMALL);
-        if (vm.write(buffer, argv ? argument_data : kind == WANI_STARTUP_NAMESPACE ? namespace_data : kind == WANI_STARTUP_IO ? reinterpret_cast<const char*>(&standard_handles) : environment_data, info.bytes) < 0) return invalid_memory;
+        const char* source = argv ? argument_data : kind == WANI_STARTUP_NAMESPACE ? namespace_data :
+            kind == WANI_STARTUP_IO ? reinterpret_cast<const char*>(&standard_handles) :
+            kind == WANI_STARTUP_HANDLES ? inherited_data : environment_data;
+        if (vm.write(buffer, source, info.bytes) < 0) return invalid_memory;
     }
     if (vm.write(result, &info, sizeof(info)) < 0) return invalid_memory;
     return complete(status, WANI_STATUS_SUCCESS);
@@ -151,10 +167,8 @@ const char* process_id(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
 {
     const auto result = arguments[0];
     if (!vm.can_access(result, sizeof(std::uint32_t), true)) return invalid_memory;
-    std::uint32_t id;
-    const auto status = wani::host::current_process_id(id);
-    if (!status && !write_word(vm, result, id)) return invalid_memory;
-    return complete(result_status, status);
+    if (!write_word(vm, result, guest_process_id)) return invalid_memory;
+    return complete(result_status, 0);
 }
 
 std::uint32_t finish(std::uint32_t status, std::uint32_t code)
@@ -806,8 +820,15 @@ const char* read_stream(GuestVm& vm, std::uint32_t handle, std::uint32_t mode, s
 
 const char* terminal_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
-    return read_stream(vm, static_cast<std::uint32_t>(arguments[0]), static_cast<std::uint32_t>(arguments[1]),
-        arguments[2], static_cast<std::uint32_t>(arguments[3]), arguments[4], status);
+    for (;;) {
+        {
+            const BrokerCall locked;
+            const auto error = read_stream(vm, static_cast<std::uint32_t>(arguments[0]), static_cast<std::uint32_t>(arguments[1]),
+                arguments[2], static_cast<std::uint32_t>(arguments[3]), arguments[4], status);
+            if (error || status != STATUS_PENDING) return error;
+        }
+        wani::host::wait_clock(WANI_CLOCK_WAIT_RELATIVE, 100000);
+    }
 }
 
 const char* open_file(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
@@ -898,7 +919,9 @@ const char* file_io(const std::uint64_t* arguments, GuestVm& vm, std::uint32_t& 
     const auto length = static_cast<std::uint32_t>(arguments[4]);
     const auto result = arguments[5];
     if (!vm.can_access(buffer, length, !writing) || !vm.can_access(result, 4, true)) return invalid_memory;
-    if (mode > (writing ? WANI_IO_APPEND : WANI_IO_SEQUENTIAL) || (mode && offset) || length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset) {
+    if (mode > WANI_IO_AT_UPDATE || (!writing && mode == WANI_IO_APPEND) ||
+        ((mode == WANI_IO_SEQUENTIAL || mode == WANI_IO_APPEND) && offset) ||
+        length > WANI_MAX_TRANSFER_BYTES || offset > INT64_MAX || length > INT64_MAX - offset) {
         result_status = WANI_STATUS_INVALID_PARAMETER;
         return nullptr;
     }
@@ -920,7 +943,14 @@ const char* file_io(const std::uint64_t* arguments, GuestVm& vm, std::uint32_t& 
 }
 const char* read_file(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
-    return file_io(arguments, vm, result_status, false);
+    for (;;) {
+        {
+            const BrokerCall locked;
+            const auto error = file_io(arguments, vm, result_status, false);
+            if (error || result_status != STATUS_PENDING) return error;
+        }
+        wani::host::wait_clock(WANI_CLOCK_WAIT_RELATIVE, 100000);
+    }
 }
 const char* write_file(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
@@ -1036,6 +1066,10 @@ const char* resize_file(GuestVm&, const std::uint64_t* arguments, std::uint32_t&
 const char* file_allocate(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     return set_file_size(arguments, result_status, wani::Operation::file_allocate);
+}
+const char* io_seek(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
+{
+    return set_file_size(arguments, result_status, wani::Operation::io_seek);
 }
 const char* file_set_sparse(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
@@ -1181,6 +1215,89 @@ const char* close_file(GuestVm&, const std::uint64_t* arguments, std::uint32_t& 
     return complete(result_status, response.status);
 }
 
+const char* event_wait(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    if (!vm.can_access(arguments[0], sizeof(std::uint32_t), true)) return invalid_memory;
+    std::uint32_t event;
+    const auto result = wani::host::wait_console_event(event);
+    if (!result && !write_word(vm, arguments[0], event)) return invalid_memory;
+    return complete(status, result);
+}
+
+const char* terminal_set_attributes(GuestVm&, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    if (arguments[1] > UINT16_MAX) return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    wani::Request request{};
+    request.operation = wani::Operation::terminal_set_attributes;
+    request.handle = static_cast<std::uint32_t>(arguments[0]);
+    request.flags = static_cast<std::uint32_t>(arguments[1]);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    return complete(status, response.status);
+}
+const char* event_stop(GuestVm&, const std::uint64_t*, std::uint32_t& status)
+{
+    return complete(status, wani::host::stop_console_events());
+}
+
+const char* process_spawn(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto bytes = arguments[1];
+    if (bytes < sizeof(wani_process_start) || bytes > WANI_MAX_TRANSFER_BYTES)
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(arguments[2], sizeof(wani_process_created), true) ||
+        vm.read(arguments[0], channel.payload, static_cast<std::size_t>(bytes)) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::process_spawn;
+    request.offset = arguments[3];
+    request.length = static_cast<std::uint32_t>(bytes);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) {
+        if (response.payload_bytes != sizeof(wani_process_created)) return failed_channel;
+        if (vm.write(arguments[2], channel.payload, sizeof(wani_process_created)) < 0) return invalid_memory;
+    }
+    return complete(status, response.status);
+}
+
+const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto bytes = arguments[1];
+    if (bytes < sizeof(wani_object_request) || bytes > sizeof(wani_object_request) + WANI_MAX_PATH_BYTES)
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(arguments[0], bytes, false) || !vm.can_access(arguments[2], sizeof(wani_object_state), true))
+        return invalid_memory;
+    if (vm.read(arguments[0], channel.payload, bytes) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::object_service;
+    request.length = static_cast<std::uint32_t>(bytes);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status && vm.write(arguments[2], channel.payload, sizeof(wani_object_state)) < 0) return invalid_memory;
+    return complete(status, response.status);
+}
+
+template<wani::Operation operation>
+const char* process_control(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    constexpr std::size_t bytes = operation == wani::Operation::process_query ? sizeof(wani_process_state) :
+        operation == wani::Operation::process_resume ? sizeof(std::uint32_t) : 0;
+    if constexpr (bytes) if (!vm.can_access(arguments[1], bytes, true)) return invalid_memory;
+    wani::Request request{};
+    request.operation = operation;
+    request.handle = static_cast<std::uint32_t>(arguments[0]);
+    if constexpr (operation == wani::Operation::process_terminate) request.flags = static_cast<std::uint32_t>(arguments[1]);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if constexpr (bytes) {
+        if (!response.status) {
+            if (response.payload_bytes != bytes) return failed_channel;
+            if (vm.write(arguments[1], channel.payload, bytes) < 0) return invalid_memory;
+        }
+    }
+    return complete(status, response.status);
+}
+
 const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
 {
     struct Entry {
@@ -1189,7 +1306,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
     };
     static constexpr Entry imports[]{
         {"open", {"iipipp", broker_import<open_file>}},
-        {"io_read", {"iiiIpip", broker_import<read_file>}},
+        {"io_read", {"iiiIpip", read_file}},
         {"io_write", {"iiiIpip", broker_import<write_file>}},
         {"file_copy_range", {"iiiIIip", broker_import<file_copy_range>}},
         {"close", {"ii", broker_import<close_file>}},
@@ -1201,6 +1318,14 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"process_times", {"ip", process_times}},
         {"process_cycles", {"ip", process_cycles}},
         {"thread_yield", {"i", thread_yield}},
+        {"event_wait", {"ip", event_wait}},
+        {"event_stop", {"i", event_stop}},
+        {"process_spawn", {"ipip", broker_import<process_spawn>}},
+        {"process_query", {"iip", broker_import<process_control<wani::Operation::process_query>>}},
+        {"process_resume", {"iip", broker_import<process_control<wani::Operation::process_resume>>}},
+        {"process_terminate", {"iii", broker_import<process_control<wani::Operation::process_terminate>>}},
+        {"process_close", {"ii", broker_import<process_control<wani::Operation::process_close>>}},
+        {"terminal_set_attributes", {"iii", broker_import<terminal_set_attributes>}},
         {"memory_usage", {"ip", memory_usage}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},
@@ -1225,6 +1350,8 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"path_info", {"iiipip", broker_import<path_info>}},
         {"file_name", {"iipip", broker_import<file_name>}},
         {"resize", {"iiI", broker_import<resize_file>}},
+        {"io_seek", {"iiI", broker_import<io_seek>}},
+        {"object_service", {"ipip", broker_import<object_service>}},
         {"file_flush", {"iii", broker_import<file_flush>}},
         {"file_allocate", {"iiI", broker_import<file_allocate>}},
         {"file_set_sparse", {"iii", broker_import<file_set_sparse>}},
@@ -1246,7 +1373,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"file_set_basic", {"iip", broker_import<file_set_basic>}},
         {"file_delete_pending", {"iii", broker_import<file_delete_pending>}},
         {"file_rename", {"iipi", broker_import<file_rename>}},
-        {"terminal_read", {"iiipip", broker_import<terminal_read>}},
+        {"terminal_read", {"iiipip", terminal_read}},
         {"terminal_query", {"iiip", broker_import<terminal_query>}},
     };
     const std::string_view requested(reinterpret_cast<const char*>(name), bytes);
@@ -1264,18 +1391,22 @@ std::uint32_t execute()
         !startup.gas || startup.gas > INT64_MAX || !startup.argument_count || startup.argument_count > WANI_MAX_ARGUMENTS ||
         !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES ||
         startup.environment_bytes == 1 || startup.environment_bytes > WANI_MAX_ENVIRONMENT_BYTES ||
-        (startup.address_bits != 32 && startup.address_bits != 64)) return 10;
+        !startup.process_id || (startup.address_bits != 32 && startup.address_bits != 64)) return 10;
     auto bytes = static_cast<unsigned char*>(calloc(startup.artifact_bytes, 1));
     if (!bytes) return 11;
     if (!channel.connection.receive(bytes, startup.artifact_bytes) ||
         !channel.connection.receive(argument_data, startup.argument_bytes) ||
         !channel.connection.receive(environment_data, startup.environment_bytes) ||
-        startup.namespace_bytes > sizeof(namespace_data) || startup.reserved ||
-        !channel.connection.receive(namespace_data, startup.namespace_bytes)) { free(bytes); return 10; }
+        startup.namespace_bytes > sizeof(namespace_data) || startup.inherited_bytes > sizeof(inherited_data) ||
+        !channel.connection.receive(namespace_data, startup.namespace_bytes) ||
+        !channel.connection.receive(inherited_data, startup.inherited_bytes)) { free(bytes); return 10; }
     argument_count = 0;
     package_sdk_abi = startup.sdk_abi;
+    guest_process_id = startup.process_id;
     namespace_bytes = startup.namespace_bytes;
+    inherited_bytes = startup.inherited_bytes;
     standard_handles = startup.standard;
+    if (wani::host::initialize_console_events(startup.console_events)) { free(bytes); return 10; }
     argument_bytes = startup.argument_bytes;
     for (std::uint32_t index = 0; index < argument_bytes; ++index)
         if (!argument_data[index]) ++argument_count;
@@ -1338,11 +1469,21 @@ extern "C" unsigned char* wani_translation_compile(const unsigned char* request,
 
 extern "C" void wani_translation_free(unsigned char* allocation) { free(allocation); }
 
+extern "C" [[noreturn]] void wani_control_failure(const unsigned char* message, std::size_t bytes)
+{
+    const BrokerCall locked;
+    const auto count = bytes < sizeof(diagnostic) - 1 ? bytes : sizeof(diagnostic) - 1;
+    memcpy(diagnostic, message, count);
+    diagnostic[count] = 0;
+    wani::host::exit_worker(finish(12, 1));
+}
+
 extern "C" WANI_NOINLINE void worker_main()
 {
     std::uint32_t status = 14;
     if (wani::host::initialize_worker(channel.connection) && wani::host::initialize_aot_platform()) {
         status = execute();
+        const BrokerCall locked;
         status = finish(status, application_exit);
         wani::host::destroy_worker();
     }

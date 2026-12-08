@@ -17,4 +17,5 @@ NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE*);
 BOOL wani_heap_contains(const void*, size_t);
 NTSTATUS wani_query_file_all(HANDLE, IO_STATUS_BLOCK*, FILE_ALL_INFORMATION*, ULONG*);
 NTSTATUS wani_query_volume_attributes(HANDLE, void*, ULONG, void*, ULONG, NTSTATUS*);
+NTSTATUS wani_activation_read_file(HANDLE file, void** data, SIZE_T* bytes);
 #endif

@@ -182,6 +182,7 @@ fn link_imports(
             returns.then_some(ValType::I32),
         );
         let call = binding.call;
+        let creates_process = name == "process_spawn";
         linker.func_new("wani_v6", name, ty, move |mut _caller, params, results| {
             #[cfg(feature = "standard")]
             let _binding = memory::bind_caller(space, &mut _caller)?;
@@ -194,6 +195,14 @@ fn link_imports(
                 };
             }
             let mut result = 0;
+            let child_fuel = if creates_process {
+                _caller.get_fuel()? / 2
+            } else {
+                0
+            };
+            if creates_process {
+                words[3] = child_fuel;
+            }
             let vm = core::ptr::with_exposed_provenance_mut(vm);
             let error = unsafe { call(vm, words.as_ptr(), &mut result) };
             if !error.is_null() {
@@ -201,6 +210,10 @@ fn link_imports(
                 wasmtime::bail!("{message}");
             }
             wasmtime::ensure!(returns, "non-returning WANI import returned");
+            if creates_process && result == 0 {
+                let remaining = _caller.get_fuel()?;
+                _caller.set_fuel(remaining - child_fuel)?;
+            }
             results[0] = Val::I32(result as i32);
             Ok(())
         })?;
@@ -298,9 +311,20 @@ fn execute(
         false,
     )?;
     let pre = linker.instantiate_pre(&module)?;
-    let spawns_threads = module
+    let spawns_threads = module.imports().any(|import| {
+        import.module() == "wani_v6"
+            && matches!(
+                import.name(),
+                "thread_spawn" | "thread_spawn_suspended" | "event_start"
+            )
+    });
+    let control_fuel = module
         .imports()
-        .any(|import| import.module() == "wani_v6" && import.name() == "thread_spawn");
+        .any(|import| import.module() == "wani_v6" && import.name() == "event_start")
+        .then_some(fuel / 16);
+    if let Some(reserved) = control_fuel {
+        store.set_fuel(fuel - reserved)?;
+    }
     if spawns_threads {
         let has_shared_import = module.imports().any(|import| {
             import.module() == "wani_v6"
@@ -340,6 +364,7 @@ fn execute(
                 space,
                 address_bits,
                 tls,
+                control_fuel,
             )));
         }
         main.call(&mut store, ()).map(|code| code as u32)

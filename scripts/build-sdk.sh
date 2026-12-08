@@ -15,7 +15,9 @@ mkdir -p -- "$generated_dir" "$output_dir/lib" "$output_dir/objects"
 git -C "$wine_dir" archive --format=tar HEAD -- COPYING.LIB include \
     dlls/kernelbase/file.c dlls/kernelbase/volume.c dlls/kernelbase/memory.c \
     dlls/kernelbase/process.c dlls/kernelbase/sync.c dlls/kernelbase/kernelbase.h \
-    dlls/bcryptprimitives/main.c dlls/msvcrt dlls/ucrtbase dlls/ntdll/rtlbitmap.c libs/musl | tar -xf - -C "$generated_dir"
+    dlls/bcryptprimitives/main.c dlls/msvcrt dlls/ucrtbase dlls/ntdll/rtlbitmap.c \
+    dlls/ntdll/actctx.c dlls/ntdll/ntdll_misc.h dlls/ntdll/unixlib.h dlls/ntdll/error.h libs/musl | tar -xf - -C "$generated_dir"
+cp -- "$generated_dir/dlls/ntdll/error.h" "$generated_dir/include/wani-nt-error-table.h"
 for patch in "$source_dir"/patches/wine/*.patch; do
     git -C "$generated_dir" --git-dir="$generated_dir/.git" apply --no-index "$patch"
 done
@@ -43,7 +45,11 @@ object="$output_dir/objects/wine-bcryptprimitives.o"
 zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
     -c "$generated_dir/dlls/bcryptprimitives/main.c" -o "$object"
 objects+=("$object")
-for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals nls version; do
+object="$output_dir/objects/wine-actctx.o"
+zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
+    -c "$generated_dir/dlls/ntdll/actctx.c" -o "$object"
+objects+=("$object")
+for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals nls version rtl-path rtl-strings image parameters console modules format activation debug child pipe; do
     object="$output_dir/objects/$name.o"
     internal=()
     if [[ $name == nt || $name == process ]]; then internal+=(-D__WINESRC__); fi

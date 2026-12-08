@@ -29,10 +29,8 @@ void wani_crt_report_error(const WCHAR* lead, const WCHAR* message)
 
 void WINAPI RaiseException(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments)
 {
-    (void)code;
-    (void)flags;
-    (void)count;
-    (void)arguments;
+    if (count > EXCEPTION_MAXIMUM_PARAMETERS || (count && !arguments)) __builtin_trap();
+    if (wani_debug_exception(code, flags, count, arguments) && !(flags & EXCEPTION_NONCONTINUABLE)) return;
     /* Native SEH frames cannot unwind a Wasm stack. Terminate with an engine trap. */
     __builtin_trap();
 }
@@ -66,7 +64,7 @@ BOOL WINAPI VerifyConsoleIoHandle(HANDLE handle)
 
 DWORD WINAPI GetModuleFileNameW(HMODULE module, WCHAR* output, DWORD capacity)
 {
-    if (module) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+    if (module && module != GetModuleHandleW(NULL)) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
     if (!capacity || !output) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
     const char* name = wani_guest_arguments()[0];
     const int units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);

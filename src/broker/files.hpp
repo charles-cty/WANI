@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "host/files.hpp"
+#include "host/channel.hpp"
+#include "host/cancellation.hpp"
 #include "namespace.hpp"
 #include <cstdint>
+#include <algorithm>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <unordered_map>
 #include "common/guest_abi.h"
@@ -14,13 +18,18 @@ struct FileCopyRange;
 class Files {
 public:
     Files(std::vector<Mount> mounts,
-        std::uint32_t max_handles, std::uint64_t write_budget, bool redirected = false, bool console = false);
+        std::uint32_t max_handles, std::uint64_t write_budget, bool redirected = false, bool console = false,
+        std::shared_ptr<host::Cancellation> cancellation = nullptr);
+    ~Files();
+    FileResult inherit_from(const Files& parent, const std::vector<std::uint32_t>& handles);
     wani_standard_handles standard_handles() const { return standard_; }
     FileResult io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, void* buffer, std::uint32_t length);
     FileResult io_write(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, const void* buffer, std::uint32_t length);
+    FileResult seek(std::uint32_t id, std::uint64_t position);
     FileResult terminal_read(std::uint32_t id, std::uint32_t encoding, void* buffer, std::uint32_t length);
     FileResult terminal_write(std::uint32_t id, std::uint32_t encoding, const void* buffer, std::uint32_t length);
     FileResult terminal_query(std::uint32_t id, std::uint32_t kind, void* buffer);
+    FileResult terminal_set_attributes(std::uint32_t id, std::uint16_t attributes);
     FileResult query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
@@ -50,21 +59,41 @@ public:
     FileResult query_directory(std::uint32_t id, std::uint32_t options,
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size() - inherited_count_; }
+    void handle_limit(std::uint32_t limit) { max_handles_ = limit; }
+    std::uint64_t remaining_write_budget() const noexcept { return (std::min)(stream_budget_, write_budget_); }
 private:
+    struct SharedState {
+        explicit SharedState(std::uint32_t maximum) : lock_limit(maximum) {}
+        std::recursive_mutex mutex;
+        std::uint32_t locks = 0;
+        std::uint32_t lock_limit;
+    };
+    std::shared_ptr<SharedState> shared_;
     FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);
     struct OpenFile {
+        explicit OpenFile(std::shared_ptr<SharedState> owner) : state(std::move(owner)) {}
+        OpenFile(std::shared_ptr<SharedState> owner, host::File value, std::string name)
+            : state(std::move(owner)), file(std::move(value)), path(std::move(name)) {}
+        ~OpenFile()
+        {
+            std::lock_guard<std::recursive_mutex> lock(state->mutex);
+            file = host::File{};
+            state->locks -= locks;
+        }
+        std::shared_ptr<SharedState> state;
         host::File file;
+        std::string path;
         std::uint32_t locks = 0;
         int stream = -1;
         std::uint64_t position = 0;
     };
+    std::shared_ptr<host::Cancellation> cancellation_;
     struct File {
         std::shared_ptr<OpenFile> opened;
         std::size_t mount;
         std::uint32_t mode;
         bool delete_access;
         bool append_only = false;
-        std::string path;
     };
     struct Mounted {
         std::shared_ptr<host::File> root;
@@ -86,8 +115,8 @@ private:
     wani_standard_handles standard_{};
     std::size_t inherited_count_ = 0;
     bool redirected_, console_;
+    std::unique_ptr<host::InputRead> input_read_;
     std::uint64_t stream_budget_;
-    std::uint32_t lock_count_ = 0;
     std::uint64_t write_budget_;
     std::uint64_t max_file_bytes_;
 };

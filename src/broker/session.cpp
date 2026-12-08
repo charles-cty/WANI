@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "session.hpp"
 #include "files.hpp"
+#include "children.hpp"
 #include "host/process.hpp"
 #include "host/channel.hpp"
 #include "common/protocol.hpp"
@@ -40,23 +41,65 @@ int run(const std::filesystem::path& module,
 {
     host::RunMetrics metrics;
     const auto compiled = prepare_module(module, config.aot, metrics);
+    Limits family = config;
+    family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
+        config.write_bytes, config.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);
+    family.process = family.processes->root();
+    family.memory_bytes = family.process->resources.memory;
+    family.handles = family.process->resources.handles;
+    auto worker = std::make_shared<host::Worker>(config.timeout_ms, compiled.address_bits, family.process->cancellation,
+        family.processes->host_group());
+    family.processes->attach(family.process, worker);
+    try {
+        const auto code = run_prepared(compiled, family, arguments, environment, *worker, &metrics);
+        family.processes->complete(family.process, static_cast<std::uint32_t>(code), 0);
+        family.processes->write_report(config.process_report);
+        return code;
+    } catch (...) {
+        family.processes->stop(family.process->id, 0xc0000120u);
+        family.processes->join_descendants(family.process->id);
+        family.processes->complete(family.process, 0xc0000120u, 0);
+        family.processes->write_report(config.process_report);
+        throw;
+    }
+}
+
+int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
+    const Arguments& arguments, const std::vector<char>& environment, host::Worker& worker,
+    const host::RunMetrics* initial_metrics, std::uint64_t* unused_write, std::unique_ptr<Files> inherited_files,
+    const std::vector<unsigned char>& inherited_handles, std::unique_ptr<ObjectSession> inherited_objects)
+{
+    worker.bind_service_thread();
+    host::RunMetrics metrics = initial_metrics ? *initial_metrics : host::RunMetrics{};
+    metrics.address_bits = compiled.address_bits;
+    metrics.artifact_bytes = compiled.artifact.size();
     const auto worker_start = std::chrono::steady_clock::now();
-    wani::Files files(config.mounts, config.handles, config.write_bytes, config.stdin_enabled, config.console_input_enabled);
+    if (!inherited_files) inherited_files = std::make_unique<Files>(config.mounts,
+        (std::max)(1u, config.handles), config.write_bytes - config.processes->unused_write(config.process->id),
+        config.stdin_enabled, config.console_input_enabled, config.process->cancellation);
+    auto& files = *inherited_files;
+    if (!inherited_objects) inherited_objects = std::make_unique<ObjectSession>(config.processes->objects(), config.process->id, config.handles);
+    auto& objects = *inherited_objects;
+    Children children(config, compiled.creates_processes, files, objects);
     const auto cwd = guest_path(config.current_directory);
     std::string namespace_data = cwd;
     namespace_data += '\0';
     for (const auto& mount : config.mounts) { namespace_data += guest_path(mount.path); namespace_data += '\0'; }
     check(namespace_data.size() <= WANI_MAX_TRANSFER_BYTES, "Mount table exceeds startup limit");
-    host::Worker worker(config.timeout_ms, compiled.address_bits);
+    const auto execution_fuel = config.gas - (compiled.creates_processes ? config.gas / 2 : 0);
     wani::Startup startup{wani::protocol_magic, wani::transport_version,
-        static_cast<std::uint32_t>(compiled.artifact.size()), config.memory_bytes, config.gas,
+        static_cast<std::uint32_t>(compiled.artifact.size()), config.memory_bytes, execution_fuel,
         arguments.count, static_cast<std::uint32_t>(arguments.bytes.size()),
-        static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi, static_cast<std::uint32_t>(namespace_data.size()), 0, files.standard_handles()};
+        static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi, static_cast<std::uint32_t>(namespace_data.size()),
+        static_cast<std::uint32_t>(inherited_handles.size()), files.standard_handles()};
+    worker.console_events(startup.console_events);
+    startup.process_id = config.process->id;
     if (!(worker.send(&startup, sizeof(startup)) &&
         worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
         worker.send(environment.data(), startup.environment_bytes) &&
-        worker.send(namespace_data.data(), startup.namespace_bytes)))
+        worker.send(namespace_data.data(), startup.namespace_bytes) &&
+        worker.send(inherited_handles.data(), startup.inherited_bytes)))
         throw std::runtime_error("Worker disconnected during startup (exit " +
             std::to_string(worker.wait()) + ")");
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
@@ -77,14 +120,39 @@ int run(const std::filesystem::path& module,
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
         wani::FileResult result{};
         std::uint32_t payload_size = 0;
+        files.handle_limit(config.handles - static_cast<std::uint32_t>(objects.size()));
+        objects.handle_limit(config.handles - static_cast<std::uint32_t>(files.size()));
         switch (request.operation) {
+        case wani::Operation::object_service: {
+            wani_object_state state;
+            result = objects.request(payload.data(), request.length, state);
+            if (!result.status) { payload_size = sizeof(state); std::memcpy(payload.data(), &state, sizeof(state)); }
+            break;
+        }
+        case wani::Operation::process_spawn: {
+            wani_process_created created;
+            result = children.create(payload.data(), request.length, request.offset, created);
+            if (!result.status) { payload_size = sizeof(created); memcpy(payload.data(), &created, sizeof(created)); }
+            break;
+        }
+        case wani::Operation::process_query:
+        case wani::Operation::process_resume:
+        case wani::Operation::process_terminate:
+        case wani::Operation::process_close:
+            result = children.control(request.operation, request.handle, request.flags, payload.data());
+            if (!result.status) payload_size = request.operation == wani::Operation::process_query ? sizeof(wani_process_state) :
+                request.operation == wani::Operation::process_resume ? sizeof(std::uint32_t) : 0;
+            break;
         case wani::Operation::translation_compile: {
+            auto compilation = config.processes->compilation(config.process->cancellation);
             check(!config.translator.empty() && !config.translation_model.empty() && !config.translation_cache.empty(),
                 "Module requested host translation; set --translator, --translation-model and --translation-cache");
             check(request.flags == compiled.address_bits, "Translation request has the wrong memory width");
-            if (!translator) translator.emplace(config.translator, config.translation_model, config.translation_cache, compiled.address_bits);
+            if (!translator) translator.emplace(config.translator, config.translation_model, config.translation_cache,
+                compiled.address_bits, config.process->cancellation, config.processes->host_group());
             const auto code_module = translator->compile(payload.data(), request.length, config.timeout_ms);
-            const auto code = host::compile_aot(code_module, config.timeout_ms, true);
+            const auto code = host::compile_aot(code_module, config.timeout_ms, true,
+                config.process->cancellation, config.processes->host_group());
             check(code.address_bits == compiled.address_bits, "Translated code has the wrong memory width");
             const std::uint64_t source_bytes = code_module.size();
             translated.resize(sizeof(source_bytes) + code_module.size() + code.artifact.size());
@@ -165,6 +233,7 @@ int run(const std::filesystem::path& module,
                 payload_size = (std::min)(result.value, request.length);
             break;
         case wani::Operation::resize: result = files.resize(request.handle, request.offset); break;
+        case wani::Operation::io_seek: result = files.seek(request.handle, request.offset); break;
         case wani::Operation::file_allocate: result = files.allocate(request.handle, request.offset); break;
         case wani::Operation::file_set_sparse: result = files.set_sparse(request.handle, request.flags != 0); break;
         case wani::Operation::file_zero_range: {
@@ -202,6 +271,9 @@ int run(const std::filesystem::path& module,
         }
         case wani::Operation::terminal_write:
             result = files.terminal_write(request.handle, request.flags, payload.data(), request.length);
+            break;
+        case wani::Operation::terminal_set_attributes:
+            result = files.terminal_set_attributes(request.handle, static_cast<std::uint16_t>(request.flags));
             break;
         case wani::Operation::terminal_read:
             result = files.terminal_read(request.handle, request.flags, payload.data(), request.length);
@@ -272,6 +344,9 @@ int run(const std::filesystem::path& module,
         check(worker.send(&response, sizeof(response)) &&
             worker.send(payload.data(), payload_size), "Worker disconnected during response");
         if (request.operation == wani::Operation::finish) {
+            config.processes->stop_descendants(config.process->id, 0xc0000120u);
+            config.processes->join_descendants(config.process->id);
+            if (unused_write) *unused_write = files.remaining_write_budget() + children.unused_write_budget();
             const auto exit_code = worker.wait();
             metrics.worker_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - worker_start).count();

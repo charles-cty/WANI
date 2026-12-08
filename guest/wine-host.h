@@ -17,9 +17,19 @@ const WCHAR* wani_process_image_name(void);
 WCHAR* file_name_AtoW(const char* name, BOOL allocate);
 DWORD file_name_WtoA(const WCHAR* name, INT length, char* output, INT capacity);
 void wani_initialize_process(void);
+RTL_CRITICAL_SECTION* wani_inheritance_lock(void);
+NTSTATUS wani_inheritance_pack(BOOL all, const HANDLE* selected, SIZE_T count,
+    const RTL_USER_PROCESS_PARAMETERS* parameters, unsigned char** data, ULONG* bytes);
 void wani_crt_initialize(void);
 void wani_crt_thread_detach(void);
 void wani_crt_finish(void);
+void wani_console_ready(void);
+void wani_console_shutdown(void);
+DWORD wani_message_module(HMODULE module);
+DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
+DWORD wani_system_message(DWORD module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
+DWORD wani_format_message_pe(DWORD flags, const void* source, DWORD id, DWORD language,
+    void* output, DWORD capacity, uintptr_t arguments, unsigned bits, BOOL wide);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 NTSTATUS wani_section_file_id(HANDLE file, uint32_t* id);
 NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,
@@ -29,12 +39,35 @@ LONG wani_process_base_priority(void);
 extern const ULONG_PTR wani_guest_affinity;
 typedef enum {
     WANI_OBJECT_THREAD,
-    WANI_OBJECT_SECTION
+    WANI_OBJECT_SECTION,
+    WANI_OBJECT_MUTANT,
+    WANI_OBJECT_PIPE,
+    WANI_OBJECT_DEBUG,
+    WANI_OBJECT_CHILD_PROCESS,
+    WANI_OBJECT_CHILD_THREAD
 } WaniObjectType;
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
     WaniObjectCreate create, const void* context, uint32_t* id, HANDLE* result);
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id);
+void wani_abandon_thread_objects(uint32_t thread);
+NTSTATUS wani_debug_close(uint32_t id);
+BOOL wani_debug_exception(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments);
+NTSTATUS wani_child_close(uint32_t id);
+BOOL wani_is_child(HANDLE handle, BOOL thread);
+NTSTATUS wani_child_query(HANDLE handle, BOOL thread, ACCESS_MASK access, wani_process_state* state);
+NTSTATUS wani_child_resume(HANDLE handle, ULONG* previous);
+NTSTATUS wani_child_wait(HANDLE handle, BOOL thread, const LARGE_INTEGER* timeout);
+NTSTATUS wani_child_terminate(HANDLE handle, ULONG code);
+BOOL wani_pipe_name(const UNICODE_STRING* name);
+NTSTATUS wani_pipe_open(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
+    IO_STATUS_BLOCK* io, ULONG sharing, ULONG disposition, ULONG options);
+NTSTATUS wani_pipe_close(uint32_t id);
+void wani_pipe_cancel(uint32_t id);
+NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual);
+NTSTATUS wani_pipe_control(uint32_t id, ULONG code, void* output, ULONG bytes, ULONG_PTR* actual);
+NTSTATUS wani_pipe_query(uint32_t id, FILE_INFORMATION_CLASS kind, void* output, ULONG bytes, ULONG_PTR* actual);
+NTSTATUS wani_pipe_set(uint32_t id, FILE_INFORMATION_CLASS kind, const void* input, ULONG bytes);
 
 typedef struct {
     LONG state;
@@ -49,7 +82,7 @@ static inline void wani_mutex_release(WaniMutex** mutex)
 
 static inline void wani_critical_section_release(RTL_CRITICAL_SECTION** section)
 {
-    RtlLeaveCriticalSection(*section);
+    if (*section) RtlLeaveCriticalSection(*section);
 }
 
 static inline void wani_peb_unlock(int* lock)

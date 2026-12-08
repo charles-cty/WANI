@@ -1,0 +1,135 @@
+diff --git a/dlls/ntdll/actctx.c b/dlls/ntdll/actctx.c
+--- a/dlls/ntdll/actctx.c
++++ b/dlls/ntdll/actctx.c
+@@ -593,7 +593,11 @@
+ 
+ static const xmlstr_t empty_xmlstr;
+ 
+-#ifdef __i386__
++#if defined(__wasm__) && defined(_WIN64)
++static const WCHAR current_archW[] = L"amd64";
++#elif defined(__wasm__)
++static const WCHAR current_archW[] = L"x86";
++#elif defined(__i386__)
+ static const WCHAR current_archW[] = L"x86";
+ #elif defined __aarch64__ || defined __arm64ec__
+ static const WCHAR current_archW[] = L"arm64";
+@@ -1075,18 +1079,9 @@
+ 
+ static ACTIVATION_CONTEXT *check_actctx( ACTIVATION_CONTEXT *actctx )
+ {
+-    ACTIVATION_CONTEXT *ret = NULL;
+-
+     if (!actctx || actctx == INVALID_HANDLE_VALUE) return NULL;
+-    __TRY
+-    {
+-        if (actctx->magic == ACTCTX_MAGIC) ret = actctx;
+-    }
+-    __EXCEPT_PAGE_FAULT
+-    {
+-    }
+-    __ENDTRY
+-    return ret;
++    if (actctx != &system_actctx && !wani_heap_contains( actctx, sizeof(*actctx) )) return NULL;
++    return actctx->magic == ACTCTX_MAGIC ? actctx : NULL;
+ }
+ 
+ static inline void actctx_addref( ACTIVATION_CONTEXT *actctx )
+@@ -2934,7 +2929,7 @@
+ 
+     InitializeObjectAttributes( &attr, name, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    return NtOpenFile( handle, GENERIC_READ | SYNCHRONIZE, &attr, &io,
++    return NtOpenFile( handle, GENERIC_READ | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &attr, &io,
+-                       FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_ALERT );
++                       FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT );
+ }
+ 
+ static NTSTATUS find_first_manifest_resource_in_module( HANDLE hModule, const WCHAR **resname )
+@@ -3019,29 +3014,10 @@
+                                          LPCWSTR filename, LPCWSTR directory, BOOL shared,
+                                          HANDLE file, LPCWSTR resname, ULONG lang )
+ {
+-    HANDLE              mapping;
+-    OBJECT_ATTRIBUTES   attr;
+-    LARGE_INTEGER       size;
+-    LARGE_INTEGER       offset;
+-    NTSTATUS            status;
+-    SIZE_T              count;
+-    void               *base;
+-
+-    TRACE( "looking for res %s in %s\n", debugstr_w(resname), debugstr_w(filename) );
+-
+-    InitializeObjectAttributes( &attr, NULL, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    size.QuadPart = 0;
+-    status = NtCreateSection( &mapping, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ,
+-                              &attr, &size, PAGE_READONLY, SEC_COMMIT, file );
+-    if (status != STATUS_SUCCESS) return status;
+-
+-    offset.QuadPart = 0;
+-    count = 0;
+-    base = NULL;
+-    status = NtMapViewOfSection( mapping, GetCurrentProcess(), &base, 0, 0, &offset,
+-                                 &count, ViewShare, 0, PAGE_READONLY );
+-    NtClose( mapping );
+-    if (status != STATUS_SUCCESS) return status;
++    SIZE_T count;
++    void *base;
++    NTSTATUS status = wani_activation_read_file( file, &base, &count );
++    if (status) return status;
+ 
+     if (RtlImageNtHeader(base)) /* we got a PE file */
+     {
+@@ -3050,44 +3026,21 @@
+     }
+     else status = STATUS_INVALID_IMAGE_FORMAT;
+ 
+-    NtUnmapViewOfSection( GetCurrentProcess(), base );
++    RtlFreeHeap( GetProcessHeap(), 0, base );
+     return status;
+ }
+ 
+ static NTSTATUS get_manifest_in_manifest_file( struct actctx_loader* acl, struct assembly_identity* ai,
+                                                LPCWSTR filename, LPCWSTR directory, BOOL shared, HANDLE file )
+ {
+-    FILE_END_OF_FILE_INFORMATION info;
+-    IO_STATUS_BLOCK io;
+-    HANDLE              mapping;
+-    OBJECT_ATTRIBUTES   attr;
+-    LARGE_INTEGER       size;
+-    LARGE_INTEGER       offset;
+-    NTSTATUS            status;
+-    SIZE_T              count;
+-    void               *base;
+-
+-    TRACE( "loading manifest file %s\n", debugstr_w(filename) );
+-
+-    InitializeObjectAttributes( &attr, NULL, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    size.QuadPart = 0;
+-    status = NtCreateSection( &mapping, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ,
+-                              &attr, &size, PAGE_READONLY, SEC_COMMIT, file );
+-    if (status != STATUS_SUCCESS) return status;
+-
+-    offset.QuadPart = 0;
+-    count = 0;
+-    base = NULL;
+-    status = NtMapViewOfSection( mapping, GetCurrentProcess(), &base, 0, 0, &offset,
+-                                 &count, ViewShare, 0, PAGE_READONLY );
+-    NtClose( mapping );
+-    if (status != STATUS_SUCCESS) return status;
+-
+-    status = NtQueryInformationFile( file, &io, &info, sizeof(info), FileEndOfFileInformation );
+-    if (status == STATUS_SUCCESS)
+-        status = parse_manifest(acl, ai, filename, NULL, directory, shared, base, info.EndOfFile.QuadPart);
+-
+-    NtUnmapViewOfSection( GetCurrentProcess(), base );
++    SIZE_T count;
++    void *base;
++    NTSTATUS status = wani_activation_read_file( file, &base, &count );
++    if (status) return status;
++
++    status = parse_manifest(acl, ai, filename, NULL, directory, shared, base, count);
++
++    RtlFreeHeap( GetProcessHeap(), 0, base );
+     return status;
+ }
+ 

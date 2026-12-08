@@ -190,7 +190,7 @@ static int check_thread_entry_points(void)
     if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, query_only, entry, &observed, 0, 0, 0, 0, &list) !=
             (NTSTATUS)0xc0000022 || thread || returned) return 39;
     if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, process, entry, &observed,
-            THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0, 0, 0, &list) != (NTSTATUS)0xc00000bb || thread || returned)
+            0x80000000u, 0, 0, 0, &list) != (NTSTATUS)0xc00000bb || thread || returned)
         return 40;
     if (NtCreateThreadEx(&thread, THREAD_ALL_ACCESS, NULL, process, entry, &observed, 0, 0, 0, 0, &list) ||
         returned != sizeof(client) || HandleToULong(client.UniqueProcess) != pid ||

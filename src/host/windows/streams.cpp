@@ -5,11 +5,58 @@
 #include <winternl.h>
 #include <cstddef>
 #include <cstring>
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <stdexcept>
 
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, PIO_STATUS_BLOCK,
     PVOID, ULONG, FILE_INFORMATION_CLASS);
 
 namespace wani::host {
+struct InputRead::State {
+    std::vector<unsigned char> buffer;
+    std::uint32_t mode;
+    FileResult result{};
+    std::atomic<bool> complete{false};
+    HANDLE started;
+    std::thread thread;
+    State(std::uint32_t capacity, std::uint32_t encoding, bool redirected, bool console)
+        : buffer(capacity), mode(encoding), started(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    {
+        if (!started) throw std::runtime_error("Cannot create input cancellation event");
+        try {
+            thread = std::thread([this, redirected, console] {
+                SetEvent(started);
+                result = read_stdin(buffer.data(), static_cast<std::uint32_t>(buffer.size()), mode, redirected, console);
+                complete.store(true, std::memory_order_release);
+            });
+        } catch (...) { CloseHandle(started); throw; }
+    }
+    ~State()
+    {
+        WaitForSingleObject(started, INFINITE);
+        while (!complete.load(std::memory_order_acquire)) {
+            CancelSynchronousIo(thread.native_handle());
+            if (WaitForSingleObject(thread.native_handle(), 10) == WAIT_OBJECT_0) break;
+        }
+        thread.join();
+        CloseHandle(started);
+    }
+};
+
+InputRead::InputRead(std::uint32_t capacity, std::uint32_t mode, bool redirected, bool console)
+    : state_(std::make_unique<State>(capacity, mode, redirected, console)) {}
+InputRead::~InputRead() = default;
+FileResult InputRead::poll(void* buffer, std::uint32_t capacity, std::uint32_t mode)
+{
+    if (capacity != state_->buffer.size() || mode != state_->mode) return {0x80000011u};
+    if (!state_->complete.load(std::memory_order_acquire)) return {0x103u};
+    const auto result = state_->result;
+    if (result.value) std::memcpy(buffer, state_->buffer.data(), result.value);
+    return result;
+}
+
 static HANDLE standard_handle(std::uint32_t stream)
 {
     constexpr DWORD standard_handles[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
@@ -62,6 +109,11 @@ FileResult stream_kind(std::uint32_t stream)
     case FILE_TYPE_PIPE: return {WANI_STATUS_SUCCESS, WANI_STREAM_PIPE};
     default: return {WANI_STATUS_INVALID_HANDLE};
     }
+}
+
+FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attributes)
+{
+    return SetConsoleTextAttribute(standard_handle(stream), attributes) ? FileResult{} : FileResult{terminal_error()};
 }
 
 FileResult stdin_kind(bool redirected, bool console)
