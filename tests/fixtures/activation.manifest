@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Wani.ContextTest" version="1.2.3.4" processorArchitecture="*" />
+  <file name="wani-widget.dll">
+    <windowClass>Wani.Widget</windowClass>
+  </file>
+</assembly>
