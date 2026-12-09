@@ -73,6 +73,7 @@ DWORD WINAPI GetModuleFileNameW(HMODULE module, WCHAR* output, DWORD capacity)
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide, units)) {
         RtlFreeHeap(GetProcessHeap(), 0, wide); return 0;
     }
+    for (int i = 0; i < units; ++i) if (wide[i] == '/') wide[i] = '\\';
     const DWORD copied = min((DWORD)units, capacity);
     memcpy(output, wide, copied * 2);
     RtlFreeHeap(GetProcessHeap(), 0, wide);

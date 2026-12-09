@@ -137,6 +137,7 @@ static int string_checks(void)
     char text[80], *end;
     char image[512], short_image[2];
     CHECK(GetModuleFileNameA(NULL, image, sizeof(image)) > 2);
+    CHECK(!strchr(image, '/'));
     CHECK(GetModuleFileNameA(NULL, short_image, sizeof(short_image)) == sizeof(short_image) &&
         short_image[0] == image[0] && !short_image[1] && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
     CHECK(strlen("a\0bc") == 1 && strcmp("abc", "abd") < 0);
