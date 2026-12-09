@@ -263,19 +263,6 @@ impl ThreadGroup {
         if registry.closing {
             return Err(INVALID_PARAMETER);
         }
-        let mut index = 0;
-        while index < registry.threads.len() {
-            let entry = &registry.threads[index];
-            if !entry.open && entry.thread.wait(Some(0)) == 0 {
-                let entry = registry.threads.swap_remove(index);
-                if let Some(error) = entry.thread.outcome.lock().error.take() {
-                    registry.detached_error.get_or_insert(error);
-                }
-                registry.unreaped -= 1;
-            } else {
-                index += 1;
-            }
-        }
         if registry.unreaped >= THREAD_LIMIT || registry.next_id > MAX_THREAD_ID {
             return Err(QUOTA_EXCEEDED);
         }
@@ -365,6 +352,27 @@ impl ThreadGroup {
         };
         entry.open = false;
         0
+    }
+
+    pub(crate) fn reclaim_finished(&self) -> u64 {
+        let mut registry = self.registry.lock();
+        let mut unused = 0;
+        let mut index = 0;
+        while index < registry.threads.len() {
+            let entry = &registry.threads[index];
+            if !entry.open && entry.thread.wait(Some(0)) == 0 {
+                let entry = registry.threads.swap_remove(index);
+                let mut outcome = entry.thread.outcome.lock();
+                unused += core::mem::take(&mut outcome.fuel);
+                if let Some(error) = outcome.error.take() {
+                    registry.detached_error.get_or_insert(error);
+                }
+                registry.unreaped -= 1;
+            } else {
+                index += 1;
+            }
+        }
+        unused
     }
 
     fn join(&self, id: u32) -> Result<core::result::Result<(u32, u64), u32>> {
@@ -744,13 +752,18 @@ pub(crate) fn link(
             return Ok(true);
         }
         "thread_close" => {
-            linker.func_wrap("wani_v6", name, |caller: Caller<'_, Session>, id: u32| {
-                caller
-                    .data()
-                    .threads
-                    .as_ref()
-                    .map_or(INVALID_HANDLE, |group| group.close(id))
-            })?;
+            linker.func_wrap(
+                "wani_v6",
+                name,
+                |mut caller: Caller<'_, Session>, id: u32| -> Result<u32> {
+                    let Some(group) = caller.data().threads.clone() else {
+                        return Ok(INVALID_HANDLE);
+                    };
+                    let status = group.close(id);
+                    refund_fuel(&mut caller, group.reclaim_finished())?;
+                    Ok(status)
+                },
+            )?;
             return Ok(true);
         }
         "thread_spawn" | "thread_spawn_suspended" => (
@@ -780,6 +793,7 @@ pub(crate) fn link(
             space.check_writable(output, 4)?;
             let result = match operation {
                 Output::Spawn => {
+                    refund_fuel(&mut caller, group.reclaim_finished())?;
                     let fuel = caller.get_fuel()?;
                     let child_fuel = fuel / 2;
                     let result = group.spawn(id, address(&args[1]), child_fuel, suspended, false);

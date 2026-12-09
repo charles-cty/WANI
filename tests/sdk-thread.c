@@ -219,6 +219,16 @@ int main(int argc, char** argv)
     if (query_error) return query_error;
     const int entry_error = check_thread_entry_points();
     if (entry_error) return entry_error;
+    for (unsigned iteration = 0; iteration < 96; ++iteration) {
+        DWORD observed = 0, code = STILL_ACTIVE;
+        HANDLE thread = CreateThread(NULL, 0, identify_thread, &observed, 0, NULL);
+        if (!thread) return 65;
+        while (code == STILL_ACTIVE) {
+            if (!GetExitCodeThread(thread, &code)) return 66;
+            SwitchToThread();
+        }
+        if (code != 59 || !observed || !CloseHandle(thread)) return 67;
+    }
     struct Context context = {GetCurrentThreadId(), NtCurrentTeb(), FALSE};
     if ((uintptr_t)&context < (uintptr_t)context.teb->Tib.StackLimit ||
         (uintptr_t)&context >= (uintptr_t)context.teb->Tib.StackBase) return 27;

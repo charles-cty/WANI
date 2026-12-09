@@ -202,6 +202,12 @@ fn link_imports(
                 };
             }
             let mut result = 0;
+            if creates_process {
+                if let Some(group) = _caller.data().threads.clone() {
+                    let fuel = _caller.get_fuel()?;
+                    _caller.set_fuel(fuel + group.reclaim_finished())?;
+                }
+            }
             let child_fuel = if creates_process {
                 _caller.get_fuel()? / 2
             } else {

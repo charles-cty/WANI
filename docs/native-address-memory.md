@@ -140,7 +140,9 @@ uncommitted page below it. When the module exports LLD's
 aligned TLS block above the stack and initializes it before calling the
 thread entry. Up to 32 secondary threads can be outstanding.
 Spawn transfers half of the caller's remaining fuel to the new store. The
-first successful wait or join collects the unused fuel. Join also closes
+first successful wait or join collects the unused fuel. A completed closed
+thread returns its unused fuel before a later thread or process spawn, or when
+another thread handle closes. Join also closes
 the thread handle. Closing a running thread handle retains the thread
 until it exits. A raw `wani_main` return waits for outstanding
 threads under the broker deadline. The C SDK exits the process when C `main`

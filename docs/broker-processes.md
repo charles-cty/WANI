@@ -51,6 +51,9 @@ Store's remaining fuel and half the process's remaining descendant allowance.
 The calling Store retains its execution allowance. A child receives half the
 parent's remaining descendant write partition. Completed execution refunds
 only reported unused fuel. The broker rejects duplicate and excessive reports.
+Completed closed guest threads return their remaining fuel before a later
+thread or process spawn, so detached thread cleanup does not drain the caller's
+execution allowance on each iteration.
 Failed creation refunds its reservation, including fuel. Unused write capacity
 returns conservatively; exceptional termination does not refund an unverified
 remaining amount.
