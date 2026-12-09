@@ -49,21 +49,43 @@ own TEB layout with the same wasm64 SDK.
 ## PE execution adapters
 
 The SDK also exposes `wani-pe.h` and `pe-exports.json` for an embedded PE
-execution engine. `sdk/pe/exports.inc` is the common source for typed C
-invocation and catalog data. The build compiles `guest/pe.c` into
-`wani-win32.a` and runs the host catalog utility. The Windows SDK build uses
-MSVC for that utility and requires the initialized Visual Studio environment
-provided by `scripts/build.ps1`.
+execution engine. `sdk/pe/discover.py` combines public C declarations, the
+pinned Wine DLL export definitions and defined SDK symbols. It checks each
+function's link dependencies. Zig translates `sdk/pe/api.h` and instantiates
+typed calls in `sdk/pe/bridge.zig`; discovery emits metadata only.
+`sdk/pe/exports.inc` contains execution services and explicit adapters.
+The Windows SDK build uses MSVC for the override metadata utility and the
+WASI SDK's Clang, nm and linker for discovery. Both SDK builds require uv.
 
-The catalog contains 45 exports with integer, pointer, handle and size
-parameters. Nine entries describe execution-engine services for LastError,
-process exit and guest module loading and lookup. Ordinary SDK entries use
+The checked wasm64 catalog contains 1,111 targets in kernel32, kernelbase,
+ntdll, msvcrt, ucrtbase and bcryptprimitives. Ten entries describe
+execution-engine services for LastError, process exit and guest module loading
+and lookup. The count follows the SDK implementations, independently of the
+validation coverage. Ordinary SDK entries use
 `wani_pe_invoke(context, id, arguments, count, result)`. The adapter owns
-PE32 nested structure conversion and pseudohandle conversion. It calls the
-same Wine functions as SDK C applications. The catalog describes a supported
-subset of the available Wine declarations.
+PE32 structure conversion and pseudohandle conversion. It calls the same Wine
+functions as SDK C applications. Shared-layout records, SECURITY_ATTRIBUTES,
+OVERLAPPED, pointer-sized slots and supported handle arrays use common rules.
+Const inputs are not copied back. `wani_pe_find_export` resolves catalog IDs
+by DLL, public name and guest width. UINT32_MAX denotes an unavailable adapter.
+Opaque PE32 handles use stable process-lifetime tokens and one codec for scalar
+arguments, results, handle arrays and synchronous callbacks. Pseudohandles retain
+their signed meaning. HMODULE, HLOCAL and HGLOBAL retain pointer semantics.
+VirtualQuery converts the PE32 28-byte record and checks capacity before writing.
 
-Context version 1 supplies guest address width and a synchronous guest callback
+The catalog includes DLL membership, public aliases, ordinals, guest
+architectures and calling conventions. Unnumbered names have synthetic per-DLL
+ordinals. Architecture-specific aliases retain their separate implementations.
+The ABI identity covers export metadata, type layouts and adapter sources.
+Missing declarations, link dependencies, callback adapters and machine ABI
+features have explicit diagnostics. `sdk/pe/policy.json` records execution-state
+and PE32 mode restrictions. New ordinary APIs require no manual catalog entry.
+The catalog and callback contexts use a single current layout, with required
+fields and no format-version selection. SDK GetProcAddress resolves through
+the generated native export table. PE callers use the generated machine ABI
+adapters; both tables derive their DLL identities from the Wine specifications.
+
+The execution context supplies guest address width and a synchronous guest callback
 entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a
 32-bit scalar and 8 for a 64-bit scalar. `CopyFileExW` uses this interface for
 its nine progress arguments. The execution engine constructs guest callback
