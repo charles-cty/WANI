@@ -51,6 +51,7 @@ void Processes::configure(const std::shared_ptr<GuestProcess>& process, bool cre
     std::lock_guard<std::mutex> lock(mutex_);
     process->write_available = creates ? process->resources.write / 2 : 0;
     process->fuel_available = creates ? process->resources.fuel / 2 : 0;
+    process->execution_fuel = process->resources.fuel - process->fuel_available;
 }
 
 bool Processes::descendant(std::uint32_t id, std::uint32_t ancestor) const
@@ -94,16 +95,18 @@ FileResult Processes::reserve(std::uint32_t parent_id, std::uint64_t fuel, std::
     const auto found = processes_.find(parent_id);
     if (found == processes_.end() || found->second->cancellation->cancelled()) return {0xc0000120u};
     auto& parent = *found->second;
-    if (!fuel || fuel > parent.fuel_available || live_ >= worker_limit_ ||
+    if (!fuel || !parent.fuel_available || live_ >= worker_limit_ ||
         processes_.size() >= (std::max)(64u, worker_limit_ * 8) || next_id_ == UINT32_MAX)
         return {WANI_STATUS_QUOTA_EXCEEDED};
     const auto memory = (std::min)(parent.resources.memory, free_memory_) / 2;
     const auto handles = (std::min)(parent.resources.handles, free_handles_) / 2;
+    fuel = (std::min)(fuel, (std::max)(UINT64_C(1), parent.fuel_available / 2));
     if (memory < 2 * 1024 * 1024 || handles < 2) return {WANI_STATUS_QUOTA_EXCEEDED};
     auto process = std::make_shared<GuestProcess>();
     process->id = next_id_++;
     process->parent = parent_id;
     process->resources = {memory, handles, parent.write_available / 2, fuel};
+    process->execution_fuel = fuel;
     process->write_available = process->fuel_available = 0;
     processes_.emplace(process->id, process);
     free_memory_ -= memory;
@@ -213,7 +216,10 @@ void Processes::complete(const std::shared_ptr<GuestProcess>& process, std::uint
         free_memory_ += process->resources.memory;
         free_handles_ += process->resources.handles;
         auto parent = processes_.find(process->parent);
-        if (parent != processes_.end()) parent->second->write_available += unused_write;
+        if (parent != processes_.end()) {
+            parent->second->write_available += unused_write;
+            parent->second->fuel_available += process->unused_fuel + process->fuel_available;
+        }
     }
     --live_;
     changed_.notify_all();
@@ -221,10 +227,13 @@ void Processes::complete(const std::shared_ptr<GuestProcess>& process, std::uint
 
 void Processes::rollback(const std::shared_ptr<GuestProcess>& process)
 {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        process->unused_fuel = process->resources.fuel;
+        process->fuel_available = 0;
+    }
     complete(process, 0xc0000001u, process->resources.write);
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto parent = processes_.find(process->parent);
-    if (parent != processes_.end()) parent->second->fuel_available += process->resources.fuel;
     process->granted = false;
 }
 
@@ -232,6 +241,16 @@ std::uint64_t Processes::unused_write(std::uint32_t id) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return processes_.at(id)->write_available;
+}
+
+FileResult Processes::report_fuel(std::uint32_t id, std::uint64_t unused)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& process = *processes_.at(id);
+    if (process.fuel_reported || unused > process.execution_fuel) return {WANI_STATUS_INVALID_PARAMETER};
+    process.fuel_reported = true;
+    process.unused_fuel = unused;
+    return {};
 }
 
 void Processes::write_report(const std::filesystem::path& path) const

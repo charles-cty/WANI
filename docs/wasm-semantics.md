@@ -1,7 +1,8 @@
 # Wasm semantics and native memory
 
-WANI has two execution contracts. wasm32 preserves standard Wasm instruction
-semantics on unmodified upstream Wasmtime. wasm64 extends the memory semantics
+WANI has two execution contracts. wasm32 uses linear offsets on unmodified
+upstream Wasmtime. Section imports add aliases and read-only backing pages.
+wasm64 extends the memory semantics
 to support native virtual addresses. Compatibility and performance remain
 design goals for both contracts. Native memory support does not make arbitrary
 standard wasm64 modules interchangeable with WANI wasm64 programs.
@@ -12,7 +13,10 @@ Pointers are linear memory offsets. Wasm instructions check the linear memory
 boundary, including zero-length bulk operations. Offset zero is accessible
 when the memory is nonempty. Growth preserves existing bytes and adds zeroed
 bytes. WANI allocation and release use this memory without changing instruction
-execution. Unsupported Windows memory operations return explicit errors.
+execution. Active section views can alias storage or reject writes through
+Windows page protection. A direct write to a read-only view traps even when
+its offset is inside the linear boundary. Unmapping restores zeroed writable
+storage. Unsupported Windows memory operations return explicit errors.
 
 This claim concerns the supported Wasm features. It does not imply support for
 every Wasm proposal, WASI, or every Win32 API. WANI imports, entry points,

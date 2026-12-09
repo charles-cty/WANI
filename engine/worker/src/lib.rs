@@ -111,6 +111,10 @@ struct Session {
     translated: alloc::collections::BTreeMap<u64, alloc::vec::Vec<wasmtime::Func>>,
 }
 
+unsafe extern "C" {
+    fn wani_report_fuel(unused: u64) -> bool;
+}
+
 fn link_imports(
     store: impl AsContext<Data = Session>,
     engine: &Engine,
@@ -185,6 +189,7 @@ fn link_imports(
         );
         let call = binding.call;
         let creates_process = name == "process_spawn";
+        let exits_process = name == "process_exit";
         linker.func_new("wani_v6", name, ty, move |mut _caller, params, results| {
             #[cfg(feature = "standard")]
             let _binding = memory::bind_caller(space, &mut _caller)?;
@@ -206,16 +211,18 @@ fn link_imports(
                 words[3] = child_fuel;
             }
             let vm = core::ptr::with_exposed_provenance_mut(vm);
+            if exits_process {
+                wasmtime::ensure!(
+                    unsafe { wani_report_fuel(_caller.get_fuel()?) },
+                    "invalid remaining process fuel"
+                );
+            }
             let error = unsafe { call(vm, words.as_ptr(), &mut result) };
             if !error.is_null() {
                 let message = unsafe { CStr::from_ptr(error) }.to_string_lossy();
                 wasmtime::bail!("{message}");
             }
             wasmtime::ensure!(returns, "non-returning WANI import returned");
-            if creates_process && result == 0 {
-                let remaining = _caller.get_fuel()?;
-                _caller.set_fuel(remaining - child_fuel)?;
-            }
             results[0] = Val::I32(result as i32);
             Ok(())
         })?;
@@ -312,6 +319,8 @@ fn execute(
     };
     let mut store = new_store(&engine, space, 1, fuel)?;
     #[cfg(feature = "standard")]
+    memory::install_fault_handler(&mut store, &module, space);
+    #[cfg(feature = "standard")]
     let shared = if backing.is_empty() {
         None
     } else {
@@ -407,6 +416,12 @@ fn execute(
     }
     if let Some(group) = store.data_mut().threads.take() {
         group.finish()?;
+    }
+    if result.is_ok() || store.data().thread_exit_code.is_some() {
+        wasmtime::ensure!(
+            unsafe { wani_report_fuel(store.get_fuel()?) },
+            "invalid remaining process fuel"
+        );
     }
     store.data().thread_exit_code.map_or(result, Ok)
 }

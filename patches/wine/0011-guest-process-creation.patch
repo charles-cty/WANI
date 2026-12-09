@@ -1,0 +1,19 @@
+diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -523,6 +523,7 @@
+ /**********************************************************************
+  *           CreateProcessInternalW   (kernelbase.@)
+  */
++#if 0 /* WANI creates workers through its process-family broker. */
+ BOOL WINAPI DECLSPEC_HOTPATCH CreateProcessInternalW( HANDLE token, const WCHAR *app_name, WCHAR *cmd_line,
+                                                       SECURITY_ATTRIBUTES *process_attr,
+                                                       SECURITY_ATTRIBUTES *thread_attr,
+@@ -671,6 +672,7 @@
+     if (tidy_cmdline != cmd_line) HeapFree( GetProcessHeap(), 0, tidy_cmdline );
+     return set_ntstatus( status );
+ }
++#endif
+ 
+ 
+ /**********************************************************************

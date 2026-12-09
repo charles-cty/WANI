@@ -19,9 +19,33 @@ unsafe extern "C" {
     );
     fn wani_vm_can_write(vm: *mut c_void, address: usize, bytes: usize) -> bool;
     fn wani_vm_write(vm: *mut c_void, address: usize, input: *const u8, bytes: usize) -> i32;
+    fn wani_vm_read(vm: *mut c_void, address: usize, output: *mut u8, bytes: usize) -> i32;
     fn wani_standard_memory_reserve(capacity: usize) -> *mut u8;
     fn wani_standard_memory_grow(base: *mut u8, old: usize, size: usize) -> bool;
     fn wani_standard_memory_release(base: *mut u8, capacity: usize);
+    fn wani_standard_section_fault(
+        vm: *mut c_void,
+        start: usize,
+        end: usize,
+        exception: *mut c_void,
+    ) -> bool;
+}
+
+pub(crate) fn install_fault_handler(
+    store: &mut wasmtime::Store<Session>,
+    module: &wasmtime::Module,
+    space: AddressSpace,
+) {
+    use wasmtime::windows::StoreExt;
+    let start = module.text().as_ptr() as usize;
+    let end = start + module.text().len();
+    // The callback only terminates execution for a Wasm store into an active
+    // read-only section. All other native faults keep their normal handling.
+    unsafe {
+        store.set_signal_handler(move |exception| {
+            wani_standard_section_fault(space.vm(), start, end, exception.cast())
+        });
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +79,14 @@ impl AddressSpace {
     pub(crate) fn write(&self, address: usize, bytes: &[u8]) -> Result<()> {
         wasmtime::ensure!(
             unsafe { wani_vm_write(self.vm(), address, bytes.as_ptr(), bytes.len()) } >= 0,
+            Trap::MemoryOutOfBounds
+        );
+        Ok(())
+    }
+
+    pub(crate) fn read(&self, address: usize, output: &mut [u8]) -> Result<()> {
+        wasmtime::ensure!(
+            unsafe { wani_vm_read(self.vm(), address, output.as_mut_ptr(), output.len()) } >= 0,
             Trap::MemoryOutOfBounds
         );
         Ok(())

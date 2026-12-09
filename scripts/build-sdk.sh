@@ -49,7 +49,7 @@ object="$output_dir/objects/wine-actctx.o"
 zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
     -c "$generated_dir/dlls/ntdll/actctx.c" -o "$object"
 objects+=("$object")
-for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals nls version rtl-path rtl-strings image parameters console modules format activation debug child pipe; do
+for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals nls version rtl-path rtl-strings image parameters console modules format activation debug child pipe event; do
     object="$output_dir/objects/$name.o"
     internal=()
     if [[ $name == nt || $name == process ]]; then internal+=(-D__WINESRC__); fi

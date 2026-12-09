@@ -167,6 +167,8 @@ typedef struct wani_inherited_record {
 #define WANI_INHERITED_DIRECTORY 1u
 #define WANI_INHERITED_STREAM 2u
 #define WANI_INHERITED_MUTANT 5u
+#define WANI_INHERITED_EVENT 6u
+#define WANI_INHERITED_PIPE 7u
 #define WANI_INHERITED_STANDARD 0x80000000u
 #define WANI_INHERITED_STANDARD_HANDLES 1u
 typedef struct wani_inherited_handles {
@@ -183,6 +185,32 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_MUTANT_ACQUIRE 5u
 #define WANI_MUTANT_CLOSE 6u
 #define WANI_MUTANT_ABANDON 7u
+#define WANI_EVENT_CREATE 8u
+#define WANI_EVENT_OPEN 9u
+#define WANI_EVENT_QUERY 10u
+#define WANI_EVENT_SET 11u
+#define WANI_EVENT_RESET 12u
+#define WANI_OBJECT_WAIT 13u
+
+typedef struct wani_pipe_request {
+    uint32_t operation, object, thread, flags, access, sharing, maximum, inbound, outbound, length;
+    uint64_t cursor;
+} wani_pipe_request;
+typedef struct wani_pipe_result { uint32_t object, flags, bytes, reserved; } wani_pipe_result;
+#define WANI_PIPE_CREATE 1u
+#define WANI_PIPE_OPEN 2u
+#define WANI_PIPE_READ 3u
+#define WANI_PIPE_WRITE 4u
+#define WANI_PIPE_PEEK 5u
+#define WANI_PIPE_LISTEN 6u
+#define WANI_PIPE_DISCONNECT 7u
+#define WANI_PIPE_QUERY 8u
+#define WANI_PIPE_SET 9u
+#define WANI_PIPE_CANCEL 10u
+#define WANI_PIPE_CLOSE 11u
+#define WANI_PIPE_MESSAGE 1u
+#define WANI_PIPE_READ_MESSAGE 2u
+#define WANI_PIPE_NOWAIT 4u
 
 #if defined(__wasm__)
 #define WANI_IMPORT(name) __attribute__((import_module(WANI_ABI_MODULE), import_name(name)))
@@ -315,6 +343,8 @@ WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
 WANI_IMPORT("io_seek") uint32_t wani_io_seek(uint32_t handle, uint64_t position);
 WANI_IMPORT("object_service") uint32_t wani_object_service(const void* request, uint32_t bytes, wani_object_state* result);
+WANI_IMPORT("pipe_service") uint32_t wani_pipe_service(const void* request, uint32_t bytes,
+    void* output, uint32_t capacity, wani_pipe_result* result);
 WANI_IMPORT("file_set_sparse") uint32_t wani_file_set_sparse(uint32_t handle, uint32_t enabled);
 /* Zero the half-open interval [begin, end) without extending the file. */
 WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
@@ -439,6 +469,8 @@ WANI_IMPORT("thread_spawn_suspended") uint32_t wani_thread_spawn_suspended(uint3
 WANI_IMPORT("thread_resume") uint32_t wani_thread_resume(uint32_t thread_id, uint32_t* previous_count);
 WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
 WANI_IMPORT("thread_id") uint32_t wani_thread_id(uint32_t* id);
+/* Query or set a relative native thread priority in the range -2 through 2. */
+WANI_IMPORT("thread_priority") uint32_t wani_thread_priority(uint32_t thread_id, uint32_t set, int32_t* priority);
 /* Yield the calling worker thread's time slice without blocking. */
 WANI_IMPORT("thread_yield") uint32_t wani_thread_yield(void);
 /* Secondary thread stack addresses. The main thread receives zeroes. */

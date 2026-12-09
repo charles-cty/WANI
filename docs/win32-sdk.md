@@ -117,8 +117,9 @@ The SDK exposes a catalog ABI for checks against the compiled engine and the
 
 ## Threads
 
-`CreateThread` accepts a start routine and an argument. Pass zero for stack
-size and zero or CREATE_SUSPENDED for creation flags, and null for security
+`CreateThread` accepts a start routine and an argument. Stack hints up to
+64 KiB use the runtime's 64 KiB secondary stack. A zero hint selects that same
+stack. Use zero or CREATE_SUSPENDED for creation flags, and null for security
 attributes. `ResumeThread` starts a suspended thread and returns its previous
 count. `CreateRemoteThread`
 and `CreateRemoteThreadEx` accept the same parameters with `GetCurrentProcess()`
@@ -143,7 +144,9 @@ For a duplicate used by `GetExitCodeThread` or `GetThreadId`, request
 slice. It returns `TRUE` if the scheduler performed a yield.
 
 `GetThreadId` and `GetProcessIdOfThread` report guest IDs.
-`GetThreadPriority` reports normal relative priority. `GetThreadGroupAffinity`
+`GetThreadPriority` reports relative native thread priority. `SetThreadPriority`
+supports values from `THREAD_PRIORITY_LOWEST` through `THREAD_PRIORITY_HIGHEST`
+and changes the worker thread's Windows scheduling priority. `GetThreadGroupAffinity`
 reports mask 1 in group 0 and `GetThreadIdealProcessorEx` reports processor 0
 in that group. `SetThreadAffinityMask` accepts mask 1. `SetThreadGroupAffinity`
 accepts mask 1 or the default mask 0 in group 0. Both report the previous
@@ -151,10 +154,12 @@ guest affinity on success.
 
 ## Shared mappings
 
-Both widths support automatically placed shared read-write anonymous and file
-views. wasm32 views occupy linear memory. Unmapping replaces the view with
-zeroed private storage and preserves the linear memory length. Read-only,
-copy-on-write and fixed-address views require wasm64.
+Both widths support read-only, copy-on-write, and shared read-write anonymous
+and file views. wasm32 views occupy linear memory. Unmapping replaces the view
+with zeroed private storage and preserves the linear memory length. wasm32
+fixed placement can reuse a released allocation at a 64 KiB aligned offset.
+Other fixed-address views require wasm64. A direct write to a read-only view
+raises a guest trap.
 See [execution modes](execution-modes.md).
 
 Create an unnamed page-file section with `CreateFileMappingW` by passing

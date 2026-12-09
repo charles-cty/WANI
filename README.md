@@ -19,16 +19,17 @@ option or fallback.
 | wasm32 | Standard Wasm linear memory; pointers are offsets | Unmodified upstream Wasmtime | `wani-worker32.exe` |
 | wasm64 | Native addresses; pointers are guest process virtual addresses | WANI Wasmtime fork | `wani-worker.exe` |
 
-wasm32 preserves standard Wasm instruction semantics. wasm64 has intentional
-memory-semantic differences, while compatibility and performance remain design
-goals. See [Wasm semantics and native memory](docs/wasm-semantics.md) for the
+wasm32 uses standard Wasm instructions and linear offsets. Its section imports
+add aliases and read-only views. wasm64 supports native-address memory.
+See [Wasm semantics and native memory](docs/wasm-semantics.md) for the
 differences, fault handling, and toolchain requirements.
 
 wasm32 supports automatic read-write allocation, memory growth, release for
 reuse, queries, and checked copies. Release preserves the linear memory length
-and access to the released bytes. Fixed addresses, separate reservation and
-commitment, page protection, decommit, reset, page locking, and section mappings
-are unsupported. wasm64 retains these native memory operations within the
+and access to the released bytes. Section views support read-only, copy-on-write
+and shared writable memory. Fixed placement can reuse a released tracked range.
+Separate reservation and commitment, private page protection, decommit, reset,
+and page locking require wasm64. wasm64 retains these native memory operations within the
 supported NT subset. Its VM manager supports shared-quota recovery from idle
 heap pages, a bounded Placeholder address pool, and VEH fault diagnostics. See
 [native address memory](docs/native-address-memory.md) for these mechanisms.

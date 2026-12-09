@@ -34,7 +34,7 @@ bool text(const unsigned char*& cursor, std::uint32_t bytes, std::wstring& resul
 }
 
 bool inherited_ids(const unsigned char* data, std::uint32_t bytes, std::vector<std::uint32_t>& files,
-    std::vector<std::uint32_t>& objects)
+    std::vector<std::uint32_t>& objects, std::vector<std::uint32_t>& pipes)
 {
     if (!bytes) return true;
     if (bytes < sizeof(wani_inherited_handles)) return false;
@@ -50,13 +50,14 @@ bool inherited_ids(const unsigned char* data, std::uint32_t bytes, std::vector<s
         std::memcpy(&record, data + cursor, sizeof(record));
         cursor += sizeof(record);
         const auto name_bytes = (std::uint64_t{record.name_bytes} + 3) & ~std::uint64_t{3};
-        if (!record.id || record.id >= WANI_SECTION_HANDLE_BASE || record.type > WANI_INHERITED_MUTANT ||
+        if (!record.id || record.id >= WANI_SECTION_HANDLE_BASE || record.type > WANI_INHERITED_PIPE ||
             record.flags & ~(3u | WANI_INHERITED_STANDARD) || (record.name_bytes & 1) || record.name_bytes > WANI_MAX_FILE_NAME_BYTES ||
             name_bytes > bytes - cursor || std::find(ids.begin(), ids.end(), record.id) != ids.end()) return false;
         ids.push_back(record.id);
-        if (record.type == WANI_INHERITED_MUTANT) {
+        if (record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
             if (record.id < WANI_LOCAL_HANDLE_BASE || !record.object || record.name_bytes) return false;
-            objects.push_back(record.object);
+            if (record.type == WANI_INHERITED_PIPE) pipes.push_back(record.object);
+            else objects.push_back(record.object);
         } else {
             if (record.id >= WANI_LOCAL_HANDLE_BASE) return false;
             files.push_back(record.id);
@@ -121,7 +122,8 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
     cursor += request.environment_bytes;
     std::vector<std::uint32_t> handles;
     std::vector<std::uint32_t> object_ids;
-    if (!inherited_ids(cursor, request.handle_bytes, handles, object_ids)) return {WANI_STATUS_INVALID_PARAMETER};
+    std::vector<std::uint32_t> pipe_ids;
+    if (!inherited_ids(cursor, request.handle_bytes, handles, object_ids, pipe_ids)) return {WANI_STATUS_INVALID_PARAMETER};
     std::vector<unsigned char> inherited_handles(cursor, cursor + request.handle_bytes);
     Creation creation{config_.processes, nullptr};
     if (const auto reserved = config_.processes->reserve(config_.process->id, fuel, creation.process); reserved.status)
@@ -169,7 +171,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         limits.handles = process->resources.handles;
         limits.write_bytes = process->resources.write;
         config_.processes->configure(process, compiled.creates_processes);
-        limits.gas = fuel;
+        limits.gas = process->resources.fuel;
         limits.sdk_abi = 0;
         limits.current_directory = directory.empty() ? config_.current_directory : guest_path(utf8(directory));
         limits.aot.metrics.clear();
@@ -200,6 +202,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         config_.processes->attach(process, worker);
         auto inherited_objects = std::make_unique<ObjectSession>(limits.processes->objects(), process->id, limits.handles);
         if (const auto inherited = inherited_objects->inherit_from(objects_, object_ids); inherited.status) return inherited;
+        if (const auto inherited = inherited_objects->inherit_pipes_from(objects_, pipe_ids); inherited.status) return inherited;
         if (inherited_files->size() + inherited_objects->size() > limits.handles) return {WANI_STATUS_QUOTA_EXCEEDED};
         auto startup = std::make_shared<ChildStartup>(ChildStartup{std::move(compiled), std::move(limits),
             std::move(arguments), std::move(variables), std::move(inherited_files), std::move(inherited_objects),

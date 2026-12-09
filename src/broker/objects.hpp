@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <deque>
 
 namespace wani {
 class ObjectSession;
@@ -17,10 +18,31 @@ class ObjectGroup {
         std::u16string name;
         std::uint32_t process = 0, thread = 0, recursion = 0;
         bool abandoned = false;
+        bool event = false, manual = false, signaled = false;
+    };
+    struct PipeMessage { std::deque<unsigned char> data; bool complete = false; };
+    struct PipeQueue {
+        std::deque<PipeMessage> messages;
+        std::uint32_t capacity = 0, bytes = 0, writer_process = 0, writer_thread = 0, writer_object = 0;
+        std::uint64_t writer_cursor = 0;
+    };
+    struct PipeEndpoint;
+    struct Pipe {
+        std::u16string name;
+        PipeQueue inbound, outbound;
+        std::weak_ptr<PipeEndpoint> server, client;
+        std::uint32_t sharing, maximum, generation = 0;
+        bool message, listening = true, client_closed = false;
+    };
+    struct PipeEndpoint {
+        std::shared_ptr<Pipe> pipe;
+        std::uint32_t id, generation, access, grants = 1;
+        bool server, message_mode, nonblocking;
     };
     std::mutex mutex_;
     std::uint32_t next_id_ = 1;
     std::vector<std::shared_ptr<Mutant>> mutants_;
+    std::vector<std::weak_ptr<Pipe>> pipes_;
 };
 
 class ObjectSession {
@@ -30,14 +52,20 @@ public:
     ~ObjectSession();
     FileResult request(const void* data, std::uint32_t bytes, wani_object_state& output);
     FileResult inherit_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
-    std::size_t size() const { return grants_.size(); }
+    FileResult inherit_pipes_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
+    FileResult pipe_request(const void* data, std::uint32_t bytes, void* output, std::uint32_t capacity,
+        wani_pipe_result& result);
+    std::size_t size() const { return grants_.size() + pipe_grants_.size(); }
     void handle_limit(std::uint32_t limit) { limit_ = limit; }
 private:
     struct Grant { std::shared_ptr<ObjectGroup::Mutant> object; unsigned references; };
     void abandon(std::uint32_t thread);
     void collect();
+    void finish_pipe_writes(std::uint32_t thread = 0, std::uint32_t object = 0);
     std::shared_ptr<ObjectGroup> group_;
     std::uint32_t process_, limit_;
     std::unordered_map<std::uint32_t, Grant> grants_;
+    struct PipeGrant { std::shared_ptr<ObjectGroup::PipeEndpoint> endpoint; bool open = true; };
+    std::unordered_map<std::uint32_t, PipeGrant> pipe_grants_;
 };
 }

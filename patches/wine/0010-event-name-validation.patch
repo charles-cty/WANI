@@ -1,0 +1,19 @@
+diff --git a/dlls/kernelbase/sync.c b/dlls/kernelbase/sync.c
+--- a/dlls/kernelbase/sync.c
++++ b/dlls/kernelbase/sync.c
+@@ -608,14 +608,5 @@
+      * ("Van Dale Groot woordenboek der Nederlandse taal")
+      */
+-    __TRY
+-    {
+-        get_create_object_attributes( &attr, &nameW, sa, name );
+-    }
+-    __EXCEPT_PAGE_FAULT
+-    {
+-        SetLastError( ERROR_INVALID_PARAMETER);
+-        return 0;
+-    }
+-    __ENDTRY
++    get_create_object_attributes( &attr, &nameW, sa, name );
+ 
+     status = NtCreateEvent( &ret, access, &attr,

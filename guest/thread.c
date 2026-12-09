@@ -120,7 +120,8 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 {
     if (!result) return STATUS_ACCESS_VIOLATION;
     if (!entry) return STATUS_INVALID_PARAMETER;
-    if (access != THREAD_ALL_ACCESS || (flags & ~THREAD_CREATE_FLAGS_CREATE_SUSPENDED) || zero_bits || stack_commit || stack_reserve)
+    if (access != THREAD_ALL_ACCESS || (flags & ~THREAD_CREATE_FLAGS_CREATE_SUSPENDED) || zero_bits ||
+        stack_commit > 65536 || stack_reserve > 65536 || (stack_reserve && stack_commit > stack_reserve))
         return STATUS_NOT_SUPPORTED;
     if (attributes) {
         if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
@@ -263,6 +264,9 @@ NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, vo
     if (status) return status;
 
     if (kind == ThreadBasicInformation) {
+        int32_t priority = 0;
+        const NTSTATUS queried = (NTSTATUS)wani_thread_priority(id, FALSE, &priority);
+        if (queried) return queried;
         TEB* current = NtCurrentTeb();
         const BOOL is_current = ULongToHandle(id) == current->ClientId.UniqueThread;
         const THREAD_BASIC_INFORMATION info = {
@@ -270,8 +274,8 @@ NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, vo
             .TebBaseAddress = is_current ? current : NULL,
             .ClientId = {current->ClientId.UniqueProcess, ULongToHandle(id)},
             .AffinityMask = wani_guest_affinity,
-            .Priority = wani_process_base_priority(),
-            .BasePriority = THREAD_PRIORITY_NORMAL,
+            .Priority = wani_process_base_priority() + priority,
+            .BasePriority = priority,
         };
         memcpy(result, &info, size);
     } else if (kind == ThreadGroupInformation) {
@@ -288,6 +292,19 @@ NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, vo
 NTSTATUS WINAPI NtSetInformationThread(HANDLE handle, THREADINFOCLASS kind, const void* value, ULONG length)
 {
     switch (kind) {
+    case ThreadBasePriority: {
+        if (length != sizeof(LONG)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!value) return STATUS_ACCESS_VIOLATION;
+        int32_t priority;
+        memcpy(&priority, value, sizeof(priority));
+        if (priority < THREAD_PRIORITY_LOWEST || priority > THREAD_PRIORITY_HIGHEST) return STATUS_NOT_SUPPORTED;
+        uint32_t id = GetCurrentThreadId();
+        if (handle != NtCurrentThread()) {
+            NTSTATUS status = wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_SET_INFORMATION, &id);
+            if (status) return status;
+        }
+        return (NTSTATUS)wani_thread_priority(id, TRUE, &priority);
+    }
     case ThreadAffinityMask: {
         if (length != sizeof(ULONG_PTR)) return STATUS_INFO_LENGTH_MISMATCH;
         if (!value) return STATUS_ACCESS_VIOLATION;
@@ -335,6 +352,12 @@ DWORD WINAPI GetProcessIdOfThread(HANDLE handle)
     THREAD_BASIC_INFORMATION info;
     if (!set_ntstatus(NtQueryInformationThread(handle, ThreadBasicInformation, &info, sizeof(info), NULL))) return 0;
     return HandleToULong(info.ClientId.UniqueProcess);
+}
+
+BOOL WINAPI SetThreadPriority(HANDLE handle, INT priority)
+{
+    const LONG value = priority;
+    return set_ntstatus(NtSetInformationThread(handle, ThreadBasePriority, &value, sizeof(value)));
 }
 
 INT WINAPI GetThreadPriority(HANDLE handle)

@@ -361,7 +361,8 @@ TEB* WINAPI NtCurrentTeb(void)
         uint32_t id;
         if (wani_process_id(&id)) __builtin_trap();
         thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
-        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)GetCurrentThreadId();
+        if (wani_thread_id(&id)) __builtin_trap();
+        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)id;
         thread_environment.Peb = &process_environment;
         thread_environment.Tib.Self = &thread_environment.Tib;
         wani_stack_bounds stack;
@@ -1577,7 +1578,7 @@ NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const 
 NTSTATUS WINAPI BaseGetNamedObjectDirectory(HANDLE* directory)
 {
     *directory = NULL;
-    /* Relative synchronization names belong to this guest process. */
+    /* Relative synchronization names belong to this process family. */
     return STATUS_SUCCESS;
 }
 
@@ -2131,7 +2132,14 @@ NTSTATUS WINAPI NtCompareObjects(HANDLE first, HANDLE second)
     const void* first_object = handle_object(first);
     const void* second_object = handle_object(second);
     if (!first_object || !second_object) return STATUS_INVALID_HANDLE;
-    return first_object == second_object ? STATUS_SUCCESS : STATUS_NOT_SAME_OBJECT;
+    if (first_object == second_object) return STATUS_SUCCESS;
+    const unsigned first_slot = find_handle(first), second_slot = find_handle(second);
+    if (first_slot < ARRAYSIZE(handles) && second_slot < ARRAYSIZE(handles)) {
+        const GuestObject* left = handles[first_slot].object;
+        const GuestObject* right = handles[second_slot].object;
+        if (left && right && left->type == right->type && left->id == right->id) return STATUS_SUCCESS;
+    }
+    return STATUS_NOT_SAME_OBJECT;
 }
 
 static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCESS_MASK access,
@@ -2187,12 +2195,14 @@ RTL_CRITICAL_SECTION* wani_inheritance_lock(void) { return lock_handles(); }
 
 static NTSTATUS pack_handle(const GuestHandle* handle, BOOL standard, unsigned char* output, ULONG* bytes)
 {
-    if (handle->object && handle->object->type == WANI_OBJECT_MUTANT) {
+    if (handle->object && (handle->object->type == WANI_OBJECT_MUTANT || handle->object->type == WANI_OBJECT_EVENT ||
+        handle->object->type == WANI_OBJECT_PIPE)) {
         if (*bytes > WANI_MAX_TRANSFER_BYTES - sizeof(wani_inherited_record)) return STATUS_NAME_TOO_LONG;
         if (output) {
             const wani_inherited_record record = {.id = handle->id, .object = handle->object->id,
                 .access = handle->access, .flags = OBJ_INHERIT | (handle->flags.ProtectFromClose ? OBJ_PROTECT_CLOSE : 0),
-                .type = WANI_INHERITED_MUTANT};
+                .type = handle->object->type == WANI_OBJECT_EVENT ? WANI_INHERITED_EVENT :
+                    handle->object->type == WANI_OBJECT_PIPE ? WANI_INHERITED_PIPE : WANI_INHERITED_MUTANT};
             memcpy(output + *bytes, &record, sizeof(record));
         }
         *bytes += sizeof(wani_inherited_record);
@@ -2299,16 +2309,18 @@ static void initialize_inherited_handles(void)
         GuestHandle* handle = &handles[i];
         *handle = (GuestHandle){.id = record.id, .flags = {
             !!(record.flags & OBJ_INHERIT), !!(record.flags & OBJ_PROTECT_CLOSE)}};
-        if (record.type == WANI_INHERITED_MUTANT) {
+        if (record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
+            const WaniObjectType type = record.type == WANI_INHERITED_EVENT ? WANI_OBJECT_EVENT :
+                record.type == WANI_INHERITED_PIPE ? WANI_OBJECT_PIPE : WANI_OBJECT_MUTANT;
             GuestObject* object = NULL;
             for (unsigned j = 0; j < i; ++j)
-                if (handles[j].object && handles[j].object->type == WANI_OBJECT_MUTANT &&
+                if (handles[j].object && handles[j].object->type == type &&
                     handles[j].object->id == record.object) object = handles[j].object;
             if (!object) {
                 object = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
                 if (!object) __builtin_trap();
                 object->id = record.object;
-                object->type = WANI_OBJECT_MUTANT;
+                object->type = type;
             }
             ++object->references;
             ++object->handle_count;
@@ -2406,6 +2418,7 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_DEBUG: status = wani_debug_close(object->id); break;
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
+    case WANI_OBJECT_EVENT:
     case WANI_OBJECT_MUTANT: {
         const wani_object_request request = {WANI_MUTANT_CLOSE, object->id, GetCurrentThreadId(), 0, 0};
         wani_object_state state;
@@ -3824,6 +3837,12 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             RtlLeaveCriticalSection(lock);
             lock = NULL;
             return wait_mutant(handle, timeout);
+        } else if (entry->object && entry->object->type == WANI_OBJECT_EVENT) {
+            if (alertable) return STATUS_NOT_SUPPORTED;
+            if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
+            RtlLeaveCriticalSection(lock);
+            lock = NULL;
+            return wani_event_wait_handle(handle, timeout);
         } else {
             const GuestOpenFile* file = entry->file;
             if (!file) return STATUS_NOT_SUPPORTED;

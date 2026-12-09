@@ -37,6 +37,7 @@ unsafe extern "C" {
     fn wani_native_thread_wait(handle: usize, timed: bool, ticks: i64) -> u32;
     fn wani_native_thread_close(handle: usize);
     fn wani_native_thread_resume(handle: usize, previous: *mut u32) -> u32;
+    fn wani_native_thread_priority(handle: usize, set: bool, priority: *mut i32) -> u32;
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
 }
@@ -458,6 +459,8 @@ impl Task {
             self.id,
             self.fuel,
         )?;
+        #[cfg(feature = "standard")]
+        crate::memory::install_fault_handler(&mut store, group.instance.module(), group.space);
         let instance = group.instance.instantiate(&mut store)?;
         store.data_mut().threads = Some(group.clone());
         store.data_mut().stack = Some(self.stack.bounds);
@@ -613,6 +616,52 @@ pub(crate) fn link(
                         }
                     }
                 };
+                results[0] = Val::I32(status as i32);
+                Ok(())
+            })?;
+            return Ok(true);
+        }
+        "thread_priority" => {
+            let ty = FuncType::new(
+                linker.engine(),
+                [ValType::I32, ValType::I32, pointer()],
+                [ValType::I32],
+            );
+            linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                #[cfg(feature = "standard")]
+                let mut caller = caller;
+                #[cfg(feature = "standard")]
+                let _binding = crate::memory::bind_caller(space, &mut caller)?;
+                let output = address(&args[2]) as usize;
+                space.check_writable(output, 4)?;
+                let mode = args[1].unwrap_i32();
+                let mut bytes = [0; 4];
+                space.read(output, &mut bytes)?;
+                let mut priority = i32::from_le_bytes(bytes);
+                if !(0..=1).contains(&mode) || (mode == 1 && !(-2..=2).contains(&priority)) {
+                    results[0] = Val::I32(INVALID_PARAMETER as i32);
+                    return Ok(());
+                }
+                let id = args[0].unwrap_i32() as u32;
+                let thread = caller
+                    .data()
+                    .threads
+                    .as_ref()
+                    .and_then(|group| group.find(id));
+                let handle = if id == caller.data().thread_id {
+                    Some(-2isize as usize)
+                } else {
+                    thread.as_ref().map(|thread| thread.handle)
+                };
+                let status = match handle {
+                    Some(handle) => unsafe {
+                        wani_native_thread_priority(handle, mode == 1, &mut priority)
+                    },
+                    None => INVALID_HANDLE,
+                };
+                if status == 0 {
+                    space.write(output, &priority.to_le_bytes())?;
+                }
                 results[0] = Val::I32(status as i32);
                 Ok(())
             })?;

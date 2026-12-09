@@ -213,8 +213,8 @@ flag is clear. `FileRemoteProtocolInformation` returns
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
-are rejected. Shared writable file mappings require wasm64, a read-write file
-handle and a writable mount. Asynchronous I/O, registry access, events, and
+are rejected. Shared writable file mappings require a read-write file
+handle and a writable mount. Asynchronous I/O, registry access, and
 semaphores are outside this implementation. Guest
 named mutexes and byte and message pipes follow the bounded contracts below.
 
@@ -413,6 +413,13 @@ closure. Mutants retain ownership until release or abandonment. Inherited
 anonymous mutants preserve parent ownership and remain valid after parent
 handle closure.
 
+`NtCreateEvent`, `NtOpenEvent`, `NtQueryEvent`, `NtSetEvent`, `NtResetEvent`
+and `NtClearEvent` use family-owned manual-reset and auto-reset events.
+Signals survive duplicated or inherited handles. `NtWaitForMultipleObjects`
+supports WaitAny and atomic WaitAll for events and mutants, with polling,
+finite deadlines and indefinite waits. A failed WaitAll consumes no signals.
+Alertable waits and thread/process mixtures require additional support.
+
 Guest named pipes support synchronous byte-stream and message connections with independent
 inbound and outbound buffers, each at most 65,536 bytes. Their names use the
 guest `\\.\pipe\` namespace and do not resolve to host pipe names. Clients open
@@ -425,8 +432,8 @@ retain their message boundaries, including messages larger than the buffer.
 Peek reports the first message length and the queued message count.
 Pending transfers retain their connection generation. Disconnect cancels old
 operations before a later connection can use their buffered state.
-APCs, overlapped I/O, and cross-session connections
-return explicit unsupported results. Local pipe buffers use guest memory.
+APCs and overlapped I/O return explicit unsupported results. Connections can
+cross workers within one process family. Pipe buffers reside in the broker.
 Blocking writes complete the requested byte count as readers free buffer space.
 Nonblocking buffered writes complete the request when it fits and report zero
 when buffer space is insufficient. Direct handoff from a nonblocking writer to
@@ -457,11 +464,13 @@ handle that is still open. `ThreadBasicInformation` returns the guest IDs, exit
 status, affinity, and priority. A running thread reports `STATUS_PENDING`.
 The TEB address is available for the calling thread. A query for another
 thread returns a null TEB address. The current priority follows the guest
-process priority class, with a normal relative thread priority.
+process priority class plus its relative native thread priority.
 `ThreadGroupInformation` returns mask 1 in group 0.
 `ThreadIdealProcessorEx` reports processor 0 in that group. Each class
 requires its exact record size and reports the number of bytes on success.
 
+`NtSetInformationThread(ThreadBasePriority)` accepts relative priorities from
+-2 through 2 and sets the worker thread's native scheduling priority.
 `NtSetInformationThread(ThreadAffinityMask)` accepts mask 1.
 `ThreadGroupInformation` accepts mask 1 or the default mask 0 in group 0
 with zero reserved fields. The effective guest affinity remains mask 1.
@@ -501,11 +510,12 @@ any trailing space in a larger buffer.
 ## Guest virtual memory
 
 The native virtual memory coverage below applies to wasm64. wasm32 uses
-standard linear memory and supports automatic read-write allocation, release
-for reuse, query and checked copies. Fixed placement, separate commitment,
-page protection, decommit, reset and locking are unsupported. Shared read-write
-section views use automatically placed ranges within linear memory. Unmapping
-restores accessible private storage. Other view protections require wasm64.
+linear offsets and supports automatic read-write allocation, release
+for reuse, query and checked copies. Fixed placement can reuse a released
+tracked range. Separate commitment, private page protection, decommit, reset
+and locking require wasm64. Read-only, copy-on-write and shared writable
+section views occupy linear memory. Unmapping restores accessible private
+storage. A direct write to a read-only view reports a guest protection trap.
 See [execution modes](execution-modes.md).
 
 These APIs operate in the current guest address space. Pass the current process
@@ -778,7 +788,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 81
+The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 83
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.
@@ -791,5 +801,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, guest named mutex recursion and abandonment, bounded byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. Existing SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, waits on multiple objects, and cross-process synchronization |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic event/mutant waits, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits, and semaphore support |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

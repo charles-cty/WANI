@@ -60,6 +60,7 @@ public:
     NTSTATUS unmap(std::uintptr_t address);
     NTSTATUS query(std::uintptr_t address, VmRegion& result);
     bool can_access(std::uintptr_t address, std::size_t bytes, bool write);
+    bool readonly_section_fault(std::uintptr_t host_address);
     wani_memory_usage usage();
     // Host buffers must be outside the guest mappings. These operations hold
     // the VM lock from validation through the final access.

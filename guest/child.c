@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "winnls.h"
+#include <wchar.h>
 
 typedef struct ChildReference {
     struct ChildReference* next;
@@ -8,6 +10,97 @@ typedef struct ChildReference {
 } ChildReference;
 static RTL_CRITICAL_SECTION child_lock = {.LockCount = -1};
 static ChildReference* children;
+
+DWORD WINAPI WaitForInputIdle(HANDLE process, DWORD timeout)
+{
+    (void)timeout;
+    wani_process_state state;
+    const NTSTATUS status = wani_is_child(process, FALSE) ?
+        wani_child_query(process, FALSE, PROCESS_QUERY_LIMITED_INFORMATION, &state) :
+        wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    SetLastError(status ? RtlNtStatusToDosError(status) : ERROR_NOT_GUI_PROCESS);
+    return WAIT_FAILED;
+}
+
+BOOL WINAPI CreateProcessInternalW(HANDLE token, const WCHAR* application, WCHAR* command,
+    SECURITY_ATTRIBUTES* process_attributes, SECURITY_ATTRIBUTES* thread_attributes, BOOL inherit,
+    DWORD flags, void* environment, const WCHAR* directory, STARTUPINFOW* startup,
+    PROCESS_INFORMATION* result, HANDLE* new_token)
+{
+    if (!startup || !result || startup->cb < sizeof(*startup) || (!application && (!command || !*command))) {
+        SetLastError(ERROR_INVALID_PARAMETER); return FALSE;
+    }
+    if (token || new_token || flags & ~(CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS | CREATE_NO_WINDOW) ||
+        (process_attributes && process_attributes->lpSecurityDescriptor) ||
+        (thread_attributes && thread_attributes->lpSecurityDescriptor)) {
+        SetLastError(ERROR_NOT_SUPPORTED); return FALSE;
+    }
+    WCHAR executable[4096], extracted[4096], default_command[4098];
+    if (!application) {
+        const WCHAR* source = command;
+        while (*source == ' ' || *source == '\t') ++source;
+        const BOOL quoted = *source == '"';
+        if (quoted) ++source;
+        unsigned used = 0;
+        while (*source && (quoted ? *source != '"' : *source != ' ' && *source != '\t')) {
+            if (used + 1 == ARRAYSIZE(extracted)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+            extracted[used++] = *source++;
+        }
+        extracted[used] = 0;
+        application = extracted;
+    }
+    DWORD length = SearchPathW(NULL, application, NULL, ARRAYSIZE(executable), executable, NULL);
+    if (!length) length = SearchPathW(NULL, application, L".exe", ARRAYSIZE(executable), executable, NULL);
+    if (!length || length >= ARRAYSIZE(executable)) { SetLastError(ERROR_FILE_NOT_FOUND); return FALSE; }
+    if (!command || !*command) {
+        if (swprintf(default_command, ARRAYSIZE(default_command), L"\"%ls\"", application) < 0) {
+            SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE;
+        }
+        command = default_command;
+    }
+    WCHAR* wide_environment = environment;
+    if (environment && !(flags & CREATE_UNICODE_ENVIRONMENT)) {
+        const char* source = environment;
+        unsigned bytes = 0;
+        while (bytes + 1 < WANI_MAX_ENVIRONMENT_BYTES && (source[bytes] || source[bytes + 1])) ++bytes;
+        if (bytes + 1 == WANI_MAX_ENVIRONMENT_BYTES) { SetLastError(ERROR_ENVVAR_NOT_FOUND); return FALSE; }
+        bytes += 2;
+        const int units = MultiByteToWideChar(CP_ACP, 0, source, bytes, NULL, 0);
+        wide_environment = RtlAllocateHeap(GetProcessHeap(), 0, units * sizeof(WCHAR));
+        if (!wide_environment) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+        MultiByteToWideChar(CP_ACP, 0, source, bytes, wide_environment, units);
+    }
+    UNICODE_STRING image, arguments, cwd;
+    RtlInitUnicodeString(&image, executable);
+    RtlInitUnicodeString(&arguments, command);
+    RtlInitUnicodeString(&cwd, directory);
+    RTL_USER_PROCESS_PARAMETERS* parameters = NULL;
+    NTSTATUS status = RtlCreateProcessParametersEx(&parameters, &image, NULL, directory ? &cwd : NULL,
+        &arguments, wide_environment, NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED);
+    if (wide_environment != environment) RtlFreeHeap(GetProcessHeap(), 0, wide_environment);
+    if (status) return set_ntstatus(status);
+    parameters->dwFlags = startup->dwFlags;
+    if (startup->dwFlags & STARTF_USESTDHANDLES) {
+        parameters->hStdInput = startup->hStdInput;
+        parameters->hStdOutput = startup->hStdOutput;
+        parameters->hStdError = startup->hStdError;
+    }
+    OBJECT_ATTRIBUTES process_object, thread_object;
+    InitializeObjectAttributes(&process_object, NULL, process_attributes && process_attributes->bInheritHandle ? OBJ_INHERIT : 0, NULL, NULL);
+    InitializeObjectAttributes(&thread_object, NULL, thread_attributes && thread_attributes->bInheritHandle ? OBJ_INHERIT : 0, NULL, NULL);
+    PS_CREATE_INFO creation = {0};
+    creation.Size = sizeof(creation);
+    CLIENT_ID identity;
+    PS_ATTRIBUTE_LIST attributes = {.TotalLength = sizeof(attributes), .Attributes = {
+        {.Attribute = PS_ATTRIBUTE_CLIENT_ID, .Size = sizeof(identity), .ValuePtr = &identity}}};
+    HANDLE process, thread;
+    status = NtCreateUserProcess(&process, &thread, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS,
+        &process_object, &thread_object, inherit ? PROCESS_CREATE_FLAGS_INHERIT_HANDLES : 0,
+        flags & CREATE_SUSPENDED ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0, parameters, &creation, &attributes);
+    RtlDestroyProcessParameters(parameters);
+    if (!status) *result = (PROCESS_INFORMATION){process, thread, HandleToULong(identity.UniqueProcess), HandleToULong(identity.UniqueThread)};
+    return set_ntstatus(status);
+}
 
 static RTL_CRITICAL_SECTION* lock_children(void)
 {

@@ -15,10 +15,10 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 81 `wani_v6` function imports.
-The C++ worker binds 70 and the Rust thread module binds eleven. The runtime
+[`guest_abi.h`](../src/common/guest_abi.h) declares 83 `wani_v6` function imports.
+The C++ worker binds 71 and the Rust thread module binds twelve. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
-of 82 function imports. A module can import shared memory as `wani_v6.memory`
+of 84 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.
 SDK modules use shared memory, atomics and bulk memory for thread support.
 Rebuild applications and SDK archives together when changing this internal ABI.
@@ -33,9 +33,9 @@ Only `wani_v6` is supported.
 | Memory | `memory_usage`, `vm_allocate`, `vm_free`, `vm_offer`, `vm_protect`, `vm_pin`, `vm_reset`, `vm_query`, `vm_readable`, `vm_transfer` |
 | Sections | `section_create`, `section_map`, `section_unmap`, `section_close`, `section_query`, `view_flush` |
 | Address synchronization | `address_wait`, `address_wake` |
-| Threads | `thread_spawn`, `thread_spawn_suspended`, `thread_resume`, `thread_join`, `thread_id`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
+| Threads | `thread_spawn`, `thread_spawn_suspended`, `thread_resume`, `thread_join`, `thread_id`, `thread_priority`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
 | Control events | `event_start`, `event_wait`, `event_stop` |
-| Shared guest objects | `object_service` |
+| Shared guest objects | `object_service`, `pipe_service` |
 | Terminals | `terminal_read`, `terminal_write`, `terminal_query`, `terminal_set_attributes` |
 | Clocks | `clock_read`, `clock_wait`, `clock_adjustment`, `clock_zone`, `clock_zone_lookup`, `clock_convert`, `clock_calendar` |
 | Text and entropy | `text_convert`, `text_compare`, `text_service`, `random_bytes` |
@@ -127,9 +127,10 @@ ordinal comparison supports invariant case folding. Random requests accept
 up to 65,536 bytes and preserve the destination on operation failure.
 
 Memory operations obey the selected execution mode. wasm32 allocation is
-read-write with automatic placement and release for reuse. Native page
-protection, decommit, reset and locking require wasm64. wasm32 also supports
-automatically placed shared read-write section views within linear memory.
+read-write with automatic placement and release for reuse. Fixed placement
+can reuse a released tracked range. Private page protection, decommit, reset
+and locking require wasm64. wasm32 also supports read-only, copy-on-write
+and shared read-write section views within linear memory.
 `vm_transfer` reports counted copies and partial destination prefixes.
 `vm_offer` makes idle private pages available for quota recovery; commit is
 required before reuse. See [native memory](native-address-memory.md).
@@ -171,7 +172,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 17 uses fixed-width little-endian records. `Request` is
+Transport version 19 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 88 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest

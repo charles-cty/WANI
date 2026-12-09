@@ -124,6 +124,22 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         files.handle_limit(config.handles - static_cast<std::uint32_t>(objects.size()));
         objects.handle_limit(config.handles - static_cast<std::uint32_t>(files.size()));
         switch (request.operation) {
+        case wani::Operation::pipe_service: {
+            unsigned char output[WANI_MAX_TRANSFER_BYTES]{};
+            wani_pipe_result state;
+            result = objects.pipe_request(payload.data(), request.length, output + sizeof(state),
+                static_cast<std::uint32_t>(request.offset), state);
+            const auto operation = reinterpret_cast<const wani_pipe_request*>(payload.data())->operation;
+            const auto transferred = operation == WANI_PIPE_READ || operation == WANI_PIPE_PEEK ||
+                operation == WANI_PIPE_QUERY ? state.bytes : 0u;
+            memcpy(payload.data(), &state, sizeof(state));
+            if (transferred) memcpy(payload.data() + sizeof(state), output + sizeof(state), transferred);
+            payload_size = sizeof(state) + transferred;
+            break;
+        }
+        case wani::Operation::process_fuel:
+            result = config.processes->report_fuel(config.process->id, request.offset);
+            break;
         case wani::Operation::object_service: {
             wani_object_state state;
             result = objects.request(payload.data(), request.length, state);

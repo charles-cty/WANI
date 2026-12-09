@@ -114,8 +114,13 @@ static int check_thread_information(void)
     if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info), &returned) ||
         returned != sizeof(info) || info.ExitStatus != STILL_ACTIVE || info.TebBaseAddress != NtCurrentTeb() ||
         info.AffinityMask != 1 || GetThreadId(current) != GetCurrentThreadId() ||
-        GetProcessIdOfThread(current) != GetCurrentProcessId() || GetThreadPriority(current) != THREAD_PRIORITY_NORMAL)
+        GetProcessIdOfThread(current) != GetCurrentProcessId() || GetThreadPriority(current) != THREAD_PRIORITY_NORMAL ||
+        HandleToULong(NtCurrentTeb()->ClientId.UniqueThread) != GetCurrentThreadId())
         return 46;
+
+    const int priorities[] = {THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL};
+    for (unsigned i = 0; i < ARRAYSIZE(priorities); ++i)
+        if (!SetThreadPriority(current, priorities[i]) || GetThreadPriority(current) != priorities[i]) return 63;
 
     PROCESSOR_NUMBER ideal = {.Group = 8, .Number = 9, .Reserved = 1};
     GROUP_AFFINITY group = {.Mask = 1}, previous = {0};
@@ -173,7 +178,9 @@ static int check_thread_entry_points(void)
 
     DWORD observed = 0;
     DWORD id = 0;
-    HANDLE thread = CreateRemoteThread(process, NULL, 0, identify_thread, &observed, 0, &id);
+    HANDLE thread = CreateRemoteThread(process, NULL, 256, identify_thread, &observed, CREATE_SUSPENDED, &id);
+    if (!thread || !SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST) ||
+        GetThreadPriority(thread) != THREAD_PRIORITY_HIGHEST || ResumeThread(thread) != 1) return 64;
     if (!check_started_thread(thread, id, &observed)) return 37;
     thread = CreateRemoteThreadEx(GetCurrentProcess(), NULL, 0, identify_thread, &observed, 0, NULL, &id);
     if (!check_started_thread(thread, id, &observed)) return 38;

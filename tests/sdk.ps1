@@ -130,6 +130,26 @@ int main(void) { return wani_test_missing_symbol(); }
     & $compile -SourceFiles "$source\tests\$memoryTest" -OutputFile "$root\mapping.wasm" @compileOptions
     & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
     if ($AddressBits -eq 32) {
+        & $compile -SourceFiles "$source\tests\sdk-mapping.c" -OutputFile "$root\file-mapping.wasm" @compileOptions
+        & "$build\wani.exe" run "$root\file-mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
+    }
+    $mappingImage = if ($AddressBits -eq 32) { "$root\file-mapping.wasm" } else { "$root\mapping.wasm" }
+    $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
+    $start.UseShellExecute = $false
+    $start.RedirectStandardError = $true
+    foreach ($argument in @('run', $mappingImage, '--mount-ro', 'C:\', $root, '--cwd', 'C:\', '--', 'readonly-write')) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $diagnostic = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(15000)) { $process.Kill($true); throw 'Read-only mapped write timed out.' }
+        $message = $diagnostic.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 1 -or $message -notmatch 'wasm trap:') {
+            throw "Read-only mapped write did not produce a guest trap: $message"
+        }
+    } finally { $process.Dispose() }
+    if ($AddressBits -eq 32) {
         & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\' --memory-mib 8 -- quota
     }
     & $compile -SourceFiles "$source\tests\sdk-heap.c" -OutputFile "$root\heap.wasm" @compileOptions

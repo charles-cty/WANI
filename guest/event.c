@@ -1,0 +1,149 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "wine-host.h"
+
+typedef struct EventCreate {
+    const OBJECT_ATTRIBUTES* attributes;
+    ULONG operation, flags;
+    BOOL existed;
+} EventCreate;
+
+static NTSTATUS create_event(const void* context, uint32_t* id)
+{
+    EventCreate* event = (EventCreate*)context;
+    const UNICODE_STRING* name = event->attributes ? event->attributes->ObjectName : NULL;
+    const ULONG bytes = name ? name->Length : 0;
+    unsigned char* data = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(wani_object_request) + bytes);
+    if (!data) return STATUS_NO_MEMORY;
+    const wani_object_request request = {event->operation, 0, GetCurrentThreadId(), event->flags, bytes};
+    memcpy(data, &request, sizeof(request));
+    if (bytes) memcpy(data + sizeof(request), name->Buffer, bytes);
+    wani_object_state state;
+    const NTSTATUS status = (NTSTATUS)wani_object_service(data, sizeof(request) + bytes, &state);
+    RtlFreeHeap(GetProcessHeap(), 0, data);
+    if (!status) { *id = state.object; event->existed = state.flags != 0; }
+    return status;
+}
+
+static NTSTATUS open_event(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    EVENT_TYPE type, BOOLEAN initial, BOOL create)
+{
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    if (type != NotificationEvent && type != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
+    if (attributes) {
+        if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
+        if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+            (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT | OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
+        const UNICODE_STRING* name = attributes->ObjectName;
+        if (name && ((name->Length & 1) || (name->Length && !name->Buffer))) return STATUS_INVALID_PARAMETER;
+        if (name && name->Length > WANI_MAX_PATH_BYTES) return STATUS_NAME_TOO_LONG;
+    }
+    if (access & GENERIC_ALL) access = (access & ~GENERIC_ALL) | EVENT_ALL_ACCESS;
+    if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | STANDARD_RIGHTS_READ | EVENT_QUERY_STATE;
+    if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | STANDARD_RIGHTS_WRITE | EVENT_MODIFY_STATE;
+    if (access & GENERIC_EXECUTE) access = (access & ~GENERIC_EXECUTE) | STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE;
+    if (access & ~EVENT_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    const ULONG flags = attributes ? attributes->Attributes : 0;
+    EventCreate event = {attributes, create ? WANI_EVENT_CREATE : WANI_EVENT_OPEN,
+        !!(flags & OBJ_CASE_INSENSITIVE) | (create && (flags & OBJ_OPENIF) ? 2u : 0u) |
+        (create && initial ? 4u : 0u) | (create && type == NotificationEvent ? 8u : 0u)};
+    const NTSTATUS status = wani_create_object(WANI_OBJECT_EVENT, type, access, flags, create_event, &event, NULL, result);
+    return !status && create && event.existed ? STATUS_OBJECT_NAME_EXISTS : status;
+}
+
+NTSTATUS WINAPI NtCreateEvent(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    EVENT_TYPE type, BOOLEAN initial)
+{
+    return open_event(result, access, attributes, type, initial, TRUE);
+}
+
+NTSTATUS WINAPI NtOpenEvent(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
+{
+    return open_event(result, access, attributes, NotificationEvent, FALSE, FALSE);
+}
+
+static NTSTATUS event_operation(HANDLE handle, ULONG operation, ACCESS_MASK access, wani_object_state* state)
+{
+    uint32_t id;
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_EVENT, access, &id);
+    if (status) return status;
+    const wani_object_request request = {operation, id, GetCurrentThreadId(), 0, 0};
+    return (NTSTATUS)wani_object_service(&request, sizeof(request), state);
+}
+
+NTSTATUS WINAPI NtSetEvent(HANDLE handle, LONG* previous)
+{
+    wani_object_state state;
+    const NTSTATUS status = event_operation(handle, WANI_EVENT_SET, EVENT_MODIFY_STATE, &state);
+    if (!status && previous) *previous = state.count;
+    return status;
+}
+
+NTSTATUS WINAPI NtResetEvent(HANDLE handle, LONG* previous)
+{
+    wani_object_state state;
+    const NTSTATUS status = event_operation(handle, WANI_EVENT_RESET, EVENT_MODIFY_STATE, &state);
+    if (!status && previous) *previous = state.count;
+    return status;
+}
+
+NTSTATUS WINAPI NtClearEvent(HANDLE handle) { return NtResetEvent(handle, NULL); }
+
+NTSTATUS WINAPI NtQueryEvent(HANDLE handle, EVENT_INFORMATION_CLASS kind, void* output, ULONG bytes, ULONG* required)
+{
+    if (kind != EventBasicInformation) return STATUS_INVALID_INFO_CLASS;
+    if (required) *required = sizeof(EVENT_BASIC_INFORMATION);
+    if (bytes < sizeof(EVENT_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!output) return STATUS_ACCESS_VIOLATION;
+    wani_object_state state;
+    const NTSTATUS status = event_operation(handle, WANI_EVENT_QUERY, EVENT_QUERY_STATE, &state);
+    if (!status) {
+        const EVENT_BASIC_INFORMATION info = {state.flags ? NotificationEvent : SynchronizationEvent, state.count};
+        memcpy(output, &info, sizeof(info));
+    }
+    return status;
+}
+
+NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAIT_TYPE type,
+    BOOLEAN alertable, const LARGE_INTEGER* timeout)
+{
+    if (!count || count > MAXIMUM_WAIT_OBJECTS || (type != WaitAll && type != WaitAny)) return STATUS_INVALID_PARAMETER;
+    if (!handles) return STATUS_ACCESS_VIOLATION;
+    if (alertable) return STATUS_NOT_SUPPORTED;
+    struct { wani_object_request header; uint32_t ids[MAXIMUM_WAIT_OBJECTS]; } request = {
+        .header = {WANI_OBJECT_WAIT, 0, GetCurrentThreadId(), type == WaitAll, count * sizeof(uint32_t)}};
+    for (unsigned i = 0; i < count; ++i) {
+        NTSTATUS status = wani_object_id(handles[i], WANI_OBJECT_EVENT, SYNCHRONIZE, &request.ids[i]);
+        if (status == STATUS_OBJECT_TYPE_MISMATCH)
+            status = wani_object_id(handles[i], WANI_OBJECT_MUTANT, SYNCHRONIZE, &request.ids[i]);
+        if (status) return status;
+    }
+    LARGE_INTEGER deadline = {{0}};
+    if (timeout) {
+        if (timeout->QuadPart >= 0) deadline = *timeout;
+        else {
+            NtQuerySystemTime(&deadline);
+            deadline.QuadPart = timeout->QuadPart == INT64_MIN || deadline.QuadPart > INT64_MAX + timeout->QuadPart ?
+                INT64_MAX : deadline.QuadPart - timeout->QuadPart;
+        }
+    }
+    for (;;) {
+        wani_object_state state;
+        NTSTATUS status = (NTSTATUS)wani_object_service(&request, sizeof(request.header) + count * sizeof(uint32_t), &state);
+        if (!status) return (state.flags ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + state.count;
+        if (status != STATUS_TIMEOUT) return status;
+        LARGE_INTEGER delay = {.QuadPart = -10000};
+        if (timeout) {
+            LARGE_INTEGER now;
+            NtQuerySystemTime(&now);
+            if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
+            if (deadline.QuadPart - now.QuadPart < -delay.QuadPart) delay.QuadPart = now.QuadPart - deadline.QuadPart;
+        }
+        status = NtDelayExecution(FALSE, &delay);
+        if (status) return status;
+    }
+}
+
+NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout)
+{
+    return NtWaitForMultipleObjects(1, &handle, WaitAny, FALSE, timeout);
+}

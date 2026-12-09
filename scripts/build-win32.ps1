@@ -44,7 +44,7 @@ $guestUnits = @("$source\guest\nt.c",
     "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
     "$source\guest\parameters.c", "$source\guest\console.c",
     "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
-    "$source\guest\debug.c", "$source\guest\child.c", "$source\guest\pipe.c")
+    "$source\guest\debug.c", "$source\guest\child.c", "$source\guest\pipe.c", "$source\guest\event.c")
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($unit)

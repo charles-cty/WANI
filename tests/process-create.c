@@ -4,10 +4,91 @@
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
+#include <stdlib.h>
 #include "win32-check.h"
 
 static BOOL expect_rejected;
 static volatile LONG trap_thread_ready;
+
+static int event_checks(void)
+{
+    HANDLE manual = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE automatic = CreateEventW(NULL, FALSE, TRUE, NULL);
+    CHECK(manual && automatic);
+    HANDLE both[] = {manual, automatic};
+    CHECK(WaitForMultipleObjects(2, both, TRUE, 0) == WAIT_TIMEOUT);
+    CHECK(WaitForSingleObject(automatic, 0) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(automatic, 0) == WAIT_TIMEOUT);
+    CHECK(SetEvent(manual) && SetEvent(automatic));
+    CHECK(WaitForMultipleObjects(2, both, TRUE, 0) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(manual, 0) == WAIT_OBJECT_0 && WaitForSingleObject(automatic, 0) == WAIT_TIMEOUT);
+    CHECK(ResetEvent(manual) && WaitForSingleObject(manual, 3) == WAIT_TIMEOUT);
+    HANDLE reduced;
+    CHECK(DuplicateHandle(GetCurrentProcess(), manual, GetCurrentProcess(), &reduced, SYNCHRONIZE, FALSE, 0));
+    CHECK(!SetEvent(reduced) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(reduced) && CloseHandle(manual) && CloseHandle(automatic));
+    HANDLE named = CreateEventW(NULL, TRUE, FALSE, L"wani-event-check");
+    CHECK(named && GetLastError() != ERROR_ALREADY_EXISTS);
+    HANDLE existing = CreateEventW(NULL, FALSE, TRUE, L"wani-event-check");
+    CHECK(existing && GetLastError() == ERROR_ALREADY_EXISTS && CompareObjectHandles(named, existing));
+    HANDLE opened = OpenEventW(SYNCHRONIZE, FALSE, L"wani-event-check");
+    CHECK(opened && CompareObjectHandles(named, opened) && WaitForSingleObject(opened, 0) == WAIT_TIMEOUT);
+    CHECK(SetEvent(named) && WaitForSingleObject(existing, 0) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(opened, 0) == WAIT_OBJECT_0);
+    CHECK(CloseHandle(named) && CloseHandle(existing) && CloseHandle(opened));
+    return 0;
+}
+
+static int pipe_child(int argc, char** argv)
+{
+    CHECK(argc == 5);
+    HANDLE input = (HANDLE)(uintptr_t)strtoull(argv[2], NULL, 10);
+    HANDLE output = (HANDLE)(uintptr_t)strtoull(argv[3], NULL, 10);
+    HANDLE event = (HANDLE)(uintptr_t)strtoull(argv[4], NULL, 10);
+    CHECK(SetEvent(event));
+    unsigned char data[17003];
+    DWORD count, used = 0;
+    while (used < sizeof(data)) {
+        CHECK(ReadFile(input, data + used, sizeof(data) - used, &count, NULL) && count);
+        used += count;
+    }
+    for (unsigned i = 0; i < sizeof(data); ++i) CHECK(data[i] == (unsigned char)(i * 37 + 0x59));
+    CHECK(WriteFile(output, "reply", 5, &count, NULL) && count == 5);
+    CHECK(CloseHandle(input) && CloseHandle(output) && CloseHandle(event));
+    return 0;
+}
+
+static int pipe_family(const WCHAR* image)
+{
+    SECURITY_ATTRIBUTES security = {sizeof(security), NULL, TRUE};
+    HANDLE input, input_writer, output_reader, output;
+    CHECK(CreatePipe(&input, &input_writer, &security, 97));
+    CHECK(CreatePipe(&output_reader, &output, &security, 53));
+    CHECK(SetHandleInformation(input_writer, HANDLE_FLAG_INHERIT, 0));
+    CHECK(SetHandleInformation(output_reader, HANDLE_FLAG_INHERIT, 0));
+    HANDLE event = CreateEventW(&security, TRUE, FALSE, NULL);
+    CHECK(event);
+    WCHAR command[1024];
+    CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" pipe-child %llu %llu %llu", image,
+        (unsigned long long)(uintptr_t)input, (unsigned long long)(uintptr_t)output,
+        (unsigned long long)(uintptr_t)event) > 0);
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION child;
+    CHECK(CreateProcessW(image, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
+    HANDLE process = child.hProcess, thread = child.hThread;
+    CHECK(CloseHandle(input) && CloseHandle(output));
+    CHECK(WaitForSingleObject(event, 15000) == WAIT_OBJECT_0);
+    unsigned char data[17003];
+    for (unsigned i = 0; i < sizeof(data); ++i) data[i] = (unsigned char)(i * 37 + 0x59);
+    DWORD count;
+    CHECK(WriteFile(input_writer, data, sizeof(data), &count, NULL) && count == sizeof(data));
+    CHECK(ReadFile(output_reader, data, sizeof(data), &count, NULL) && count == 5 && !memcmp(data, "reply", 5));
+    CHECK(WaitForSingleObject(process, 15000) == WAIT_OBJECT_0);
+    CHECK(GetExitCodeProcess(process, &count) && !count);
+    CHECK(CloseHandle(event) && CloseHandle(input_writer) && CloseHandle(output_reader));
+    CHECK(CloseHandle(process) && CloseHandle(thread));
+    return 0;
+}
 
 static DWORD WINAPI heap_trap_thread(void* context)
 {
@@ -57,6 +138,30 @@ static int spawn(const WCHAR* image, const WCHAR* command, ULONG flags, HANDLE* 
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "return-seven")) return 7;
+    if (argc == 2 && !strcmp(argv[1], "repeat")) {
+        WCHAR image[512], command[600];
+        CHECK(GetModuleFileNameW(NULL, image, ARRAYSIZE(image)) && image[1] == ':');
+        for (unsigned iteration = 0; iteration < 96; ++iteration) {
+            CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" return-seven", image) > 0);
+            STARTUPINFOW startup = {.cb = sizeof(startup)};
+            PROCESS_INFORMATION child;
+            CHECK(CreateProcessW(NULL, command, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup, &child));
+            CHECK(ResumeThread(child.hThread) == 1);
+            DWORD code;
+            CHECK(WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0);
+            CHECK(GetExitCodeProcess(child.hProcess, &code) && code == 7);
+            CHECK(CloseHandle(child.hProcess) && CloseHandle(child.hThread));
+        }
+        return 0;
+    }
+    CHECK(!event_checks());
+    if (argc > 1 && !strcmp(argv[1], "pipe-child")) return pipe_child(argc, argv);
+    if (argc == 3 && !strcmp(argv[1], "pipe-family")) {
+        WCHAR image[512];
+        CHECK(MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, image, ARRAYSIZE(image)));
+        return pipe_family(image);
+    }
     if (argc == 2 && (!strcmp(argv[1], "trap-heap") || !strcmp(argv[1], "thread-trap-heap"))) {
         const BOOL worker_traps = !strcmp(argv[1], "thread-trap-heap");
         CHECK(CreateThread(NULL, 0, worker_traps ? heap_trap_thread : heap_wait_thread, NULL, 0, NULL));

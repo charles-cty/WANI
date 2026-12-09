@@ -56,12 +56,15 @@ static int section_views(void)
         if (!section) return 8;
         unsigned char* mapped = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
         unsigned char* alias = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
-        if (!mapped || !alias || !CloseHandle(section) || mapped[last] || alias[last]) return 8;
+        const unsigned char* readonly = MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0);
+        if (!mapped || !alias || !readonly || !CloseHandle(section) || mapped[last] || alias[last]) return 8;
         MEMORY_BASIC_INFORMATION info;
         if (!VirtualQuery(mapped + last, &info, sizeof(info)) || info.Type != MEM_MAPPED ||
             info.BaseAddress != mapped || info.RegionSize != ((sizes[cycle] + 4095u) & ~4095u)) return 8;
         mapped[last] = 0xa7;
-        if (alias[last] != 0xa7) return 8;
+        if (alias[last] != 0xa7 || readonly[last] != 0xa7) return 8;
+        if (!VirtualQuery(readonly, &info, sizeof(info)) || info.Protect != PAGE_READONLY) return 8;
+        if (!UnmapViewOfFile(readonly)) return 8;
         const size_t mapped_size = __builtin_wasm_memory_size(0);
         if (!UnmapViewOfFile(mapped) || __builtin_wasm_memory_size(0) != mapped_size || mapped[last]) return 8;
         if (!VirtualQuery(mapped, &info, sizeof(info)) || info.Type != MEM_PRIVATE) return 8;
@@ -103,9 +106,9 @@ int main(int argc, char** argv)
     if (VirtualAlloc(NULL, 4096, MEM_RESERVE, PAGE_NOACCESS) || GetLastError() != ERROR_NOT_SUPPORTED) return 4;
     if (VirtualAlloc(first, 4096, MEM_COMMIT, PAGE_READWRITE) || GetLastError() != ERROR_NOT_SUPPORTED) return 5;
     if (VirtualAlloc((void*)(uintptr_t)1, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ||
-        GetLastError() != ERROR_NOT_SUPPORTED) return 16;
+        GetLastError() != ERROR_INVALID_ADDRESS) return 16;
     if (VirtualAlloc((void*)(uintptr_t)0x40000000, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ||
-        GetLastError() != ERROR_NOT_SUPPORTED) return 17;
+        GetLastError() != ERROR_INVALID_ADDRESS) return 17;
     if (VirtualFree(first, 4096, MEM_DECOMMIT) || GetLastError() != ERROR_NOT_SUPPORTED) return 6;
     if (VirtualLock(first, 4096) || GetLastError() != ERROR_NOT_SUPPORTED) return 7;
     MEMORY_BASIC_INFORMATION info;

@@ -35,6 +35,7 @@ extern "C" unsigned char* wani_translation_compile(const unsigned char*, std::si
     return nullptr;
 }
 extern "C" void wani_translation_free(unsigned char*) {}
+extern "C" bool wani_report_fuel(std::uint64_t) { return true; }
 extern "C" [[noreturn]] void wani_control_failure(const unsigned char*, std::size_t)
 {
     wani::host::exit_worker(12);

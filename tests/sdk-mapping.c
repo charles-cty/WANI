@@ -72,6 +72,13 @@ int main(int argc, char** argv)
 {
     HANDLE file = open_input(GENERIC_READ);
     if (file == INVALID_HANDLE_VALUE) return 1;
+    if (argc == 2 && argv[1][0] == 'r') {
+        HANDLE readonly = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
+        volatile unsigned char* view = MapViewOfFile(readonly, FILE_MAP_READ, 0, 0, 0);
+        if (!view) return 74;
+        view[0] = 91;
+        return 75;
+    }
     if (argc == 2 && argv[1][0] == 'q') {
         for (unsigned count = 0; count < 2; ++count) {
             HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
@@ -103,7 +110,12 @@ int main(int argc, char** argv)
         GetLastError() != ERROR_ACCESS_DENIED) return 11;
     if (MapViewOfFile(section, FILE_MAP_READ, 0, 4096, 0) ||
         GetLastError() != ERROR_MAPPED_ALIGNMENT) return 12;
-    const uintptr_t address = sizeof(void*) == 4 ? (uintptr_t)UINT32_C(0x40000000) : (uintptr_t)UINT64_C(0x300000000);
+    uintptr_t address = (uintptr_t)UINT64_C(0x300000000);
+    if (sizeof(void*) == 4) {
+        void* reserved = VirtualAlloc(NULL, 131072, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!reserved || !VirtualFree(reserved, 0, MEM_RELEASE)) return 13;
+        address = (uintptr_t)reserved;
+    }
     volatile const unsigned char* full = MapViewOfFileEx(section, FILE_MAP_READ, 0, 0, 0, (void*)address);
     if ((uintptr_t)full != address) return 13;
     volatile const unsigned char* suffix = MapViewOfFile(section, FILE_MAP_READ, 0, 65536, 3);

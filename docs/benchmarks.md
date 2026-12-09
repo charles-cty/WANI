@@ -63,8 +63,8 @@ source. A faster arithmetic case does not establish an engine-wide speedup.
 
 The optional wasm3 worker has no broker selection path and accepts a narrower
 single-thread contract. This suite does not label it as a complete WANI runtime.
-File mapping runs on native and wasm64 only; wasm32 standard mode does not support
-this API. The workload manifest records this capability restriction.
+The current workload manifest runs the mapping benchmark on native and wasm64.
+The SDK integration suite also verifies wasm32 section views.
 
 ## Keep compilation separate
 

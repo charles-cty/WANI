@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <fstream>
+#include <algorithm>
 
 namespace {
 void check(bool condition, const char* message)
@@ -176,6 +177,26 @@ int wmain(int argc, wchar_t** argv)
         }
         auto module = std::filesystem::absolute(argv[2]);
         if (std::filesystem::is_directory(module)) module = package(module, limits);
+        // Expose an executable name only through an existing guest mount.
+        std::string guest_image;
+        for (const auto& mount : limits.mounts) {
+            const auto relative = module.lexically_normal().lexically_relative(std::filesystem::absolute(mount.source).lexically_normal());
+            if (relative.empty() || relative.is_absolute() || *relative.begin() == L"..") continue;
+            const auto utf = relative.generic_u8string();
+            const auto base = wani::guest_path(mount.path);
+            const auto candidate = wani::guest_path(base + (base.back() == '/' ? "" : "/") +
+                std::string(reinterpret_cast<const char*>(utf.data()), utf.size()));
+            if (wani::select_mount(limits.mounts, candidate) != static_cast<std::size_t>(&mount - limits.mounts.data())) continue;
+            guest_image = candidate;
+        }
+        if (!guest_image.empty()) {
+            const auto end = std::find(arguments.bytes.begin(), arguments.bytes.end(), '\0');
+            std::vector<char> updated(guest_image.begin(), guest_image.end());
+            updated.push_back('\0');
+            updated.insert(updated.end(), end + 1, arguments.bytes.end());
+            check(updated.size() <= WANI_MAX_ARGUMENT_BYTES, "Guest arguments exceed the byte limit");
+            arguments.bytes = std::move(updated);
+        }
         return wani::run(module, limits, arguments, encode_environment(environment));
     }
     catch (const std::exception& error) {

@@ -97,6 +97,9 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::text_service) {
         if (response.status || response.payload_bytes < sizeof(wani_text_result) ||
             response.payload_bytes > sizeof(wani_text_result) + request.offset) return false;
+    } else if (request.operation == wani::Operation::pipe_service) {
+        if (response.payload_bytes < sizeof(wani_pipe_result) ||
+            response.payload_bytes > sizeof(wani_pipe_result) + request.offset) return false;
     } else if (request.operation == wani::Operation::object_service) {
         if (response.payload_bytes != (response.status ? 0u : sizeof(wani_object_state))) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {
@@ -261,8 +264,10 @@ const char* vm_allocate(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         return invalid_memory;
     if (type != MEM_RESERVE && type != MEM_COMMIT && type != (MEM_RESERVE | MEM_COMMIT))
         return complete(status, STATUS_NOT_SUPPORTED);
-    if (vm.standard() && (type != (MEM_RESERVE | MEM_COMMIT) || range.address))
+    if (vm.standard() && type != (MEM_RESERVE | MEM_COMMIT))
         return complete(status, STATUS_NOT_SUPPORTED);
+    if (vm.standard() && range.address && range.address < wani::host::host_allocation_granularity)
+        return complete(status, STATUS_CONFLICTING_ADDRESSES);
     if (!vm_protection(protect)) return complete(status, STATUS_INVALID_PAGE_PROTECTION);
     const bool reserve = (type & MEM_RESERVE) != 0 || !range.address;
     if (!round_range(range, reserve ? wani::host::host_allocation_granularity : wani::host::host_page_bytes))
@@ -1278,6 +1283,29 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
     return complete(status, response.status);
 }
 
+const char* pipe_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto bytes = arguments[1], capacity = arguments[3];
+    if (bytes < sizeof(wani_pipe_request) || bytes > WANI_MAX_TRANSFER_BYTES ||
+        capacity > WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_result)) return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(arguments[4], sizeof(wani_pipe_result), true) ||
+        !vm.can_access(arguments[2], static_cast<std::size_t>(capacity), true) ||
+        vm.read(arguments[0], channel.payload, static_cast<std::size_t>(bytes)) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::pipe_service;
+    request.length = static_cast<std::uint32_t>(bytes);
+    request.offset = capacity;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    wani_pipe_result result;
+    memcpy(&result, channel.payload, sizeof(result));
+    const auto transferred = response.payload_bytes - sizeof(result);
+    if (transferred > capacity || transferred > result.bytes ||
+        vm.write(arguments[4], &result, sizeof(result)) < 0 ||
+        (transferred && vm.write(arguments[2], channel.payload + sizeof(result), transferred) < 0)) return invalid_memory;
+    return complete(status, response.status);
+}
+
 template<wani::Operation operation>
 const char* process_control(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
@@ -1322,6 +1350,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"event_wait", {"ip", event_wait}},
         {"event_stop", {"i", event_stop}},
         {"process_spawn", {"ipip", broker_import<process_spawn>}},
+        {"pipe_service", {"ipipip", broker_import<pipe_service>}},
         {"process_query", {"iip", broker_import<process_control<wani::Operation::process_query>>}},
         {"process_resume", {"iip", broker_import<process_control<wani::Operation::process_resume>>}},
         {"process_terminate", {"iii", broker_import<process_control<wani::Operation::process_terminate>>}},
@@ -1469,6 +1498,16 @@ extern "C" unsigned char* wani_translation_compile(const unsigned char* request,
 }
 
 extern "C" void wani_translation_free(unsigned char* allocation) { free(allocation); }
+
+extern "C" bool wani_report_fuel(std::uint64_t unused)
+{
+    const BrokerCall locked;
+    wani::Request request{};
+    request.operation = wani::Operation::process_fuel;
+    request.offset = unused;
+    wani::Response response{};
+    return exchange(request, response) && !response.status;
+}
 
 extern "C" [[noreturn]] void wani_control_failure(const unsigned char* message, std::size_t bytes)
 {

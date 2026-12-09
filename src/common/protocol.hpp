@@ -9,7 +9,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 18;
+constexpr std::uint32_t transport_version = 19;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -18,7 +18,7 @@ enum class Operation : std::uint32_t {
     io_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read, text_service, terminal_set_attributes,
-    process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service
+    process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
@@ -116,7 +116,7 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::file_rename || operation == Operation::clock_calendar ||
         operation == Operation::clock_zone_lookup || operation == Operation::text_code_page ||
         operation == Operation::text_service || operation == Operation::process_spawn || operation == Operation::object_service ||
-        operation == Operation::finish;
+        operation == Operation::pipe_service || operation == Operation::finish;
 }
 inline std::uint32_t zone_lookup_input_bytes(std::uint32_t kind)
 {
@@ -298,6 +298,11 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     if (request.magic != protocol_magic || request.version != transport_version ||
         request.sequence != expected_sequence || request.reserved != 0) return false;
     switch (request.operation) {
+    case Operation::process_fuel:
+        return request.handle == 0 && request.flags == 0 && request.length == 0;
+    case Operation::pipe_service:
+        return request.handle == 0 && request.flags == 0 && request.length >= sizeof(wani_pipe_request) &&
+            request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_result);
     case Operation::process_spawn:
         return request.handle == 0 && request.flags == 0 && request.offset > 0 &&
             request.length >= sizeof(wani_process_start) && request.length <= WANI_MAX_TRANSFER_BYTES;

@@ -44,13 +44,15 @@ typedef enum {
     WANI_OBJECT_PIPE,
     WANI_OBJECT_DEBUG,
     WANI_OBJECT_CHILD_PROCESS,
-    WANI_OBJECT_CHILD_THREAD
+    WANI_OBJECT_CHILD_THREAD,
+    WANI_OBJECT_EVENT
 } WaniObjectType;
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
     WaniObjectCreate create, const void* context, uint32_t* id, HANDLE* result);
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id);
 void wani_abandon_thread_objects(uint32_t thread);
+NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout);
 NTSTATUS wani_debug_close(uint32_t id);
 BOOL wani_debug_exception(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments);
 NTSTATUS wani_child_close(uint32_t id);

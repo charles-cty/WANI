@@ -14,6 +14,22 @@ extern "C" void wani_control_stop()
     wani::host::stop_console_events();
 }
 
+extern "C" [[noreturn]] void wani_control_failure(const unsigned char*, std::size_t);
+
+extern "C" bool wani_standard_section_fault(wani::host::GuestVm* vm, std::uintptr_t code_start,
+    std::uintptr_t code_end, EXCEPTION_POINTERS* exception)
+{
+    const auto& record = *exception->ExceptionRecord;
+    const auto pc = exception->ContextRecord->Rip;
+    if (pc < code_start || pc >= code_end || record.ExceptionCode != STATUS_ACCESS_VIOLATION ||
+        record.NumberParameters < 2 || record.ExceptionInformation[0] != 1 ||
+        !vm->readonly_section_fault(record.ExceptionInformation[1])) return false;
+    // A section can reject a store inside the Wasm linear boundary. Report
+    // this WANI protection trap before upstream's ordinary bounds-fault path.
+    static const unsigned char message[] = "Guest execution failed: wasm trap: write to read-only section view";
+    wani_control_failure(message, sizeof(message) - 1);
+}
+
 struct TrapContinuation {
     std::uintptr_t pc, sp, fp;
 };
@@ -190,7 +206,8 @@ extern "C" void wani_thread_stack_release(wani::host::GuestVm* vm, std::uintptr_
 extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* context, bool suspended, std::uintptr_t* result)
 {
     HANDLE thread = nullptr;
-    const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE | THREAD_SUSPEND_RESUME, nullptr, current_process(),
+    const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE | THREAD_SUSPEND_RESUME |
+        THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, nullptr, current_process(),
         reinterpret_cast<void*>(entry), context, suspended ? 1 : 0, 0, 0, 0, nullptr);
     if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(thread);
     return status;
@@ -211,6 +228,22 @@ extern "C" NTSTATUS wani_native_thread_resume(std::uintptr_t handle, std::uint32
 extern "C" void wani_native_thread_close(std::uintptr_t handle)
 {
     if (NtClose(reinterpret_cast<HANDLE>(handle)) < 0) wani_engine_abort();
+}
+
+extern "C" NTSTATUS wani_native_thread_priority(std::uintptr_t handle, bool set, std::int32_t* priority)
+{
+    const auto thread = reinterpret_cast<HANDLE>(handle);
+    if (set) return NtSetInformationThread(thread, static_cast<THREADINFOCLASS>(3), priority, sizeof(*priority));
+    struct NativeThreadInfo {
+        NTSTATUS exit_status;
+        void* teb;
+        CLIENT_ID client;
+        ULONG_PTR affinity;
+        LONG priority, base_priority;
+    } info{};
+    const auto status = NtQueryInformationThread(thread, static_cast<THREADINFOCLASS>(0), &info, sizeof(info), nullptr);
+    if (status >= 0) *priority = info.base_priority;
+    return status;
 }
 
 extern "C" void wani_vm_release(wani::host::GuestVm* vm, std::uintptr_t address)

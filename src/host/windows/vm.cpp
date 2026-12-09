@@ -8,6 +8,7 @@
 #include <new>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 
 extern "C" {
 bool wani_standard_memory_grow(unsigned char*, std::size_t, std::size_t);
@@ -253,19 +254,61 @@ std::uintptr_t GuestVm::host_address(std::uintptr_t address) const
     return standard() ? reinterpret_cast<std::uintptr_t>(linear_data_) + address : address;
 }
 
+bool GuestVm::readonly_section_fault(std::uintptr_t address)
+{
+    VmLock locked(lock_);
+    const auto base = reinterpret_cast<std::uintptr_t>(linear_data_);
+    if (!standard() || address < base || address - base >= linear_size_) return false;
+    const auto offset = address - base;
+    const auto* region = containing(offset);
+    return region && region->kind == Region::section_view && offset - region->base < region->charge &&
+        region->allocation_protection == PAGE_READONLY;
+}
+
 NTSTATUS GuestVm::reserve_standard(std::uintptr_t& address, std::size_t bytes, ULONG protection)
 {
-    if (protection != PAGE_READWRITE || address) return STATUS_NOT_SUPPORTED;
+    if (protection != PAGE_READWRITE) return STATUS_NOT_SUPPORTED;
     if (!page_range(0, bytes) || !refresh_linear()) return STATUS_INVALID_PARAMETER;
+    if (address % host_allocation_granularity) return STATUS_INVALID_PARAMETER;
     bytes = (bytes + host_allocation_granularity - 1) & ~(host_allocation_granularity - 1);
     for (auto* region = regions_; region; region = region->next) {
-        if (region->kind == Region::placeholder && region->bytes >= bytes) {
+        const auto start = address ? address : region->base;
+        if (region->kind == Region::placeholder && start >= region->base &&
+            start <= region->base + region->bytes && bytes <= region->base + region->bytes - start) {
+            if (start != region->base || bytes != region->bytes) {
+                // Standard backing is already split into allocation-granularity pages.
+                auto* left = start != region->base ? static_cast<Region*>(calloc(1, sizeof(Region))) : nullptr;
+                auto* right = start + bytes != region->base + region->bytes ?
+                    static_cast<Region*>(calloc(1, sizeof(Region))) : nullptr;
+                if ((start != region->base && !left) ||
+                    (start + bytes != region->base + region->bytes && !right)) {
+                    free(left); free(right); return STATUS_NO_MEMORY;
+                }
+                const auto old_base = region->base, old_bytes = region->bytes;
+                if (left) {
+                    *left = *region;
+                    left->bytes = start - old_base;
+                    auto** link = &regions_;
+                    while (*link != region) link = &(*link)->next;
+                    *link = left;
+                    left->next = region;
+                }
+                if (right) {
+                    *right = *region;
+                    right->base = start + bytes;
+                    right->bytes = old_base + old_bytes - right->base;
+                    region->next = right;
+                }
+                region->base = start;
+                region->bytes = bytes;
+            }
             region->kind = Region::private_memory;
             memset(reinterpret_cast<void*>(host_address(region->base)), 0, region->bytes);
             address = region->base;
             return STATUS_SUCCESS;
         }
     }
+    if (address) return STATUS_CONFLICTING_ADDRESSES;
     if (bytes > budget_ - linear_size_) return STATUS_QUOTA_EXCEEDED;
     auto* storage = calloc(1, sizeof(Region));
     if (!storage) return STATUS_NO_MEMORY;
@@ -477,7 +520,8 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
 NTSTATUS GuestVm::map_standard(std::uintptr_t& address, std::size_t bytes, HANDLE section,
     std::uint64_t offset, ULONG protection, Section* owner)
 {
-    if (address || protection != PAGE_READWRITE) return STATUS_NOT_SUPPORTED;
+    if (protection != PAGE_READWRITE && protection != PAGE_READONLY && protection != PAGE_WRITECOPY)
+        return STATUS_INVALID_PAGE_PROTECTION;
     constexpr auto mask = host_page_bytes - 1;
     const auto view_bytes = (bytes + mask) & ~mask;
     auto status = reserve_standard(address, view_bytes, PAGE_READWRITE);
@@ -498,7 +542,7 @@ NTSTATUS GuestVm::map_standard(std::uintptr_t& address, std::size_t bytes, HANDL
     position.QuadPart = offset;
     auto mapped_bytes = bytes;
     status = NtMapViewOfSectionEx(section, current_process(), &base, &position, &mapped_bytes,
-        MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+        MEM_REPLACE_PLACEHOLDER, protection, nullptr, 0);
     if (status < 0) {
         auto restore_bytes = view_bytes;
         if (NtAllocateVirtualMemoryEx(current_process(), &base, &restore_bytes,
@@ -517,6 +561,7 @@ NTSTATUS GuestVm::map_standard(std::uintptr_t& address, std::size_t bytes, HANDL
     region->kind = Region::section_view;
     region->section = owner;
     region->charge = view_bytes;
+    region->allocation_protection = protection;
     return STATUS_SUCCESS;
 }
 
@@ -843,7 +888,7 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
         info.pages.BaseAddress = info.pages.AllocationBase = reinterpret_cast<void*>(base);
         info.pages.RegionSize = end - base;
         info.pages.State = MEM_COMMIT;
-        info.pages.Protect = info.pages.AllocationProtect = PAGE_READWRITE;
+        info.pages.Protect = info.pages.AllocationProtect = mapped ? region->allocation_protection : PAGE_READWRITE;
         info.pages.Type = mapped ? MEM_MAPPED : MEM_PRIVATE;
         info.allocation_bytes = info.charged_bytes = info.pages.RegionSize;
         result = info;
@@ -887,7 +932,8 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
 
 bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, bool& section) const
 {
-    if (standard()) return address <= linear_size_ && bytes <= linear_size_ - address;
+    if (standard()) return address <= linear_size_ && bytes <= linear_size_ - address &&
+        accessible_prefix(address, bytes, write, section) == bytes;
     if (bytes > UINTPTR_MAX - address) return false;
     if (!bytes) {
         if (address <= host_allocation_granularity) return true;
@@ -909,7 +955,15 @@ std::size_t GuestVm::accessible_prefix(std::uintptr_t address, std::size_t bytes
     if (standard()) {
         if (address >= linear_size_) return 0;
         const auto available = linear_size_ - address;
-        return bytes <= available ? bytes : available;
+        const auto length = (std::min)(bytes, available);
+        const auto end = address + length;
+        for (const auto* region = regions_; region && region->base < end; region = region->next) {
+            if (region->kind != Region::section_view || region->base + region->charge <= address) continue;
+            section = true;
+            if (write && region->allocation_protection == PAGE_READONLY)
+                return region->base > address ? region->base - address : 0;
+        }
+        return length;
     }
     if (bytes > UINTPTR_MAX - address) return 0;
     const auto start = address;

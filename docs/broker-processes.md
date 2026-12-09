@@ -30,8 +30,9 @@ No broker registry lock is held while waiting for a worker, compiler or thread.
 
 Worker admission reserves guest memory and handle capacity from family totals.
 The worker count also bounds native worker jobs and their host memory limits.
-Compiler admission has a separate bounded concurrency limit. Fuel transfers
-from the caller on successful creation and cannot be recreated by child exit.
+Compiler admission has a separate bounded concurrency limit. Fuel comes from
+the process's reserved descendant pool. A child reports its unused execution
+fuel once; completion returns that amount and its unused descendant pool.
 Write partitions return only their unused capacity. Memory, handle capacity
 and worker slots return after cleanup. Failed creation changes no parent
 output handles and refunds its reservation.
@@ -45,12 +46,14 @@ and two handles. Capacity returns after cleanup. Nested processes use these
 same family counters. They do not establish another independent budget pool.
 
 Each process that can create children retains half its assigned fuel and write
-partition for descendants. Creation transfers half the calling Store's fuel,
-within that process's remaining descendant allowance. A child receives half the
-parent's remaining descendant write partition. Successful execution never
-refunds transferred fuel. Failed creation refunds its reservation, including
-fuel. Unused write capacity returns conservatively; exceptional termination
-does not refund an unverified remaining amount.
+partition for descendants. Creation transfers the smaller of half the calling
+Store's remaining fuel and half the process's remaining descendant allowance.
+The calling Store retains its execution allowance. A child receives half the
+parent's remaining descendant write partition. Completed execution refunds
+only reported unused fuel. The broker rejects duplicate and excessive reports.
+Failed creation refunds its reservation, including fuel. Unused write capacity
+returns conservatively; exceptional termination does not refund an unverified
+remaining amount.
 
 Two compilation operations can run concurrently. A queued operation checks
 cancellation while waiting. `--host-memory-mib` sets the outer native Job's
@@ -69,7 +72,11 @@ The report also records the outer Job's memory limit, peak committed memory,
 total native process count and final active process count. The report is
 diagnostic output under launcher authority.
 
-Files and mutants retain their existing access and namespace contracts. The
+Files, mutants, events and pipes retain separate per-process grants. Event
+WaitAll checks and consumes signals under one family lock. Pipe buffers and
+message boundaries belong to the family; inherited endpoints retain the same
+connection. Closing a writer completes its partial message and releases its
+write reservation. Independent families have separate object namespaces. The
 process manager owns their family and lifetime; each process holds separate
 grants. Object-service coverage remains recorded in the API coverage tables.
 One RPC exchange per worker can remain synchronous because each worker has an

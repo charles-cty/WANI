@@ -16,8 +16,10 @@ try {
         }
     }
     foreach ($parent in @(32, 64)) {
+        & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --cache-dir "$root\repeat-cache-$parent" --memory-mib 128 --gas 1000000000 --timeout-ms 120000 -- repeat
         foreach ($child in @(32, 64)) {
             "PROCESS`t$parent`t$child"
+            & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 128 --gas 50000000000 --timeout-ms 60000 -- pipe-family "C:\process-create$child.wasm"
             Remove-Item -LiteralPath "$root\output\child-result.bin" -Force -ErrorAction SilentlyContinue
             & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 64 --gas 50000000000 --timeout-ms 60000 -- "C:\child-process$child.wasm"
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\child-result.bin")) -cne '13804100FF') {

@@ -33,6 +33,23 @@ try {
             "Failed creation changed the parent's fuel or write allowance");
     }
     std::shared_ptr<wani::GuestProcess> branch, descendant;
+    for (unsigned i = 0; i < 96; ++i) {
+        std::shared_ptr<wani::GuestProcess> child;
+        require(!manager.reserve(root->id, initial_fuel, child).status, "Repeated execution exhausted unused fuel");
+        manager.configure(child, true);
+        const auto used = 13u + i;
+        require(manager.report_fuel(child->id, child->execution_fuel + 1).status == WANI_STATUS_INVALID_PARAMETER,
+            "Excess fuel refund was accepted");
+        require(!manager.report_fuel(child->id, child->execution_fuel - used).status, "Cannot report remaining fuel");
+        require(manager.report_fuel(child->id, 0).status == WANI_STATUS_INVALID_PARAMETER,
+            "Fuel was refunded twice");
+        const auto allocated = child->resources.fuel;
+        const auto before = root->fuel_available;
+        manager.complete(child, 0, child->resources.write);
+        require(root->fuel_available == before + allocated - used, "Execution fuel was lost or duplicated");
+        require(!manager.control(root->id, child->id, static_cast<std::uint32_t>(wani::Operation::process_close),
+            0, nullptr).status, "Cannot close budget test child");
+    }
     require(!manager.reserve(root->id, 1000, branch).status, "Cannot reserve branch");
     manager.configure(branch, true);
     require(!manager.reserve(branch->id, 100, descendant).status, "Cannot reserve nested child");

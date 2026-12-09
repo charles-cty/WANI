@@ -4,6 +4,9 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <array>
+#include <random>
+#include <windows.h>
 
 static void require(bool value, const char* text)
 {
@@ -20,8 +23,111 @@ static wani::FileResult request(wani::ObjectSession& session, std::uint32_t oper
     return session.request(bytes.data(), static_cast<std::uint32_t>(bytes.size()), state);
 }
 
+static void event_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession owner(group, 1, 8), child(group, 2, 8);
+    wani::ObjectSession isolated(std::make_shared<wani::ObjectGroup>(), 3, 8);
+    wani_object_state state;
+    require(!request(owner, WANI_EVENT_CREATE, 0, 1, 0, u"automatic", state).status, "Cannot create automatic event");
+    const auto automatic = state.object;
+    require(!request(owner, WANI_EVENT_CREATE, 0, 1, 8, u"manual", state).status, "Cannot create manual event");
+    const auto manual = state.object;
+    require(!child.inherit_from(owner, {automatic, manual}).status, "Cannot inherit events");
+    require(request(isolated, WANI_EVENT_OPEN, 0, 1, 0, u"automatic", state).status == 0xc0000034u,
+        "Event name escaped its family");
+    require(request(child, WANI_MUTANT_CREATE, 0, 1, 2, u"automatic", state).status == 0xc0000024u,
+        "Mutant and event name collision was accepted");
+    require(!request(child, WANI_EVENT_CREATE, 0, 1, 14, u"automatic", state).status && state.flags,
+        "Existing event was not reported");
+    require(!request(owner, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count && !state.flags,
+        "Opening an event changed its type or state");
+    struct WaitRequest { wani_object_request header; std::array<std::uint32_t, 2> ids; } wait = {
+        {WANI_OBJECT_WAIT, 0, 1, 0, 8}, {automatic, manual}};
+    std::mt19937 random(0x195e7);
+    bool signaled[2] = {false, false};
+    for (unsigned iteration = 0; iteration < 2000; ++iteration) {
+        const auto operation = random() % 4, selected = random() % 2;
+        const auto id = wait.ids[selected];
+        if (operation < 2) {
+            require(!request(child, operation ? WANI_EVENT_SET : WANI_EVENT_RESET, id, 1, 0, {}, state).status &&
+                state.count == static_cast<unsigned>(signaled[selected]), "Event transition returned the wrong previous state");
+            signaled[selected] = operation != 0;
+        } else {
+            const bool all = operation == 3;
+            wait.header.flags = all;
+            const bool ready = all ? signaled[0] && signaled[1] : signaled[0] || signaled[1];
+            const unsigned index = all || signaled[0] ? 0 : 1;
+            const auto status = owner.request(&wait, sizeof(wait), state).status;
+            require(status == (ready ? 0u : 0x102u), "Event wait differs from the state model");
+            if (ready) {
+                require(state.count == index && !state.flags, "Event wait returned the wrong index");
+                if (all || !index) signaled[0] = false;
+            }
+        }
+        for (unsigned i = 0; i < 2; ++i)
+            require(!request(owner, WANI_EVENT_QUERY, wait.ids[i], 1, 0, {}, state).status && state.count == static_cast<unsigned>(signaled[i]),
+                "Event wait consumed an unrelated signal");
+    }
+    wait.ids[1] = automatic;
+    require(owner.request(&wait, sizeof(wait), state).status == WANI_STATUS_INVALID_PARAMETER,
+        "Duplicate wait object was accepted");
+}
+
+static void pipe_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession owner(group, 1, 8), reader(group, 2, 8), heir(group, 3, 1);
+    wani::ObjectSession isolated(std::make_shared<wani::ObjectGroup>(), 4, 8);
+    wani_pipe_result state;
+    std::array<unsigned char, 64> output{};
+    const auto call = [&](wani::ObjectSession& session, wani_pipe_request header, const void* data = nullptr,
+        unsigned bytes = 0) {
+        std::vector<unsigned char> wire(sizeof(header) + bytes);
+        std::memcpy(wire.data(), &header, sizeof(header));
+        if (bytes) std::memcpy(wire.data() + sizeof(header), data, bytes);
+        return session.pipe_request(wire.data(), static_cast<unsigned>(wire.size()), output.data(), static_cast<unsigned>(output.size()), state).status;
+    };
+    const std::u16string name = u"family-pipe";
+    wani_pipe_request create{WANI_PIPE_CREATE, 0, 1, WANI_PIPE_MESSAGE | WANI_PIPE_READ_MESSAGE,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 1, 7, 11, 0, 0};
+    require(!call(owner, create, name.data(), static_cast<unsigned>(name.size() * 2)), "Cannot create pipe");
+    const auto server = state.object;
+    wani_pipe_request open{WANI_PIPE_OPEN, 0, 1, 0, FILE_GENERIC_READ | FILE_GENERIC_WRITE};
+    require(call(isolated, open, name.data(), static_cast<unsigned>(name.size() * 2)) == 0xc0000034u,
+        "Pipe name escaped its family");
+    require(!call(reader, open, name.data(), static_cast<unsigned>(name.size() * 2)), "Cannot connect family pipe");
+    const auto client = state.object;
+    require(!heir.inherit_pipes_from(owner, {server, server}).status && heir.size() == 1,
+        "Duplicate inherited pipe IDs consumed extra quota");
+    wani_pipe_request write{WANI_PIPE_WRITE, server, 1, 0, 0, 0, 0, 0, 0, 13, 0};
+    const unsigned char data[] = {0x79, 0x25, 0x01, 0xfe, 0x30, 0x11, 0x48, 0x82, 0x90, 0x2a, 0xb3, 0x18, 0xd4};
+    require(call(owner, write, data, sizeof(data)) == 0x103u && state.bytes == 11, "Pipe did not apply buffer pressure");
+    write.cursor = 1;
+    write.length = 2;
+    require(call(owner, write, data + 11, 2) == WANI_STATUS_INVALID_PARAMETER, "Pipe accepted a repeated write cursor");
+    wani_pipe_request read{WANI_PIPE_READ, client, 1, 0, 0, 0, 0, 0, 0, 5, 0};
+    require(!call(reader, read) && state.bytes == 5 && !std::memcmp(output.data(), data, 5), "Byte pipe read differs");
+    write.cursor = 11;
+    require(!call(owner, write, data + 11, 2) && state.bytes == 2, "Cannot complete partial pipe write");
+    read.length = 13;
+    require(!call(reader, read) && state.bytes == 8 && !std::memcmp(output.data(), data + 5, 8), "Pipe tail differs");
+    write.cursor = 0; write.length = 13;
+    require(call(owner, write, data, sizeof(data)) == 0x103u, "Cannot start cancelled writer");
+    require(!call(owner, {WANI_PIPE_CLOSE, server, 1}), "Cannot close writer grant");
+    read.length = 13;
+    require(!call(reader, read) && state.bytes == 11, "Closing a writer lost its partial data");
+    write.length = 2;
+    require(!call(heir, write, data, 2), "Closing a grant left its inherited endpoint locked");
+    require(!call(reader, read) && state.bytes == 2, "Inherited writer data differs");
+    require(!call(heir, {WANI_PIPE_CLOSE, server, 1}), "Cannot close final writer");
+    require(call(reader, read) == 0xc000014bu, "Final pipe close did not break the connection");
+}
+
 int main()
 try {
+    event_checks();
+    pipe_checks();
     auto group = std::make_shared<wani::ObjectGroup>();
     auto parent = std::make_unique<wani::ObjectSession>(group, 13, 1);
     wani::ObjectSession child(group, 37, 2), isolated(std::make_shared<wani::ObjectGroup>(), 81, 2);

@@ -29,6 +29,8 @@ struct GuestProcess {
     std::uint32_t exit_code = 259;
     bool granted = true;
     std::uint64_t write_available, fuel_available;
+    std::uint64_t execution_fuel = 0, unused_fuel = 0;
+    bool fuel_reported = false;
 };
 
 // Registry locks protect metadata only. Native waits and service joins run
@@ -61,6 +63,7 @@ public:
     FileResult control(std::uint32_t parent, std::uint32_t id, std::uint32_t operation,
         std::uint32_t argument, void* output);
     std::uint64_t unused_write(std::uint32_t id) const;
+    FileResult report_fuel(std::uint32_t id, std::uint64_t unused);
     void write_report(const std::filesystem::path& path) const;
 private:
     bool descendant(std::uint32_t id, std::uint32_t ancestor) const;
