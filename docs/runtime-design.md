@@ -142,6 +142,11 @@ request. `address_wait` and `address_wake` use a matched address-wait mechanism.
 `thread_resume` reports the prior suspended count, initially one or zero.
 Arbitrary suspension of a running Store is outside this interface.
 
+An unexpected guest-thread trap ends the worker and reports its diagnostic.
+If main traps while guest threads are live, the worker reports that trap before
+thread joins. A trapped call can retain guest heap or synchronization locks,
+so normal thread cleanup cannot be required to make progress on this path.
+
 `object_service` uses a 20-byte request header and a 16-byte result for shared
 mutant operations. The broker owns process-family names, grants, owner process
 and thread IDs, recursion and abandonment. Acquisition polls return timeout

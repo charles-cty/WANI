@@ -23,6 +23,33 @@ try {
             if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\child-result.bin")) -cne '13804100FF') {
                 throw 'Child process output differs.'
             }
+            Remove-Item -LiteralPath "$root\output\child-result.bin" -Force
+            $cache = "$root\cache-$parent-$child"
+            $run = @('run', "$root\process-create$parent.wasm", '--mount', 'C:\', $root, '--cwd', 'C:\',
+                '--cache-dir', $cache, '--memory-mib', '64', '--gas', '50000000000', '--timeout-ms', '60000',
+                '--process-report', "$root\cached-processes.json")
+            & "$build\wani.exe" compile "$root\process-create$parent.wasm" --cache-dir $cache
+            # A required parent entry must not permit compilation of a missing child.
+            & "$build\wani.exe" @run --cache require -- "C:\child-process$child.wasm" reject
+            & "$build\wani.exe" @run --cache auto -- "C:\child-process$child.wasm"
+            $entries = @(Get-ChildItem -LiteralPath $cache -Filter '*.aot')
+            if ($entries.Count -ne 2) { throw 'Parent and child cache entries were not created.' }
+            $cacheHashes = @($entries | Get-FileHash | Sort-Object Path | Select-Object -ExpandProperty Hash)
+            Remove-Item -LiteralPath "$root\output\child-result.bin" -Force
+            & "$build\wani.exe" @run --cache require -- "C:\child-process$child.wasm"
+            $requiredHashes = @(Get-ChildItem -LiteralPath $cache -Filter '*.aot' | Get-FileHash | Sort-Object Path | Select-Object -ExpandProperty Hash)
+            if (($requiredHashes -join ',') -cne ($cacheHashes -join ',') -or
+                [Convert]::ToHexString([IO.File]::ReadAllBytes("$root\output\child-result.bin")) -cne '13804100FF') {
+                throw 'Required child cache changed its entries or execution result.'
+            }
+            Remove-Item -LiteralPath "$root\output\child-result.bin" -Force
+            # Append a valid empty custom section. Behavior stays equal; identity changes.
+            $variant = "$root\changed-child$child.wasm"
+            $bytes = [IO.File]::ReadAllBytes("$root\child-process$child.wasm")
+            [IO.File]::WriteAllBytes($variant, [byte[]]($bytes + [byte[]](0, 1, 0)))
+            & "$build\wani.exe" @run --cache require -- "C:\changed-child$child.wasm" reject
+            & "$build\wani.exe" @run --cache auto -- "C:\changed-child$child.wasm"
+            Remove-Item -LiteralPath "$root\output\child-result.bin" -Force
         }
         foreach ($fuel in @(1, 2, 3)) {
             $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
@@ -37,6 +64,24 @@ try {
                 if (!$process.WaitForExit(15000)) { $process.Kill($true); throw 'Low-fuel child-capable image timed out.' }
                 if ($process.ExitCode -ne 1 -or $diagnostic.GetAwaiter().GetResult() -notmatch 'all fuel consumed') {
                     throw "Low-fuel child-capable image returned the wrong failure: $parent, $fuel."
+                }
+            } finally { $process.Dispose() }
+        }
+        foreach ($mode in @('trap-heap', 'thread-trap-heap')) {
+            $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            foreach ($argument in @('run', "$root\process-create$parent.wasm", '--memory-mib', '64',
+                '--gas', '50000000000', '--timeout-ms', '20000', '--', $mode)) {
+                $start.ArgumentList.Add($argument)
+            }
+            $process = [Diagnostics.Process]::Start($start)
+            try {
+                $diagnostic = $process.StandardError.ReadToEndAsync()
+                if (!$process.WaitForExit(10000)) { $process.Kill($true); throw "Guest trap waited on a held heap lock: $parent, $mode." }
+                $message = $diagnostic.GetAwaiter().GetResult()
+                if ($process.ExitCode -ne 1 -or $message -notmatch 'unreachable' -or $message -match 'deadline exceeded') {
+                    throw "Guest trap diagnostic differs: $parent, $mode, $message"
                 }
             } finally { $process.Dispose() }
         }

@@ -2,7 +2,9 @@
 use crate::Session;
 use alloc::{boxed::Box, string::String};
 use core::ffi::c_void;
-use wasmtime::{Caller, Extern, LinearMemory, MemoryCreator, MemoryType, Result, SharedMemory, Trap};
+use wasmtime::{
+    Caller, Extern, LinearMemory, MemoryCreator, MemoryType, Result, SharedMemory, Trap,
+};
 
 type Access =
     unsafe extern "C" fn(*mut c_void, usize, *mut *mut u8, *mut usize, *mut usize) -> bool;

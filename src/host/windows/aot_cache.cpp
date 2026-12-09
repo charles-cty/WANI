@@ -163,8 +163,10 @@ std::string file_sha256(const std::filesystem::path& path)
     return hex(hash.finish());
 }
 
-CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOptions& options, RunMetrics& metrics)
+CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOptions& options, RunMetrics& metrics,
+    std::uint32_t timeout_ms, std::shared_ptr<Cancellation> cancellation, std::shared_ptr<ProcessGroup> group)
 {
+    check(!cancellation || !cancellation->cancelled(), "AOT preparation cancelled");
     const auto start = Clock::now();
     UniqueHandle compiler;
     std::filesystem::path path;
@@ -179,6 +181,7 @@ CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOpt
             nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
         if (file) {
             auto result = read_entry(file.get(), entropy);
+            check(!cancellation || !cancellation->cancelled(), "AOT preparation cancelled");
             metrics.cache = "hit";
             metrics.prepare_ms = elapsed(start);
             metrics.artifact_bytes = result.artifact.size();
@@ -191,7 +194,8 @@ CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOpt
         std::filesystem::create_directories(directory);
     }
     const auto compiling = Clock::now();
-    auto result = compile_aot(module, 30000);
+    auto result = compile_aot(module, timeout_ms, false, cancellation, std::move(group));
+    check(!cancellation || !cancellation->cancelled(), "AOT preparation cancelled");
     metrics.compile_ms = elapsed(compiling);
     metrics.cache = options.policy == CachePolicy::off ? "off" : "miss";
     if (options.policy != CachePolicy::off) store_entry(path, result, entropy);

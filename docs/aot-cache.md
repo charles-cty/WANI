@@ -6,6 +6,12 @@
 It compiles only when the entry is missing and stores the result in the local
 cache. An existing valid entry is reused.
 
+Guest child processes use the same policy and cache directory. Each launch
+reads the child module through its mount authority and checks the module's
+cache identity. With `require`, a missing or invalid child entry fails process
+creation. With `auto`, the first launch prepares the entry and later launches
+reuse it. Each child still starts in a separate worker with its assigned quotas.
+
 ```powershell
 .\build\wani.exe compile .\program.wasm
 .\build\wani.exe run .\program.wasm --mount 'C:\' $PWD --cwd 'C:\'

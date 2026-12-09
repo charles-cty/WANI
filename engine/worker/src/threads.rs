@@ -15,7 +15,6 @@ const INVALID_PARAMETER: u32 = 0xc000000d;
 const QUOTA_EXCEEDED: u32 = 0xc0000044;
 const TIMEOUT: u32 = 0x102;
 const STILL_ACTIVE: u32 = 259;
-const UNSUCCESSFUL: u32 = 0xc0000001;
 const MAX_THREAD_ID: u32 = 0x3fff_ffef;
 
 unsafe extern "C" {
@@ -40,6 +39,10 @@ unsafe extern "C" {
     fn wani_native_thread_resume(handle: usize, previous: *mut u32) -> u32;
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
+}
+
+pub(crate) fn fail_execution(message: &str) -> ! {
+    unsafe { wani_control_failure(message.as_ptr(), message.len()) }
 }
 
 // An SRWLOCK protects the value. All access goes through its exclusive guard.
@@ -385,6 +388,14 @@ impl ThreadGroup {
         Ok(Ok((outcome.code, core::mem::take(&mut outcome.fuel))))
     }
 
+    pub(crate) fn has_live_threads(&self) -> bool {
+        self.registry
+            .lock()
+            .threads
+            .iter()
+            .any(|entry| entry.thread.wait(Some(0)) == TIMEOUT)
+    }
+
     pub(crate) fn finish(&self) -> Result<()> {
         unsafe { wani_control_stop() };
         let threads: Vec<_> = {
@@ -496,15 +507,12 @@ unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
             error: None,
         },
         Err(error) => {
-            if task.fatal {
-                let message = alloc::format!("Control dispatcher failed: {error:#}");
-                unsafe { wani_control_failure(message.as_ptr(), message.len()) };
-            }
-            ThreadExit {
-                code: UNSUCCESSFUL,
-                fuel: 0,
-                error: Some(error),
-            }
+            let context = if task.fatal {
+                "Control dispatcher"
+            } else {
+                "Guest thread"
+            };
+            fail_execution(&alloc::format!("{context} failed: {error:#}"));
         }
     };
     *task.outcome.lock() = outcome;

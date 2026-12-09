@@ -393,6 +393,18 @@ fn execute(
         }
         main.call(&mut store, ()).map(|code| code as u32)
     })();
+    if store.data().thread_exit_code.is_none()
+        && store
+            .data()
+            .threads
+            .as_ref()
+            .is_some_and(|group| group.has_live_threads())
+    {
+        if let Err(error) = &result {
+            // A trap can leave guest locks held. Joining threads can then wait forever.
+            threads::fail_execution(&alloc::format!("Guest execution failed: {error:#}"));
+        }
+    }
     if let Some(group) = store.data_mut().threads.take() {
         group.finish()?;
     }

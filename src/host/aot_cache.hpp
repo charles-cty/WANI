@@ -18,7 +18,8 @@ struct RunMetrics {
     std::uint32_t address_bits = 0;
 };
 CompiledGuest prepare_aot(const std::vector<unsigned char>& module, const AotOptions& options,
-    RunMetrics& metrics);
+    RunMetrics& metrics, std::uint32_t timeout_ms = 30000,
+    std::shared_ptr<Cancellation> cancellation = nullptr, std::shared_ptr<ProcessGroup> group = nullptr);
 void write_metrics(const std::filesystem::path& path, const RunMetrics& metrics);
 std::string file_sha256(const std::filesystem::path& path);
 }

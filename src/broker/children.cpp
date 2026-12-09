@@ -159,7 +159,9 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
             module = compiler.compile_image(module, basename, config_.timeout_ms);
         }
         if (module.size() < 8 || std::memcmp(module.data(), "\0asm\1\0\0\0", 8)) return {0xc000007bu};
-        auto compiled = host::compile_aot(module, config_.timeout_ms, false, process->cancellation, config_.processes->host_group());
+        host::RunMetrics metrics;
+        auto compiled = host::prepare_aot(module, config_.aot, metrics, config_.timeout_ms,
+            process->cancellation, config_.processes->host_group());
         compilation.reset();
         Limits limits = config_;
         limits.process = process;
