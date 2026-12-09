@@ -92,62 +92,20 @@ BOOL WINAPI FreeLibrary(HMODULE module)
     return TRUE;
 }
 
-typedef struct ModuleExport { const char* name; FARPROC function; } ModuleExport;
-#define EXPORT(name) {#name, (FARPROC)name}
-#define WANI_PE_EXPORT(name, result, behavior, parameters, expression) EXPORT(name),
-static const ModuleExport win32_exports[] = {
-#include "../sdk/pe/exports.inc"
-    EXPORT(GetModuleFileNameA), EXPORT(GetModuleFileNameW), EXPORT(CreateFileMappingA),
-    EXPORT(CreateFileMappingW), EXPORT(FormatMessageA), EXPORT(FormatMessageW),
-    EXPORT(OutputDebugStringA), EXPORT(OutputDebugStringW), EXPORT(DebugBreak),
-    EXPORT(SetConsoleCtrlHandler), EXPORT(SetConsoleTextAttribute), EXPORT(LocalFree),
-    EXPORT(GetConsoleMode), EXPORT(CreateThread), EXPORT(WaitForSingleObject),
-};
-#undef WANI_PE_EXPORT
-static const ModuleExport nt_exports[] = {
-    EXPORT(RtlDetermineDosPathNameType_U), EXPORT(RtlDoesFileExists_U), EXPORT(RtlDosSearchPath_U),
-    EXPORT(RtlGetExePath), EXPORT(RtlGetSearchPath), EXPORT(RtlReleasePath), EXPORT(RtlIsNameLegalDOS8Dot3),
-    EXPORT(RtlTimeToSecondsSince1970), EXPORT(RtlAllocateHeap), EXPORT(RtlFreeHeap),
-    EXPORT(RtlLockHeap), EXPORT(RtlUnlockHeap), EXPORT(RtlCompactHeap),
-    EXPORT(NtCreateMutant), EXPORT(NtReleaseMutant), EXPORT(NtOpenMutant), EXPORT(NtQueryMutant), EXPORT(NtResumeThread),
-    EXPORT(NtCreateNamedPipeFile),
-    EXPORT(NtCreateUserProcess),
-    EXPORT(RtlFindActivationContextSectionString), EXPORT(RtlQueryInformationActivationContext),
-    EXPORT(RtlReleaseActivationContext), EXPORT(DbgUiConnectToDbg), EXPORT(DbgUiGetThreadDebugObject),
-    EXPORT(RtlCreateActivationContext), EXPORT(RtlAddRefActivationContext),
-    EXPORT(RtlActivateActivationContext), EXPORT(RtlDeactivateActivationContext), EXPORT(RtlGetActiveActivationContext),
-    EXPORT(NtCreateDebugObject), EXPORT(NtDebugActiveProcess), EXPORT(NtDebugContinue),
-    EXPORT(NtWaitForDebugEvent), EXPORT(NtRemoveProcessDebug), EXPORT(NtSetInformationDebugObject),
-    EXPORT(DbgUiSetThreadDebugObject), EXPORT(DbgUiWaitStateChange), EXPORT(DbgUiContinue),
-    EXPORT(RtlCreateProcessParametersEx), EXPORT(RtlDestroyProcessParameters), EXPORT(RtlNormalizeProcessParams),
-    EXPORT(NtQueryDirectoryFile), EXPORT(NtQueryDirectoryFileEx), EXPORT(NtQueryInformationFile),
-    EXPORT(NtQueryAttributesFile), EXPORT(NtQueryFullAttributesFile), EXPORT(NtQueryInformationProcess),
-    EXPORT(NtQueryInformationThread), EXPORT(NtQuerySystemTime), EXPORT(NtQueryPerformanceCounter),
-    EXPORT(NtOpenFile), EXPORT(NtReadFile), EXPORT(NtWriteFile), EXPORT(NtClose),
-};
-static const ModuleExport crt_exports[] = {
-    EXPORT(malloc), EXPORT(calloc), EXPORT(realloc), EXPORT(free), EXPORT(memcpy), EXPORT(memmove),
-    EXPORT(memset), EXPORT(memcmp), EXPORT(strlen), EXPORT(strcmp), EXPORT(printf), EXPORT(signal), EXPORT(raise),
-};
-extern BOOL WINAPI ProcessPrng(unsigned char*, SIZE_T);
-static const ModuleExport random_exports[] = {EXPORT(ProcessPrng)};
-#undef EXPORT
+extern uintptr_t wani_sdk_address(const char* library, const char* name);
 
 FARPROC WINAPI GetProcAddress(HMODULE module, const char* name)
 {
     const GuestModule* record = module_record(module);
     if (!record) { SetLastError(ERROR_INVALID_HANDLE); return NULL; }
     if ((uintptr_t)name <= UINT16_MAX) { SetLastError(ERROR_PROC_NOT_FOUND); return NULL; }
-    const ModuleExport* exports = NULL;
-    SIZE_T count = 0;
-    switch (record->kind) {
-    case win32_module: exports = win32_exports; count = ARRAYSIZE(win32_exports); break;
-    case nt_module: exports = nt_exports; count = ARRAYSIZE(nt_exports); break;
-    case crt_module: exports = crt_exports; count = ARRAYSIZE(crt_exports); break;
-    case random_module: exports = random_exports; count = ARRAYSIZE(random_exports); break;
-    case application_module: break;
+    const char* library = record->kind == win32_module ? (record == &modules[2] ? "kernelbase.dll" : "kernel32.dll") :
+        record->kind == nt_module ? "ntdll.dll" : record->kind == crt_module ? (record == &modules[5] ? "msvcrt.dll" : "ucrtbase.dll") :
+        record->kind == random_module ? "bcryptprimitives.dll" : NULL;
+    if (library) {
+        const uintptr_t address = wani_sdk_address(library, name);
+        if (address) return (FARPROC)address;
     }
-    for (SIZE_T i = 0; i < count; ++i) if (!strcmp(name, exports[i].name)) return exports[i].function;
     SetLastError(ERROR_PROC_NOT_FOUND);
     return NULL;
 }
