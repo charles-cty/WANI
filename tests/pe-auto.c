@@ -1,0 +1,201 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <windows.h>
+#include <wani-pe.h>
+#include <stdint.h>
+#include <string.h>
+#include "win32-check.h"
+
+static uint32_t invoke(unsigned bits, const char* library, const char* name,
+    const uint64_t* arguments, unsigned count, uint64_t* result)
+{
+    wani_pe_context context = {.address_bits = bits};
+    const uint32_t id = wani_pe_find_export(library, name, bits);
+    if (id == UINT32_MAX) return 99;
+    return wani_pe_invoke(&context, id, arguments, count, result);
+}
+
+typedef struct {
+    wani_pe_context context;
+    unsigned calls;
+    unsigned nested;
+    unsigned failed;
+} Progress;
+
+static uint32_t progress(void* opaque, uint64_t address, const uint64_t* arguments,
+    const uint8_t* widths, uint32_t count, uint64_t* result)
+{
+    Progress* state = opaque;
+    const uint8_t expected[] = {8, 8, 8, 8, 4, 4, 0, 0, 0};
+    ++state->calls;
+    if (address != 0x1234 || count != ARRAYSIZE(expected) || memcmp(widths, expected, sizeof(expected)) ||
+        arguments[0] != 3 || arguments[1] > 3 || arguments[2] != 3 || arguments[3] > 3 ||
+        arguments[4] != 1 || arguments[5] > 1 || arguments[8] != 0x13579bdf) state->failed = 1;
+    const HANDLE source = (HANDLE)(uintptr_t)wani_pe_decode_handle(state->context.address_bits, arguments[6]);
+    const HANDLE target = (HANDLE)(uintptr_t)wani_pe_decode_handle(state->context.address_bits, arguments[7]);
+    if (GetFileType(source) != FILE_TYPE_DISK || GetFileType(target) != FILE_TYPE_DISK) state->failed = 1;
+    if (!state->nested) {
+        state->nested = 1;
+        const uint64_t nested[] = {(uintptr_t)L"output\\auto.bin", (uintptr_t)L"output\\auto-nested.bin", 0x1234, 0x13579bdf, 0, 0};
+        uint64_t copied;
+        const uint32_t id = wani_pe_find_export("kernel32.dll", "CopyFileExW", state->context.address_bits);
+        if (wani_pe_invoke(&state->context, id, nested, ARRAYSIZE(nested), &copied) || !copied) state->failed = 1;
+    }
+    *result = PROGRESS_CONTINUE;
+    return 0;
+}
+
+static BOOL copied_bytes(const WCHAR* name)
+{
+    HANDLE file = CreateFileW(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    unsigned char bytes[4];
+    DWORD read = 0;
+    const BOOL success = ReadFile(file, bytes, sizeof(bytes), &read, NULL);
+    CloseHandle(file);
+    return success && read == 3 && bytes[0] == 0x41 && bytes[1] == 0x80 && bytes[2] == 0x13;
+}
+
+static int check_width(unsigned bits)
+{
+    uint64_t result;
+    const uint64_t identities[] = {1, UINT64_C(0x100000010), UINT64_C(0x200000020), UINT64_MAX, UINT64_MAX - 1};
+    for (unsigned i = 0; i < ARRAYSIZE(identities); ++i) {
+        uint64_t encoded, repeated;
+        CHECK(!wani_pe_encode_handle(bits, identities[i], &encoded));
+        CHECK(!wani_pe_encode_handle(bits, identities[i], &repeated) && encoded == repeated);
+        CHECK(wani_pe_decode_handle(bits, encoded) == identities[i]);
+        CHECK(bits != 32 || encoded <= UINT32_MAX);
+    }
+    uint64_t encoded[257];
+    for (unsigned i = 0; i < ARRAYSIZE(encoded); ++i) {
+        /* Force hash collisions and values on both sides of the 4 GiB limit. */
+        const uint64_t value = UINT64_C(0xfffff000) + (uint64_t)i * 0x1000;
+        CHECK(!wani_pe_encode_handle(bits, value, &encoded[i]));
+        CHECK(wani_pe_decode_handle(bits, encoded[i]) == value);
+        if (i) CHECK(encoded[i] != encoded[i - 1]);
+    }
+    for (unsigned i = 0; i < ARRAYSIZE(encoded); ++i) {
+        const unsigned index = (i * 13) % ARRAYSIZE(encoded);
+        const uint64_t value = UINT64_C(0xfffff000) + (uint64_t)index * 0x1000;
+        CHECK(wani_pe_decode_handle(bits, encoded[index]) == value);
+    }
+    uint32_t security32[] = {12, 0, FALSE};
+    SECURITY_ATTRIBUTES security = {sizeof(security), NULL, FALSE};
+    const void* attributes = bits == 32 ? (const void*)security32 : &security;
+    const uint64_t directory[] = {(uintptr_t)L"output\\auto-directory", (uintptr_t)attributes};
+    CHECK(!invoke(bits, "kernel32.dll", "CreateDirectoryW", directory, 2, &result) && result);
+    const uint64_t query[] = {(uintptr_t)L"output\\auto-directory"};
+    CHECK(!invoke(bits, "kernel32.dll", "GetFileAttributesW", query, 1, &result));
+    CHECK(result != INVALID_FILE_ATTRIBUTES && (result & FILE_ATTRIBUTE_DIRECTORY));
+
+    WCHAR path[256];
+    _Alignas(8) unsigned char slot[24] = {0};
+    const unsigned slot_offset = bits / 8;
+    const uint32_t before = 0x418013ff, after = 0xff138041;
+    memcpy(slot, &before, 4);
+    memcpy(slot + slot_offset + bits / 8, &after, 4);
+    const uint64_t full[] = {(uintptr_t)L"output\\auto-directory", ARRAYSIZE(path), (uintptr_t)path, (uintptr_t)(slot + slot_offset)};
+    CHECK(!invoke(bits, "kernel32.dll", "GetFullPathNameW", full, 4, &result) && result);
+    uint64_t part = 0;
+    memcpy(&part, slot + slot_offset, bits / 8);
+    CHECK(part && *(WCHAR*)(uintptr_t)part == L'a');
+    CHECK(!memcmp(slot, &before, 4) && !memcmp(slot + slot_offset + bits / 8, &after, 4));
+    const uint64_t heap_args[] = {0, 0};
+    CHECK(!invoke(bits, "kernel32.dll", "GetProcessHeaps", heap_args, 2, &result) && result > 0 && result < 8);
+    const uint64_t heaps = result;
+    _Alignas(8) unsigned char handles[80];
+    memset(handles, 0x93, sizeof(handles));
+    const uint64_t list[] = {heaps + 1, (uintptr_t)(handles + slot_offset)};
+    CHECK(!invoke(bits, "kernel32.dll", "GetProcessHeaps", list, 2, &result) && result == heaps);
+    for (unsigned i = 0; i < 4; ++i) CHECK(handles[i] == 0x93);
+    for (unsigned i = slot_offset + (unsigned)heaps * bits / 8; i < sizeof(handles); ++i) CHECK(handles[i] == 0x93);
+    uint64_t first_heap = 0;
+    memcpy(&first_heap, handles + slot_offset, bits / 8);
+    CHECK(!invoke(bits, "kernel32.dll", "GetProcessHeap", NULL, 0, &result) && result == first_heap);
+#ifdef _WIN64
+    if (bits == 32) {
+        uint32_t entry = 0x418013ff;
+        const uint64_t loader_entry[] = {0, (uintptr_t)&entry};
+        CHECK(invoke(bits, "ntdll.dll", "LdrFindEntryForAddress", loader_entry, 2, &result) == 2);
+        CHECK(entry == 0x418013ff);
+        CHECK(invoke(bits, "msvcrt.dll", "__iob_func", NULL, 0, &result) == 2);
+    }
+#endif
+    const uint64_t allocation[] = {0, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE};
+    CHECK(!invoke(bits, "kernel32.dll", "VirtualAlloc", allocation, 4, &result) && result);
+    const uint64_t address = result;
+    _Alignas(8) unsigned char region[80];
+    memset(region, 0x6d, sizeof(region));
+    const unsigned region_bytes = bits == 32 ? 28 : sizeof(MEMORY_BASIC_INFORMATION);
+    if (bits == 32) {
+        const uint64_t short_query[] = {address, (uintptr_t)(region + 8), region_bytes - 1};
+        CHECK(!invoke(bits, "kernel32.dll", "VirtualQuery", short_query, 3, &result) && !result && GetLastError() == ERROR_BAD_LENGTH);
+        for (unsigned i = 0; i < sizeof(region); ++i) CHECK(region[i] == 0x6d);
+    }
+    const uint64_t query_region[] = {address, (uintptr_t)(region + 8), region_bytes};
+    CHECK(!invoke(bits, "kernel32.dll", "VirtualQuery", query_region, 3, &result) && result == region_bytes);
+    uint64_t observed_base = 0;
+    memcpy(&observed_base, region + 8, bits / 8);
+    CHECK(observed_base == address);
+    for (unsigned i = 0; i < 8; ++i) CHECK(region[i] == 0x6d);
+    for (unsigned i = 8 + region_bytes; i < sizeof(region); ++i) CHECK(region[i] == 0x6d);
+    const uint64_t release[] = {address, 0, MEM_RELEASE};
+    CHECK(!invoke(bits, "kernel32.dll", "VirtualFree", release, 3, &result) && result);
+
+    LARGE_INTEGER position;
+    const uint64_t counter[] = {(uintptr_t)&position};
+    CHECK(!invoke(bits, "kernel32.dll", "QueryPerformanceCounter", counter, 1, &result) && result && position.QuadPart > 0);
+    const uint64_t open[] = {(uintptr_t)L"output\\auto.bin", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0};
+    CHECK(!invoke(bits, "kernel32.dll", "CreateFileW", open, 7, &result) && result != UINT64_MAX);
+    const uint64_t file = result;
+    const uint64_t seek[] = {file, UINT64_C(0x100000005), (uintptr_t)&position, FILE_BEGIN};
+    CHECK(!invoke(bits, "kernel32.dll", "SetFilePointerEx", seek, 4, &result) && result && position.QuadPart == INT64_C(0x100000005));
+    const uint64_t rewind[] = {file, 0, 0, FILE_BEGIN};
+    CHECK(!invoke(bits, "kernel32.dll", "SetFilePointerEx", rewind, 4, &result) && result);
+    const unsigned char bytes[] = {0x41, 0x80, 0x13};
+    DWORD written = 0;
+    const uint64_t write[] = {file, (uintptr_t)bytes, sizeof(bytes), (uintptr_t)&written, 0};
+    CHECK(!invoke(bits, "kernel32.dll", "WriteFile", write, 5, &result) && result && written == sizeof(bytes));
+    const uint64_t close[] = {file};
+    CHECK(!invoke(bits, "kernel32.dll", "CloseHandle", close, 1, &result) && result);
+    Progress state = {.context = {.address_bits = bits, .callback = progress}};
+    state.context.context = &state;
+    const uint64_t copy[] = {(uintptr_t)L"output\\auto.bin", (uintptr_t)L"output\\auto-copy.bin", 0x1234, 0x13579bdf, 0, 0};
+    const uint32_t copy_id = wani_pe_find_export("kernel32.dll", "CopyFileExW", bits);
+    CHECK(!wani_pe_invoke(&state.context, copy_id, copy, ARRAYSIZE(copy), &result) && result);
+    CHECK(!state.failed && state.calls >= 4 && state.nested);
+    CHECK(copied_bytes(L"output\\auto-copy.bin") && copied_bytes(L"output\\auto-nested.bin"));
+    const uint64_t invalid[] = {bits == 32 ? UINT32_MAX - 36 : UINT64_MAX - 36};
+    CHECK(!invoke(bits, "kernel32.dll", "CloseHandle", invalid, 1, &result) && !result && GetLastError() == ERROR_INVALID_HANDLE);
+
+    const uint64_t length[] = {(uintptr_t)"A\x80\x13"};
+    CHECK(!invoke(bits, "msvcrt.dll", "strlen", length, 1, &result) && result == 3);
+    const uint64_t status[] = {0xc0000008};
+    CHECK(!invoke(bits, "ntdll.dll", "RtlNtStatusToDosError", status, 1, &result) && result == ERROR_INVALID_HANDLE);
+    CHECK(wani_pe_find_export("ntdll.dll", "GetFileAttributesW", bits) == UINT32_MAX);
+    CHECK(wani_pe_find_export("kernel32.dll", "GetfileAttributesW", bits) == UINT32_MAX);
+    CHECK(wani_pe_find_export("KeRnEl32.DlL", "GetFileAttributesW", bits) != UINT32_MAX);
+    CHECK(wani_pe_find_export("kernel32.dll", "GetFileAttributesW", 16) == UINT32_MAX);
+    CHECK(!invoke(bits, "kernel32.dll", "RemoveDirectoryW", query, 1, &result) && result);
+    return 0;
+}
+
+int main(void)
+{
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    HMODULE crt = GetModuleHandleW(L"msvcrt.dll");
+    CHECK(kernel && nt && crt);
+    typedef size_t (__cdecl *Length)(const char*);
+    Length length = (Length)GetProcAddress(crt, "strlen");
+    CHECK(length && length("A\x80\x13") == 3);
+    CHECK(GetProcAddress(kernel, "CreateThread") && GetProcAddress(crt, "printf"));
+    CHECK(GetProcAddress(nt, "RtlNtStatusToDosError"));
+    CHECK(!GetProcAddress(kernel, "RtlNtStatusToDosError") && GetLastError() == ERROR_PROC_NOT_FOUND);
+    CHECK(!check_width(32));
+#ifdef _WIN64
+    CHECK(!check_width(64));
+#endif
+    return 0;
+}
