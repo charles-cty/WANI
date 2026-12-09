@@ -83,6 +83,16 @@ The wasm64 source ABI is LP64. Native Windows uses LLP64. Source code must use
 the declared Windows types for interface records and pointer outputs. Do not
 replace `LONG*` or `DWORD*` with C `long*`.
 
+For Windows sources that require LLP64, build the compiler in
+[`tools/clang-package`](../tools/clang-package/README.md). Set `WANI_CLANG` to
+its Windows-local `clang.exe` path, or configure CMake with
+`WANI_CLANG_EXECUTABLE`. The wasm64 SDK then uses 32-bit C `long`, 64-bit
+pointers and 64-bit `size_t`. The compiler defines `__WANI_LLP64__`.
+The SDK's `c-abi.txt` records the selected data model. The application build
+requires the matching compiler. Rebuild all application objects when changing
+the data model. The PE discovery and Zig adapters use the same type widths.
+wasm32 retains its standard C data model.
+
 Variadic arguments require the exact type consumed by the callee. A formatter
 implemented in application C can read `%lu` with `va_arg(ap, unsigned long)`.
 When passing a `DWORD` to that formatter, cast it to `unsigned long`, or use a

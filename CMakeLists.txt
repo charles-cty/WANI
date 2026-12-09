@@ -192,6 +192,7 @@ if(BUILD_TESTING AND WASI_SDK_DIR)
         -Map "${CMAKE_CURRENT_BINARY_DIR}/aot-worker/wani-worker.map" -Dumpbin "${DUMPBIN_EXECUTABLE}")
 endif()
 if(WASI_SDK_DIR)
+    set(WANI_CLANG_EXECUTABLE "$ENV{WANI_CLANG}" CACHE FILEPATH "WANI LLP64 Clang compiler for the wasm64 SDK")
     set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
     if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
@@ -209,6 +210,7 @@ if(WASI_SDK_DIR)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
         set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a"
+            "${sdk_output}/sdk/c-abi.txt"
             "${sdk_output}/sdk/lib/wani-compiler-rt.a"
             "${sdk_output}/sdk/pe-exports.json" "${sdk_output}/sdk/include/wani-pe.h")
         foreach(application IN LISTS WANI_WIN32_APPLICATIONS)
@@ -217,7 +219,7 @@ if(WASI_SDK_DIR)
         add_custom_command(OUTPUT ${guest_outputs}
             COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
-                -OutputDirectory "${sdk_output}" -AddressBits ${width}
+                -OutputDirectory "${sdk_output}" -AddressBits ${width} -ClangExecutable "${WANI_CLANG_EXECUTABLE}"
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
                 sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/crt-sources.txt
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
@@ -421,4 +423,8 @@ if(WASI_SDK_DIR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/process-lifecycle.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(process_lifecycle PROPERTIES TIMEOUT 40)
     endif()
+endif()
+if(BUILD_TESTING AND WANI_CLANG_EXECUTABLE)
+    get_property(wani_tests DIRECTORY PROPERTY TESTS)
+    set_property(TEST ${wani_tests} APPEND PROPERTY ENVIRONMENT "WANI_CLANG=${WANI_CLANG_EXECUTABLE}")
 endif()

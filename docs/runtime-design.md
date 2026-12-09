@@ -128,7 +128,8 @@ up to 65,536 bytes and preserve the destination on operation failure.
 
 Memory operations obey the selected execution mode. wasm32 allocation is
 read-write with automatic placement and release for reuse. Native page
-protection, decommit, reset, locking and section mappings require wasm64.
+protection, decommit, reset and locking require wasm64. wasm32 also supports
+automatically placed shared read-write section views within linear memory.
 `vm_transfer` reports counted copies and partial destination prefixes.
 `vm_offer` makes idle private pages available for quota recovery; commit is
 required before reuse. See [native memory](native-address-memory.md).

@@ -127,7 +127,6 @@ NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJEC
         const NTSTATUS status = wani_section_file_id(file, &file_id);
         if (status) return status;
     }
-    if (sizeof(void*) == 4) return STATUS_NOT_SUPPORTED;
     const SectionCreate options = {size ? (uint64_t)size->QuadPart : 0, protect, access, file_id};
     return wani_create_object(WANI_OBJECT_SECTION, 0, access, 0, create_section_object, &options, NULL, section);
 }

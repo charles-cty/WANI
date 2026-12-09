@@ -43,7 +43,7 @@ try {
         & "$source\scripts\compile-win32.ps1" -SourceFiles "$PSScriptRoot\shared-file.c" -OutputFile "$root\shared$width.wasm" -AddressBits $width -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory "$build\win$width\sdk"
     }
     foreach ($width in @('native','32','64')) {
-        $modes = if ($width -eq '32') { @('locks','locks-crash') } else { @('locks','mapping','locks-crash','mapping-crash') }
+        $modes = @('locks','mapping','locks-crash','mapping-crash')
         foreach ($mode in $modes) {
             $directory = "$root\$width-$mode"
             New-Item -ItemType Directory -Path $directory | Out-Null

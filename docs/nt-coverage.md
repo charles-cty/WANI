@@ -503,7 +503,9 @@ any trailing space in a larger buffer.
 The native virtual memory coverage below applies to wasm64. wasm32 uses
 standard linear memory and supports automatic read-write allocation, release
 for reuse, query and checked copies. Fixed placement, separate commitment,
-page protection, decommit, reset, locking and section mappings are unsupported.
+page protection, decommit, reset and locking are unsupported. Shared read-write
+section views use automatically placed ranges within linear memory. Unmapping
+restores accessible private storage. Other view protections require wasm64.
 See [execution modes](execution-modes.md).
 
 These APIs operate in the current guest address space. Pass the current process

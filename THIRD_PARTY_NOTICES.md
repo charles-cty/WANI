@@ -34,3 +34,7 @@ sources and headers. The file semantics patch modifies search cleanup for
 Wasm and checks critical-section initialization failure.
 
 WASI SDK provides the guest compiler and linker. The freestanding example does not link WASI libc. LLVM and SDK component licenses apply to the build tools, which are separate build dependencies.
+
+The optional LLP64 compiler package builds LLVM 21.1.8 with a local target
+patch. LLVM uses Apache-2.0 with LLVM exceptions. Its source checkout contains
+the license notices. This compiler is a separate build dependency.

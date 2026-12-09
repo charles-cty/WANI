@@ -60,6 +60,7 @@ int run(const std::filesystem::path& module,
         family.processes->join_descendants(family.process->id);
         family.processes->complete(family.process, 0xc0000120u, 0);
         family.processes->write_report(config.process_report);
+        check(!worker->expired(), "Session deadline exceeded");
         throw;
     }
 }

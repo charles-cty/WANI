@@ -253,6 +253,8 @@ pub(super) fn link(
                 space,
                 find_import,
                 true,
+                #[cfg(feature = "standard")]
+                None,
             )?;
             imports.define(&caller, "wani_v6", "memory", memory)?;
             imports.define(&caller, "env", "__indirect_function_table", table)?;

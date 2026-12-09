@@ -119,6 +119,7 @@ fn link_imports(
     space: memory::AddressSpace,
     find_import: Option<ImportLookup>,
     code_module: bool,
+    #[cfg(feature = "standard")] shared: Option<&wasmtime::SharedMemory>,
 ) -> wasmtime::Result<Linker<Session>> {
     let mut linker = Linker::<Session>::new(engine);
     let mut names = BTreeSet::new();
@@ -155,11 +156,12 @@ fn link_imports(
                 name == "memory" && ty.is_shared() && ty.is_64() == (address_bits == 64),
                 "invalid WANI shared memory import"
             );
-            #[cfg(feature = "standard")]
-            let ty = memory::shared_type(ty, space.logical_limit)?;
+            #[cfg(feature = "native")]
             let memory = wasmtime::SharedMemory::new(engine, ty)?;
             #[cfg(feature = "standard")]
-            memory::attach_shared(space, memory.clone());
+            let memory = shared
+                .ok_or_else(|| wasmtime::format_err!("missing shared memory backing"))?
+                .clone();
             linker.define(store.as_context(), "wani_v6", name, memory)?;
             continue;
         }
@@ -263,6 +265,12 @@ fn execute(
     );
     let space = memory::AddressSpace::new(vm, memory_bytes)?;
     let config = config::aot_config()?;
+    #[cfg(feature = "standard")]
+    let config = {
+        let mut config = config;
+        config.with_host_memory(Arc::new(space));
+        config
+    };
     #[cfg(feature = "native")]
     let config = {
         let mut config = config;
@@ -272,6 +280,8 @@ fn execute(
     let engine = Engine::new(&config)?;
 
     // The launcher sends the bytes produced by the pinned WANI compiler.
+    #[cfg(feature = "standard")]
+    let (backing, artifact) = memory::split_artifact(artifact)?;
     let module = unsafe { Module::deserialize(&engine, artifact)? };
     let memory = module
         .get_export("memory")
@@ -301,6 +311,18 @@ fn execute(
         space
     };
     let mut store = new_store(&engine, space, 1, fuel)?;
+    #[cfg(feature = "standard")]
+    let shared = if backing.is_empty() {
+        None
+    } else {
+        let backing = unsafe { Module::deserialize(&engine, backing)? };
+        let instance = wasmtime::Instance::new(&mut store, &backing, &[])?;
+        let memory = instance
+            .get_shared_memory(&mut store, "memory")
+            .ok_or_else(|| wasmtime::format_err!("missing backing memory export"))?;
+        memory::attach_shared(space, memory.clone());
+        Some(memory)
+    };
     let linker = link_imports(
         &store,
         &engine,
@@ -309,6 +331,8 @@ fn execute(
         space,
         find_import,
         false,
+        #[cfg(feature = "standard")]
+        shared.as_ref(),
     )?;
     let pre = linker.instantiate_pre(&module)?;
     let spawns_threads = module.imports().any(|import| {

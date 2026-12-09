@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::Session;
-use alloc::boxed::Box;
+use alloc::{boxed::Box, string::String};
 use core::ffi::c_void;
-use wasmtime::{Caller, Extern, MemoryType, Result, SharedMemory, Trap};
+use wasmtime::{Caller, Extern, LinearMemory, MemoryCreator, MemoryType, Result, SharedMemory, Trap};
 
 type Access =
     unsafe extern "C" fn(*mut c_void, usize, *mut *mut u8, *mut usize, *mut usize) -> bool;
@@ -17,6 +17,9 @@ unsafe extern "C" {
     );
     fn wani_vm_can_write(vm: *mut c_void, address: usize, bytes: usize) -> bool;
     fn wani_vm_write(vm: *mut c_void, address: usize, input: *const u8, bytes: usize) -> i32;
+    fn wani_standard_memory_reserve(capacity: usize) -> *mut u8;
+    fn wani_standard_memory_grow(base: *mut u8, old: usize, size: usize) -> bool;
+    fn wani_standard_memory_release(base: *mut u8, capacity: usize);
 }
 
 #[derive(Clone, Copy)]
@@ -56,13 +59,81 @@ impl AddressSpace {
     }
 }
 
-pub fn shared_type(ty: MemoryType, limit: usize) -> Result<MemoryType> {
-    let maximum = ty.maximum().unwrap().min((limit / 65536) as u64);
+pub fn split_artifact(artifact: &[u8]) -> Result<(&[u8], &[u8])> {
+    wasmtime::ensure!(artifact.len() >= 4, "invalid standard memory artifact");
+    let length = u32::from_le_bytes(artifact[..4].try_into().unwrap()) as usize;
     wasmtime::ensure!(
-        ty.minimum() <= maximum,
-        "shared memory exceeds the session limit"
+        length <= artifact.len() - 4,
+        "invalid backing artifact length"
     );
-    Ok(MemoryType::shared(ty.minimum() as u32, maximum as u32))
+    Ok((&artifact[4..4 + length], &artifact[4 + length..]))
+}
+
+struct LinearWindow {
+    base: usize,
+    size: usize,
+    capacity: usize,
+    limit: usize,
+}
+
+impl Drop for LinearWindow {
+    fn drop(&mut self) {
+        unsafe { wani_standard_memory_release(self.as_ptr(), self.capacity) }
+    }
+}
+
+unsafe impl LinearMemory for LinearWindow {
+    fn byte_size(&self) -> usize {
+        self.size
+    }
+    fn byte_capacity(&self) -> usize {
+        self.capacity
+    }
+    fn as_ptr(&self) -> *mut u8 {
+        core::ptr::with_exposed_provenance_mut(self.base)
+    }
+    fn grow_to(&mut self, size: usize) -> Result<()> {
+        wasmtime::ensure!(
+            size >= self.size && size <= self.limit,
+            "linear memory quota exceeded"
+        );
+        wasmtime::ensure!(
+            unsafe { wani_standard_memory_grow(self.as_ptr(), self.size, size) },
+            "cannot commit linear memory"
+        );
+        self.size = size;
+        Ok(())
+    }
+}
+
+unsafe impl MemoryCreator for AddressSpace {
+    fn new_memory(
+        &self,
+        _: MemoryType,
+        minimum: usize,
+        maximum: Option<usize>,
+        _: Option<usize>,
+        guard: usize,
+    ) -> Result<Box<dyn LinearMemory>, String> {
+        if minimum > self.logical_limit || guard != 0 {
+            return Err("invalid standard memory allocation".into());
+        }
+        let capacity = maximum.unwrap_or(self.logical_limit);
+        let base = unsafe { wani_standard_memory_reserve(capacity) };
+        if base.is_null() {
+            return Err("cannot reserve standard memory".into());
+        }
+        let mut window = LinearWindow {
+            base: base.expose_provenance(),
+            size: 0,
+            capacity,
+            limit: capacity.min(self.logical_limit),
+        };
+        window
+            .grow_to(minimum)
+            .map_err(|error| alloc::format!("{error:#}"))?;
+        Ok(Box::new(window))
+    }
 }
 
 unsafe extern "C" fn shared_access(

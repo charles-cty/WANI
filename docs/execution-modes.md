@@ -14,7 +14,7 @@ semantics while retaining compatibility and performance as goals. See
 | Worker | `wani-worker32.exe`, standard Windows runtime | `wani-worker.exe`, NT-only runtime |
 | VM allocation | Read-write, automatic placement, reserve and commit together | Reservations, commitment and fixed addresses |
 | Protection, decommit, reset and page locking | `STATUS_NOT_SUPPORTED` | Supported subset in the SDK guide |
-| Section mappings | `STATUS_NOT_SUPPORTED` | Anonymous, read-only, copy-on-write and shared writable file views |
+| Section mappings | Automatically placed shared read-write views within linear memory | Anonymous, read-only, copy-on-write and shared writable file views |
 
 Both workers run in an LPAC with zero capabilities and use the same broker
 protocol and resource grants. The standard worker loads the Windows libraries
@@ -34,8 +34,16 @@ commitment, and other protections are unsupported. `VirtualFree` with
 or revoke access. A later allocation clears the reused storage.
 
 `VirtualQuery` describes linear memory and its allocation extents as committed
-read-write private storage. Freed storage remains accessible. There are no
+read-write storage. Active section views report `MEM_MAPPED`; other ranges
+report `MEM_PRIVATE`. Freed storage remains accessible. There are no
 inaccessible reserved pages within linear memory.
+
+Shared read-write section views replace backing pages inside this window.
+Anonymous and writable file sections support aliases and cross-process
+visibility. Views use automatic placement and 64 KiB aligned file offsets.
+Read-only, copy-on-write and fixed-address views are unsupported. Unmapping
+restores zeroed private storage without changing the linear memory length.
+Direct Wasm access to the old range remains valid.
 
 The memory budget limits total linear memory length, including static data,
 the first page, stacks and free storage. `memory.grow` uses ordinary Wasm rules:
@@ -49,7 +57,8 @@ separate instances and share memory. TLS and stack pointers remain separate.
 Wasm atomic wait/notify and the WANI address-wait imports each use their own
 matching wait/wake pair. Raw modules can use unshared or module-defined shared memory when they do not
 spawn threads. A module-defined shared memory must declare a maximum within
-the session budget. The host clamps imported shared memory to that budget.
+the session budget. The host memory allocator enforces that budget on imported
+shared memory growth, including direct `memory.grow` instructions.
 
 ## Native memory
 

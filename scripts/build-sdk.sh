@@ -82,6 +82,7 @@ zig ar rcs "$output_dir/lib/wani-win32.a" "${objects[@]}"
 zig build-lib -target "$target" -mcpu=baseline+atomics+bulk_memory -O ReleaseFast -fstrip -fcompiler-rt \
     -femit-bin="$output_dir/lib/wani-compiler-rt.a"
 zig ar qLs "$output_dir/lib/wani-win32.a" "$output_dir/lib/wani-compiler-rt.a"
+printf 'wasm\n' > "$output_dir/c-abi.txt"
 mkdir -p -- "$output_dir/include"
 cp -a -- "$generated_dir/include/." "$output_dir/include/"
 cp -- "$source_dir/guest/wani-sdk.h" "$output_dir/include/"

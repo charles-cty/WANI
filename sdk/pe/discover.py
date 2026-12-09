@@ -29,8 +29,9 @@ def write_data(path, contents):
 
 
 class Types:
-    def __init__(self, ast, bits):
+    def __init__(self, ast, bits, long_bits=None):
         self.bits = bits
+        self.long_bits = bits if long_bits is None else long_bits
         self.aliases = {}
         self.records = {}
         self.enums = set()
@@ -95,7 +96,7 @@ class Types:
         if resolved in {"float", "double", "long double"}:
             return {"float": "f32", "double": "f64"}.get(resolved, "aggregate")
         if resolved in {"long", "unsigned long"}:
-            return "u64" if self.bits == 64 else "u32"
+            return "u64" if self.long_bits == 64 else "u32"
         if resolved in {
             "long long",
             "unsigned long long",
@@ -266,6 +267,7 @@ def main():
     parser.add_argument("--linker", default="wasm-ld")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--address-bits", type=int, choices=[32, 64], required=True)
+    parser.add_argument("--c-abi", choices=["wasm", "llp64"], default="wasm")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[2]
     args.output.mkdir(parents=True, exist_ok=True)
@@ -302,6 +304,8 @@ def main():
     declarations = {}
     for bits in [32, 64]:
         width_flags = flags + (["-D_WIN64"] if bits == 64 else [])
+        if bits == 64 and args.c_abi == "llp64":
+            width_flags += ["-Xclang", "-target-abi", "-Xclang", "llp64"]
         ast = json.loads(
             run(
                 [
@@ -316,7 +320,7 @@ def main():
                 ]
             )
         )
-        declarations[bits] = Types(ast, bits)
+        declarations[bits] = Types(ast, bits, 32 if args.c_abi == "llp64" else bits)
         layouts = run(
             [
                 args.clang,
@@ -349,7 +353,9 @@ def main():
             args.zig,
             "translate-c",
             "-target",
-            f"wasm{args.address_bits}-freestanding",
+            "wasm64-windows-gnu"
+            if args.c_abi == "llp64"
+            else f"wasm{args.address_bits}-freestanding",
             "-DWANI_PE_TRANSLATE_TYPES",
             *translate_flags,
             *(["-D_WIN64"] if args.address_bits == 64 else []),
@@ -534,6 +540,7 @@ def main():
         {b["library"] for e in base["exports"] for b in e["bindings"]}
     )
     base["unavailable"] = inventory
+    base["c_abi"] = args.c_abi
     layouts = {
         bits: {
             name: layout for name, layout in types.layouts.items() if "(" not in name
@@ -559,6 +566,7 @@ def main():
             "exports": base["exports"],
             "adapter": base["adapter_abi"],
             "types": base["type_abi"],
+            "c_abi": args.c_abi,
         },
         sort_keys=True,
         separators=(",", ":"),

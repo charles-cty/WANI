@@ -34,7 +34,9 @@ static int check_disk_input(HANDLE input)
         !ReadFile(input, block, 1, &count, NULL) || count != 1 || block[0] != 3) return 136;
     HANDLE section = CreateFileMappingW(input, NULL, PAGE_WRITECOPY, 0, 0, NULL);
 #if defined(__wasm__) && !defined(__wasm64__)
-    if (section || GetLastError() != ERROR_NOT_SUPPORTED) return 137;
+    if (!section) return 137;
+    if (MapViewOfFile(section, FILE_MAP_COPY, 0, 0, 0) || GetLastError() != ERROR_NOT_SUPPORTED ||
+        !CloseHandle(section)) return 137;
 #else
     if (!section) return 137;
     volatile BYTE* view = MapViewOfFile(section, FILE_MAP_COPY, 0, 0, 0);

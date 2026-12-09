@@ -197,6 +197,33 @@ static void lock_tests(const fs::path& root)
         "Metadata-only handle locked a range");
 }
 
+static void metadata_write_tests(const fs::path& root)
+{
+    wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 8, 4096);
+    const auto file = files.open(0, "O:/attributes", WANI_CREATE_NEW);
+    require(!file.status && !files.close(file.value).status, "Cannot create attribute fixture");
+    require(files.open(0, "I:/nested/data", WANI_OPEN_WRITE_METADATA).status == WANI_STATUS_ACCESS_DENIED,
+        "Metadata writes escaped read-only mount authority");
+    const auto reader = files.open(0, "O:/attributes", WANI_OPEN_METADATA);
+    const auto writer = files.open(0, "O:/attributes", WANI_OPEN_WRITE_METADATA);
+    require(!reader.status && !writer.status, "Cannot open metadata handles");
+    wani_file_basic_update update{};
+    update.attributes = WANI_FILE_ATTR_READONLY;
+    require(files.set_basic(reader.value, update).status == WANI_STATUS_ACCESS_DENIED,
+        "Read-only metadata handle changed attributes");
+    require(!files.set_basic(writer.value, update).status, "Metadata writer could not set attributes");
+    char byte = 0;
+    require(files.read(writer.value, 0, &byte, 1).status == WANI_STATUS_ACCESS_DENIED &&
+        files.write(writer.value, 0, &byte, 1).status == WANI_STATUS_ACCESS_DENIED &&
+        files.resize(writer.value, 1).status == WANI_STATUS_ACCESS_DENIED,
+        "Metadata writer acquired data authority");
+    require(!files.close(reader.value).status && !files.close(writer.value).status, "Cannot close metadata handles");
+    const auto clearer = files.open(0, "O:/attributes", WANI_OPEN_WRITE_METADATA);
+    update.attributes = WANI_FILE_ATTR_NORMAL;
+    require(!clearer.status && !files.set_basic(clearer.value, update).status && !files.close(clearer.value).status,
+        "Read-only file prevented metadata write access");
+}
+
 static void writable_section_tests(const fs::path& root)
 {
     constexpr auto page = WANI_VM_PAGE_BYTES;
@@ -528,6 +555,7 @@ int main()
         reparse_tests(root);
         share_tests(root);
         lock_tests(root);
+        metadata_write_tests(root);
         writable_section_tests(root);
         inheritance_tests(root);
         allocation_tests(root);

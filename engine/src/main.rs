@@ -75,10 +75,8 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
         return Err("module size is outside the supported range".into());
     }
 
-    let address_bits = address_bits(
-        &module,
-        std::env::args().nth(1).as_deref() == Some("--code-module"),
-    )?;
+    let code_module = std::env::args().nth(1).as_deref() == Some("--code-module");
+    let address_bits = address_bits(&module, code_module)?;
     let mut creates_processes = false;
     for payload in Parser::new(0).parse_all(&module) {
         if let Payload::ImportSection(imports) = payload? {
@@ -90,7 +88,38 @@ fn compile_module() -> Result<(), Box<dyn Error>> {
     }
     let artifact = if address_bits == 32 {
         let engine = wasmtime_standard::Engine::new(&standard_config::aot_config()?)?;
-        engine.precompile_module(&module)?
+        if code_module {
+            engine.precompile_module(&module)?
+        } else {
+            let mut backing = None;
+            for payload in Parser::new(0).parse_all(&module) {
+                if let Payload::ImportSection(imports) = payload? {
+                    for import in imports.into_imports() {
+                        if let TypeRef::Memory(ty) = import?.ty {
+                            let mut helper = wasm_encoder::Module::new();
+                            let mut memories = wasm_encoder::MemorySection::new();
+                            memories.memory(wasm_encoder::MemoryType {
+                                minimum: ty.initial,
+                                maximum: ty.maximum,
+                                memory64: false,
+                                shared: true,
+                                page_size_log2: None,
+                            });
+                            helper.section(&memories);
+                            let mut exports = wasm_encoder::ExportSection::new();
+                            exports.export("memory", wasm_encoder::ExportKind::Memory, 0);
+                            helper.section(&exports);
+                            backing = Some(engine.precompile_module(&helper.finish())?);
+                        }
+                    }
+                }
+            }
+            let backing = backing.unwrap_or_default();
+            let mut artifact = (backing.len() as u32).to_le_bytes().to_vec();
+            artifact.extend(backing);
+            artifact.extend(engine.precompile_module(&module)?);
+            artifact
+        }
     } else {
         let engine = Engine::new(&config::aot_config()?)?;
         engine.precompile_module(&module)?

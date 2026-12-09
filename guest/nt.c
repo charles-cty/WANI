@@ -1326,8 +1326,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     const ULONG allowed_attributes = create_file || overwrite || open_file ? WANI_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
     const ACCESS_MASK base = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     const BOOL delete_open = disposition == FILE_OPEN && access == (DELETE | SYNCHRONIZE);
+    const BOOL metadata_write = disposition == FILE_OPEN &&
+        (access == (FILE_WRITE_ATTRIBUTES | SYNCHRONIZE) || access == (FILE_WRITE_ATTRIBUTES | base));
     const BOOL directory_metadata = directory && disposition == FILE_OPEN &&
-        (access == SYNCHRONIZE || access == base);
+        (access == SYNCHRONIZE || access == base || metadata_write);
     const BOOL supported_options = (delete_open && (options == FILE_SYNCHRONOUS_IO_NONALERT ||
         (delete_on_close && options == FILE_NON_DIRECTORY_FILE))) || backup_open || (create_directory ?
         options == directory_options :
@@ -1387,7 +1389,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         mode = directory ? WANI_OPEN_DELETE_DIRECTORY :
             options & FILE_NON_DIRECTORY_FILE ? WANI_OPEN_DELETE_FILE : WANI_OPEN_DELETE_PATH;
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
-    } else if (directory_metadata)
+    } else if (metadata_write)
+        mode = (directory ? WANI_OPEN_DIRECTORY_WRITE_METADATA : WANI_OPEN_WRITE_METADATA) | read_sharing(sharing);
+    else if (directory_metadata)
         mode = WANI_OPEN_DIRECTORY_METADATA | read_sharing(sharing);
     else if (create_directory && !backup_open && sharing == FILE_SHARE_READ &&
         (access == (GENERIC_READ | SYNCHRONIZE) || read_file))
@@ -1421,8 +1425,10 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
         if (access & DELETE) mode |= WANI_CREATE_DELETE_ACCESS;
         mode |= read_sharing(sharing);
-        if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
-        mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
+        if (disposition != FILE_OPEN) {
+            if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
+            mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
+        }
     } else return io->Status = STATUS_NOT_SUPPORTED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
@@ -1455,7 +1461,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
 
     status = (NTSTATUS)wani_open_mode(root_id, path, length, mode | io_flags, &id);
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && !trailing_separator && (read_file || directory_metadata)) {
-        const uint32_t fallback = directory_metadata ? WANI_OPEN_METADATA : WANI_OPEN_READ;
+        const uint32_t fallback = metadata_write ? WANI_OPEN_WRITE_METADATA :
+            directory_metadata ? WANI_OPEN_METADATA : WANI_OPEN_READ;
         status = (NTSTATUS)wani_open_mode(root_id, path, length, fallback | read_sharing(sharing), &id);
         directory = FALSE;
     }
@@ -3273,7 +3280,6 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
         if (!status) handles[slot].file->delete_pending = mode != WANI_DELETE_CLEAR;
         return io->Status = status;
     }
-    if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind == FileBasicInformation) {
         FILE_BASIC_INFORMATION basic;
         if (length < sizeof(basic)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
@@ -3285,6 +3291,7 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
             basic.ChangeTime.QuadPart, basic.FileAttributes, 0};
         return io->Status = (NTSTATUS)wani_set_file_basic(handles[slot].id, &update);
     }
+    if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind != FilePositionInformation && kind != FileEndOfFileInformation && kind != FileAllocationInformation)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (length < sizeof(LARGE_INTEGER)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;

@@ -168,9 +168,12 @@ inline bool valid_open_mode(std::uint32_t open_mode)
     switch (mode) {
     case WANI_OPEN_READ:
     case WANI_OPEN_METADATA:
+    case WANI_OPEN_WRITE_METADATA:
+    case WANI_OPEN_DIRECTORY_WRITE_METADATA:
     case WANI_OPEN_DIRECTORY_METADATA: {
         const auto sharing = flags & WANI_OPEN_SHARE_FLAGS;
-        if (mode == WANI_OPEN_DIRECTORY_METADATA && (flags & WANI_OPEN_IO_FLAGS)) return false;
+        if ((mode == WANI_OPEN_DIRECTORY_METADATA || mode == WANI_OPEN_DIRECTORY_WRITE_METADATA) &&
+            (flags & WANI_OPEN_IO_FLAGS)) return false;
         return !(flags & WANI_CREATE_FLAGS) &&
             (!disposition || (mode == WANI_OPEN_READ && disposition == WANI_OPEN_OR_CREATE)) &&
             (!sharing || (sharing & WANI_OPEN_SHARING));
@@ -196,7 +199,8 @@ inline bool valid_open(std::uint32_t open_mode, std::uint32_t length)
 {
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     return length <= WANI_MAX_PATH_BYTES && valid_open_mode(open_mode) &&
-        (length || mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA);
+        (length || mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA ||
+            mode == WANI_OPEN_DIRECTORY_WRITE_METADATA);
 }
 inline bool valid_reopen_mode(std::uint32_t open_mode)
 {

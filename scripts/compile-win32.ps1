@@ -5,7 +5,8 @@ param(
     [string]$SdkDirectory,
     [ValidateSet(32, 64)][int]$AddressBits = 32,
     [ValidateSet('main', 'wani_main')][string]$EntryPoint = 'main',
-    [string]$ZigExecutable
+    [string]$ZigExecutable,
+    [string]$ClangExecutable = $env:WANI_CLANG
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,17 @@ if ($OutputFile.StartsWith('\\') -or $SdkDirectory.StartsWith('\\') -or $WasiSdk
 }
 $compiler = "$WasiSdkDirectory\bin\clang.exe"
 $targetFlags = @("--target=wasm$AddressBits-wasip1", '-nostdlibinc')
+$abiFile = Join-Path $SdkDirectory 'c-abi.txt'
+$cAbi = (Get-Content -LiteralPath $abiFile -Raw).Trim()
+if ($cAbi -notin @('wasm', 'llp64')) { throw 'The SDK has an unknown C ABI.' }
+if ($cAbi -eq 'llp64') {
+    if ($AddressBits -ne 64) { throw 'The LLP64 SDK requires 64-bit addresses.' }
+    if (!$ClangExecutable -or $ZigExecutable) { throw 'This SDK requires the WANI LLP64 Clang compiler. Set WANI_CLANG.' }
+    $compiler = (Get-Command $ClangExecutable -CommandType Application -ErrorAction Stop).Source
+    $targetFlags += @('-Xclang', '-target-abi', '-Xclang', 'llp64')
+    $macros = & $compiler @targetFlags -dM -E -x c NUL
+    if ($macros -notcontains '#define __WANI_LLP64__ 1') { throw 'The compiler does not implement the WANI LLP64 ABI.' }
+}
 $linker = "$WasiSdkDirectory\bin\wasm-ld.exe"
 # wasm32 uses standard linear memory; wasm64 includes an inaccessible low page.
 $maximumMemory = if ($AddressBits -eq 32) { 268435456 } else { 268500992 }

@@ -1,0 +1,24 @@
+diff --git a/include/basetsd.h b/include/basetsd.h
+--- a/include/basetsd.h
++++ b/include/basetsd.h
+@@ -59,7 +59,7 @@
+ #    define __int32 int
+ #  endif
+ #  ifndef __int64
+-#    if defined(_WIN64) && !defined(__MINGW64__)
++#    if defined(_WIN64) && !defined(__MINGW64__) && __SIZEOF_LONG__ == 8
+ #      define __int64 long
+ #    else
+ #      define __int64 long long
+diff --git a/include/msvcrt/corecrt.h b/include/msvcrt/corecrt.h
+--- a/include/msvcrt/corecrt.h
++++ b/include/msvcrt/corecrt.h
+@@ -66,7 +66,7 @@
+ #    define __int32 int
+ #  endif
+ #  ifndef __int64
+-#    if defined(_WIN64) && !defined(__MINGW64__)
++#    if defined(_WIN64) && !defined(__MINGW64__) && __SIZEOF_LONG__ == 8
+ #      define __int64 long
+ #    else
+ #      define __int64 long long

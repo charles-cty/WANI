@@ -365,9 +365,11 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     if (const auto status = resolve(directory, path, resolved); status.status) return status;
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     if (resolved.trailing_separator && mode != WANI_OPEN_DIRECTORY && mode != WANI_OPEN_DIRECTORY_METADATA &&
-        mode != WANI_CREATE_DIRECTORY && mode != WANI_OPEN_DELETE_DIRECTORY && mode != WANI_OPEN_DELETE_PATH)
+        mode != WANI_CREATE_DIRECTORY && mode != WANI_OPEN_DELETE_DIRECTORY && mode != WANI_OPEN_DELETE_PATH &&
+        mode != WANI_OPEN_DIRECTORY_WRITE_METADATA)
         return {0xc0000103};
-    const bool create = writable_file(mode) || mode == WANI_CREATE_DIRECTORY;
+    const bool create = writable_file(mode) || mode == WANI_CREATE_DIRECTORY ||
+        mode == WANI_OPEN_WRITE_METADATA || mode == WANI_OPEN_DIRECTORY_WRITE_METADATA;
     const bool remove = mode == WANI_OPEN_DELETE_FILE || mode == WANI_OPEN_DELETE_DIRECTORY || mode == WANI_OPEN_DELETE_PATH;
     if (!mounts_[resolved.mount].writable && (create || remove || (open_mode & WANI_DISPOSITION_MASK)))
         return {WANI_STATUS_ACCESS_DENIED};
@@ -755,7 +757,9 @@ FileResult Files::set_basic(std::uint32_t id, const wani_file_basic_update& upda
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
-    if (!writable_file(found->second.mode) || found->second.append_only) return {WANI_STATUS_ACCESS_DENIED};
+    if ((!writable_file(found->second.mode) && found->second.mode != WANI_OPEN_WRITE_METADATA &&
+        found->second.mode != WANI_OPEN_DIRECTORY_WRITE_METADATA) || found->second.append_only)
+        return {WANI_STATUS_ACCESS_DENIED};
     if (update.creation < 0 || update.access < -1 || update.write < -1 || update.change < 0 ||
         update.reserved || (update.attributes & ~WANI_FILE_ATTRIBUTES) ||
         ((update.attributes & WANI_FILE_ATTR_NORMAL) && update.attributes != WANI_FILE_ATTR_NORMAL))

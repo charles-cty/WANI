@@ -131,6 +131,8 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
     HANDLE opened = nullptr;
     ACCESS_MASK access = SYNCHRONIZE | FILE_READ_ATTRIBUTES | metadata_access;
     if (directory) access |= FILE_LIST_DIRECTORY | FILE_TRAVERSE;
+    if (mode == WANI_OPEN_WRITE_METADATA || mode == WANI_OPEN_DIRECTORY_WRITE_METADATA)
+        access |= FILE_WRITE_ATTRIBUTES;
     if (writable) access |= (open_flags & WANI_CREATE_APPEND_ONLY) ? FILE_APPEND_DATA : FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
     ULONG options = synchronous_nonalert | open_reparse_point | type_options;
@@ -160,7 +162,7 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
         return static_cast<NTSTATUS>(WANI_STATUS_ACCESS_DENIED);
     }
     const bool new_file = io.Information == 2; // FILE_CREATED
-    if (writable && !new_file) {
+    if ((writable || mode == WANI_OPEN_WRITE_METADATA) && !new_file) {
         FILE_STANDARD_INFO standard{};
         if (!GetFileInformationByHandleEx(opened, FileStandardInfo, &standard, sizeof(standard)))
             return static_cast<NTSTATUS>(WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX));
@@ -237,8 +239,9 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
     const bool trailing_separator = path_query && path.size() > 1 && (path.back() == '/' || path.back() == '\\');
     if (trailing_separator) path.remove_suffix(1);
     const bool directory = mode == WANI_OPEN_DIRECTORY || mode == WANI_CREATE_DIRECTORY ||
-        mode == WANI_OPEN_DIRECTORY_METADATA || mode == WANI_OPEN_DELETE_DIRECTORY;
-    const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA || path_query);
+        mode == WANI_OPEN_DIRECTORY_METADATA || mode == WANI_OPEN_DIRECTORY_WRITE_METADATA || mode == WANI_OPEN_DELETE_DIRECTORY;
+    const bool root = path.empty() && (mode == WANI_OPEN_DIRECTORY || mode == WANI_OPEN_DIRECTORY_METADATA ||
+        mode == WANI_OPEN_DIRECTORY_WRITE_METADATA || path_query);
     const ULONG type_options = directory || root || trailing_separator ? directory_file :
         path_query || mode == WANI_OPEN_DELETE_PATH ? 0 : non_directory_file;
     std::vector<std::wstring> parts;

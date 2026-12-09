@@ -57,6 +57,41 @@ static COPYFILE2_MESSAGE_ACTION WINAPI copy2_progress(const COPYFILE2_MESSAGE* m
     return COPYFILE2_PROGRESS_CONTINUE;
 }
 
+static int check_file_attributes(void)
+{
+    const WCHAR* path = L"output/attributes.bin";
+    HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    CHECK(SetFileAttributesW(path, FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN));
+    CHECK((GetFileAttributesW(path) & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN)) ==
+        (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN));
+    CHECK(CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, NULL) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+    HANDLE metadata = CreateFileW(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(metadata != INVALID_HANDLE_VALUE);
+    DWORD bytes = 99;
+    char byte = 0;
+    CHECK(!ReadFile(metadata, &byte, 1, &bytes, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(!WriteFile(metadata, &byte, 1, &bytes, NULL) && GetLastError() == ERROR_ACCESS_DENIED);
+    CHECK(CloseHandle(metadata));
+    CHECK(SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL));
+    CHECK(!(GetFileAttributesW(path) & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN)));
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file) && DeleteFileW(path));
+    const WCHAR* directory = L"output/attributes-dir";
+    CHECK(CreateDirectoryW(directory, NULL));
+    CHECK(SetFileAttributesW(directory, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_DIRECTORY));
+    CHECK(GetFileAttributesW(directory) & FILE_ATTRIBUTE_HIDDEN);
+    CHECK(SetFileAttributesW(directory, FILE_ATTRIBUTE_NORMAL) && RemoveDirectoryW(directory));
+#ifdef __wasm__
+    CHECK(!SetFileAttributesW(L"input/input.bin", FILE_ATTRIBUTE_READONLY) &&
+        GetLastError() == ERROR_ACCESS_DENIED);
+#endif
+    return 0;
+}
+
 static int check_copy_progress(void)
 {
     const char source[] = "input/large.bin";
@@ -1083,5 +1118,7 @@ int main(int argc, char** argv)
         GetLastError() == ERROR_NOT_SUPPORTED);
 #endif
     const int lifecycle_error = check_output_lifecycle();
-    return lifecycle_error ? lifecycle_error : check_copy_progress();
+    if (lifecycle_error) return lifecycle_error;
+    const int attribute_error = check_file_attributes();
+    return attribute_error ? attribute_error : check_copy_progress();
 }

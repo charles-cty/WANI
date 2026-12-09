@@ -22,10 +22,15 @@
 
 _Static_assert(sizeof(DWORD) == 4 && sizeof(LONG) == 4 && sizeof(WCHAR) == 2,
     "Windows interface types have fixed widths");
-#ifdef __wasm64__
+_Static_assert(sizeof(INT64) == 8 && sizeof(UINT64) == 8 && sizeof(ULONG_PTR) == sizeof(void*),
+    "Windows wide integers and pointer integers retain their widths");
+#if defined(__wasm64__) && !defined(__WANI_LLP64__)
 _Static_assert(sizeof(long) == 8 && sizeof(void*) == 8, "wasm64 uses the LP64 C data model");
 #else
 _Static_assert(sizeof(long) == 4, "wasm32 and native Windows use 32-bit C long");
+#endif
+#ifdef __WANI_LLP64__
+_Static_assert(sizeof(void*) == 8 && sizeof(size_t) == 8, "LLP64 retains 64-bit addresses and sizes");
 #endif
 
 static int c_variadic_check(int guard, ...)
@@ -49,6 +54,9 @@ static int data_model_checks(void)
     const DWORD error = ERROR_NOT_SUPPORTED;
     CHECK(c_variadic_check(19, -17, (unsigned long)error, "mapping", "file.bin",
         (unsigned long)0x80000001u, 73));
+#ifdef __WANI_LLP64__
+    CHECK(c_variadic_check(19, -17, error, "mapping", "file.bin", (DWORD)0x80000001u, 73));
+#endif
     char text[128];
     CHECK(snprintf(text, sizeof(text), "%u:%s:%d:%llu", (unsigned)error, "mapping", -17,
         (unsigned long long)0x100000001ULL) == 25);
@@ -174,6 +182,15 @@ static int file_checks(void)
     CHECK(!memcmp(readback, data, sizeof(data)) && feof(file) && !ferror(file));
     clearerr(file);
     CHECK(!feof(file) && !fclose(file));
+    file = fopen("output\\crt.bin", "r+b");
+    CHECK(file && fread(readback, 1, sizeof(readback), file) == sizeof(data));
+    CHECK(!memcmp(readback, data, sizeof(data)) && !fseek(file, 1, SEEK_SET));
+    CHECK(fputc(0x53, file) == 0x53 && !fclose(file));
+    file = fopen("output\\crt.bin", "rb");
+    CHECK(file && fread(readback, 1, sizeof(readback), file) == sizeof(data));
+    CHECK(readback[0] == data[0] && readback[1] == 0x53 && readback[5] == data[5] && !fclose(file));
+    file = fopen("output\\crt.bin", "r+b");
+    CHECK(file && !fseek(file, 1, SEEK_SET) && fputc(data[1], file) == data[1] && !fclose(file));
     file = fopen("output\\crt-text.txt", "w");
     CHECK(file && fputs("a\nb\n", file) >= 0 && !fclose(file));
     file = fopen("output\\crt-text.txt", "rb");

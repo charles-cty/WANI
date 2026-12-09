@@ -1,0 +1,27 @@
+diff --git a/clang/lib/Basic/Targets/WebAssembly.cpp b/clang/lib/Basic/Targets/WebAssembly.cpp
+--- a/clang/lib/Basic/Targets/WebAssembly.cpp
++++ b/clang/lib/Basic/Targets/WebAssembly.cpp
+@@ -43,6 +43,14 @@
+ StringRef WebAssemblyTargetInfo::getABI() const { return ABI; }
+ 
+ bool WebAssemblyTargetInfo::setABI(const std::string &Name) {
++  if (Name == "llp64" && PointerWidth == 64) {
++    LongAlign = LongWidth = 32;
++    SizeType = UnsignedLongLong;
++    PtrDiffType = SignedLongLong;
++    IntPtrType = SignedLongLong;
++    ABI = Name;
++    return true;
++  }
+   if (Name != "mvp" && Name != "experimental-mv")
+     return false;
+ 
+@@ -84,6 +92,8 @@
+ void WebAssemblyTargetInfo::getTargetDefines(const LangOptions &Opts,
+                                              MacroBuilder &Builder) const {
+   defineCPUMacros(Builder, "wasm", /*Tuning=*/false);
++  if (ABI == "llp64")
++    Builder.defineMacro("__WANI_LLP64__");
+   if (HasAtomics)
+     Builder.defineMacro("__wasm_atomics__");
+   if (HasBulkMemory)

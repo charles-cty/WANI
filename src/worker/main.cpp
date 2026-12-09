@@ -433,7 +433,6 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
 
 const char* section_create(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
-    if (vm.standard()) return complete(status, STATUS_NOT_SUPPORTED);
     const auto bytes = arguments[0];
     const auto protect = static_cast<ULONG>(arguments[1]);
     const auto access = static_cast<ACCESS_MASK>(arguments[2]);

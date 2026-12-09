@@ -13,6 +13,8 @@
 #define WANI_OPEN_DELETE_FILE 8u
 #define WANI_OPEN_DELETE_DIRECTORY 9u
 #define WANI_OPEN_DELETE_PATH 10u
+#define WANI_OPEN_WRITE_METADATA 11u
+#define WANI_OPEN_DIRECTORY_WRITE_METADATA 12u
 #define WANI_OPEN_EXISTING 0x10000000u
 #define WANI_OPEN_OR_CREATE 0x20000000u
 #define WANI_OVERWRITE_EXISTING 0x30000000u
@@ -57,6 +59,8 @@ static inline wani_open_options wani_options_from_mode(uint32_t mode)
     case WANI_OPEN_DELETE_FILE: options.access = WANI_ACCESS_DELETE; break;
     case WANI_OPEN_DELETE_DIRECTORY: options.type = WANI_OBJECT_DIRECTORY; options.access = WANI_ACCESS_DELETE; break;
     case WANI_OPEN_DELETE_PATH: options.type = WANI_OBJECT_ANY; options.access = WANI_ACCESS_DELETE; break;
+    case WANI_OPEN_WRITE_METADATA: options.access = WANI_ACCESS_WRITE_METADATA; break;
+    case WANI_OPEN_DIRECTORY_WRITE_METADATA: options.type = WANI_OBJECT_DIRECTORY; options.access = WANI_ACCESS_WRITE_METADATA; break;
     default: options.access = UINT32_MAX; break;
     }
     const uint32_t disposition = mode & WANI_DISPOSITION_MASK;
@@ -80,7 +84,7 @@ static inline wani_open_options wani_options_from_mode(uint32_t mode)
 static inline uint32_t wani_mode_from_options(const wani_open_options* options)
 {
     if (options->type > WANI_OBJECT_ANY || options->disposition > WANI_DISPOSITION_OVERWRITE ||
-        (options->access & ~31u) || !options->access || (options->sharing & ~7u) ||
+        (options->access & ~63u) || !options->access || (options->sharing & ~7u) ||
         (options->flags & ~31u) || (options->attributes & ~WANI_FILE_ATTRIBUTES)) return UINT32_MAX;
     if ((options->flags & WANI_OPTION_DELETE_ON_CLOSE) && !(options->access & WANI_ACCESS_DELETE)) return UINT32_MAX;
     if ((options->flags & WANI_OPTION_APPEND) && !(options->access & WANI_ACCESS_WRITE)) return UINT32_MAX;
@@ -92,6 +96,7 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
         else if (options->disposition != WANI_DISPOSITION_OPEN) return UINT32_MAX;
         else if (access == WANI_ACCESS_LIST) mode = WANI_OPEN_DIRECTORY;
         else if (access == WANI_ACCESS_METADATA) mode = WANI_OPEN_DIRECTORY_METADATA;
+        else if (access == WANI_ACCESS_WRITE_METADATA) mode = WANI_OPEN_DIRECTORY_WRITE_METADATA;
         else if (!access) mode = WANI_OPEN_DELETE_DIRECTORY;
         else return UINT32_MAX;
     } else if (options->type == WANI_OBJECT_ANY) {
@@ -102,6 +107,7 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
         else if (access == WANI_ACCESS_WRITE) mode = WANI_CREATE_NEW;
         else if (access == (WANI_ACCESS_READ | WANI_ACCESS_WRITE)) mode = WANI_CREATE_READ_WRITE;
         else if (access == WANI_ACCESS_METADATA) mode = WANI_OPEN_METADATA;
+        else if (access == WANI_ACCESS_WRITE_METADATA) mode = WANI_OPEN_WRITE_METADATA;
         else if (!access) mode = WANI_OPEN_DELETE_FILE;
         else return UINT32_MAX;
         if (access & WANI_ACCESS_WRITE) {
@@ -125,6 +131,8 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
     if (options->flags & WANI_OPTION_RANDOM) mode |= WANI_OPEN_RANDOM;
     if ((mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_READ || (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_METADATA ||
         (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_DIRECTORY_METADATA ||
+        (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_WRITE_METADATA ||
+        (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_DIRECTORY_WRITE_METADATA ||
         (mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_NEW || (mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_READ_WRITE)
         mode |= WANI_OPEN_SHARING | (options->sharing << 12);
     return mode;

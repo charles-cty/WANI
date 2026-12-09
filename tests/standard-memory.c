@@ -47,8 +47,49 @@ static int concurrent_growth(void)
     return 0;
 }
 
-int main(void)
+static int section_views(void)
 {
+    const DWORD sizes[] = {1, 4095, 4096, 4097, 65535, 65536, 65537, 131073};
+    for (unsigned cycle = 0; cycle < sizeof(sizes) / sizeof(sizes[0]); ++cycle) {
+        const DWORD last = sizes[cycle] - 1;
+        HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizes[cycle], NULL);
+        if (!section) return 8;
+        unsigned char* mapped = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+        unsigned char* alias = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+        if (!mapped || !alias || !CloseHandle(section) || mapped[last] || alias[last]) return 8;
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery(mapped + last, &info, sizeof(info)) || info.Type != MEM_MAPPED ||
+            info.BaseAddress != mapped || info.RegionSize != ((sizes[cycle] + 4095u) & ~4095u)) return 8;
+        mapped[last] = 0xa7;
+        if (alias[last] != 0xa7) return 8;
+        const size_t mapped_size = __builtin_wasm_memory_size(0);
+        if (!UnmapViewOfFile(mapped) || __builtin_wasm_memory_size(0) != mapped_size || mapped[last]) return 8;
+        if (!VirtualQuery(mapped, &info, sizeof(info)) || info.Type != MEM_PRIVATE) return 8;
+        if (alias[last] != 0xa7 || !UnmapViewOfFile(alias) || alias[last]) return 8;
+    }
+    return 0;
+}
+
+static int memory_quota(void)
+{
+    const size_t limit = 8 * 1024 * 1024 / 65536;
+    const size_t initial = __builtin_wasm_memory_size(0);
+    if (initial >= limit) return 30;
+    if (__builtin_wasm_memory_grow(0, limit - initial + 1) != (size_t)-1 ||
+        __builtin_wasm_memory_size(0) != initial) return 31;
+    if (__builtin_wasm_memory_grow(0, limit - initial) != initial ||
+        __builtin_wasm_memory_size(0) != limit) return 32;
+    if (__builtin_wasm_memory_grow(0, 1) != (size_t)-1) return 33;
+    unsigned char* last = (unsigned char*)(uintptr_t)(limit * 65536 - 1);
+    *last = 0xa7;
+    if (VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) ||
+        __builtin_wasm_memory_size(0) != limit || *last != 0xa7) return 34;
+    return 0;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && argv[1][0] == 'q') return memory_quota();
     const size_t initial = __builtin_wasm_memory_size(0);
     unsigned char* first = VirtualAlloc(NULL, 65537, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!first || (uintptr_t)first < initial * 65536 || first[0] || first[65536]) return 1;
@@ -67,8 +108,6 @@ int main(void)
         GetLastError() != ERROR_NOT_SUPPORTED) return 17;
     if (VirtualFree(first, 4096, MEM_DECOMMIT) || GetLastError() != ERROR_NOT_SUPPORTED) return 6;
     if (VirtualLock(first, 4096) || GetLastError() != ERROR_NOT_SUPPORTED) return 7;
-    if (CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL) ||
-        GetLastError() != ERROR_NOT_SUPPORTED) return 8;
     MEMORY_BASIC_INFORMATION info;
     if (!VirtualQuery(first + 65536, &info, sizeof(info)) || info.State != MEM_COMMIT ||
         info.Protect != PAGE_READWRITE || info.AllocationBase != first) return 9;
@@ -84,5 +123,6 @@ int main(void)
     if (!VirtualQuery(tail, &info, sizeof(info)) || info.BaseAddress != tail ||
         info.RegionSize != 65536) return 18;
     if (!VirtualFree(next, 0, MEM_RELEASE) || !VirtualFree(first, 0, MEM_RELEASE)) return 15;
-    return concurrent_growth();
+    const int concurrent = concurrent_growth();
+    return concurrent ? concurrent : section_views();
 }

@@ -10,6 +10,7 @@
 #include <string.h>
 
 extern "C" {
+bool wani_standard_memory_grow(unsigned char*, std::size_t, std::size_t);
 __declspec(dllimport) NTSTATUS NTAPI NtAllocateVirtualMemoryEx(HANDLE, PVOID*, PSIZE_T,
     ULONG, ULONG, MEM_EXTENDED_PARAMETER*, ULONG);
 __declspec(dllimport) NTSTATUS NTAPI NtFreeVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG);
@@ -446,6 +447,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
     if (bytes > SIZE_MAX - mask) return STATUS_INVALID_PARAMETER;
+    if (standard()) return map_standard(address, bytes, section, offset, protection, owner);
     const auto view_bytes = (bytes + mask) & ~mask;
     reclaim_offers(view_bytes);
     if (view_bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
@@ -472,9 +474,54 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     return STATUS_SUCCESS;
 }
 
+NTSTATUS GuestVm::map_standard(std::uintptr_t& address, std::size_t bytes, HANDLE section,
+    std::uint64_t offset, ULONG protection, Section* owner)
+{
+    if (address || protection != PAGE_READWRITE) return STATUS_NOT_SUPPORTED;
+    constexpr auto mask = host_page_bytes - 1;
+    const auto view_bytes = (bytes + mask) & ~mask;
+    auto status = reserve_standard(address, view_bytes, PAGE_READWRITE);
+    if (status < 0) return status;
+    auto* region = containing(address);
+    const auto base_address = host_address(address);
+    for (std::size_t cursor = 0; cursor < region->bytes; cursor += host_allocation_granularity) {
+        status = free_range(base_address + cursor, host_allocation_granularity,
+            MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+        if (status < 0) __fastfail(7);
+    }
+    if (region->bytes > host_allocation_granularity &&
+        free_range(base_address, region->bytes, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) < 0) __fastfail(7);
+    if (view_bytes < region->bytes &&
+        free_range(base_address, view_bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) < 0) __fastfail(7);
+    auto* base = reinterpret_cast<void*>(base_address);
+    LARGE_INTEGER position{};
+    position.QuadPart = offset;
+    auto mapped_bytes = bytes;
+    status = NtMapViewOfSectionEx(section, current_process(), &base, &position, &mapped_bytes,
+        MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+    if (status < 0) {
+        auto restore_bytes = view_bytes;
+        if (NtAllocateVirtualMemoryEx(current_process(), &base, &restore_bytes,
+            MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) < 0) __fastfail(7);
+    }
+    if (view_bytes < region->bytes) {
+        auto* tail = reinterpret_cast<void*>(base_address + view_bytes);
+        auto tail_bytes = region->bytes - view_bytes;
+        if (NtAllocateVirtualMemoryEx(current_process(), &tail, &tail_bytes,
+            MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) < 0) __fastfail(7);
+    }
+    if (status < 0) {
+        region->kind = Region::placeholder;
+        return status;
+    }
+    region->kind = Region::section_view;
+    region->section = owner;
+    region->charge = view_bytes;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     constexpr auto mask = host_page_bytes - 1;
     constexpr auto allowed_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
     if (!bytes || bytes > INT64_MAX - mask) return STATUS_INVALID_PARAMETER;
@@ -499,7 +546,6 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
 
 NTSTATUS GuestVm::adopt_file_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
     const auto charge = (bytes + mask) & ~mask;
@@ -547,7 +593,6 @@ void GuestVm::release_section(Section* section)
 NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes,
     std::uint64_t offset, ULONG protect)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -569,7 +614,6 @@ NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::si
 
 NTSTATUS GuestVm::close_section(std::uint32_t id)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -582,7 +626,6 @@ NTSTATUS GuestVm::close_section(std::uint32_t id)
 
 NTSTATUS GuestVm::query_section(std::uint32_t id, wani_section_info& info)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     const auto* section = find_section(id);
     if (!section) return STATUS_INVALID_HANDLE;
@@ -593,14 +636,13 @@ NTSTATUS GuestVm::query_section(std::uint32_t id, wani_section_info& info)
 
 NTSTATUS GuestVm::flush_view(std::uintptr_t address, std::size_t bytes)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     if (bytes > UINTPTR_MAX - address) return STATUS_INVALID_PARAMETER;
     VmLock locked(lock_);
     const auto* region = containing(address);
     if (!region || region->kind != Region::section_view || !region->section || !region->covers(address, bytes))
         return STATUS_NOT_MAPPED_VIEW;
     if (!region->section->file_backed) return STATUS_NOT_MAPPED_DATA;
-    auto* base = reinterpret_cast<void*>(address);
+    auto* base = reinterpret_cast<void*>(host_address(address));
     IO_STATUS_BLOCK io{};
     return NtFlushVirtualMemory(current_process(), &base, &bytes, &io);
 }
@@ -724,7 +766,6 @@ NTSTATUS GuestVm::reset(std::uintptr_t address, std::size_t bytes, bool discard)
 
 NTSTATUS GuestVm::unmap(std::uintptr_t address)
 {
-    if (standard()) return STATUS_NOT_SUPPORTED;
     VmLock locked(lock_);
     auto* region = containing(address);
     if (!region || region->kind != Region::section_view) return STATUS_NOT_MAPPED_VIEW;
@@ -733,6 +774,30 @@ NTSTATUS GuestVm::unmap(std::uintptr_t address)
 
 NTSTATUS GuestVm::restore(Region* region)
 {
+    if (standard()) {
+        if (region->kind != Region::section_view) return STATUS_NOT_MAPPED_VIEW;
+        const auto base = host_address(region->base);
+        const auto status = NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(base), MEM_PRESERVE_PLACEHOLDER);
+        if (status < 0) return status;
+        if (region->charge < region->bytes) {
+            auto cursor = base + region->charge;
+            const auto end = base + region->bytes;
+            while (cursor < end) {
+                MEMORY_BASIC_INFORMATION info{};
+                if (read_pages(cursor, info) < 0) __fastfail(7);
+                const auto size = info.RegionSize;
+                if (free_range(cursor, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) < 0) __fastfail(7);
+                cursor += size;
+            }
+            if (free_range(base, region->bytes, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS) < 0) __fastfail(7);
+        }
+        if (!wani_standard_memory_grow(reinterpret_cast<unsigned char*>(base), 0, region->bytes)) __fastfail(7);
+        --region->section->views;
+        release_section(region->section);
+        region->section = nullptr;
+        region->kind = Region::placeholder;
+        return STATUS_SUCCESS;
+    }
     const auto status = region->kind == Region::section_view
         ? NtUnmapViewOfSectionEx(current_process(), reinterpret_cast<void*>(region->base), MEM_PRESERVE_PLACEHOLDER)
         : free_range(region->base, region->bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
@@ -769,11 +834,17 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
                 base = allocation->base + allocation->bytes;
             }
         }
+        const bool mapped = region && region->kind == Region::section_view &&
+            address < region->base + region->charge;
+        if (region && region->kind == Region::section_view) {
+            if (mapped) end = region->base + region->charge;
+            else base = region->base + region->charge;
+        }
         info.pages.BaseAddress = info.pages.AllocationBase = reinterpret_cast<void*>(base);
         info.pages.RegionSize = end - base;
         info.pages.State = MEM_COMMIT;
         info.pages.Protect = info.pages.AllocationProtect = PAGE_READWRITE;
-        info.pages.Type = MEM_PRIVATE;
+        info.pages.Type = mapped ? MEM_MAPPED : MEM_PRIVATE;
         info.allocation_bytes = info.charged_bytes = info.pages.RegionSize;
         result = info;
         return STATUS_SUCCESS;
@@ -1181,4 +1252,65 @@ std::uint32_t GuestVm::wake_locked(std::uintptr_t address, std::uint32_t count)
     }
     return woken;
 }
+}
+
+extern "C" unsigned char* wani_standard_memory_reserve(std::size_t capacity)
+{
+    if (!capacity || capacity % wani::host::host_allocation_granularity) return nullptr;
+    void* base = nullptr;
+    auto bytes = capacity;
+    if (NtAllocateVirtualMemoryEx(reinterpret_cast<HANDLE>(-1), &base, &bytes,
+        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0) < 0) return nullptr;
+    return static_cast<unsigned char*>(base);
+}
+
+extern "C" bool wani_standard_memory_grow(unsigned char* base, std::size_t old, std::size_t size)
+{
+    constexpr auto granularity = wani::host::host_allocation_granularity;
+    if (old % granularity || size % granularity || size < old) return false;
+    auto offset = old;
+    for (; offset < size; offset += granularity) {
+        void* address = base + offset;
+        auto bytes = granularity;
+        // Split the next allocation from the unused placeholder suffix.
+        MEMORY_BASIC_INFORMATION info{};
+        if (NtQueryVirtualMemory(reinterpret_cast<HANDLE>(-1), address, 0, &info, sizeof(info), nullptr) < 0)
+            break;
+        if (info.RegionSize > granularity && NtFreeVirtualMemory(reinterpret_cast<HANDLE>(-1),
+            &address, &bytes, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) < 0) break;
+        bytes = granularity;
+        if (NtAllocateVirtualMemoryEx(reinterpret_cast<HANDLE>(-1), &address, &bytes,
+            MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) < 0) break;
+    }
+    if (offset == size) return true;
+    // A failed memory.grow must preserve its original backing and permit a retry.
+    for (auto cursor = old; cursor < offset; cursor += granularity) {
+        void* address = base + cursor;
+        auto bytes = granularity;
+        if (NtFreeVirtualMemory(reinterpret_cast<HANDLE>(-1), &address, &bytes,
+            MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) < 0) __fastfail(7);
+    }
+    return false;
+}
+
+extern "C" void wani_standard_memory_release(unsigned char* base, std::size_t capacity)
+{
+    auto* cursor = base;
+    while (cursor < base + capacity) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (NtQueryVirtualMemory(reinterpret_cast<HANDLE>(-1), cursor, 0, &info, sizeof(info), nullptr) < 0)
+            __fastfail(7);
+        auto* next = static_cast<unsigned char*>(info.BaseAddress) + info.RegionSize;
+        if (info.State != MEM_FREE) {
+            if (info.Type == MEM_MAPPED) {
+                if (NtUnmapViewOfSectionEx(reinterpret_cast<HANDLE>(-1), info.AllocationBase, 0) < 0) __fastfail(7);
+            } else {
+                void* allocation = info.AllocationBase;
+                std::size_t bytes = 0;
+                if (NtFreeVirtualMemory(reinterpret_cast<HANDLE>(-1), &allocation, &bytes, MEM_RELEASE) < 0)
+                    __fastfail(7);
+            }
+        }
+        cursor = next;
+    }
 }

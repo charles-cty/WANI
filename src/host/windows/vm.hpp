@@ -108,6 +108,8 @@ private:
     bool refresh_linear(std::size_t additional = 0, std::size_t* previous = nullptr);
     std::uintptr_t host_address(std::uintptr_t address) const;
     NTSTATUS reserve_standard(std::uintptr_t& address, std::size_t bytes, ULONG protection);
+    NTSTATUS map_standard(std::uintptr_t& address, std::size_t bytes, HANDLE section,
+        std::uint64_t offset, ULONG protection, Section* owner);
 
     SRWLOCK lock_ = SRWLOCK_INIT;
     Region* regions_ = nullptr;

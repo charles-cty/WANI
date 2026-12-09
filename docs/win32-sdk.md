@@ -151,8 +151,11 @@ guest affinity on success.
 
 ## Shared mappings
 
-This section applies to wasm64. wasm32 section creation and mapping return
-`ERROR_NOT_SUPPORTED`. See [execution modes](execution-modes.md).
+Both widths support automatically placed shared read-write anonymous and file
+views. wasm32 views occupy linear memory. Unmapping replaces the view with
+zeroed private storage and preserves the linear memory length. Read-only,
+copy-on-write and fixed-address views require wasm64.
+See [execution modes](execution-modes.md).
 
 Create an unnamed page-file section with `CreateFileMappingW` by passing
 `INVALID_HANDLE_VALUE`, null security attributes, a nonzero size, and
@@ -198,7 +201,8 @@ quota. The worker also charges each mapped view against its VM budget.
 ## Compile with Zig
 
 Pass a Windows-local path to `zig.exe`, or use `-ZigExecutable zig.exe` when
-Zig is on `PATH`. This workflow was tested with Zig 0.17.1. PowerShell uses
+Zig is on `PATH`. Application compilation was tested with Zig 0.17.1.
+The SDK's typed PE adapter build uses Zig 0.16.0. PowerShell uses
 `llvm-nm.exe` from Windows WASI SDK 34 to check the application entry point.
 The SDK build uses Windows WASI SDK 34 to build the WINE code and guest
 adapters. See [Rebuild and relink the library](#rebuild-and-relink-the-library).
@@ -474,6 +478,11 @@ upstream paths and applies the patches with Git. To test a change, edit the
 patch or guest adapter, rebuild, and relink. See [Wine compilation](nt-coverage.md#wine-compilation).
 
 ## File metadata and positioning
+
+`SetFileAttributesW` opens a metadata write handle within a writable mount.
+It can set or clear read-only, hidden, system, archive and temporary file
+attributes without granting file data access. Read-only mounts reject these
+changes. Directory attributes use the same authority check.
 
 The SDK also supports `GetFileSizeEx`, `GetFileType`, `GetFileTime`,
 `GetFileInformationByHandle` and `GetFileInformationByHandleEx` for basic, standard, file name, attribute-tag, file ID,
