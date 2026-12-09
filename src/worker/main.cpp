@@ -395,10 +395,11 @@ const char* vm_transfer(GuestVm& vm, const std::uint64_t* arguments, std::uint32
 const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, ULONG protect,
     ACCESS_MASK access, std::uint32_t& id, NTSTATUS& status)
 {
-    // Read and copy-on-write views use the same map-read grant.
-    constexpr auto read_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ;
-    if ((protect != PAGE_READONLY && protect != PAGE_WRITECOPY) || !(access & SECTION_MAP_READ) ||
-        (access & ~read_access)) {
+    const bool writable = protect == PAGE_READWRITE;
+    const auto allowed_access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ |
+        (writable ? SECTION_MAP_WRITE : 0);
+    if ((protect != PAGE_READONLY && protect != PAGE_WRITECOPY && !writable) ||
+        !(access & (SECTION_MAP_READ | SECTION_MAP_WRITE)) || (access & ~allowed_access)) {
         status = STATUS_NOT_SUPPORTED;
         return nullptr;
     }
@@ -410,6 +411,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
     request.operation = wani::Operation::file_section;
     request.handle = file;
     request.offset = bytes;
+    request.flags = writable ? wani::file_section_write : 0;
     wani::FileSectionGrant grant{};
     {
         const BrokerCall locked;
@@ -424,7 +426,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
     if (!grant.worker_handle || !grant.bytes || grant.bytes > WANI_MAX_MEMORY_BYTES ||
         (bytes && grant.bytes != bytes)) return failed_channel;
     const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
-    status = vm.adopt_read_only_section(handle, grant.bytes, access, id);
+    status = vm.adopt_file_section(handle, grant.bytes, access, id);
     if (status < 0 && NtClose(handle) < 0) return failed_channel;
     return nullptr;
 }

@@ -1420,8 +1420,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         if (disposition == FILE_OVERWRITE_IF) mode |= WANI_OVERWRITE_EXISTING;
         if (delete_on_close) mode |= WANI_CREATE_DELETE_ON_CLOSE;
         if (access & DELETE) mode |= WANI_CREATE_DELETE_ACCESS;
-        /* The writable backend excludes other writers and delete opens. */
-        if (!(sharing & FILE_SHARE_READ)) mode |= WANI_CREATE_NO_SHARING;
+        mode |= read_sharing(sharing);
         if (flags & FILE_ATTRIBUTE_TEMPORARY) mode |= WANI_CREATE_TEMPORARY;
         mode |= (flags & WANI_CREATE_ATTRIBUTES) << WANI_CREATE_ATTR_SHIFT;
     } else return io->Status = STATUS_NOT_SUPPORTED;

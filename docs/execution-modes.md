@@ -14,7 +14,7 @@ semantics while retaining compatibility and performance as goals. See
 | Worker | `wani-worker32.exe`, standard Windows runtime | `wani-worker.exe`, NT-only runtime |
 | VM allocation | Read-write, automatic placement, reserve and commit together | Reservations, commitment and fixed addresses |
 | Protection, decommit, reset and page locking | `STATUS_NOT_SUPPORTED` | Supported subset in the SDK guide |
-| Section mappings | `STATUS_NOT_SUPPORTED` | Anonymous, read-only file and copy-on-write views |
+| Section mappings | `STATUS_NOT_SUPPORTED` | Anonymous, read-only, copy-on-write and shared writable file views |
 
 Both workers run in an LPAC with zero capabilities and use the same broker
 protocol and resource grants. The standard worker loads the Windows libraries

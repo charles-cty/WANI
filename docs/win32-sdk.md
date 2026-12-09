@@ -165,12 +165,24 @@ To map an ordinary file, open it with read access and use `PAGE_READONLY`
 and `FILE_MAP_READ`. Use `PAGE_WRITECOPY` and `FILE_MAP_COPY` for a private
 writable view. Writes to a copy-on-write view persist only in that view.
 A zero section size uses the file's current length. A
-nonzero section size selects a prefix within the file. Use the normal
-broker file operations to write or extend files. The section and its
+nonzero section size selects a prefix within the file. The section and its
 views can outlive the guest file handle.
 
-A disk stdin handle granted by `--stdin` supports the same mapping modes.
-Shared writable file mappings return `ERROR_NOT_SUPPORTED`.
+A disk stdin handle granted by `--stdin` supports these read-only and
+copy-on-write mapping modes.
+
+For shared writable file views, open the file with both read and write access
+in a writable mount. Use `PAGE_READWRITE` and `FILE_MAP_WRITE`. A nonzero
+section size can extend the file. Independent views, including views in
+different WANI processes, share the Windows file mapping. File share modes
+and byte-range locks still apply. Append-only handles cannot create writable
+sections. A read-only section cannot acquire a shared writable view.
+
+Each writable file section charges its complete byte extent against the
+session write budget when it is created. The charge covers mapped write
+authority and remains consumed after close or unmap. Stores within that extent
+do not make broker calls. The maximum file extent and the section capacity
+limits also apply. A request rejected by these limits does not extend the file.
 
 `FlushViewOfFile` accepts a range within a single live view. A zero size
 selects the remainder of the view. A flush succeeds on an anonymous view
@@ -269,9 +281,10 @@ File creation supports the read-only, hidden, system, archive, and temporary
 attributes.
 
 For writable files in writable mounts, share flags can include `FILE_SHARE_WRITE` and
-`FILE_SHARE_DELETE`. WANI permits concurrent readers when `FILE_SHARE_READ`
-is set and retains exclusive control of writes and deletion while the output
-handle is open.
+`FILE_SHARE_DELETE`. The requested bits apply to writable opens as well as
+read opens. Sharing permits another open; it does not grant access.
+Independent writable handles have independent positions and range-lock
+ownership. Use byte-range locks to coordinate concurrent access.
 
 Use `FILE_APPEND_DATA` with `CREATE_NEW` to create an append-only output.
 Add `GENERIC_READ` to read the same file. Writes append at EOF even after

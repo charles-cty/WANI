@@ -497,7 +497,7 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
+NTSTATUS GuestVm::adopt_file_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
 {
     if (standard()) return STATUS_NOT_SUPPORTED;
     if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
@@ -507,8 +507,7 @@ NTSTATUS GuestVm::adopt_read_only_section(HANDLE handle, std::uint64_t bytes, AC
     if (!can_add_section(charge)) return STATUS_QUOTA_EXCEEDED;
     auto* storage = static_cast<Section*>(calloc(1, sizeof(Section)));
     if (!storage) return STATUS_NO_MEMORY;
-    // The native handle has map-read access. Query uses the stored metadata.
-    add_section(storage, handle, bytes, SECTION_MAP_READ | (access & SECTION_QUERY), true, id);
+    add_section(storage, handle, bytes, access, true, id);
     return STATUS_SUCCESS;
 }
 

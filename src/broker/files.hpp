@@ -33,8 +33,8 @@ public:
     FileResult query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
-    FileResult read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
-        host::Object& section) const;
+    FileResult section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
+        bool writable, host::Object& section);
     FileResult write(std::uint32_t id, std::uint64_t offset, const void* buffer, std::uint32_t length);
     FileResult copy_range(std::uint32_t source, std::uint32_t destination, std::uint64_t source_offset,
         const FileCopyRange& range);

@@ -78,9 +78,8 @@ Use `GENERIC_READ | GENERIC_WRITE` for a file in a writable mount when the same 
 needs both operations. A writable mount supports `FILE_CREATE`, writable
 `FILE_OPEN`, `FILE_OPEN_IF`, `FILE_OVERWRITE_IF`, and `FILE_OVERWRITE`.
 Output mutation is limited to a writable mount. Writable files in writable mounts accept
-any combination of the three NT share flags. The
-broker permits concurrent readers only when `FILE_SHARE_READ` is set. It
-excludes concurrent writers and delete opens. New files support the read-only,
+any combination of the three NT share flags. The broker preserves these bits
+for readers, writers and delete opens. New files support the read-only,
 hidden, system, archive, and temporary attributes, and `FILE_DELETE_ON_CLOSE`
 with `DELETE` access.
 
@@ -124,7 +123,7 @@ current position. Zero-byte transfers preserve it. Reads can return a short
 count. A subsequent read at EOF returns `STATUS_END_OF_FILE`.
 Negative offsets are rejected except for the documented position and append
 sentinels. The guest serializes the end-of-file lookup and write for an append.
-Output handles exclude external writers. For ordinary file transfers, the guest
+Writable opens preserve the requested read, write and delete sharing. For ordinary file transfers, the guest
 writes the completion status and byte count to `IO_STATUS_BLOCK` before
 returning. It ignores the completion context. Event and APC completion,
 completion ports, and keyed I/O are unsupported.
@@ -214,8 +213,9 @@ flag is clear. `FileRemoteProtocolInformation` returns
 
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
-are rejected. Shared writable file mappings, asynchronous I/O, process creation,
-registry access, events, and semaphores are outside this implementation. Guest
+are rejected. Shared writable file mappings require wasm64, a read-write file
+handle and a writable mount. Asynchronous I/O, registry access, events, and
+semaphores are outside this implementation. Guest
 named mutexes and byte and message pipes follow the bounded contracts below.
 
 ## Handle attributes
@@ -547,7 +547,7 @@ ordinary WASM loads and stores.
 
 | API | Supported mode |
 | --- | --- |
-| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or by an open file with read access. File-backed sections accept `PAGE_READONLY` or `PAGE_WRITECOPY`. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or an open file. File-backed sections accept `PAGE_READONLY` or `PAGE_WRITECOPY` with read access, or `PAGE_READWRITE` with read-write access in a writable mount. The `Ex` form takes a null extended-parameter array and zero count. |
 | `NtQuerySection` | `SectionBasicInformation` reports a null base, `SEC_COMMIT` and a page-rounded size for anonymous sections, or `SEC_FILE` and the exact size for file-backed sections. Requires `SECTION_QUERY`. `SectionImageInformation` reports `STATUS_SECTION_NOT_IMAGE` after checking the buffer size and handle rights. |
 | `NtMapViewOfSection`, `NtMapViewOfSectionEx` | Map a view in the current guest. Offsets use 64 KiB alignment. A zero view size maps through the end of the section. The `Ex` form takes zero flags, a null extended-parameter array, and zero count. |
 | `NtFlushVirtualMemory` | Flush a range in a live file view of the current guest. A zero size selects the remainder of the view. Anonymous views return `STATUS_NOT_MAPPED_DATA`. |
@@ -556,7 +556,7 @@ ordinary WASM loads and stores.
 Multiple views share backing pages until a write makes a private copy of a
 page in a `PAGE_WRITECOPY` view. A view stays valid after `NtClose` releases
 its section handle. The broker grants file-backed sections to the worker with
-map-read access. See [shared mappings](win32-sdk.md#shared-mappings) for view
+map-read access and, for a shared writable section, map-write access. See [shared mappings](win32-sdk.md#shared-mappings) for view
 protections and quotas.
 
 ## Clocks
@@ -788,6 +788,6 @@ number of PAL operations needed.
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
-| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views | Cross-process memory transfers, partial transfers, shared writable file-backed and executable sections, C runtime coverage, and loader behavior |
+| Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, guest named mutex recursion and abandonment, bounded byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. Existing SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, waits on multiple objects, and cross-process synchronization |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |

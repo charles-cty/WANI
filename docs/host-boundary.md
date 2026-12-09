@@ -114,10 +114,11 @@ ordinary objects inside the root. The Windows backend checks the link count
 of an existing file before granting a data-write open. Select a trusted output
 directory whose objects other host principals cannot relink during execution.
 
-The current Windows implementation retains ancestors without delete sharing.
-It blocks their rename and excludes external writers to files in writable mounts. Another
-host must establish equivalent guarantees before claiming this contract; merely
-retaining a directory descriptor or using advisory locks is insufficient.
+The Windows implementation retains ancestors without delete sharing and blocks
+their rename. File share masks control concurrent data and delete opens.
+Explicit write sharing permits independent writers; byte-range locks coordinate
+their access. Share masks do not increase the rights of either open handle.
+Another host must preserve these namespace and access guarantees.
 
 Case-insensitive lookup, conflicting names on case-sensitive filesystems,
 non-Unicode host names, unavailable creation times and attributes, sharing, and

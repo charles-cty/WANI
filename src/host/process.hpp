@@ -75,7 +75,7 @@ public:
     bool receive(void* buffer, std::uint32_t length) const;
     bool send(const void* buffer, std::uint32_t length) const;
     void console_events(std::uint64_t (&events)[2]) const;
-    std::uint32_t grant_read_only_section(const Object& section, std::uint64_t& worker_handle) const;
+    std::uint32_t grant_section(const Object& section, bool writable, std::uint64_t& worker_handle) const;
     bool expired() const noexcept;
     std::uint32_t wait() const;
     std::uint32_t process_id() const;

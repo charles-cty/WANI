@@ -7,6 +7,7 @@
 #include <math.h>
 #include <process.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,6 +19,45 @@
 #endif
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "CRT check failed at %d: %s\n", __LINE__, #condition); return __LINE__; } } while (0)
+
+_Static_assert(sizeof(DWORD) == 4 && sizeof(LONG) == 4 && sizeof(WCHAR) == 2,
+    "Windows interface types have fixed widths");
+#ifdef __wasm64__
+_Static_assert(sizeof(long) == 8 && sizeof(void*) == 8, "wasm64 uses the LP64 C data model");
+#else
+_Static_assert(sizeof(long) == 4, "wasm32 and native Windows use 32-bit C long");
+#endif
+
+static int c_variadic_check(int guard, ...)
+{
+    va_list arguments;
+    va_start(arguments, guard);
+    const int prefix = va_arg(arguments, int);
+    const unsigned long error = va_arg(arguments, unsigned long);
+    const char* function = va_arg(arguments, const char*);
+    const char* path = va_arg(arguments, const char*);
+    const unsigned long boundary = va_arg(arguments, unsigned long);
+    const int suffix = va_arg(arguments, int);
+    va_end(arguments);
+    return guard == 19 && prefix == -17 && error == 50 &&
+        !strcmp(function, "mapping") && !strcmp(path, "file.bin") &&
+        boundary == (unsigned long)0x80000001u && suffix == 73;
+}
+
+static int data_model_checks(void)
+{
+    const DWORD error = ERROR_NOT_SUPPORTED;
+    CHECK(c_variadic_check(19, -17, (unsigned long)error, "mapping", "file.bin",
+        (unsigned long)0x80000001u, 73));
+    char text[128];
+    CHECK(snprintf(text, sizeof(text), "%u:%s:%d:%llu", (unsigned)error, "mapping", -17,
+        (unsigned long long)0x100000001ULL) == 25);
+    CHECK(!strcmp(text, "50:mapping:-17:4294967297"));
+    WCHAR message[128];
+    CHECK(FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        NULL, error, 0, message, 128, NULL) > 0);
+    return 0;
+}
 
 static char* constructor_data;
 static int constructor_count;
@@ -297,7 +337,7 @@ int main(int argc, char** argv)
         return 43;
     }
     int result;
-    if ((result = memory_checks()) || (result = string_checks()) || (result = file_checks()) ||
+    if ((result = data_model_checks()) || (result = memory_checks()) || (result = string_checks()) || (result = file_checks()) ||
         (result = thread_checks()) || (result = locale_checks()) || (result = signal_checks())) return result;
 #ifdef __wasm__
     if ((result = version_checks())) return result;

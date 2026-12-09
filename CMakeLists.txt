@@ -250,6 +250,13 @@ if(WASI_SDK_DIR)
         add_executable(nt-directory-native tests/nt-directory.c)
         add_executable(scan-native examples/win32/scan.c)
         add_executable(crt-native tests/crt.c)
+        set_target_properties(crt-native PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+        add_executable(shared-file-native tests/shared-file.c)
+        target_compile_options(shared-file-native PRIVATE /W4 /WX /utf-8)
+        add_test(NAME shared_file COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared-file.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(shared_file PROPERTIES TIMEOUT 180)
         add_executable(control-events-native tests/control-events.c)
         add_executable(api-coverage-native tests/api-coverage.c)
         add_executable(activation-context-native tests/activation-context.c)

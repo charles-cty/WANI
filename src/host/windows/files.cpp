@@ -357,9 +357,17 @@ FileResult File::information(wani_file_info& info) const
     return {};
 }
 
-std::uint32_t File::read_only_section(std::uint64_t bytes, Object& result) const
+std::uint32_t File::section(std::uint64_t bytes, bool writable, Object& result) const
 {
-    return read_only_file_section(NativeAccess::get(object_), bytes, result);
+    LARGE_INTEGER size{};
+    size.QuadPart = static_cast<LONGLONG>(bytes);
+    HANDLE section = nullptr;
+    const auto access = SECTION_MAP_READ | (writable ? SECTION_MAP_WRITE : 0);
+    const auto status = NtCreateSection(&section, access, nullptr, &size,
+        writable ? PAGE_READWRITE : PAGE_READONLY, SEC_COMMIT, NativeAccess::get(object_));
+    if (status < 0) return static_cast<std::uint32_t>(status);
+    result = NativeAccess::adopt(section);
+    return WANI_STATUS_SUCCESS;
 }
 
 std::uint32_t read_only_file_section(HANDLE source, std::uint64_t bytes, Object& result)

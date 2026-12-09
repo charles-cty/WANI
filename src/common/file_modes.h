@@ -29,7 +29,7 @@
 #define WANI_CREATE_ATTR_SHIFT 16u
 #define WANI_CREATE_FLAGS (WANI_CREATE_DELETE_ON_CLOSE | WANI_CREATE_NO_SHARING | WANI_CREATE_TEMPORARY | WANI_CREATE_DELETE_ACCESS | \
     WANI_CREATE_APPEND_ONLY | (WANI_CREATE_ATTRIBUTES << WANI_CREATE_ATTR_SHIFT))
-/* Optional explicit sharing mask for existing ordinary files. */
+/* Optional explicit sharing mask for ordinary file opens and creation. */
 #define WANI_OPEN_SHARING 0x0800u
 #define WANI_OPEN_SHARE_READ 0x1000u
 #define WANI_OPEN_SHARE_WRITE 0x2000u
@@ -124,13 +124,9 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
     if (options->flags & WANI_OPTION_SEQUENTIAL) mode |= WANI_OPEN_SEQUENTIAL;
     if (options->flags & WANI_OPTION_RANDOM) mode |= WANI_OPEN_RANDOM;
     if ((mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_READ || (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_METADATA ||
-        (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_DIRECTORY_METADATA)
+        (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_DIRECTORY_METADATA ||
+        (mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_NEW || (mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_READ_WRITE)
         mode |= WANI_OPEN_SHARING | (options->sharing << 12);
-    else if ((mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_NEW || (mode & ~WANI_OPEN_FLAGS) == WANI_CREATE_READ_WRITE) {
-        if (!options->sharing) mode |= WANI_CREATE_NO_SHARING;
-        /* The existing backend writer contract admits read sharing only. */
-        else if (options->sharing != WANI_SHARE_READ) return UINT32_MAX;
-    }
     return mode;
 }
 static inline uint32_t wani_open_mode(uint32_t directory, const char* path, uint32_t bytes, uint32_t mode, uint32_t* handle)

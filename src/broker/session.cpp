@@ -195,11 +195,12 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
                 break;
             }
             host::Object section;
-            const auto prepared = files.read_only_section(request.handle, request.offset, remaining_section_bytes, section);
+            const bool writable = (request.flags & file_section_write) != 0;
+            const auto prepared = files.section(request.handle, request.offset, remaining_section_bytes, writable, section);
             result.status = prepared.status;
             if (result.status) break;
             FileSectionGrant grant{prepared.value, 0};
-            result.status = worker.grant_read_only_section(section, grant.worker_handle);
+            result.status = worker.grant_section(section, writable, grant.worker_handle);
             if (result.status) break;
             constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
             remaining_section_bytes -= (prepared.value + mask) & ~mask;

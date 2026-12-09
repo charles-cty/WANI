@@ -70,6 +70,33 @@ Wine's numeric conversion and formatting retain Windows CRT precision.
 The adapter consumes and stores the compiler's `long double` representation for
 `%L` conversions, with Wine's double-precision conversion algorithms.
 
+## C and Windows type widths
+
+| Type | wasm32 | wasm64 |
+| --- | ---: | ---: |
+| `int`, `LONG`, `DWORD` | 32 bits | 32 bits |
+| C `long` | 32 bits | 64 bits |
+| Pointer, `size_t` | 32 bits | 64 bits |
+| `WCHAR` | 16 bits | 16 bits |
+
+The wasm64 source ABI is LP64. Native Windows uses LLP64. Source code must use
+the declared Windows types for interface records and pointer outputs. Do not
+replace `LONG*` or `DWORD*` with C `long*`.
+
+Variadic arguments require the exact type consumed by the callee. A formatter
+implemented in application C can read `%lu` with `va_arg(ap, unsigned long)`.
+When passing a `DWORD` to that formatter, cast it to `unsigned long`, or use a
+32-bit conversion and pass `unsigned int`. Pointer arguments after a wrongly
+typed integer can also be read from the wrong slot. The Wine CRT retains its
+Windows numeric type and format conventions, including 32-bit `%l` integer
+conversions. For cross-platform diagnostics, use `%u` with an explicit
+`unsigned int` cast for `DWORD`, and `%llu` with an `unsigned long long` cast
+for 64-bit integers. Custom formatters need their own source-level type audit.
+
+The runtime regression test checks the compiler data model, a variadic error
+record with adjacent integers and strings, fixed-width CRT output and a real
+system error message.
+
 The [patch maintenance guide](../patches/wine/README.md) records the small CRT
 platform hooks, independent varargs patch and Wine update procedure. SDK version
 queries live in `guest/version.c`, with shared constants in `guest/version.h`;

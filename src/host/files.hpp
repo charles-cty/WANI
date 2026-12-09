@@ -35,7 +35,7 @@ public:
     FileResult copy_range(const File& destination, std::uint64_t source_offset,
         std::uint64_t destination_offset, std::uint32_t length) const;
     FileResult information(wani_file_info& info) const;
-    std::uint32_t read_only_section(std::uint64_t bytes, Object& result) const;
+    std::uint32_t section(std::uint64_t bytes, bool writable, Object& result) const;
     std::uint32_t open_metadata(std::string_view path, File& result) const;
     FileResult stat(wani_file_stat& result) const;
     FileResult case_sensitivity(std::uint32_t& result) const;

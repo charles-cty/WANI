@@ -728,11 +728,11 @@ void Worker::console_events(std::uint64_t (&events)[2]) const
 {
     std::copy(std::begin(state_->console_handles), std::end(state_->console_handles), events);
 }
-std::uint32_t Worker::grant_read_only_section(const Object& section, std::uint64_t& worker_handle) const
+std::uint32_t Worker::grant_section(const Object& section, bool writable, std::uint64_t& worker_handle) const
 {
     HANDLE handle = nullptr;
     if (!DuplicateHandle(GetCurrentProcess(), NativeAccess::get(section), state_->child->process.get(),
-        &handle, SECTION_MAP_READ, FALSE, 0))
+        &handle, SECTION_MAP_READ | (writable ? SECTION_MAP_WRITE : 0), FALSE, 0))
         return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
     worker_handle = reinterpret_cast<std::uintptr_t>(handle);
     return WANI_STATUS_SUCCESS;

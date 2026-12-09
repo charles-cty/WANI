@@ -186,9 +186,9 @@ int main()
                 const auto file = files.open(0, std::string("I:/") + "private", WANI_OPEN_READ);
                 check(!file.status, "Broker cannot open private file");
                 wani::host::Object section;
-                const auto mapped = files.read_only_section(file.value, 0, WANI_VM_PAGE_BYTES, section);
+                const auto mapped = files.section(file.value, 0, WANI_VM_PAGE_BYTES, false, section);
                 check(!mapped.status && !files.close(file.value).status &&
-                    !worker.grant_read_only_section(section, request.section), "Cannot grant the private file section");
+                    !worker.grant_section(section, false, request.section), "Cannot grant the private file section");
             }
             ProbeResult result{};
             check(worker.send(&request, sizeof(request)) && worker.receive(&result, sizeof(result)) && worker.wait() == 0,

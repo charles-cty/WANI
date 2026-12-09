@@ -74,12 +74,19 @@ guest memory budget. The backing consumes this limit until its last
 view and handle close. Each mapped view also consumes the guest
 commitment budget while it is mapped.
 
-For a read-only file-backed section, the broker validates the file handle
-and requested extent. It creates a data section and duplicates only the
-map-read right into the worker. The worker receives the installed handle
+For a file-backed section, the broker validates the file handle and requested
+extent. Read-only and copy-on-write sections receive map-read authority.
+Shared writable sections require a read-write handle in a writable mount and
+receive map-read and map-write authority. Their full extent consumes write
+budget, including any file extension. The worker receives the installed handle
 and length over the channel, then assigns a guest section ID. The broker
 charges the grants cumulatively because a worker can retain views after
 the section handle closes.
+
+File section capacity, handle grants and VM views have separate limits. Closing
+a view releases its VM commitment. Closing a file section does not refund the
+broker's cumulative capacity or writable-extent charge. Shared stores remain
+visible across independent processes until each view is unmapped.
 
 The loader reserves a contiguous window for the module's linear-memory growth.
 `memory.size` reports the current size of that window in Wasm pages, including

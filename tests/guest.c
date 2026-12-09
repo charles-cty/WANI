@@ -156,8 +156,10 @@ uint32_t wani_main(void)
     if (wani_set_file_basic(metadata, &update) != WANI_STATUS_ACCESS_DENIED) return 68;
     if (wani_close(metadata)) return 66;
     metadata = 99;
-    if (wani_open_mode(0, "O:/share.bin", 12, WANI_CREATE_NEW | WANI_OPEN_SHARING |
-        WANI_OPEN_SHARE_WRITE, &metadata) != WANI_STATUS_INVALID_PARAMETER || metadata != 99) return 67;
+    if (wani_open_mode(0, "O:/share.bin", 12, WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE | WANI_OPEN_SHARING |
+        WANI_OPEN_SHARE_WRITE, &metadata) || metadata == 99) return 67;
+    if (wani_io_read(metadata, WANI_IO_AT, 0, data, 1, &count) != WANI_STATUS_ACCESS_DENIED ||
+        wani_close(metadata)) return 67;
     uint32_t disposable;
     if (wani_open_mode(0, "O:/basic.tmp", 12, WANI_CREATE_NEW | WANI_CREATE_DELETE_ON_CLOSE, &disposable)) return 69;
     update.attributes |= WANI_FILE_ATTR_NORMAL;

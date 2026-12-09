@@ -113,7 +113,7 @@ static void reparse_tests(const fs::path& root)
 
 static void share_tests(const fs::path& root)
 {
-    wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 2, 8);
+    wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 8, 8);
     const auto path = root / "input" / "nested" / "data";
     const auto open_for_update = [&] {
         return wani::UniqueHandle(CreateFileW(path.c_str(), FILE_WRITE_DATA | DELETE,
@@ -136,8 +136,26 @@ static void share_tests(const fs::path& root)
         "Share flags granted data write access");
 
     constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE | WANI_OPEN_SHARE_DELETE;
-    require(files.open(0, std::string("O:/") + "shared-output", WANI_CREATE_NEW | sharing).status ==
-        WANI_STATUS_INVALID_PARAMETER, "PAL create must enforce the output sharing policy");
+    const auto shared_output = files.open(0, "O:/shared-writers", WANI_CREATE_READ_WRITE | sharing);
+    require(!shared_output.status, "Cannot create a write-shared file");
+    const auto peer = files.open(0, "O:/shared-writers", WANI_CREATE_READ_WRITE | WANI_OPEN_EXISTING | sharing);
+    require(!peer.status, "Explicit write sharing blocked another writer");
+    require(!files.write(shared_output.value, 0, "ABCD", 4).status &&
+        !files.write(peer.value, 2, "xy", 2).status, "Shared writers cannot update the same file");
+    char bytes[4]{};
+    require(!files.read(shared_output.value, 0, bytes, sizeof(bytes)).status &&
+        !std::memcmp(bytes, "ABxy", sizeof(bytes)), "Shared writes are not visible to independent opens");
+    require(!files.lock_range(shared_output.value, 1, 1, WANI_LOCK_EXCLUSIVE).status &&
+        files.lock_range(peer.value, 1, 1, WANI_LOCK_EXCLUSIVE).status == 0xc0000055u,
+        "Independent writer did not conflict with the existing range lock");
+    require(!files.lock_range(peer.value, 2, 1, WANI_LOCK_EXCLUSIVE).status &&
+        !files.lock_range(peer.value, 2, 1, WANI_UNLOCK).status &&
+        !files.lock_range(shared_output.value, 1, 1, WANI_UNLOCK).status &&
+        !files.lock_range(peer.value, 1, 1, WANI_LOCK_EXCLUSIVE).status &&
+        !files.lock_range(peer.value, 1, 1, WANI_UNLOCK).status,
+        "Range lock release or adjacent range ownership failed");
+    require(!files.close(shared_output.value).status && !files.close(peer.value).status,
+        "Cannot close shared writers");
     const auto output = files.open(0, std::string("O:/") + "shared-output", WANI_CREATE_NEW);
     require(!output.status, "Cannot create a read-shared output");
     const auto output_path = root / "output" / "shared-output";
@@ -177,6 +195,55 @@ static void lock_tests(const fs::path& root)
     require(metadata.status == 0 &&
         files.lock_range(metadata.value, 4, 1, WANI_LOCK_SHARED).status == WANI_STATUS_ACCESS_DENIED,
         "Metadata-only handle locked a range");
+}
+
+static void writable_section_tests(const fs::path& root)
+{
+    constexpr auto page = WANI_VM_PAGE_BYTES;
+    constexpr auto sharing = WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE;
+    wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 8, 3 * page);
+    const auto file = files.open(0, "O:/mapped-output", WANI_CREATE_READ_WRITE | sharing);
+    const auto reader = files.open(0, "O:/mapped-output", WANI_OPEN_READ | sharing);
+    const auto input = files.open(0, "I:/nested/data", WANI_OPEN_READ);
+    const auto append = files.open(0, "O:/mapped-append", WANI_CREATE_READ_WRITE | WANI_CREATE_APPEND_ONLY);
+    require(!file.status && !reader.status && !input.status && !append.status, "Cannot open section fixtures");
+    wani::host::Object section;
+    require(files.section(reader.value, page, page, true, section).status == WANI_STATUS_ACCESS_DENIED &&
+        files.section(input.value, page, page, true, section).status == WANI_STATUS_ACCESS_DENIED &&
+        files.section(append.value, page, page, true, section).status == WANI_STATUS_ACCESS_DENIED,
+        "Writable mapping increased file authority");
+    require(files.section(file.value, page + 1, page, true, section).status == WANI_STATUS_QUOTA_EXCEEDED &&
+        files.section(file.value, 4 * page, 4 * page, true, section).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Writable mapping ignored capacity or write budget");
+    wani_file_info info{};
+    require(!files.query_file(file.value, WANI_FILE_BASIC, &info).status && !info.size,
+        "Rejected section grew the file");
+    require(!files.section(file.value, page + 1, 2 * page, true, section).status,
+        "Cannot create a writable file section");
+    require(!files.query_file(file.value, WANI_FILE_BASIC, &info).status && info.size == page + 1,
+        "Writable section did not extend the file to its requested size");
+    const auto handle = wani::host::NativeAccess::get(section);
+    auto* first = static_cast<unsigned char*>(MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, 0));
+    auto* second = static_cast<const unsigned char*>(MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0));
+    require(first && second, "Cannot map writable section aliases");
+    first[17] = 0xa7;
+    first[page] = 0x39;
+    require(second[17] == 0xa7 && second[page] == 0x39, "Mapped aliases do not share bytes");
+    auto* executable = MapViewOfFile(handle, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0);
+    if (executable) UnmapViewOfFile(executable);
+    require(!executable, "Writable section gained execute permission");
+    require(!files.close(file.value).status, "Cannot close mapped file");
+    section.reset();
+    first[18] = 0x81;
+    require(FlushViewOfFile(first, 0) && UnmapViewOfFile(first) && UnmapViewOfFile(second),
+        "Views did not survive file and section handle close");
+    unsigned char byte = 0;
+    require(!files.read(reader.value, 18, &byte, 1).status && byte == 0x81,
+        "Mapped store did not persist through file I/O");
+    const auto reopened = files.open(0, "O:/mapped-output", WANI_CREATE_READ_WRITE | WANI_OPEN_EXISTING | sharing);
+    require(!reopened.status &&
+        files.section(reopened.value, 2 * page, 2 * page, true, section).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Closing a writable section refunded its write exposure budget");
 }
 
 static void inheritance_tests(const fs::path& root)
@@ -461,6 +528,7 @@ int main()
         reparse_tests(root);
         share_tests(root);
         lock_tests(root);
+        writable_section_tests(root);
         inheritance_tests(root);
         allocation_tests(root);
         zero_range_tests(root);
@@ -618,13 +686,13 @@ int main()
             require(files.query_file(input.value, WANI_FILE_BASIC, &info).status == 0 && info.size == 8 && info.links > 0,
                 "Input metadata mismatch");
             wani::host::Object section;
-            require(files.read_only_section(input.value, 0, WANI_VM_PAGE_BYTES - 1, section).status ==
+            require(files.section(input.value, 0, WANI_VM_PAGE_BYTES - 1, false, section).status ==
                 WANI_STATUS_QUOTA_EXCEEDED, "File section accepted a partial page of quota");
-            require(files.read_only_section(input.value, info.size + 1, WANI_VM_PAGE_BYTES, section).status ==
+            require(files.section(input.value, info.size + 1, WANI_VM_PAGE_BYTES, false, section).status ==
                 WANI_STATUS_INVALID_PARAMETER, "File section grew the source");
-            require(files.read_only_section(output.value, 0, WANI_VM_PAGE_BYTES, section).status ==
+            require(files.section(output.value, 0, WANI_VM_PAGE_BYTES, false, section).status ==
                 WANI_STATUS_ACCESS_DENIED, "Write-only output acquired read mapping authority");
-            const auto mapped = files.read_only_section(input.value, 3, WANI_VM_PAGE_BYTES, section);
+            const auto mapped = files.section(input.value, 3, WANI_VM_PAGE_BYTES, false, section);
             require(mapped.status == 0 && mapped.value == 3, "Read-only file section failed");
             const auto native_section = wani::host::NativeAccess::get(section);
             auto* view = MapViewOfFile(native_section, FILE_MAP_READ, 0, 0, 0);
@@ -671,7 +739,7 @@ int main()
         ++request.offset;
         require(!wani::valid_request(request, 1), "Excessive file section request accepted");
         request.offset = 0;
-        request.flags = 1;
+        request.flags = 2;
         require(!wani::valid_request(request, 1), "File section request accepted authority flags");
         request.flags = 0;
         require(!wani::valid_request(request, 2), "Wrong sequence accepted");

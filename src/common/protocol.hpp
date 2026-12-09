@@ -9,7 +9,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 17;
+constexpr std::uint32_t transport_version = 18;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -49,6 +49,7 @@ static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_u
 
 // Fixed-width, little-endian records. Requests carry only guest object IDs.
 // A file_section response transfers a handle already installed in the worker.
+constexpr std::uint32_t file_section_write = 1;
 struct FileSectionGrant {
     std::uint64_t bytes;
     std::uint64_t worker_handle;
@@ -175,9 +176,12 @@ inline bool valid_open_mode(std::uint32_t open_mode)
             (!sharing || (sharing & WANI_OPEN_SHARING));
     }
     case WANI_CREATE_NEW:
-    case WANI_CREATE_READ_WRITE:
-        return !(flags & WANI_OPEN_SHARE_FLAGS) && disposition <= WANI_TRUNCATE_EXISTING &&
+    case WANI_CREATE_READ_WRITE: {
+        const auto sharing = flags & WANI_OPEN_SHARE_FLAGS;
+        return (!sharing || ((sharing & WANI_OPEN_SHARING) && !(flags & WANI_CREATE_NO_SHARING))) &&
+            disposition <= WANI_TRUNCATE_EXISTING &&
             (disposition < WANI_OVERWRITE_EXISTING || !(flags & WANI_CREATE_APPEND_ONLY));
+    }
     case WANI_OPEN_DELETE_FILE:
         return !(flags & ~WANI_CREATE_DELETE_ON_CLOSE);
     case WANI_OPEN_DELETE_DIRECTORY:
@@ -309,7 +313,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::file_reopen:
         return request.offset == 0 && request.length == 0 && valid_reopen_mode(request.flags);
     case Operation::file_section:
-        return request.flags == 0 && request.length == 0 && request.offset <= WANI_MAX_MEMORY_BYTES;
+        return !(request.flags & ~file_section_write) && request.length == 0 && request.offset <= WANI_MAX_MEMORY_BYTES;
     case Operation::file_copy_range:
         return request.offset <= INT64_MAX && request.length == sizeof(FileCopyRange);
     case Operation::path_info:

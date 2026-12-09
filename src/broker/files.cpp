@@ -399,8 +399,8 @@ FileResult Files::read(std::uint32_t id, std::uint64_t offset, void* buffer, std
     return found->second.opened->file.read(offset, buffer, length);
 }
 
-FileResult Files::read_only_section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
-    host::Object& section) const
+FileResult Files::section(std::uint32_t id, std::uint64_t requested, std::uint32_t available,
+    bool writable, host::Object& section)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto found = files_.find(id);
@@ -408,18 +408,25 @@ FileResult Files::read_only_section(std::uint32_t id, std::uint64_t requested, s
     auto object_lock = lock_open(found->second.opened);
     const auto& entry = found->second;
     if (entry.mode != WANI_OPEN_READ && entry.mode != WANI_CREATE_READ_WRITE) return {WANI_STATUS_ACCESS_DENIED};
+    if (writable && (entry.mode != WANI_CREATE_READ_WRITE || entry.append_only ||
+        !mounts_[entry.mount].writable)) return {WANI_STATUS_ACCESS_DENIED};
     if (entry.opened->stream >= 0) {
-        if (entry.opened->stream != 0) return {WANI_STATUS_ACCESS_DENIED};
+        if (entry.opened->stream != 0 || writable) return {WANI_STATUS_ACCESS_DENIED};
         return host::stdin_read_only_section(redirected_, requested, available, section);
     }
     const auto& file = entry.opened->file;
     wani_file_info info{};
     if (const auto queried = file.information(info); queried.status) return queried;
     const auto bytes = requested ? requested : info.size;
-    if (!bytes || bytes > info.size) return {WANI_STATUS_INVALID_PARAMETER};
+    if (!bytes || (!writable && bytes > info.size)) return {WANI_STATUS_INVALID_PARAMETER};
     constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
     if (bytes > (available & ~mask)) return {WANI_STATUS_QUOTA_EXCEEDED};
-    const auto status = file.read_only_section(bytes, section);
+    // Mapped stores bypass broker writes. Charge the complete writable extent
+    // once per grant and retain that charge after views and handles close.
+    if (writable && (bytes > max_file_bytes_ || bytes > write_budget_)) return {WANI_STATUS_QUOTA_EXCEEDED};
+    if (writable && info.links != 1) return {WANI_STATUS_ACCESS_DENIED};
+    const auto status = file.section(bytes, writable, section);
+    if (!status && writable) write_budget_ -= bytes;
     return {status, status ? 0 : static_cast<std::uint32_t>(bytes)};
 }
 
@@ -437,7 +444,8 @@ FileResult Files::write(std::uint32_t id, std::uint64_t offset, const void* buff
     if (!length) return {};
     const auto& file = found->second.opened->file;
     if (found->second.append_only) {
-        // Charge against the actual append offset. The open excludes other writers.
+        // Charge against the observed append offset. The native append-only
+        // handle prevents an intervening writer from turning this into an overwrite.
         wani_file_info info{};
         if (const auto queried = file.information(info); queried.status) return queried;
         if (offset != info.size) return {WANI_STATUS_ACCESS_DENIED};
