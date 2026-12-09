@@ -7,6 +7,7 @@
 #include <math.h>
 #include <process.h>
 #include <signal.h>
+_Static_assert(sizeof(sig_atomic_t) == sizeof(int), "Signal atomic type must use the Windows int width");
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>

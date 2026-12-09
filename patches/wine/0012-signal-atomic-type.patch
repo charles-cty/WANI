@@ -1,0 +1,8 @@
+diff --git a/include/msvcrt/signal.h b/include/msvcrt/signal.h
+--- a/include/msvcrt/signal.h
++++ b/include/msvcrt/signal.h
+@@ -37,3 +37,4 @@
+ typedef void (__cdecl *__sighandler_t)(int);
++typedef int sig_atomic_t;
+ 
+ #define SIG_DFL ((__sighandler_t)0)
