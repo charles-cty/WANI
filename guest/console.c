@@ -104,7 +104,7 @@ void wani_console_shutdown(void)
     }
     wani_console_ready();
     if (wani_event_stop()) __builtin_trap();
-    if (control_thread && control_thread != wani_thread_id()) {
+    if (control_thread && control_thread != GetCurrentThreadId()) {
         uint32_t code;
         if (wani_thread_join(control_thread, &code)) __builtin_trap();
     }

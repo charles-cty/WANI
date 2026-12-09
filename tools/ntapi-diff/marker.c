@@ -8,7 +8,9 @@ static void emit_record(uint32_t event, uint32_t status, char kind)
 {
     static const char hex[] = "0123456789abcdef";
     char line[] = "\036WANI-NT 00000000 00000000 00000000!M\n";
-    const uint32_t fields[] = {wani_thread_id(), event, status};
+    uint32_t thread;
+    if (wani_thread_id(&thread)) __builtin_trap();
+    const uint32_t fields[] = {thread, event, status};
     for (unsigned field = 0; field < 3; ++field) {
         for (unsigned digit = 0; digit < 8; ++digit)
             line[9 + field * 9 + digit] = hex[(fields[field] >> (28 - 4 * digit)) & 15u];

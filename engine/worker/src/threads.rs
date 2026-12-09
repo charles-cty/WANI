@@ -619,8 +619,15 @@ pub(crate) fn link(
             return Ok(true);
         }
         "thread_id" => {
-            linker.func_wrap("wani_v6", name, |caller: Caller<'_, Session>| {
-                caller.data().thread_id
+            let ty = FuncType::new(linker.engine(), [pointer()], [ValType::I32]);
+            linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                #[cfg(feature = "standard")]
+                let mut caller = caller;
+                #[cfg(feature = "standard")]
+                let _binding = crate::memory::bind_caller(space, &mut caller)?;
+                write_u32(space, address(&args[0]) as usize, caller.data().thread_id)?;
+                results[0] = Val::I32(0);
+                Ok(())
             })?;
             return Ok(true);
         }

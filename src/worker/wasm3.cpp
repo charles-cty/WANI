@@ -25,6 +25,14 @@ const char* fixed_result(wani::host::GuestVm&, const std::uint64_t*, std::uint32
     return nullptr;
 }
 
+const char* thread_id(wani::host::GuestVm& vm, const std::uint64_t* words, std::uint32_t& result)
+{
+    const std::uint32_t id = 1;
+    if (vm.write(words[0], &id, sizeof(id)) < 0) return "WANI: invalid guest memory";
+    result = WANI_STATUS_SUCCESS;
+    return nullptr;
+}
+
 const char* thread_stack_bounds(wani::host::GuestVm& vm, const std::uint64_t* words, std::uint32_t&)
 {
     const wani_stack_bounds bounds{};
@@ -43,7 +51,7 @@ const WaniImport* lookup_import(const char* name, WaniImportLookup find_import)
         const char* name;
         WaniImport binding;
     } imports[]{
-        {"thread_id", {"i", fixed_result<1>}},
+        {"thread_id", {"ip", thread_id}},
         {"thread_stack_bounds", {"vp", thread_stack_bounds}},
         {"thread_wait", {"iiiI", thread_wait}},
         {"thread_close", {"ii", fixed_result<WANI_STATUS_INVALID_HANDLE>}},

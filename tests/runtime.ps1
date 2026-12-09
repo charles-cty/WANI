@@ -94,6 +94,8 @@ try {
     }
     Invoke-Wani bad_pointer.wasm $false
     Invoke-Wani bad_pointer64.wasm $false -ExpectedError 'invalid guest memory'
+    Invoke-Wani bad_thread_id_pointer.wasm $false -ExpectedError 'out of bounds memory access'
+    Invoke-Wani bad_thread_id_pointer64.wasm $false -ExpectedError 'out of bounds memory access'
     Invoke-Wani bad_info_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_directory_pointer.wasm $false -ExpectedError 'invalid guest memory'
     Invoke-Wani bad_random_pointer.wasm $false -ExpectedError 'invalid guest memory'

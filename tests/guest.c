@@ -55,6 +55,9 @@ uint32_t wani_main(void)
         (uintptr_t)((UINT64_C(1) << 32) + (uintptr_t)"input.bin") : UINTPTR_MAX;
     wani_open_mode(0, (const char*)invalid, 9, 1, &handle);
     return 0; /* A missing trap must fail the host integration assertion. */
+#elif defined(WANI_TEST_BAD_THREAD_ID_POINTER)
+    wani_thread_id((uint32_t*)UINTPTR_MAX);
+    return 0;
 #elif defined(WANI_TEST_BAD_INFO_POINTER)
     const size_t end = __builtin_wasm_memory_size(0) * WANI_PAGE_BYTES;
     wani_io_query(0, WANI_QUERY_FILE, WANI_FILE_STAT, (void*)(uintptr_t)(end - sizeof(wani_file_stat) + 1));
@@ -72,6 +75,8 @@ uint32_t wani_main(void)
     volatile uint32_t* counter = (volatile uint32_t*)data;
     for (;;) ++*counter;
 #else
+    uint32_t thread_id = 0;
+    if (wani_thread_id(&thread_id) || thread_id != 1) return 100;
     uint32_t first = 0, second = 0, count = 123;
     if (wani_open_mode(0, "I:/../secret", 12, 1, &first) == 0) return 1;
     if (wani_open_mode(0, "I:/input.bin", 12, 2, &first) != WANI_STATUS_ACCESS_DENIED) return 2;

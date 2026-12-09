@@ -121,7 +121,7 @@ static PrivateHeap** find_private_heap(HANDLE heap)
  * only during an operation, so another heap can still make progress. */
 static void await_heap_access(HANDLE heap)
 {
-    const uint32_t self = wani_thread_id();
+    const uint32_t self = GetCurrentThreadId();
     for (;;) {
         const PrivateHeap* private = heap == process_heap ? NULL : *find_private_heap(heap);
         const uint32_t owner = private ? private->lock_owner : heap == process_heap ? process_heap_owner : 0;
@@ -583,8 +583,8 @@ BOOLEAN WINAPI RtlLockHeap(HANDLE heap)
     ULONG* count = private ? &private->explicit_locks : &process_heap_locks;
     if (*count == UINT32_MAX) __builtin_trap();
     ++*count;
-    if (private) private->lock_owner = wani_thread_id();
-    else process_heap_owner = wani_thread_id();
+    if (private) private->lock_owner = GetCurrentThreadId();
+    else process_heap_owner = GetCurrentThreadId();
     return TRUE;
 }
 
@@ -618,7 +618,7 @@ BOOLEAN WINAPI RtlUnlockHeap(HANDLE heap)
     if (heap != process_heap && !private) return FALSE;
     ULONG* count = private ? &private->explicit_locks : &process_heap_locks;
     uint32_t* owner = private ? &private->lock_owner : &process_heap_owner;
-    if (!*count || *owner != wani_thread_id()) return FALSE;
+    if (!*count || *owner != GetCurrentThreadId()) return FALSE;
     if (!--*count) {
         *owner = 0;
         __atomic_add_fetch(&heap_generation, 1, __ATOMIC_RELEASE);
@@ -670,7 +670,7 @@ NTSTATUS WINAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* section)
 
 BOOL WINAPI RtlTryEnterCriticalSection(RTL_CRITICAL_SECTION* section)
 {
-    const HANDLE self = (HANDLE)(uintptr_t)wani_thread_id();
+    const HANDLE self = (HANDLE)(uintptr_t)GetCurrentThreadId();
     if (__atomic_load_n(&section->OwningThread, __ATOMIC_RELAXED) != self) {
         LONG unlocked = -1;
         if (!__atomic_compare_exchange_n(&section->LockCount, &unlocked, 0, FALSE,
@@ -688,14 +688,14 @@ NTSTATUS WINAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION* section)
         while (__atomic_exchange_n(&section->LockCount, contended, __ATOMIC_ACQUIRE) != -1) {
             if (RtlWaitOnAddress(&section->LockCount, &contended, sizeof(contended), NULL)) __builtin_trap();
         }
-        __atomic_store_n(&section->OwningThread, (HANDLE)(uintptr_t)wani_thread_id(), __ATOMIC_RELAXED);
+        __atomic_store_n(&section->OwningThread, (HANDLE)(uintptr_t)GetCurrentThreadId(), __ATOMIC_RELAXED);
         section->RecursionCount = 1;
     }
     return STATUS_SUCCESS;
 }
 NTSTATUS WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION* section)
 {
-    if (__atomic_load_n(&section->OwningThread, __ATOMIC_RELAXED) != (HANDLE)(uintptr_t)wani_thread_id())
+    if (__atomic_load_n(&section->OwningThread, __ATOMIC_RELAXED) != (HANDLE)(uintptr_t)GetCurrentThreadId())
         __builtin_trap();
     if (!--section->RecursionCount) {
         __atomic_store_n(&section->OwningThread, NULL, __ATOMIC_RELAXED);

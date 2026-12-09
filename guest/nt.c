@@ -361,7 +361,7 @@ TEB* WINAPI NtCurrentTeb(void)
         uint32_t id;
         if (wani_process_id(&id)) __builtin_trap();
         thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
-        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)wani_thread_id();
+        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)GetCurrentThreadId();
         thread_environment.Peb = &process_environment;
         thread_environment.Tib.Self = &thread_environment.Tib;
         wani_stack_bounds stack;
@@ -2407,7 +2407,7 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
     case WANI_OBJECT_MUTANT: {
-        const wani_object_request request = {WANI_MUTANT_CLOSE, object->id, wani_thread_id(), 0, 0};
+        const wani_object_request request = {WANI_MUTANT_CLOSE, object->id, GetCurrentThreadId(), 0, 0};
         wani_object_state state;
         status = wani_object_service(&request, sizeof(request), &state);
         break;
@@ -2497,7 +2497,7 @@ static NTSTATUS open_mutant(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
         return STATUS_NO_MEMORY;
     }
     const ULONG flags = attributes ? attributes->Attributes : 0;
-    const wani_object_request request = {create ? WANI_MUTANT_CREATE : WANI_MUTANT_OPEN, 0, wani_thread_id(),
+    const wani_object_request request = {create ? WANI_MUTANT_CREATE : WANI_MUTANT_OPEN, 0, GetCurrentThreadId(),
         !!(flags & OBJ_CASE_INSENSITIVE) | (create && (flags & OBJ_OPENIF) ? 2u : 0u) |
         (create && initial_owner ? 4u : 0u), name.Length};
     memcpy(data, &request, sizeof(request));
@@ -2508,7 +2508,7 @@ static NTSTATUS open_mutant(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     if (status) { RtlFreeHeap(GetProcessHeap(), 0, object); return status; }
     for (unsigned i = 0; i < ARRAYSIZE(handles); ++i) {
         if (handles[i].object && handles[i].object->type == WANI_OBJECT_MUTANT && handles[i].object->id == state.object) {
-            const wani_object_request close = {WANI_MUTANT_CLOSE, state.object, wani_thread_id(), 0, 0};
+            const wani_object_request close = {WANI_MUTANT_CLOSE, state.object, GetCurrentThreadId(), 0, 0};
             wani_object_state ignored;
             if (wani_object_service(&close, sizeof(close), &ignored)) __builtin_trap();
             RtlFreeHeap(GetProcessHeap(), 0, object);
@@ -2541,7 +2541,7 @@ NTSTATUS WINAPI NtReleaseMutant(HANDLE handle, LONG* previous)
     uint32_t id;
     NTSTATUS status = wani_object_id(handle, WANI_OBJECT_MUTANT, 0, &id);
     if (status) return status;
-    const wani_object_request request = {WANI_MUTANT_RELEASE, id, wani_thread_id(), 0, 0};
+    const wani_object_request request = {WANI_MUTANT_RELEASE, id, GetCurrentThreadId(), 0, 0};
     wani_object_state state;
     status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
     if (!status && previous) *previous = (LONG)state.count;
@@ -2558,7 +2558,7 @@ NTSTATUS WINAPI NtQueryMutant(HANDLE handle, MUTANT_INFORMATION_CLASS kind, void
     uint32_t id;
     NTSTATUS status = wani_object_id(handle, WANI_OBJECT_MUTANT, MUTANT_QUERY_STATE, &id);
     if (status) return status;
-    const wani_object_request request = {WANI_MUTANT_QUERY, id, wani_thread_id(), 0, 0};
+    const wani_object_request request = {WANI_MUTANT_QUERY, id, GetCurrentThreadId(), 0, 0};
     wani_object_state state;
     status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
     if (!status) {
@@ -2594,7 +2594,7 @@ static NTSTATUS wait_mutant(HANDLE handle, const LARGE_INTEGER* timeout)
     ++object->references;
     RtlLeaveCriticalSection(&handles_lock);
     NTSTATUS status;
-    const wani_object_request request = {WANI_MUTANT_ACQUIRE, object->id, wani_thread_id(), 0, 0};
+    const wani_object_request request = {WANI_MUTANT_ACQUIRE, object->id, GetCurrentThreadId(), 0, 0};
     for (;;) {
         wani_object_state state;
         status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);

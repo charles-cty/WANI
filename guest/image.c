@@ -48,15 +48,15 @@ NTSTATUS WINAPI LdrLockLoaderLock(ULONG flags, ULONG* disposition, ULONG_PTR* co
             return STATUS_SUCCESS;
         }
     } else RtlEnterCriticalSection(&loader_lock);
-    *cookie = wani_thread_id();
+    *cookie = GetCurrentThreadId();
     if (disposition) *disposition = 1;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI LdrUnlockLoaderLock(ULONG flags, ULONG_PTR cookie)
 {
-    if ((flags & ~1u) || cookie != wani_thread_id() ||
-        loader_lock.OwningThread != ULongToHandle(wani_thread_id())) return STATUS_INVALID_PARAMETER;
+    if ((flags & ~1u) || cookie != GetCurrentThreadId() ||
+        loader_lock.OwningThread != ULongToHandle(GetCurrentThreadId())) return STATUS_INVALID_PARAMETER;
     return RtlLeaveCriticalSection(&loader_lock);
 }
 

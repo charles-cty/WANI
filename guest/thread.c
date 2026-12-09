@@ -71,7 +71,9 @@ void* WINAPI TlsGetValue(DWORD index)
 
 DWORD WINAPI GetCurrentThreadId(void)
 {
-    return wani_thread_id();
+    uint32_t id;
+    if (wani_thread_id(&id)) __builtin_trap();
+    return id;
 }
 
 HANDLE WINAPI GetCurrentThread(void)
@@ -93,7 +95,7 @@ uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
 {
     LPTHREAD_START_ROUTINE entry = (LPTHREAD_START_ROUTINE)(uintptr_t)function;
     const uint32_t result = entry((void*)argument);
-    wani_abandon_thread_objects(wani_thread_id());
+    wani_abandon_thread_objects(GetCurrentThreadId());
     RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     return result;
@@ -158,7 +160,7 @@ NTSTATUS WINAPI NtResumeThread(HANDLE handle, ULONG* previous)
     NTSTATUS status = handle == NtCurrentThread() ? STATUS_SUCCESS :
         wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_SUSPEND_RESUME, &id);
     if (status) return status;
-    if (handle == NtCurrentThread()) id = wani_thread_id();
+    if (handle == NtCurrentThread()) id = GetCurrentThreadId();
     status = (NTSTATUS)wani_thread_resume(id, &count);
     if (!status && previous) *previous = count;
     return status;
@@ -211,7 +213,7 @@ HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stack_size, L
 
 void WINAPI ExitThread(DWORD code)
 {
-    wani_abandon_thread_objects(wani_thread_id());
+    wani_abandon_thread_objects(GetCurrentThreadId());
     RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     wani_thread_exit(code);
@@ -221,7 +223,7 @@ void WINAPI ExitThread(DWORD code)
 static NTSTATUS thread_exit_status(HANDLE handle, uint32_t* id, uint32_t* code)
 {
     if (handle == NtCurrentThread()) {
-        *id = wani_thread_id();
+        *id = GetCurrentThreadId();
         *code = STILL_ACTIVE;
         return STATUS_SUCCESS;
     }
