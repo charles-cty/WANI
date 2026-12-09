@@ -24,6 +24,7 @@ use wasmtime::{
 #[cfg_attr(feature = "native", path = "../../config.rs")]
 #[cfg_attr(feature = "standard", path = "../../standard_config.rs")]
 mod config;
+mod fuel;
 #[cfg_attr(feature = "standard", path = "standard_memory.rs")]
 mod memory;
 mod threads;
@@ -108,6 +109,7 @@ struct Session {
     thread_id: u32,
     stack: Option<threads::StackBounds>,
     threads: Option<Arc<threads::ThreadGroup>>,
+    fuel: Option<Arc<fuel::Fuel>>,
     translated: alloc::collections::BTreeMap<u64, alloc::vec::Vec<wasmtime::Func>>,
 }
 
@@ -191,6 +193,7 @@ fn link_imports(
         let creates_process = name == "process_spawn";
         let exits_process = name == "process_exit";
         linker.func_new("wani_v6", name, ty, move |mut _caller, params, results| {
+            fuel::Fuel::publish(&_caller)?;
             #[cfg(feature = "standard")]
             let _binding = memory::bind_caller(space, &mut _caller)?;
             let mut words = [0u64; 7];
@@ -204,8 +207,11 @@ fn link_imports(
             let mut result = 0;
             if creates_process {
                 if let Some(group) = _caller.data().threads.clone() {
-                    let fuel = _caller.get_fuel()?;
-                    _caller.set_fuel(fuel + group.reclaim_finished())?;
+                    let fuel = _caller.data().fuel.clone().unwrap();
+                    fuel.transfer(&mut _caller, |accounts, caller| {
+                        let unused = group.reclaim_finished(accounts);
+                        caller.set_fuel(caller.get_fuel()? + unused)
+                    })?;
                 }
             }
             let child_fuel = if creates_process {
@@ -218,8 +224,14 @@ fn link_imports(
             }
             let vm = core::ptr::with_exposed_provenance_mut(vm);
             if exits_process {
+                let fuel = _caller.data().fuel.clone().unwrap();
+                let unused = fuel.exit(
+                    _caller.engine(),
+                    _caller.data().thread_id,
+                    _caller.get_fuel()?,
+                );
                 wasmtime::ensure!(
-                    unsafe { wani_report_fuel(_caller.get_fuel()?) },
+                    unsafe { wani_report_fuel(unused) },
                     "invalid remaining process fuel"
                 );
             }
@@ -256,6 +268,7 @@ fn new_store(
             thread_id,
             stack: None,
             threads: None,
+            fuel: None,
             translated: alloc::collections::BTreeMap::new(),
         },
     )?;
@@ -364,6 +377,9 @@ fn execute(
     if let Some(reserved) = control_fuel {
         store.set_fuel(fuel - reserved)?;
     }
+    let fuel_accounts = fuel::Fuel::new(fuel, control_fuel);
+    store.data_mut().fuel = Some(fuel_accounts.clone());
+    fuel_accounts.install(&mut store);
     if spawns_threads {
         let has_shared_import = module.imports().any(|import| {
             import.module() == "wani_v6"
@@ -403,11 +419,14 @@ fn execute(
                 space,
                 address_bits,
                 tls,
-                control_fuel,
+                fuel_accounts.clone(),
             )));
         }
         main.call(&mut store, ()).map(|code| code as u32)
     })();
+    if fuel_accounts.stopping() {
+        threads::await_process_exit();
+    }
     if store.data().thread_exit_code.is_none()
         && store
             .data()
@@ -424,8 +443,9 @@ fn execute(
         group.finish()?;
     }
     if result.is_ok() || store.data().thread_exit_code.is_some() {
+        let unused = fuel_accounts.exit(&engine, 1, store.get_fuel()?);
         wasmtime::ensure!(
-            unsafe { wani_report_fuel(store.get_fuel()?) },
+            unsafe { wani_report_fuel(unused) },
             "invalid remaining process fuel"
         );
     }

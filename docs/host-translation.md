@@ -46,7 +46,10 @@ Transport version 17 supplies the package SDK ABI to the worker. The
 Zero denotes a loose module with no package ABI requirement. A package requires
 a nonzero value. The application compares it with its compiled catalog before
 guest initialization and checks the linked SDK separately. Native engine
-configuration identity is `wani-native64-3`.
+configuration identity is `wani-native64-4`. The standard wasm32 configuration
+identity is `wani-standard32-3`. Both configurations enable epoch checks for
+process exit. Cached artifacts use these execution settings; the guest import
+ABI remains `wani_v6`.
 
 ## Registration ABI
 

@@ -54,9 +54,21 @@ only reported unused fuel. The broker rejects duplicate and excessive reports.
 Completed closed guest threads return their remaining fuel before a later
 thread or process spawn, so detached thread cleanup does not drain the caller's
 execution allowance on each iteration.
+An orderly process exit stops further guest execution and reports the calling
+Store, completed threads, suspended threads, threads in WANI host calls, and
+any unused control-thread reservation. Fuel transfers and publication share
+one account lock. Repeated waits collect a balance once. Concurrent exit
+requests have one reporter. Epoch interruption stops threads in pure guest
+computation. Such interrupted threads do not refund a balance: the engine can
+keep its latest fuel counter in a machine register. Traps, deadlines and forced
+termination also do not refund unverified execution fuel.
 Failed creation refunds its reservation, including fuel. Unused write capacity
 returns conservatively; exceptional termination does not refund an unverified
 remaining amount.
+
+Each process report record includes `execution_fuel`, `unused_fuel`, and
+`fuel_reported`. These fields describe the execution grant and its verified
+refund. The descendant pool remains separate.
 
 Two compilation operations can run concurrently. A queued operation checks
 cancellation while waiting. `--host-memory-mib` sets the outer native Job's

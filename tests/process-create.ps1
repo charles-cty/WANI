@@ -19,6 +19,52 @@ try {
         & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --cache-dir "$root\repeat-cache-$parent" --memory-mib 128 --gas 1000000000 --timeout-ms 120000 -- repeat
         foreach ($child in @(32, 64)) {
             "PROCESS`t$parent`t$child"
+            $fuelReport = "$root\fuel-$parent-$child.json"
+            & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 128 --gas 1000000000 --timeout-ms 120000 --process-report $fuelReport -- fuel-repeat "C:\process-create$child.wasm"
+            $accounting = Get-Content -LiteralPath $fuelReport -Raw | ConvertFrom-Json
+            $children = @($accounting.processes | Where-Object parent -ne 0)
+            if ($accounting.live -ne 0 -or $accounting.host_active_processes -ne 0 -or $children.Count -ne 100) {
+                throw 'Repeated threaded children did not complete and release their workers.'
+            }
+            foreach ($record in $children) {
+                if ($record.exit_code -ne 7 -or !$record.fuel_reported -or
+                    $record.unused_fuel -le 0 -or $record.unused_fuel -gt $record.execution_fuel) {
+                    throw 'Threaded process fuel report is missing or exceeds its execution grant.'
+                }
+            }
+            # Suspended Stores execute no guest instructions. Their balances must
+            # return with the main Store instead of losing half of each grant.
+            foreach ($iteration in 4..99 | Where-Object { $_ % 5 -eq 4 }) {
+                $record = $children[$iteration]
+                if ($record.execution_fuel - $record.unused_fuel -gt 2000000) {
+                    throw "A suspended thread lost unused process fuel: $($record.execution_fuel), $($record.unused_fuel)."
+                }
+            }
+            # Blocked, computing, child exit, two competing exits, and four
+            # competing exits. Scheduling can interrupt an unpublished Store;
+            # these cases check exit and accounting bounds independently.
+            foreach ($mode in @(4, 5, 6, 7, 9)) {
+                $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
+                $start.UseShellExecute = $false
+                $start.RedirectStandardError = $true
+                foreach ($argument in @('run', "$root\process-create$child.wasm", '--gas', '1000000000',
+                    '--timeout-ms', '20000', '--process-report', "$root\compute-fuel.json", '--', 'fuel-child', "$mode")) {
+                    $start.ArgumentList.Add($argument)
+                }
+                $process = [Diagnostics.Process]::Start($start)
+                try {
+                    $diagnostic = $process.StandardError.ReadToEndAsync()
+                    if (!$process.WaitForExit(10000)) { $process.Kill($true); throw 'Process exit waited for a computing thread.' }
+                    if ($process.ExitCode -ne 7 -or $diagnostic.GetAwaiter().GetResult()) {
+                        throw 'Process exit during guest computation failed.'
+                    }
+                    $report = Get-Content -LiteralPath "$root\compute-fuel.json" -Raw | ConvertFrom-Json
+                    $record = $report.processes[0]
+                    if (!$record.fuel_reported -or $record.unused_fuel -le 0 -or $record.unused_fuel -gt $record.execution_fuel) {
+                        throw 'Process exit during guest computation reported invalid fuel.'
+                    }
+                } finally { $process.Dispose() }
+            }
             & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 128 --gas 50000000000 --timeout-ms 60000 -- pipe-family "C:\process-create$child.wasm"
             Remove-Item -LiteralPath "$root\output\child-result.bin" -Force -ErrorAction SilentlyContinue
             & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 64 --gas 50000000000 --timeout-ms 60000 -- "C:\child-process$child.wasm"
@@ -74,7 +120,7 @@ try {
             $start.UseShellExecute = $false
             $start.RedirectStandardError = $true
             foreach ($argument in @('run', "$root\process-create$parent.wasm", '--memory-mib', '64',
-                '--gas', '50000000000', '--timeout-ms', '20000', '--', $mode)) {
+                '--gas', '50000000000', '--timeout-ms', '20000', '--process-report', "$root\trap-fuel.json", '--', $mode)) {
                 $start.ArgumentList.Add($argument)
             }
             $process = [Diagnostics.Process]::Start($start)
@@ -84,6 +130,11 @@ try {
                 $message = $diagnostic.GetAwaiter().GetResult()
                 if ($process.ExitCode -ne 1 -or $message -notmatch 'unreachable' -or $message -match 'deadline exceeded') {
                     throw "Guest trap diagnostic differs: $parent, $mode, $message"
+                }
+                $report = Get-Content -LiteralPath "$root\trap-fuel.json" -Raw | ConvertFrom-Json
+                $record = @($report.processes | Where-Object parent -eq 0)
+                if ($record.Count -ne 1 -or $record[0].fuel_reported -or $record[0].unused_fuel -ne 0) {
+                    throw 'An unexpected trap refunded unverified execution fuel.'
                 }
             } finally { $process.Dispose() }
         }

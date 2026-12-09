@@ -127,6 +127,7 @@ pub(super) fn link(
         "translate",
         ty,
         move |mut caller, params, results| {
+            crate::fuel::Fuel::publish(&caller)?;
             wasmtime::ensure!(
                 params.len() == 3 && results.len() == 1,
                 "invalid translation import signature"

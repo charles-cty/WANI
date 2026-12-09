@@ -148,6 +148,13 @@ until it exits. A raw `wani_main` return waits for outstanding
 threads under the broker deadline. The C SDK exits the process when C `main`
 returns. A process exit request from any thread
 reports the exit code to the broker and terminates the worker.
+Before termination, the runtime prevents further Wasm entry and uses epoch
+checks to stop computation in other Stores. It reports verified unused fuel
+from the process account ledger. A running Store interrupted at an engine
+checkpoint refunds zero because its current counter may be register-local.
+Blocked WANI host calls, completed and suspended threads can refund their
+published balances. Forced termination and unexpected traps do not refund
+unverified fuel.
 
 ## Faults
 

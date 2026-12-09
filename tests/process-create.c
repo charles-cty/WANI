@@ -9,7 +9,88 @@
 
 static BOOL expect_rejected;
 static volatile LONG trap_thread_ready;
+static volatile LONG fuel_threads_ready;
+static volatile LONG fuel_start_exit;
 static DWORD WINAPI heap_wait_thread(void* context);
+
+enum FuelMode {
+    FUEL_RETURN,
+    FUEL_EXIT_THREAD,
+    FUEL_WAIT_TWICE,
+    FUEL_WAIT_AND_CLOSE,
+    FUEL_BLOCKED,
+    FUEL_COMPUTING,
+    FUEL_CHILD_EXIT,
+    FUEL_CONCURRENT_EXIT,
+    FUEL_SUSPENDED,
+    FUEL_MANY_EXITS
+};
+
+static DWORD WINAPI fuel_thread(void* context)
+{
+    const unsigned mode = (unsigned)(uintptr_t)context;
+    InterlockedIncrement(&fuel_threads_ready);
+    if (mode == 0) return 41;
+    if (mode == 1) ExitThread(43);
+    if (mode == 2) { Sleep(INFINITE); return 45; }
+    if (mode == 3) { volatile unsigned value = 0; for (;;) ++value; }
+    while (!fuel_start_exit) SwitchToThread();
+    ExitProcess(7);
+}
+
+static int fuel_child(unsigned mode)
+{
+    if (mode == FUEL_SUSPENDED) {
+        CHECK(CreateThread(NULL, 0, fuel_thread, (void*)(uintptr_t)3, CREATE_SUSPENDED, NULL));
+        return 7;
+    }
+    if (mode == FUEL_MANY_EXITS) {
+        for (unsigned i = 0; i < 4; ++i) CHECK(CreateThread(NULL, 0, fuel_thread, (void*)(uintptr_t)4, 0, NULL));
+        while (fuel_threads_ready != 4) SwitchToThread();
+        InterlockedExchange(&fuel_start_exit, 1);
+        ExitProcess(7);
+    }
+    const unsigned behavior = mode <= FUEL_WAIT_AND_CLOSE ? mode % 2 :
+        mode == FUEL_BLOCKED ? 2 : mode == FUEL_COMPUTING ? 3 : 4;
+    HANDLE thread = CreateThread(NULL, 0, fuel_thread, (void*)(uintptr_t)behavior, 0, NULL);
+    CHECK(thread);
+    while (!fuel_threads_ready) SwitchToThread();
+    if (mode <= FUEL_WAIT_AND_CLOSE) {
+        DWORD code = STILL_ACTIVE;
+        while (code == STILL_ACTIVE) { CHECK(GetExitCodeThread(thread, &code)); SwitchToThread(); }
+        CHECK(code == (behavior ? 43 : 41));
+        if (mode >= FUEL_WAIT_TWICE) {
+            CHECK(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+            CHECK(WaitForSingleObject(thread, 0) == WAIT_OBJECT_0);
+        }
+        if (mode == FUEL_WAIT_AND_CLOSE) CHECK(CloseHandle(thread));
+    }
+    if (mode == FUEL_CHILD_EXIT || mode == FUEL_CONCURRENT_EXIT) {
+        InterlockedExchange(&fuel_start_exit, 1);
+        if (mode == FUEL_CHILD_EXIT) Sleep(INFINITE);
+    }
+    if (mode == FUEL_EXIT_THREAD || mode == FUEL_COMPUTING || mode == FUEL_CONCURRENT_EXIT) ExitProcess(7);
+    return 7;
+}
+
+static int fuel_repeat(const WCHAR* image)
+{
+    static const unsigned modes[] = {
+        FUEL_RETURN, FUEL_EXIT_THREAD, FUEL_WAIT_TWICE, FUEL_WAIT_AND_CLOSE, FUEL_SUSPENDED
+    };
+    for (unsigned iteration = 0; iteration < 100; ++iteration) {
+        WCHAR command[1024];
+        CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" fuel-child %u", image, modes[iteration % ARRAYSIZE(modes)]) > 0);
+        STARTUPINFOW startup = {.cb = sizeof(startup)};
+        PROCESS_INFORMATION child;
+        CHECK(CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &child));
+        DWORD code;
+        CHECK(WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0);
+        CHECK(GetExitCodeProcess(child.hProcess, &code) && code == 7);
+        CHECK(CloseHandle(child.hProcess) && CloseHandle(child.hThread));
+    }
+    return 0;
+}
 
 static int event_checks(void)
 {
@@ -141,6 +222,12 @@ static int spawn(const WCHAR* image, const WCHAR* command, ULONG flags, HANDLE* 
 
 int main(int argc, char** argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "fuel-child")) return fuel_child((unsigned)strtoul(argv[2], NULL, 10));
+    if (argc == 3 && !strcmp(argv[1], "fuel-repeat")) {
+        WCHAR image[512];
+        CHECK(MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, image, ARRAYSIZE(image)));
+        return fuel_repeat(image);
+    }
     if (argc == 2 && !strcmp(argv[1], "return-seven")) return 7;
     if (argc == 2 && !strcmp(argv[1], "repeat")) {
         WCHAR image[512], command[600];

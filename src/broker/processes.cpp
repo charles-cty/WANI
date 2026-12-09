@@ -208,7 +208,8 @@ void Processes::complete(const std::shared_ptr<GuestProcess>& process, std::uint
     for (const auto& item : processes_)
         if (descendant(item.first, process->id)) item.second->granted = false;
     if (completed_.size() == 4096) completed_.pop_front();
-    completed_.push_back({process->id, process->parent, process->native_id, code});
+    completed_.push_back({process->id, process->parent, process->native_id, code,
+        process->execution_fuel, process->unused_fuel, process->fuel_reported});
     ++completions_;
     process->worker.reset();
     process->phase = ProcessPhase::complete;
@@ -270,7 +271,9 @@ void Processes::write_report(const std::filesystem::path& path) const
         if (comma) file << ',';
         comma = true;
         file << "{\"id\":" << process.id << ",\"parent\":" << process.parent << ",\"native_id\":" << process.native_id
-            << ",\"exit_code\":" << process.code << '}';
+            << ",\"exit_code\":" << process.code << ",\"execution_fuel\":" << process.execution_fuel
+            << ",\"unused_fuel\":" << process.unused_fuel
+            << ",\"fuel_reported\":" << (process.fuel_reported ? "true" : "false") << '}';
     }
     file << "]}\n";
     if (!file) throw std::runtime_error("Cannot write process report");

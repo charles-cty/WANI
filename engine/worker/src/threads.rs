@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::{Session, memory::AddressSpace};
+use crate::{
+    Session,
+    fuel::{Accounts, Fuel},
+    memory::AddressSpace,
+};
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
@@ -46,8 +50,24 @@ pub(crate) fn fail_execution(message: &str) -> ! {
     unsafe { wani_control_failure(message.as_ptr(), message.len()) }
 }
 
+pub(crate) fn await_process_exit() -> ! {
+    // Waiting on the current native thread ends only when the process exits.
+    assert_eq!(
+        unsafe { wani_native_thread_wait(-2isize as usize, false, 0) },
+        0
+    );
+    unreachable!()
+}
+
+pub(crate) fn wait_for_fuel_publication() {
+    assert_eq!(
+        unsafe { wani_native_thread_wait(-2isize as usize, true, -10_000) },
+        TIMEOUT
+    );
+}
+
 // An SRWLOCK protects the value. All access goes through its exclusive guard.
-struct Lock<T> {
+pub(crate) struct Lock<T> {
     raw: UnsafeCell<usize>,
     value: UnsafeCell<T>,
 }
@@ -55,20 +75,20 @@ struct Lock<T> {
 unsafe impl<T: Send> Sync for Lock<T> {}
 
 impl<T> Lock<T> {
-    fn new(value: T) -> Self {
+    pub(crate) fn new(value: T) -> Self {
         Self {
             raw: UnsafeCell::new(0),
             value: UnsafeCell::new(value),
         }
     }
 
-    fn lock(&self) -> Guard<'_, T> {
+    pub(crate) fn lock(&self) -> Guard<'_, T> {
         unsafe { wasmtime_sync_lock_acquire(self.raw.get()) };
         Guard(self, PhantomData)
     }
 }
 
-struct Guard<'a, T>(&'a Lock<T>, PhantomData<*mut ()>);
+pub(crate) struct Guard<'a, T>(&'a Lock<T>, PhantomData<*mut ()>);
 
 impl<T> Deref for Guard<'_, T> {
     type Target = T;
@@ -110,7 +130,6 @@ impl Drop for Stack {
 
 struct ThreadExit {
     code: u32,
-    fuel: u64,
     error: Option<wasmtime::Error>,
 }
 
@@ -180,7 +199,7 @@ pub(crate) struct ThreadGroup {
     space: AddressSpace,
     address_bits: u32,
     tls: Option<TlsLayout>,
-    control_fuel: Lock<Option<u64>>,
+    fuel: Arc<Fuel>,
 }
 
 pub(crate) struct TlsLayout {
@@ -233,7 +252,7 @@ impl ThreadGroup {
         space: AddressSpace,
         address_bits: u32,
         tls: Option<TlsLayout>,
-        control_fuel: Option<u64>,
+        fuel: Arc<Fuel>,
     ) -> Self {
         Self {
             instance,
@@ -247,7 +266,7 @@ impl ThreadGroup {
             space,
             address_bits,
             tls,
-            control_fuel: Lock::new(control_fuel),
+            fuel,
         }
     }
 
@@ -258,6 +277,7 @@ impl ThreadGroup {
         fuel: u64,
         suspended: bool,
         fatal: bool,
+        accounts: &mut Accounts,
     ) -> core::result::Result<u32, u32> {
         let mut registry = self.registry.lock();
         if registry.closing {
@@ -291,7 +311,6 @@ impl ThreadGroup {
         bounds.top -= tls_bytes;
         let outcome = Arc::new(Lock::new(ThreadExit {
             code: STILL_ACTIVE,
-            fuel: 0,
             error: None,
         }));
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -310,10 +329,12 @@ impl ThreadGroup {
             fatal,
         });
         let context = Box::into_raw(task);
+        accounts.reserve(id, fuel);
         let mut handle = 0;
         let status =
             unsafe { wani_thread_create(thread_entry, context.cast(), suspended, &mut handle) };
         if status < 0 {
+            accounts.remove(id);
             drop(unsafe { Box::from_raw(context) });
             return Err(status as u32);
         }
@@ -354,7 +375,7 @@ impl ThreadGroup {
         0
     }
 
-    pub(crate) fn reclaim_finished(&self) -> u64 {
+    pub(crate) fn reclaim_finished(&self, accounts: &mut Accounts) -> u64 {
         let mut registry = self.registry.lock();
         let mut unused = 0;
         let mut index = 0;
@@ -363,7 +384,8 @@ impl ThreadGroup {
             if !entry.open && entry.thread.wait(Some(0)) == 0 {
                 let entry = registry.threads.swap_remove(index);
                 let mut outcome = entry.thread.outcome.lock();
-                unused += core::mem::take(&mut outcome.fuel);
+                unused += accounts.reclaim(entry.id);
+                accounts.remove(entry.id);
                 if let Some(error) = outcome.error.take() {
                     registry.detached_error.get_or_insert(error);
                 }
@@ -375,11 +397,14 @@ impl ThreadGroup {
         unused
     }
 
-    fn join(&self, id: u32) -> Result<core::result::Result<(u32, u64), u32>> {
+    fn join(
+        &self,
+        id: u32,
+        accounts: &mut Accounts,
+    ) -> Result<core::result::Result<(u32, u64), u32>> {
         let Some(thread) = self.find(id) else {
             return Ok(Err(INVALID_HANDLE));
         };
-        thread.await_exit();
         let mut registry = self.registry.lock();
         let Some(index) = registry
             .threads
@@ -394,7 +419,9 @@ impl ThreadGroup {
         if let Some(error) = outcome.error.take() {
             return Err(error);
         }
-        Ok(Ok((outcome.code, core::mem::take(&mut outcome.fuel))))
+        let unused = accounts.reclaim(id);
+        accounts.remove(id);
+        Ok(Ok((outcome.code, unused)))
     }
 
     pub(crate) fn has_live_threads(&self) -> bool {
@@ -467,6 +494,8 @@ impl Task {
             self.id,
             self.fuel,
         )?;
+        store.data_mut().fuel = Some(group.fuel.clone());
+        group.fuel.install(&mut store);
         #[cfg(feature = "standard")]
         crate::memory::install_fault_handler(&mut store, group.instance.module(), group.space);
         let instance = group.instance.instantiate(&mut store)?;
@@ -512,12 +541,14 @@ impl Task {
 unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
     let task = unsafe { Box::from_raw(context.cast::<Task>()) };
     let outcome = match task.run() {
-        Ok((code, fuel)) => ThreadExit {
-            code,
-            fuel,
-            error: None,
-        },
+        Ok((code, fuel)) => {
+            task.group.fuel.complete(task.id, fuel);
+            ThreadExit { code, error: None }
+        }
         Err(error) => {
+            if task.group.fuel.stopping() {
+                await_process_exit();
+            }
             let context = if task.fatal {
                 "Control dispatcher"
             } else {
@@ -568,6 +599,7 @@ pub(crate) fn link(
         "thread_resume" => {
             let ty = FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]);
             linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                Fuel::publish(&caller)?;
                 #[cfg(feature = "standard")]
                 let mut caller = caller;
                 #[cfg(feature = "standard")]
@@ -600,9 +632,8 @@ pub(crate) fn link(
         }
         "event_start" => {
             let ty = FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]);
-            linker.func_new("wani_v6", name, ty, move |caller, args, results| {
-                #[cfg(feature = "standard")]
-                let mut caller = caller;
+            linker.func_new("wani_v6", name, ty, move |mut caller, args, results| {
+                Fuel::publish(&caller)?;
                 #[cfg(feature = "standard")]
                 let _binding = crate::memory::bind_caller(space, &mut caller)?;
                 let output = address(&args[1]) as usize;
@@ -610,20 +641,29 @@ pub(crate) fn link(
                 let group = caller.data().threads.clone().ok_or_else(|| {
                     wasmtime::format_err!("control dispatcher requires guest threads")
                 })?;
-                let mut reserved = group.control_fuel.lock();
-                let status = match *reserved {
-                    None => INVALID_PARAMETER,
-                    Some(fuel) => {
-                        match group.spawn(args[0].unwrap_i32() as u32, 0, fuel, false, true) {
-                            Ok(id) => {
-                                *reserved = None;
-                                space.write(output, &id.to_le_bytes())?;
-                                0
+                let fuel = group.fuel.clone();
+                let status = fuel.transfer(&mut caller, |accounts, _| {
+                    Ok(match accounts.control {
+                        None => INVALID_PARAMETER,
+                        Some(fuel) => {
+                            match group.spawn(
+                                args[0].unwrap_i32() as u32,
+                                0,
+                                fuel,
+                                false,
+                                true,
+                                accounts,
+                            ) {
+                                Ok(id) => {
+                                    accounts.control = None;
+                                    space.write(output, &id.to_le_bytes())?;
+                                    0
+                                }
+                                Err(status) => status,
                             }
-                            Err(status) => status,
                         }
-                    }
-                };
+                    })
+                })?;
                 results[0] = Val::I32(status as i32);
                 Ok(())
             })?;
@@ -636,6 +676,7 @@ pub(crate) fn link(
                 [ValType::I32],
             );
             linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                Fuel::publish(&caller)?;
                 #[cfg(feature = "standard")]
                 let mut caller = caller;
                 #[cfg(feature = "standard")]
@@ -678,6 +719,7 @@ pub(crate) fn link(
         "thread_id" => {
             let ty = FuncType::new(linker.engine(), [pointer()], [ValType::I32]);
             linker.func_new("wani_v6", name, ty, move |caller, args, results| {
+                Fuel::publish(&caller)?;
                 #[cfg(feature = "standard")]
                 let mut caller = caller;
                 #[cfg(feature = "standard")]
@@ -691,6 +733,7 @@ pub(crate) fn link(
         "thread_stack_bounds" => {
             let ty = FuncType::new(linker.engine(), [pointer()], []);
             linker.func_new("wani_v6", name, ty, move |caller, args, _| {
+                Fuel::publish(&caller)?;
                 #[cfg(feature = "standard")]
                 let mut caller = caller;
                 #[cfg(feature = "standard")]
@@ -714,6 +757,7 @@ pub(crate) fn link(
                 "wani_v6",
                 name,
                 |mut caller: Caller<'_, Session>, code: u32| -> Result<()> {
+                    Fuel::publish(&caller)?;
                     caller.data_mut().thread_exit_code = Some(code);
                     Err(wasmtime::Trap::UnreachableCodeReached.into())
                 },
@@ -725,6 +769,7 @@ pub(crate) fn link(
                 "wani_v6",
                 name,
                 |mut caller: Caller<'_, Session>, id: u32, mode: u32, ticks: i64| -> Result<u32> {
+                    Fuel::publish(&caller)?;
                     let timeout = match mode {
                         0 => None,
                         1 => Some(ticks),
@@ -743,8 +788,10 @@ pub(crate) fn link(
                     };
                     let status = thread.wait(timeout);
                     if status == 0 {
-                        let unused = core::mem::take(&mut thread.outcome.lock().fuel);
-                        refund_fuel(&mut caller, unused)?;
+                        let fuel = caller.data().fuel.clone().unwrap();
+                        fuel.transfer(&mut caller, |accounts, caller| {
+                            refund_fuel(caller, accounts.reclaim(id))
+                        })?;
                     }
                     Ok(status)
                 },
@@ -756,12 +803,15 @@ pub(crate) fn link(
                 "wani_v6",
                 name,
                 |mut caller: Caller<'_, Session>, id: u32| -> Result<u32> {
+                    Fuel::publish(&caller)?;
                     let Some(group) = caller.data().threads.clone() else {
                         return Ok(INVALID_HANDLE);
                     };
-                    let status = group.close(id);
-                    refund_fuel(&mut caller, group.reclaim_finished())?;
-                    Ok(status)
+                    group.fuel.transfer(&mut caller, |accounts, caller| {
+                        let status = group.close(id);
+                        refund_fuel(caller, group.reclaim_finished(accounts))?;
+                        Ok(status)
+                    })
                 },
             )?;
             return Ok(true);
@@ -786,35 +836,50 @@ pub(crate) fn link(
     };
     let suspended = name == "thread_spawn_suspended";
     linker.func_new("wani_v6", name, ty, move |mut caller, args, results| {
+        Fuel::publish(&caller)?;
         let id = args[0].unwrap_i32() as u32;
         let output = address(args.last().unwrap()) as usize;
         let status = if let Some(group) = caller.data().threads.clone() {
             // Validate the output before creating or reaping a thread.
             space.check_writable(output, 4)?;
-            let result = match operation {
-                Output::Spawn => {
-                    refund_fuel(&mut caller, group.reclaim_finished())?;
-                    let fuel = caller.get_fuel()?;
-                    let child_fuel = fuel / 2;
-                    let result = group.spawn(id, address(&args[1]), child_fuel, suspended, false);
-                    if result.is_ok() {
-                        caller.set_fuel(fuel - child_fuel)?;
-                    }
-                    result
+            if matches!(operation, Output::Join) && id != caller.data().thread_id {
+                if let Some(thread) = group.find(id) {
+                    thread.await_exit();
                 }
-                Output::Join if id == caller.data().thread_id => Err(INVALID_PARAMETER),
-                Output::Join => match group.join(id)? {
-                    Ok((code, unused)) => {
-                        refund_fuel(&mut caller, unused)?;
-                        Ok(code)
+            }
+            let result = group.fuel.transfer(&mut caller, |accounts, caller| {
+                Ok(match operation {
+                    Output::Spawn => {
+                        refund_fuel(caller, group.reclaim_finished(accounts))?;
+                        let fuel = caller.get_fuel()?;
+                        let child_fuel = fuel / 2;
+                        let result = group.spawn(
+                            id,
+                            address(&args[1]),
+                            child_fuel,
+                            suspended,
+                            false,
+                            accounts,
+                        );
+                        if result.is_ok() {
+                            caller.set_fuel(fuel - child_fuel)?;
+                        }
+                        result
                     }
-                    Err(status) => Err(status),
-                },
-                Output::ExitCode => group
-                    .find(id)
-                    .ok_or(INVALID_HANDLE)
-                    .and_then(|thread| thread.exit_code()),
-            };
+                    Output::Join if id == caller.data().thread_id => Err(INVALID_PARAMETER),
+                    Output::Join => match group.join(id, accounts)? {
+                        Ok((code, unused)) => {
+                            refund_fuel(caller, unused)?;
+                            Ok(code)
+                        }
+                        Err(status) => Err(status),
+                    },
+                    Output::ExitCode => group
+                        .find(id)
+                        .ok_or(INVALID_HANDLE)
+                        .and_then(|thread| thread.exit_code()),
+                })
+            })?;
             match result {
                 Ok(value) => {
                     write_u32(space, output, value)?;

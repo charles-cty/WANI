@@ -76,7 +76,11 @@ private:
     std::shared_ptr<ObjectGroup> objects_ = std::make_shared<ObjectGroup>();
     std::shared_ptr<host::ProcessGroup> host_group_;
     unsigned compilations_ = 0;
-    struct Completion { std::uint32_t id, parent, native_id, code; };
+    struct Completion {
+        std::uint32_t id, parent, native_id, code;
+        std::uint64_t execution_fuel, unused_fuel;
+        bool fuel_reported;
+    };
     std::deque<Completion> completed_;
     std::uint64_t completions_ = 0;
     std::uint32_t peak_live_ = 1;
