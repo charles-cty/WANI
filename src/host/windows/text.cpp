@@ -121,6 +121,12 @@ wani_text_result text_service(const void* input, std::uint32_t bytes,
             other.data(), other_units, nullptr, nullptr, 0) : CompareStringW(request.id, request.flags,
             source.data(), source_units, other.data(), other_units);
         break;
+    case WANI_TEXT_COMPARE_ANSI:
+        if (request.locale_units || request.argument || capacity) break;
+        result.value = CompareStringA(request.id, request.flags,
+            reinterpret_cast<const char*>(source.data()), static_cast<int>(request.source_bytes),
+            reinterpret_cast<const char*>(other.data()), static_cast<int>(request.other_bytes));
+        break;
     case WANI_TEXT_CLASSIFY:
         if (capacity < request.source_bytes) { SetLastError(ERROR_INSUFFICIENT_BUFFER); break; }
         result.value = GetStringTypeW(request.flags, source.data(), source_units, static_cast<WORD*>(output));

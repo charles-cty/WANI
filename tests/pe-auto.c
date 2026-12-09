@@ -58,6 +58,13 @@ static BOOL copied_bytes(const WCHAR* name)
 static int check_width(unsigned bits)
 {
     uint64_t result;
+    const uint64_t comparison[] = {0x0409, NORM_IGNORECASE, (uintptr_t)"Alpha", UINT32_MAX,
+        (uintptr_t)"alpha", UINT32_MAX - 1};
+    CHECK(!invoke(bits, "kernel32.dll", "CompareStringA", comparison, ARRAYSIZE(comparison), &result) &&
+        result == CSTR_EQUAL);
+    const uint64_t counted[] = {0x0411, 0, (uintptr_t)"\x82\xa0", 2, (uintptr_t)"\x82\xa2", 2};
+    CHECK(!invoke(bits, "kernelbase.dll", "CompareStringA", counted, ARRAYSIZE(counted), &result) &&
+        result == CSTR_LESS_THAN);
     const uint64_t identities[] = {1, UINT64_C(0x100000010), UINT64_C(0x200000020), UINT64_MAX, UINT64_MAX - 1};
     for (unsigned i = 0; i < ARRAYSIZE(identities); ++i) {
         uint64_t encoded, repeated;

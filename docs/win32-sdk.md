@@ -272,6 +272,10 @@ page. `SetFileApisToOEM` selects the host OEM code page for these functions.
 `CompareStringOrdinal` compares up to 32,768 UTF-16 units per string.
 Explicit lengths include any embedded NULs. A length of −1 selects a
 NUL-terminated string.
+`CompareStringA` uses Windows locale collation and ANSI code-page selection,
+including `LOCALE_USE_CP_ACP`.
+Nonnegative lengths count bytes; negative lengths select NUL-terminated
+strings. Both input spans share the text service's transfer limit.
 `MultiByteToWideChar` and `WideCharToMultiByte` support `CP_ACP`,
 `CP_OEMCP`, and `CP_UTF8`. For UTF-8 use zero flags for replacement, or
 `MB_ERR_INVALID_CHARS` and `WC_ERR_INVALID_CHARS` to reject malformed input.

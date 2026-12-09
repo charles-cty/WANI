@@ -255,6 +255,16 @@ int WINAPI CompareStringEx(const WCHAR* locale, DWORD flags, const WCHAR* left, 
     return text_call(request, locale, left, right, NULL, 0, NULL);
 }
 
+int WINAPI CompareStringA(LCID locale, DWORD flags, const char* left, int left_bytes,
+    const char* right, int right_bytes)
+{
+    if (!left || !right) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    const wani_text_request request = {.operation = WANI_TEXT_COMPARE_ANSI, .flags = flags, .id = locale,
+        .source_bytes = left_bytes < 0 ? strlen(left) : (uint32_t)left_bytes,
+        .other_bytes = right_bytes < 0 ? strlen(right) : (uint32_t)right_bytes};
+    return text_call(request, NULL, left, right, NULL, 0, NULL);
+}
+
 int WINAPI CompareStringW(LCID locale, DWORD flags, const WCHAR* left, int left_units,
     const WCHAR* right, int right_units)
 {

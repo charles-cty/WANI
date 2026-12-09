@@ -14,13 +14,15 @@ void require(bool condition, const char* message)
 }
 
 std::vector<unsigned char> request_bytes(wani_text_request request, const wchar_t* locale,
-    const void* source = nullptr)
+    const void* source = nullptr, const void* other = nullptr)
 {
     if (locale) request.locale_units = static_cast<std::uint32_t>(wcslen(locale) + 1);
-    std::vector<unsigned char> input(sizeof(request) + request.locale_units * 2 + request.source_bytes);
+    std::vector<unsigned char> input(sizeof(request) + request.locale_units * 2 + request.source_bytes + request.other_bytes);
     std::memcpy(input.data(), &request, sizeof(request));
     if (locale) std::memcpy(input.data() + sizeof(request), locale, request.locale_units * 2);
     if (source) std::memcpy(input.data() + sizeof(request) + request.locale_units * 2, source, request.source_bytes);
+    if (other) std::memcpy(input.data() + sizeof(request) + request.locale_units * 2 + request.source_bytes,
+        other, request.other_bytes);
     return input;
 }
 
@@ -58,6 +60,33 @@ int main()
         std::array<wchar_t, 8> mapped{};
         const auto mapped_result = call(mapping, mapped.data(), sizeof(mapped));
         require(!mapped_result.error && !wcscmp(mapped.data(), L"A\u03a9Z"), "Unicode case mapping differs");
+        std::uint32_t random = 0x39a70d15;
+        const unsigned char alphabet[]{0, 'A', 'a', 'B', 'z', '-', '_', 0x82, 0xa0, 0xc4, 0xe4};
+        for (const LCID locale : {0x0409u, 0x0411u}) {
+            for (unsigned sample = 0; sample < 192; ++sample) {
+                std::array<char, 9> left{}, right{};
+                for (auto* text : {&left, &right}) {
+                    for (char& byte : *text) {
+                        random = random * 1664525u + 1013904223u;
+                        byte = static_cast<char>(alphabet[(random >> 16) % std::size(alphabet)]);
+                    }
+                }
+                const unsigned left_bytes = sample % 10, right_bytes = (sample / 10) % 10;
+                const DWORD flags = sample % 3 == 0 ? NORM_IGNORECASE : sample % 3 == 1 ? SORT_STRINGSORT : 0;
+                SetLastError(ERROR_SUCCESS);
+                const int expected = CompareStringA(locale, flags, left.data(), left_bytes, right.data(), right_bytes);
+                const DWORD expected_error = expected ? ERROR_SUCCESS : GetLastError();
+                const auto input = request_bytes({WANI_TEXT_COMPARE_ANSI, flags, locale, 0, 0, left_bytes, right_bytes},
+                    nullptr, left.data(), right.data());
+                const auto actual = call(input, nullptr, 0);
+                require(actual.value == static_cast<unsigned>(expected) && actual.error == expected_error && !actual.bytes,
+                    "Counted ANSI comparison differs from Windows");
+            }
+        }
+        const auto ansi = request_bytes({WANI_TEXT_COMPARE_ANSI, 0, 0x0409, 0, 0, 1, 2}, nullptr, "b", "aa");
+        require(call(ansi, nullptr, 0).value == CSTR_GREATER_THAN, "Asymmetric ANSI spans differ");
+        require(call(ansi, mapped.data(), sizeof(mapped)).error == ERROR_INVALID_PARAMETER,
+            "ANSI comparison accepted output storage");
         const char invalid_utf8[]{static_cast<char>(0xc0), static_cast<char>(0x80)};
         const auto decoding = request_bytes({WANI_TEXT_DECODE, MB_ERR_INVALID_CHARS, CP_UTF8, 0, 0, sizeof(invalid_utf8)}, nullptr, invalid_utf8);
         require(call(decoding, mapped.data(), sizeof(mapped)).error == ERROR_NO_UNICODE_TRANSLATION,

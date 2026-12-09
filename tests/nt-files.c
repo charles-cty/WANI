@@ -1006,6 +1006,16 @@ static int check_ordinal_comparison(void)
 
 static int check_text_conversion(void)
 {
+    CHECK(CompareStringA(0x0409, NORM_IGNORECASE, "Alpha", -1, "alpha", -1) == CSTR_EQUAL);
+    CHECK(CompareStringA(0x0409, 0, "aZ", 1, "aa", 2) == CSTR_LESS_THAN);
+    CHECK(CompareStringA(0x0409, 0, "ab", 2, "aZ", 1) == CSTR_GREATER_THAN);
+    CHECK(CompareStringA(0x0409, 0, "", 0, "x", 0) == CSTR_EQUAL);
+    CHECK(CompareStringA(0x0409, 0, "", -1, "a", -1) == CSTR_LESS_THAN);
+    CHECK(CompareStringA(0x0409, 0, "b", -2, "a", -3) == CSTR_GREATER_THAN);
+    CHECK(CompareStringA(0x0409, NORM_IGNORECASE, "\xc4", 1, "\xe4", 1) == CSTR_EQUAL);
+    CHECK(CompareStringA(0x0411, 0, "\x82\xa0", 2, "\x82\xa2", 2) == CSTR_LESS_THAN);
+    CHECK(!CompareStringA(0x0409, 0, NULL, 0, "a", 1) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(!CompareStringA(0x0409, 0x80000000u, "a", 1, "b", 1) && GetLastError() == ERROR_INVALID_FLAGS);
     const char utf8[] = "A\0\xf0\x9f\x98\x80";
     const INT utf8_bytes = sizeof(utf8) - 1;
     WCHAR wide[4];
