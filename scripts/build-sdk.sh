@@ -92,6 +92,15 @@ cp -- "$generated_dir/libs/musl/COPYRIGHT" "$output_dir/licenses/musl-COPYRIGHT.
 zig_root=$(dirname -- "$(readlink -f -- "$(command -v zig)")")
 cp -- "$zig_root/LICENSE" "$output_dir/licenses/Zig-LICENSE.txt"
 cc -std=c11 -Wall -Wextra -Werror "$source_dir/sdk/pe/catalog.c" -o "$output_dir/objects/pe-catalog"
-"$output_dir/objects/pe-catalog" > "$output_dir/pe-exports.json"
+"$output_dir/objects/pe-catalog" > "$output_dir/objects/pe-overrides.json"
+uv run --no-project python "$source_dir/sdk/pe/discover.py" \
+    --archive "$output_dir/lib/wani-win32.a" --wine "$wine_dir" \
+    --generated "$generated_dir" --output "$output_dir" \
+    --base "$output_dir/objects/pe-overrides.json" --address-bits "$address_bits"
+zig build-obj -target "$target" -mcpu=baseline+atomics+bulk_memory -O ReleaseFast \
+    -femit-bin="$output_dir/objects/pe-bridge.o" --dep pe-types --dep manifest --dep names --dep sdk_names \
+    -Mroot="$source_dir/sdk/pe/bridge.zig" -target "$target" \
+    -Mpe-types="$output_dir/pe-types.zig" -Mmanifest="$output_dir/pe-auto.tsv" -Mnames="$output_dir/pe-names.tsv" -Msdk_names="$output_dir/sdk-names.tsv"
+zig ar r "$output_dir/lib/wani-win32.a" "$output_dir/objects/pe-bridge.o"
 git -C "$source_dir" rev-parse HEAD > "$output_dir/source-revision.txt"
 printf 'Built WANI wasm%s SDK at %s\n' "$address_bits" "$output_dir"

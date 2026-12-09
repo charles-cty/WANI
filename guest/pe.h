@@ -6,7 +6,6 @@
 typedef uint32_t (*wani_pe_callback)(void* context, uint64_t address,
     const uint64_t* arguments, const uint8_t* widths, uint32_t count, uint64_t* result);
 typedef struct {
-    uint32_t version;
     uint32_t address_bits;
     void* context;
     wani_pe_callback callback;
@@ -17,7 +16,7 @@ typedef struct {
  * on the calling guest control thread. thread_enter installs per-thread code
  * bindings and TEB state; thread_leave releases them after the handler chain. */
 typedef struct {
-    uint32_t version, address_bits;
+    uint32_t address_bits;
     void* context;
     uint32_t (*thread_enter)(void* process, void** thread);
     wani_pe_callback invoke;
@@ -29,6 +28,11 @@ uint32_t wani_pe_unregister_image(uint64_t base);
 void wani_pe_shutdown_controls(void);
 
 uint64_t wani_pe_abi(void);
+/* UINT32_MAX means that the symbol is absent from this PE catalog. */
+uint32_t wani_pe_find_export(const char* library, const char* name, uint32_t address_bits);
+/* Opaque PE32 handles preserve identity independently of SDK pointer width. */
+uint64_t wani_pe_decode_handle(uint32_t address_bits, uint64_t value);
+uint32_t wani_pe_encode_handle(uint32_t address_bits, uint64_t value, uint64_t* result);
 uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id,
     const uint64_t* arguments, uint32_t count, uint64_t* result);
 /* File helpers return zero on success and a Win32 error on failure.

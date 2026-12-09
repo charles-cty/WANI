@@ -219,7 +219,7 @@ if(WASI_SDK_DIR)
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width}
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
-                sdk/pe/exports.inc sdk/pe/catalog.c sdk/crt-sources.txt
+                sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/crt-sources.txt
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
                 src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c

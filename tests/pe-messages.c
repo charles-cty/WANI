@@ -6,11 +6,7 @@
 #include <wchar.h>
 #include "win32-check.h"
 
-enum {
-#define WANI_PE_EXPORT(name, result, behavior, parameters, expression) pe_id_##name,
-#include "../sdk/pe/exports.inc"
-#undef WANI_PE_EXPORT
-};
+#define PE_ID(name) wani_pe_find_export("kernel32.dll", #name, bits)
 
 static void put_pointer(void* destination, unsigned bits, uint64_t value)
 {
@@ -19,10 +15,10 @@ static void put_pointer(void* destination, unsigned bits, uint64_t value)
 
 static int check_width(unsigned bits)
 {
-    wani_pe_context context = {.version = 1, .address_bits = bits};
+    wani_pe_context context = {.address_bits = bits};
     const uint64_t allocation[] = {0, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE};
     uint64_t base;
-    CHECK(!wani_pe_invoke(&context, pe_id_VirtualAlloc, allocation, 4, &base) && base);
+    CHECK(!wani_pe_invoke(&context, PE_ID(VirtualAlloc), allocation, 4, &base) && base);
     CHECK(bits != 32 || base <= UINT32_MAX);
     char* memory = (char*)(uintptr_t)base;
     const unsigned width = bits / 8;
@@ -36,11 +32,11 @@ static int check_width(unsigned bits)
     put_pointer(memory + 384, bits, base + 256);
     uint64_t args[] = {FORMAT_MESSAGE_FROM_STRING, base, 0, 0, base + 512, 256, base + 384};
     uint64_t result;
-    CHECK(!wani_pe_invoke(&context, pe_id_FormatMessageA, args, 7, &result) && result == 23);
+    CHECK(!wani_pe_invoke(&context, PE_ID(FormatMessageA), args, 7, &result) && result == 23);
     CHECK(!strcmp(memory + 512, "37:abc:123456789abcdef0"));
     args[0] |= FORMAT_MESSAGE_ARGUMENT_ARRAY;
     args[6] = base + 256;
-    CHECK(!wani_pe_invoke(&context, pe_id_FormatMessageA, args, 7, &result) && result == 23);
+    CHECK(!wani_pe_invoke(&context, PE_ID(FormatMessageA), args, 7, &result) && result == 23);
     CHECK(!strcmp(memory + 512, "37:abc:123456789abcdef0"));
     memcpy(memory + 1024, L"%2!u!:%1:%3!I64x!", sizeof(L"%2!u!:%1:%3!I64x!"));
     memcpy(memory + 1152, L"abc", sizeof(L"abc"));
@@ -48,13 +44,13 @@ static int check_width(unsigned bits)
     args[0] = FORMAT_MESSAGE_FROM_STRING;
     args[1] = base + 1024;
     args[6] = base + 384;
-    CHECK(!wani_pe_invoke(&context, pe_id_FormatMessageW, args, 7, &result) && result == 23);
+    CHECK(!wani_pe_invoke(&context, PE_ID(FormatMessageW), args, 7, &result) && result == 23);
     CHECK(!wcscmp((WCHAR*)(memory + 512), L"37:abc:123456789abcdef0"));
     args[0] = FORMAT_MESSAGE_FROM_SYSTEM;
     args[1] = 0;
     args[2] = ERROR_BAD_EXE_FORMAT;
     args[3] = 0x409;
-    CHECK(!wani_pe_invoke(&context, pe_id_FormatMessageW, args, 7, &result) && result);
+    CHECK(!wani_pe_invoke(&context, PE_ID(FormatMessageW), args, 7, &result) && result);
     CHECK(wcsstr((WCHAR*)(memory + 512), L"abc"));
     IMAGE_DOS_HEADER* dos = (void*)memory;
     memset(memory, 0, 512);
@@ -102,7 +98,7 @@ static int check_width(unsigned bits)
     put_pointer(memory + 2048, bits, base + 1152);
     put_pointer(memory + 2176, bits, base + 2048);
     args[6] = base + 2176;
-    CHECK(!wani_pe_invoke(&context, pe_id_FormatMessageW, args, 7, &result) && result == 12);
+    CHECK(!wani_pe_invoke(&context, PE_ID(FormatMessageW), args, 7, &result) && result == 12);
     CHECK(!wcscmp((WCHAR*)(memory + 512), L"resource abc"));
     /* Reuse the resource tree to load a manifest from each machine image ABI. */
     const char manifest[] =
@@ -130,7 +126,7 @@ static int check_width(unsigned bits)
     ReleaseActCtx(activation);
     CHECK(!wani_pe_unregister_image(base));
     const uint64_t release[] = {base, 0, MEM_RELEASE};
-    CHECK(!wani_pe_invoke(&context, pe_id_VirtualFree, release, 3, &result) && result);
+    CHECK(!wani_pe_invoke(&context, PE_ID(VirtualFree), release, 3, &result) && result);
     return 0;
 }
 

@@ -74,7 +74,7 @@ Copy-Item -LiteralPath "$OutputDirectory\generated\include" -Destination $sdk -R
 Copy-Item -LiteralPath "$source\guest\wani-sdk.h" -Destination "$sdk\include\wani-sdk.h" -Force
 Copy-Item -LiteralPath "$source\guest\pe.h" -Destination "$sdk\include\wani-pe.h" -Force
 & cl.exe /nologo /W4 /WX "$source\sdk\pe\catalog.c" "/Fe:$OutputDirectory\pe-catalog.exe" "/Fo:$OutputDirectory\pe-catalog.obj"
-& "$OutputDirectory\pe-catalog.exe" | Set-Content -LiteralPath "$sdk\pe-exports.json" -Encoding utf8NoBOM
+& "$OutputDirectory\pe-catalog.exe" | Set-Content -LiteralPath "$OutputDirectory\pe-overrides.json" -Encoding utf8NoBOM
 $archive = "$OutputDirectory\wani-win32.a"
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
 & "$WasiSdkDirectory\bin\llvm-ar.exe" rcs $archive @objects
@@ -82,6 +82,16 @@ Move-Item -LiteralPath $archive -Destination "$sdk\lib\wani-win32.a" -Force
 & $zig build-lib -target "wasm$AddressBits-freestanding" -mcpu=baseline+atomics+bulk_memory `
     -O ReleaseFast -fstrip -fcompiler-rt "-femit-bin=$sdk\lib\wani-compiler-rt.a"
 & "$WasiSdkDirectory\bin\llvm-ar.exe" qLs "$sdk\lib\wani-win32.a" "$sdk\lib\wani-compiler-rt.a"
+& uv.exe run --no-project python "$source\sdk\pe\discover.py" --archive "$sdk\lib\wani-win32.a" `
+    --wine $WineDirectory --generated "$OutputDirectory\generated" --output $sdk `
+    --base "$OutputDirectory\pe-overrides.json" --address-bits $AddressBits `
+    --clang "$WasiSdkDirectory\bin\clang.exe" --nm "$WasiSdkDirectory\bin\llvm-nm.exe" `
+    --linker "$WasiSdkDirectory\bin\wasm-ld.exe" --zig $zig
+& $zig build-obj -target "wasm$AddressBits-freestanding" -mcpu=baseline+atomics+bulk_memory -O ReleaseFast `
+    "-femit-bin=$OutputDirectory\pe-bridge.o" --dep pe-types --dep manifest --dep names --dep sdk_names `
+    "-Mroot=$source\sdk\pe\bridge.zig" -target "wasm$AddressBits-freestanding" `
+    "-Mpe-types=$sdk\pe-types.zig" "-Mmanifest=$sdk\pe-auto.tsv" "-Mnames=$sdk\pe-names.tsv" "-Msdk_names=$sdk\sdk-names.tsv"
+& "$WasiSdkDirectory\bin\llvm-ar.exe" r "$sdk\lib\wani-win32.a" "$OutputDirectory\pe-bridge.o"
 New-Item -ItemType Directory -Force "$sdk\licenses" | Out-Null
 Copy-Item -LiteralPath "$OutputDirectory\generated\COPYING.LIB" -Destination "$sdk\licenses\Wine-LGPL-2.1.txt" -Force
 Copy-Item -LiteralPath "$OutputDirectory\generated\libs\musl\COPYRIGHT" -Destination "$sdk\licenses\musl-COPYRIGHT.txt" -Force

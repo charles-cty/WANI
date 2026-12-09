@@ -14,6 +14,66 @@ static wani_pe_control_executor control_executor;
 static PeControlHandler* control_handlers;
 static BOOL control_bridge_registered;
 
+typedef struct PeHandle {
+    uint64_t value;
+    uint32_t index;
+    struct PeHandle* next;
+} PeHandle;
+static RTL_CRITICAL_SECTION handle_lock = {.LockCount = -1};
+static PeHandle* handle_buckets[256];
+static PeHandle** handle_slots;
+static uint32_t handle_count, handle_capacity;
+/* Tokens stay below the native profile's reserved linear-memory range. */
+#define PE_HANDLE_BASE UINT64_C(0x10000)
+#define PE_HANDLE_LIMIT 0x03ffc000u
+
+uint64_t wani_pe_decode_handle(uint32_t bits, uint64_t value)
+{
+    if (bits != 32) return value;
+    value = (uint32_t)value;
+    if (value >= UINT32_MAX - 5) return (uint64_t)(int64_t)(int32_t)value;
+    RtlEnterCriticalSection(&handle_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &handle_lock;
+    if (value >= PE_HANDLE_BASE && !(value & 3)) {
+        const uint64_t index = (value - PE_HANDLE_BASE) / 4;
+        if (index < handle_count) return handle_slots[index]->value;
+    }
+    return value;
+}
+
+uint32_t wani_pe_encode_handle(uint32_t bits, uint64_t value, uint64_t* result)
+{
+    *result = value;
+    if (bits != 32 || !value) return 0;
+    if (value >= UINT64_MAX - 5 || (sizeof(uintptr_t) == 4 && value >= UINT32_MAX - 5 && value <= UINT32_MAX)) {
+        *result = (uint32_t)value;
+        return 0;
+    }
+    const unsigned bucket = (unsigned)((value >> 4) ^ (value >> 32)) % ARRAYSIZE(handle_buckets);
+    RtlEnterCriticalSection(&handle_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &handle_lock;
+    for (PeHandle* item = handle_buckets[bucket]; item; item = item->next) {
+        if (item->value == value) { *result = PE_HANDLE_BASE + (uint64_t)item->index * 4; return 0; }
+    }
+    if (handle_count == PE_HANDLE_LIMIT) return 3;
+    if (handle_count == handle_capacity) {
+        const uint32_t capacity = handle_capacity ? handle_capacity * 2 : 64;
+        PeHandle** slots = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)capacity * sizeof(*slots));
+        if (!slots) return 8;
+        if (handle_count) memcpy(slots, handle_slots, (SIZE_T)handle_count * sizeof(*slots));
+        RtlFreeHeap(GetProcessHeap(), 0, handle_slots);
+        handle_slots = slots;
+        handle_capacity = capacity;
+    }
+    PeHandle* item = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*item));
+    if (!item) return 8;
+    *item = (PeHandle){value, handle_count, handle_buckets[bucket]};
+    handle_slots[handle_count++] = item;
+    handle_buckets[bucket] = item;
+    *result = PE_HANDLE_BASE + (uint64_t)item->index * 4;
+    return 0;
+}
+
 void wani_pe_shutdown_controls(void)
 {
     wani_console_shutdown();
@@ -29,7 +89,7 @@ void wani_pe_shutdown_controls(void)
 
 uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* executor)
 {
-    if (!executor || executor->version != 1 || (executor->address_bits != 32 && executor->address_bits != 64) ||
+    if (!executor || (executor->address_bits != 32 && executor->address_bits != 64) ||
         !executor->thread_enter || !executor->invoke || !executor->thread_leave) return ERROR_INVALID_PARAMETER;
     RtlEnterCriticalSection(&pe_control_lock);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &pe_control_lock;
@@ -100,21 +160,7 @@ static uint64_t pe_control(wani_pe_context* context, const uint64_t* args)
 
 static HANDLE pe_handle(const wani_pe_context* context, uint64_t value)
 {
-    if (context->address_bits == 32 && value >= UINT32_MAX - 5 && value <= UINT32_MAX)
-        value = (uint64_t)(int64_t)(int32_t)value;
-    return (HANDLE)(uintptr_t)value;
-}
-
-static uint64_t pe_set_error(const uint64_t* arguments)
-{
-    SetLastError((DWORD)arguments[0]);
-    return 0;
-}
-
-static uint64_t pe_sleep(const uint64_t* arguments)
-{
-    Sleep((DWORD)arguments[0]);
-    return 0;
+    return (HANDLE)(uintptr_t)wani_pe_decode_handle(context->address_bits, value);
 }
 
 static uint64_t pe_transfer(wani_pe_context* context, const uint64_t* a, BOOL write)
@@ -156,32 +202,6 @@ static uint64_t pe_create_file(wani_pe_context* context, const uint64_t* a, BOOL
     return (uintptr_t)result;
 }
 
-static uint64_t pe_file_position(wani_pe_context* context, const uint64_t* a)
-{
-    LARGE_INTEGER distance, position;
-    distance.QuadPart = (LONGLONG)a[1];
-    const BOOL result = SetFilePointerEx(pe_handle(context, a[0]), distance, a[2] ? &position : NULL, (DWORD)a[3]);
-    if (result && a[2]) memcpy((void*)(uintptr_t)a[2], &position, sizeof(position));
-    return result;
-}
-
-static uint64_t pe_file_size(wani_pe_context* context, const uint64_t* a)
-{
-    LARGE_INTEGER value;
-    const BOOL result = GetFileSizeEx(pe_handle(context, a[0]), &value);
-    if (result) memcpy((void*)(uintptr_t)a[1], &value, sizeof(value));
-    return result;
-}
-
-static uint64_t pe_counter(wani_pe_context* context, const uint64_t* a, BOOL frequency)
-{
-    (void)context;
-    LARGE_INTEGER value;
-    const BOOL result = frequency ? QueryPerformanceFrequency(&value) : QueryPerformanceCounter(&value);
-    if (result) memcpy((void*)(uintptr_t)a[0], &value, sizeof(value));
-    return result;
-}
-
 static uint64_t pe_allocate(wani_pe_context* context, const uint64_t* a)
 {
     if (context->address_bits == 64 || a[0] || !(a[2] & (MEM_RESERVE | MEM_COMMIT)))
@@ -193,13 +213,31 @@ static uint64_t pe_allocate(wani_pe_context* context, const uint64_t* a)
     return range.address;
 }
 
-static uint64_t pe_protect(wani_pe_context* context, const uint64_t* a)
+static uint64_t pe_allocate_ex(wani_pe_context* context, const uint64_t* a)
 {
-    (void)context;
-    DWORD previous;
-    const BOOL result = VirtualProtect((void*)(uintptr_t)a[0], (SIZE_T)a[1], (DWORD)a[2], &previous);
-    if (result) memcpy((void*)(uintptr_t)a[3], &previous, sizeof(previous));
-    return result;
+    const NTSTATUS status = wani_check_process_access(pe_handle(context, a[0]), PROCESS_VM_OPERATION);
+    if (status) { SetLastError(RtlNtStatusToDosError(status)); return 0; }
+    return pe_allocate(context, a + 1);
+}
+
+static uint64_t pe_query(wani_pe_context* context, const uint64_t* a, BOOL extended)
+{
+    const unsigned first = extended ? 1 : 0;
+    const HANDLE process = extended ? pe_handle(context, a[0]) : GetCurrentProcess();
+    const void* address = (void*)(uintptr_t)a[first];
+    void* output = (void*)(uintptr_t)a[first + 1];
+    if (context->address_bits != 32) return VirtualQueryEx(process, address, output, (SIZE_T)a[first + 2]);
+    if (a[first + 2] < 28) { SetLastError(ERROR_BAD_LENGTH); return 0; }
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQueryEx(process, address, &info, sizeof(info))) return 0;
+    if ((uintptr_t)info.BaseAddress > UINT32_MAX || (uintptr_t)info.AllocationBase > UINT32_MAX || info.RegionSize > UINT32_MAX) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    const uint32_t words[] = {(uint32_t)(uintptr_t)info.BaseAddress, (uint32_t)(uintptr_t)info.AllocationBase,
+        info.AllocationProtect, (uint32_t)info.RegionSize, info.State, info.Protect, info.Type};
+    memcpy(output, words, sizeof(words));
+    return sizeof(words);
 }
 
 typedef struct { wani_pe_context* context; uint64_t address, argument; } Progress;
@@ -208,9 +246,13 @@ static DWORD CALLBACK pe_progress(LARGE_INTEGER total, LARGE_INTEGER transferred
     DWORD reason, HANDLE source, HANDLE target, void* opaque)
 {
     Progress* progress = opaque;
+    uint64_t source_handle, target_handle;
+    uint32_t status = wani_pe_encode_handle(progress->context->address_bits, (uintptr_t)source, &source_handle);
+    if (!status) status = wani_pe_encode_handle(progress->context->address_bits, (uintptr_t)target, &target_handle);
+    if (status) { progress->context->callback_status = status; return PROGRESS_CANCEL; }
     const uint64_t args[] = {(uint64_t)total.QuadPart, (uint64_t)transferred.QuadPart,
         (uint64_t)stream_size.QuadPart, (uint64_t)stream_transferred.QuadPart,
-        stream, reason, (uintptr_t)source, (uintptr_t)target, progress->argument};
+        stream, reason, source_handle, target_handle, progress->argument};
     const uint8_t widths[] = {8, 8, 8, 8, 4, 4, 0, 0, 0};
     uint64_t result = PROGRESS_CANCEL;
     wani_pe_context* context = progress->context;
@@ -224,19 +266,6 @@ static uint64_t pe_copy(wani_pe_context* context, const uint64_t* a)
     Progress progress = {context, a[2], a[3]};
     return CopyFileExW((const WCHAR*)(uintptr_t)a[0], (const WCHAR*)(uintptr_t)a[1],
         a[2] ? pe_progress : NULL, &progress, (BOOL*)(uintptr_t)a[4], (DWORD)a[5]);
-}
-
-static uint64_t pe_mapping(wani_pe_context* context, const uint64_t* a)
-{
-    SECURITY_ATTRIBUTES temporary, *attributes = (void*)(uintptr_t)a[1];
-    if (attributes && context->address_bits == 32) {
-        const uint32_t* source = (void*)(uintptr_t)a[1];
-        if (source[0] != 12) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-        temporary = (SECURITY_ATTRIBUTES){sizeof(temporary), (void*)(uintptr_t)source[1], source[2]};
-        attributes = &temporary;
-    }
-    return (uintptr_t)CreateFileMappingA(pe_handle(context, a[0]), attributes, (DWORD)a[2],
-        (DWORD)a[3], (DWORD)a[4], (const char*)(uintptr_t)a[5]);
 }
 
 static uint64_t pe_format(wani_pe_context* context, const uint64_t* a, BOOL wide)
@@ -277,33 +306,27 @@ static const Export exports[] = {
 };
 #undef WANI_PE_EXPORT
 
-static uint64_t hash_text(uint64_t hash, const char* text)
-{
-    do { hash = (hash ^ (unsigned char)*text) * UINT64_C(1099511628211); } while (*text++);
-    return hash;
-}
+extern uint64_t wani_pe_auto_abi(void);
+extern uint32_t wani_pe_auto_invoke(uint32_t bits, uint32_t id, const uint64_t* arguments,
+    uint32_t count, uint64_t* result);
 
 uint64_t wani_pe_abi(void)
 {
-    uint64_t result = UINT64_C(14695981039346656037);
-    for (unsigned i = 0; i < sizeof(exports) / sizeof(exports[0]); ++i) {
-        result = hash_text(result, exports[i].name);
-        result = hash_text(result, exports[i].result);
-        result = hash_text(result, exports[i].behavior);
-        result = hash_text(result, exports[i].parameters);
-    }
-    return result;
+    return wani_pe_auto_abi();
 }
 
 uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* arguments, uint32_t count, uint64_t* result)
 {
-    if (context->version != 1 || (context->address_bits != 32 && context->address_bits != 64) || id >= sizeof(exports) / sizeof(exports[0])) return 1;
+    if (context->address_bits != 32 && context->address_bits != 64) return 1;
+    context->callback_status = 0;
+    if (id >= sizeof(exports) / sizeof(exports[0]))
+        return wani_pe_auto_invoke(context->address_bits, id, arguments, count, result);
     const Export* item = &exports[id];
     unsigned expected = 0;
     for (const char* p = item->parameters; *p; ++p) if (*p == ',' || (*p == '(' && p[1] != ')')) ++expected;
     if (count != expected || item->behavior[0] != 's') return 1;
-    context->callback_status = 0;
     *result = item->invoke(context, arguments);
+    if (item->result[0] == 'h') return wani_pe_encode_handle(context->address_bits, *result, result);
     if (context->address_bits == 32 && item->result[0] == 'p' && *result > UINT32_MAX) return 1;
     return context->callback_status;
 }

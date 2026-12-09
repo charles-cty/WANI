@@ -5,11 +5,6 @@
 #include <string.h>
 #ifdef __wasm__
 #include <wani-pe.h>
-enum {
-#define WANI_PE_EXPORT(name, result, behavior, parameters, expression) pe_id_##name,
-#include "../sdk/pe/exports.inc"
-#undef WANI_PE_EXPORT
-};
 static LONG pe_enters, pe_leaves;
 static wani_pe_context pe_context;
 #endif
@@ -107,7 +102,7 @@ static BOOL pe_handler(uint64_t address, BOOL add)
 {
     const uint64_t args[] = {address, add};
     uint64_t result;
-    return !wani_pe_invoke(&pe_context, pe_id_SetConsoleCtrlHandler, args, 2, &result) && result;
+    return !wani_pe_invoke(&pe_context, wani_pe_find_export("kernel32.dll", "SetConsoleCtrlHandler", pe_context.address_bits), args, 2, &result) && result;
 }
 #endif
 
@@ -140,9 +135,9 @@ int main(int argc, char** argv)
     else if (!defaults && !pe && (!SetConsoleCtrlHandler(first, TRUE) || !SetConsoleCtrlHandler(second, TRUE))) return 72;
 #ifdef __wasm__
     if (pe) {
-        pe_context = (wani_pe_context){.version = 1, .address_bits = !strcmp(argv[1], "pe32") ? 32 : 64};
+        pe_context = (wani_pe_context){.address_bits = !strcmp(argv[1], "pe32") ? 32 : 64};
         if (pe_handler(UINT64_C(0x23456789), TRUE) || GetLastError() != ERROR_NOT_SUPPORTED) return 98;
-        const wani_pe_control_executor executor = {1, pe_context.address_bits, &pe_context, pe_enter, pe_invoke, pe_leave};
+        const wani_pe_control_executor executor = {pe_context.address_bits, &pe_context, pe_enter, pe_invoke, pe_leave};
         if (wani_pe_register_control_executor(&executor) || !pe_handler(UINT64_C(0x23456789), TRUE) ||
             !pe_handler(UINT64_C(0x12345678), TRUE)) return 94;
     }
