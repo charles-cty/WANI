@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wani-sdk.h"
+#include "common/guest_abi.h"
 extern void wani_crt_finish(void);
 extern void wani_console_shutdown(void);
 
@@ -16,5 +17,5 @@ uint32_t wani_main(void)
     else __builtin_trap();
     wani_console_shutdown();
     wani_crt_finish();
-    return result;
+    wani_process_exit(result);
 }

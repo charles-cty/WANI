@@ -9,6 +9,7 @@
 
 static BOOL expect_rejected;
 static volatile LONG trap_thread_ready;
+static DWORD WINAPI heap_wait_thread(void* context);
 
 static int event_checks(void)
 {
@@ -54,6 +55,8 @@ static int pipe_child(int argc, char** argv)
     }
     for (unsigned i = 0; i < sizeof(data); ++i) CHECK(data[i] == (unsigned char)(i * 37 + 0x59));
     CHECK(WriteFile(output, "reply", 5, &count, NULL) && count == 5);
+    CHECK(CreateThread(NULL, 0, heap_wait_thread, NULL, 0, NULL));
+    while (!trap_thread_ready) SwitchToThread();
     CHECK(CloseHandle(input) && CloseHandle(output) && CloseHandle(event));
     return 0;
 }

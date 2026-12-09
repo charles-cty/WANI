@@ -136,7 +136,9 @@ positions. Duplicated file handles share their file position.
 on thread handles. Read completion with `GetExitCodeThread` and release the
 handle with `CloseHandle`. A thread supplies its exit code by returning from
 the start routine or calling `ExitThread`. Closing the handle leaves the
-thread running. The worker waits for outstanding threads when main returns.
+thread running. Returning from C `main` finishes the CRT and exits the process,
+including its remaining threads. A raw `wani_main` entry retains the runtime's
+join-on-return behavior.
 For a duplicate used by `GetExitCodeThread` or `GetThreadId`, request
 `THREAD_QUERY_INFORMATION` or `THREAD_QUERY_LIMITED_INFORMATION`.
 `ExitProcess` ends the session with the supplied code from any thread.

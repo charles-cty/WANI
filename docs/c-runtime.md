@@ -23,7 +23,8 @@ then attaches the CRT. CRT attachment initializes its heap, locks, TLS index,
 locale, streams, arguments and clock state. Repeated SDK initialization preserves
 that state. Custom entries use the same initialization path.
 
-The standard C entry runs exit callbacks and flushes streams when main returns.
+The standard C entry runs exit callbacks, flushes streams and exits the process
+when main returns. Remaining guest threads terminate with that process.
 Wasm constructors run after CRT attachment and before the call to main.
 `exit` also runs callbacks and flushes streams. `_exit` ends the process directly.
 Wine creates thread data lazily and preserves the SDK's LastError field.

@@ -142,8 +142,9 @@ thread entry. Up to 32 secondary threads can be outstanding.
 Spawn transfers half of the caller's remaining fuel to the new store. The
 first successful wait or join collects the unused fuel. Join also closes
 the thread handle. Closing a running thread handle retains the thread
-until it exits. When main returns, the worker waits for outstanding
-threads under the broker deadline. A process exit request from any thread
+until it exits. A raw `wani_main` return waits for outstanding
+threads under the broker deadline. The C SDK exits the process when C `main`
+returns. A process exit request from any thread
 reports the exit code to the broker and terminates the worker.
 
 ## Faults

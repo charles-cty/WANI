@@ -6,7 +6,7 @@ A user can build a simple C program that includes `windows.h`, uses Win32 file A
 
 WINE's pinned file implementations run inside guest linear memory. A guest NT adapter maps their requests to broker capabilities. The wasm32 worker uses upstream Wasmtime and the Windows runtime libraries. The wasm64 worker loads only NTDLL. The application and WINE remain WASM code. The existing broker retains authority over paths, handles, and quotas.
 
-The first application transforms binary data through `CreateFileW`, `ReadFile`, `WriteFile`, and `CloseHandle`. Relative `input/` and `output/` prefixes name the two grants; I: and O: provide drive aliases. It supports existing input files and exclusive creation of output files. Unsupported operations must produce explicit errors. The SDK startup object calls `main` and returns its status through the runtime entry point.
+The first application transforms binary data through `CreateFileW`, `ReadFile`, `WriteFile`, and `CloseHandle`. Relative `input/` and `output/` prefixes name the two grants; I: and O: provide drive aliases. It supports existing input files and exclusive creation of output files. Unsupported operations must produce explicit errors. The SDK startup object calls `main`, finishes the CRT and exits the process with main's status.
 
 ## Implementation gates
 
