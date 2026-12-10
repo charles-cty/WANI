@@ -254,6 +254,21 @@ def exports(wine, symbols):
     return result
 
 
+def api_sets(wine):
+    specification = run(["git", "-C", str(wine), "show", "HEAD:dlls/apisetschema/apisetschema.spec"])
+    result = {}
+    for line in specification.splitlines():
+        match = re.fullmatch(r"apiset ([a-z0-9-]+) = ([a-z0-9_.-]+)", line.strip())
+        if not match:
+            continue
+        # Namespace v6 hashes the contract prefix before its final version component.
+        contract = match[1].rsplit("-", 1)[0]
+        if contract in result and result[contract] != match[2]:
+            raise ValueError(f"Conflicting API-set hosts: {contract}")
+        result[contract] = match[2]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
@@ -284,7 +299,9 @@ def main():
         fields = line.split()
         if len(fields) >= 2 and fields[1] == "T":
             symbols.add(fields[0])
-    candidates = exports(args.wine, symbols)
+    base = json.loads(args.base.read_text(encoding="utf-8-sig"))
+    local_names = {item["name"] for item in base["exports"] if item["behavior"] == "local"}
+    candidates = exports(args.wine, symbols | local_names)
     includes = [
         args.generated / "include/msvcrt",
         args.generated / "include",
@@ -367,7 +384,6 @@ def main():
         ]
     )
     write_data(args.output / "pe-types.zig", translated)
-    base = json.loads(args.base.read_text(encoding="utf-8-sig"))
     policy = json.loads((source / "sdk/pe/policy.json").read_text(encoding="utf-8"))
     base_names = {item["name"] for item in base["exports"]}
     inventory = []
@@ -377,12 +393,15 @@ def main():
         node = declarations[64].functions.get(name)
         if not node:
             if name in base_names:
+                if name in local_names:
+                    continue
                 raise ValueError(f"Explicit adapter has no public declaration: {name}")
             inventory.append(
                 {**item, "reason": "The public SDK headers have no declaration."}
             )
             continue
-        native.append(item)
+        if name not in local_names or name in symbols:
+            native.append(item)
         if name in base_names:
             continue
         signature = node["type"]["qualType"]
@@ -540,6 +559,7 @@ def main():
         {b["library"] for e in base["exports"] for b in e["bindings"]}
     )
     base["unavailable"] = inventory
+    base["api_sets"] = api_sets(args.wine)
     base["c_abi"] = args.c_abi
     layouts = {
         bits: {
@@ -567,6 +587,7 @@ def main():
             "adapter": base["adapter_abi"],
             "types": base["type_abi"],
             "c_abi": args.c_abi,
+            "api_sets": base["api_sets"],
         },
         sort_keys=True,
         separators=(",", ":"),
