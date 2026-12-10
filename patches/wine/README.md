@@ -6,6 +6,10 @@ use Wine changes for algorithm corrections or explicit architecture boundaries.
 
 ## C runtime boundary
 
+PE termination exports use explicit engine contracts for guest handler
+addresses. Discovery keeps decorated MSVCRT names and permits an explicitly
+declared calling convention for a Wine stub implemented by the engine.
+
 `0019-crt-state-domains.patch` selects lazy CRT thread data and allocation
 mode by the active execution domain. WANI owns domain selection and storage;
 Wine retains its thread-data initialization and locale algorithms. Locale

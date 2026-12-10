@@ -1,4 +1,7 @@
 {
+  "execution_conventions": {
+    "unexpected": "cdecl"
+  },
   "execution": {
     "TlsAlloc": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",
     "TlsFree": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",

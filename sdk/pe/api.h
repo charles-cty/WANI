@@ -35,6 +35,14 @@
 /* Wine implements both CRT app-type exports through this forwarding target. */
 void CDECL __set_app_type(int);
 
+typedef void (CDECL *wani_termination_handler)(void);
+void CDECL terminate(void);
+void CDECL unexpected(void);
+wani_termination_handler CDECL set_terminate(wani_termination_handler);
+wani_termination_handler CDECL _get_terminate(void);
+wani_termination_handler CDECL set_unexpected(wani_termination_handler);
+wani_termination_handler CDECL _get_unexpected(void);
+
 /* Exported by the SDK's bcryptprimitives implementation. */
 BOOL WINAPI ProcessPrng(unsigned char*, SIZE_T);
 int CDECL _XcptFilter(NTSTATUS, EXCEPTION_POINTERS*);

@@ -202,7 +202,7 @@ class Types:
         return False
 
 
-def exports(wine, symbols):
+def exports(wine, symbols, execution_conventions=None):
     result = {}
     # These are the public module identities provided by guest/modules.c.
     modules = [
@@ -220,8 +220,20 @@ def exports(wine, symbols):
             ["git", "-C", str(wine), "show", f"HEAD:dlls/{module}/{module}.spec"]
         )
         for line in specification.splitlines():
+            stub = re.fullmatch(r"\s*(@|\d+)\s+stub\s+(\w+)\s*", line)
+            if stub and stub[2] in (execution_conventions or {}):
+                name = stub[2]
+                binding = {"library": library, "name": name, "architectures": [32, 64]}
+                if stub[1] != "@":
+                    binding["ordinal"] = int(stub[1])
+                item = result.setdefault(
+                    name,
+                    {"name": name, "bindings": [], "convention": execution_conventions[name]},
+                )
+                item["bindings"].append(binding)
+                continue
             match = re.match(
-                r"\s*(@|\d+)\s+(stdcall|cdecl|varargs)\s+((?:-\S+\s+)*)(\w+)\(([^)]*)\)(?:\s+(\S+))?",
+                r"\s*(@|\d+)\s+(stdcall|cdecl|varargs)\s+((?:-\S+\s+)*)([^\s(]+)\(([^)]*)\)(?:\s+(\S+))?",
                 line,
             )
             if not match or "-private" in match[3] or "-noname" in match[3]:
@@ -302,8 +314,9 @@ def main():
         if len(fields) >= 2 and fields[1] == "T":
             symbols.add(fields[0])
     base = json.loads(args.base.read_text(encoding="utf-8-sig"))
+    policy = json.loads((source / "sdk/pe/policy.json").read_text(encoding="utf-8"))
     local_names = {item["name"] for item in base["exports"] if item["behavior"] == "local"}
-    candidates = exports(args.wine, symbols | local_names)
+    candidates = exports(args.wine, symbols | local_names, policy.get("execution_conventions"))
     includes = [
         args.generated / "include/msvcrt",
         args.generated / "include",
@@ -386,7 +399,6 @@ def main():
         ]
     )
     write_data(args.output / "pe-types.zig", translated)
-    policy = json.loads((source / "sdk/pe/policy.json").read_text(encoding="utf-8"))
     base_names = {item["name"] for item in base["exports"]}
     inventory = []
     automatic = []
