@@ -29,6 +29,10 @@
 #include <malloc.h>
 #include <process.h>
 #include <corecrt_startup.h>
+#include <new.h>
+
+/* Wine implements both CRT app-type exports through this forwarding target. */
+void CDECL __set_app_type(int);
 
 /* Exported by the SDK's bcryptprimitives implementation. */
 BOOL WINAPI ProcessPrng(unsigned char*, SIZE_T);

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <errno.h>
+#include <new.h>
 #include <sys/stat.h>
 #include "win32-check.h"
 
@@ -118,6 +119,26 @@ static BOOL copied_bytes(const WCHAR* name)
 static int crt_aliases(unsigned bits)
 {
     uint64_t result;
+    extern int MSVCRT_app_type;
+    const int previous_app_type = MSVCRT_app_type;
+    const int previous_new_mode = _query_new_mode();
+    const int app_types[] = {0, 1, 2, -1, 0x418013ff};
+    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__set_app_type", bits) ==
+        wani_pe_find_export("ucrtbase.dll", "_set_app_type", bits));
+    for (unsigned i = 0; i < ARRAYSIZE(app_types); ++i) {
+        const uint64_t type[] = {(uint32_t)app_types[i]};
+        CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_app_type", type, 1, &result));
+        CHECK(MSVCRT_app_type == app_types[i]);
+    }
+    const uint64_t restore_type[] = {(uint32_t)previous_app_type};
+    CHECK(!invoke(bits, "msvcrt.dll", "__set_app_type", restore_type, 1, &result));
+    CHECK(MSVCRT_app_type == previous_app_type);
+    const uint64_t enabled[] = {1}, disabled[] = {0};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_new_mode", enabled, 1, &result) && result == (uint32_t)previous_new_mode);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_query_new_mode", NULL, 0, &result) && result == 1);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_set_new_mode", disabled, 1, &result) && result == 1);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_query_new_mode", NULL, 0, &result) && !result);
+    CHECK(_set_new_mode(previous_new_mode) == 0);
     uint32_t clock32[] = {0x418013ff, 0, 0xff138041};
     const uint64_t clock[] = {(uintptr_t)&clock32[1]};
     CHECK(!invoke(bits, "ucrtbase.dll", "_time32", clock, 1, &result));
