@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
+#include <wincon.h>
 #include <wani-pe.h>
 #include <stdint.h>
 #include <string.h>
@@ -114,6 +115,19 @@ static int crt_aliases(unsigned bits)
 
 static int check_width(unsigned bits)
 {
+    uint64_t console_handle, console_result;
+    const uint64_t standard_output[] = {(uint32_t)STD_OUTPUT_HANDLE};
+    CHECK(!invoke(bits, "kernel32.dll", "GetStdHandle", standard_output, 1, &console_handle));
+    INPUT_RECORD event = {.EventType = 0x4180};
+    DWORD records_read = 99;
+    const uint64_t records[] = {console_handle, (uintptr_t)&event, 1, (uintptr_t)&records_read};
+    CHECK(!invoke(bits, "kernel32.dll", "ReadConsoleInputA", records, ARRAYSIZE(records), &console_result) &&
+        !console_result && GetLastError() == ERROR_INVALID_HANDLE && event.EventType == 0x4180);
+    CHECK(!invoke(bits, "kernel32.dll", "ReadConsoleInputW", records, ARRAYSIZE(records), &console_result) &&
+        !console_result && GetLastError() == ERROR_INVALID_HANDLE && event.EventType == 0x4180);
+    const uint64_t console_mode[] = {console_handle, 0};
+    CHECK(!invoke(bits, "kernel32.dll", "SetConsoleMode", console_mode, ARRAYSIZE(console_mode), &console_result) &&
+        !console_result && GetLastError() == ERROR_INVALID_HANDLE);
     WCHAR combined[MAX_PATH];
     uint64_t combined_result;
     const uint64_t combine[] = {(uintptr_t)combined, (uintptr_t)L"C:\\base\\child", (uintptr_t)L"..\\leaf"};

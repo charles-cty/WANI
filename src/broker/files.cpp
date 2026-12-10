@@ -293,6 +293,17 @@ FileResult Files::terminal_set_attributes(std::uint32_t id, std::uint16_t attrib
     const auto stream = found->second.opened->stream;
     return stream <= 0 ? FileResult{0xc0000010} : host::set_terminal_attributes(stream, attributes);
 }
+FileResult Files::terminal_set_mode(std::uint32_t id, std::uint32_t mode)
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const auto found = files_.find(id);
+    if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    auto object_lock = lock_open(found->second.opened);
+    const auto stream = found->second.opened->stream;
+    if (stream < 0 || host::stream_kind(stream).value != WANI_STREAM_CHARACTER)
+        return {WANI_STATUS_INVALID_HANDLE};
+    return host::set_terminal_mode(stream, mode);
+}
 FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);

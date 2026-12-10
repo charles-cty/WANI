@@ -292,6 +292,10 @@ static uint64_t pe_format(wani_pe_context* context, const uint64_t* a, BOOL wide
     return result;
 }
 
+_Static_assert(sizeof(INPUT_RECORD) == 20 && offsetof(INPUT_RECORD, Event) == 4, "PE console record layout");
+_Static_assert(sizeof(KEY_EVENT_RECORD) == 16 && offsetof(KEY_EVENT_RECORD, uChar) == 10 &&
+    offsetof(KEY_EVENT_RECORD, dwControlKeyState) == 12, "PE keyboard record layout");
+
 #define WANI_PE_EXPORT(name, result, behavior, parameters, expression) \
     static uint64_t pe_call_##name(wani_pe_context* c, const uint64_t* a) \
     { (void)c; (void)a; return (uint64_t)(expression); }

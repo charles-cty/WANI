@@ -75,7 +75,9 @@ positions remain in the guest adapter, which uses explicit PAL offsets.
 
 `io_query` selects object, file or volume information. `directory_query`
 enumerates records with its own mask and cursor rules. `terminal_read`,
-`terminal_write` and `terminal_query` provide terminal text and state. The byte
+`terminal_write` and `terminal_query` provide terminal text and state.
+`terminal_read` also carries console input event records; `terminal_set_mode`
+changes a granted console's input or output mode. The byte
 interface performs no text conversion.
 
 See [the runtime contract](runtime-design.md) for ABI details and

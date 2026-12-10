@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 /* The Wine algorithms call these WANI-owned process and thread operations. */
+HANDLE wani_crt_console_handle(DWORD);
 DECLSPEC_NORETURN void wani_crt_exit(int code);
 void wani_crt_report_error(const WCHAR* lead, const WCHAR* message);
 uintptr_t wani_crt_beginthread(void (CDECL* entry)(void*), unsigned stack_size, void* argument);

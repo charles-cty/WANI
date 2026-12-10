@@ -3,6 +3,7 @@
 #include <consoleapi.h>
 #include <wincon.h>
 #include <winternl.h>
+#include <conio.h>
 static unsigned char block[65536];
 
 static int check_disk_input(HANDLE input)
@@ -65,6 +66,10 @@ int main(int argc, char** argv)
         if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;
         DWORD mode;
         if (!GetConsoleMode(output, &mode)) return 60 + GetLastError();
+        const DWORD changed = mode ^ ENABLE_WRAP_AT_EOL_OUTPUT;
+        DWORD observed;
+        if (!SetConsoleMode(output, changed) || !GetConsoleMode(output, &observed) || observed != changed ||
+            !SetConsoleMode(output, mode)) return 150;
         if (!GetConsoleMode(error, &mode)) return 80 + GetLastError();
         const UINT code_page = GetConsoleOutputCP();
         if (!code_page) return 49;
@@ -80,6 +85,7 @@ int main(int argc, char** argv)
     if (argv[1][0] == 'r') {
         DWORD mode = 99;
         if (GetConsoleMode(output, &mode) || GetLastError() != ERROR_INVALID_HANDLE || mode != 99) return 52;
+        if (SetConsoleMode(output, 0) || GetLastError() != ERROR_INVALID_HANDLE) return 151;
         if (GetConsoleOutputCP() || GetLastError() != ERROR_INVALID_HANDLE) return 53;
         count = 99;
         if (WriteConsoleW(output, L"X", 1, &count, NULL) || GetLastError() != ERROR_INVALID_FUNCTION || count != 99) return 54;
@@ -88,6 +94,56 @@ int main(int argc, char** argv)
         screen.dwSize.X = 91;
         if (GetConsoleScreenBufferInfo(output, &screen) || GetLastError() != ERROR_INVALID_HANDLE ||
             screen.dwSize.X != 91) return 129;
+        return 0;
+    }
+    if (argv[1][0] == 'k') {
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        DWORD mode, observed;
+        if (!GetConsoleMode(input, &mode)) return 152;
+        const DWORD raw = mode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT);
+        if (!SetConsoleMode(input, raw) || !GetConsoleMode(input, &observed) || observed != raw) return 153;
+        if (argv[1][4] == 't') {
+            const char marker[] = "WANI-RECORD-TIMEOUT-READY\r\n";
+            INPUT_RECORD event;
+            if (!WriteConsoleA(output, marker, sizeof(marker) - 1, &count, NULL)) return 163;
+            ReadConsoleInputW(input, &event, 1, &count);
+            return 164;
+        }
+        count = 99;
+        SetLastError(0x418013ff);
+        if (!ReadConsoleInputA(input, NULL, 0, &count) || count || GetLastError() != 0x418013ff) return 154;
+        if (!ReadConsoleInputW(input, NULL, 0, &count) || count || GetLastError() != 0x418013ff) return 155;
+        struct { DWORD before; INPUT_RECORD value; DWORD after; } first;
+        first.before = 0x418013ff;
+        first.after = 0xff138041;
+        if (!ReadConsoleInputA(input, &first.value, 1, &count) || count != 1 ||
+            first.before != 0x418013ff || first.after != 0xff138041 || first.value.EventType != KEY_EVENT)
+            return 156;
+        const KEY_EVENT_RECORD* key = &first.value.Event.KeyEvent;
+        if (!key->bKeyDown || key->wRepeatCount != 3 || key->wVirtualKeyCode != 'A' ||
+            key->wVirtualScanCode != 0x1e || key->uChar.AsciiChar != 'A' ||
+            key->dwControlKeyState != (LEFT_CTRL_PRESSED | SHIFT_PRESSED)) return 157;
+        struct { DWORD before; INPUT_RECORD values[2]; DWORD after; } rest;
+        rest.before = 0x418013ff;
+        rest.after = 0xff138041;
+        if (!ReadConsoleInputW(input, rest.values, 2, &count) || count != 2 ||
+            rest.before != 0x418013ff || rest.after != 0xff138041) return 158;
+        if (rest.values[0].EventType != WINDOW_BUFFER_SIZE_EVENT ||
+            rest.values[0].Event.WindowBufferSizeEvent.dwSize.X != 37 ||
+            rest.values[0].Event.WindowBufferSizeEvent.dwSize.Y != 19 || rest.values[1].EventType != KEY_EVENT)
+            return 159;
+        key = &rest.values[1].Event.KeyEvent;
+        if (key->bKeyDown || key->wRepeatCount != 2 || key->wVirtualKeyCode != 'Z' ||
+            key->wVirtualScanCode != 0x2c || key->uChar.UnicodeChar != 0x03a9 || key->dwControlKeyState)
+            return 160;
+        if (!SetConsoleMode(input, mode)) return 161;
+        return 0;
+    }
+    if (argv[1][0] == 'g') {
+        DWORD before, after;
+        HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        if (!GetConsoleMode(input, &before) || _getch() != 'K' || _getwch() != 0x03a9 ||
+            !GetConsoleMode(input, &after) || before != after) return 162;
         return 0;
     }
     if (argv[1][0] == 'c' && argv[1][1] == 'o') {

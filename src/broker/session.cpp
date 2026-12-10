@@ -293,6 +293,9 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         case wani::Operation::terminal_set_attributes:
             result = files.terminal_set_attributes(request.handle, static_cast<std::uint16_t>(request.flags));
             break;
+        case wani::Operation::terminal_set_mode:
+            result = files.terminal_set_mode(request.handle, request.flags);
+            break;
         case wani::Operation::terminal_read:
             result = files.terminal_read(request.handle, request.flags, payload.data(), request.length);
             payload_size = result.value;

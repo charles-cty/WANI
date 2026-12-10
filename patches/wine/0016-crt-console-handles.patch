@@ -1,0 +1,23 @@
+diff --git a/dlls/msvcrt/console.c b/dlls/msvcrt/console.c
+--- a/dlls/msvcrt/console.c
++++ b/dlls/msvcrt/console.c
+@@ -42,6 +42,9 @@ static wchar_t __MSVCRT_console_buffer_w = WEOF;
+ /* INTERNAL: Initialise console handles, _CONIO_LOCK must be held */
+ static HANDLE msvcrt_input_console(void)
+ {
++#ifdef __wasm__
++  if (!MSVCRT_console_in) MSVCRT_console_in = wani_crt_console_handle(STD_INPUT_HANDLE);
++#endif
+   if (!MSVCRT_console_in)
+   {
+     MSVCRT_console_in = CreateFileA("CONIN$", GENERIC_WRITE|GENERIC_READ,
+@@ -56,6 +59,9 @@ static HANDLE msvcrt_input_console(void)
+ 
+ static HANDLE msvcrt_output_console(void)
+ {
++#ifdef __wasm__
++  if (!MSVCRT_console_out) MSVCRT_console_out = wani_crt_console_handle(STD_OUTPUT_HANDLE);
++#endif
+   if (!MSVCRT_console_out)
+   {
+     MSVCRT_console_out = CreateFileA("CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE,

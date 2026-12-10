@@ -753,6 +753,26 @@ int main()
         require(wani::valid_request(request, 1), "Valid request rejected");
         request.offset = INT64_MAX;
         require(!wani::valid_request(request, 1), "Request offset overflow accepted");
+        request.operation = wani::Operation::terminal_read;
+        request.offset = 0;
+        for (const auto mode : {WANI_TERMINAL_RECORDS_ANSI, WANI_TERMINAL_RECORDS_UTF16}) {
+            request.flags = mode;
+            for (const auto length : {0u, 20u, 40u}) {
+                request.length = length;
+                require(wani::valid_request(request, 1), "Whole console records rejected");
+            }
+            for (const auto length : {19u, 21u, WANI_MAX_TRANSFER_BYTES + 20u}) {
+                request.length = length;
+                require(!wani::valid_request(request, 1), "Invalid console record byte capacity accepted");
+            }
+            require(!wani::valid_stream_transfer(mode, 20), "Console records accepted as output text");
+        }
+        request.operation = wani::Operation::terminal_set_mode;
+        request.flags = UINT32_MAX;
+        request.length = 0;
+        require(wani::valid_request(request, 1), "Console mode flags rejected before host validation");
+        request.length = 1;
+        require(!wani::valid_request(request, 1), "Console mode request accepted a payload");
         request.operation = wani::Operation::io_query;
         request.offset = WANI_QUERY_VOLUME;
         request.length = 0;

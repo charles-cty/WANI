@@ -9,7 +9,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 19;
+constexpr std::uint32_t transport_version = 20;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -18,7 +18,8 @@ enum class Operation : std::uint32_t {
     io_query, file_lock, file_allocate, file_set_sparse, file_zero_range, file_allocated_ranges,
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read, text_service, terminal_set_attributes,
-    process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service
+    process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service,
+    terminal_set_mode
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
@@ -270,6 +271,8 @@ inline std::uint32_t stream_read_unit(std::uint32_t mode)
     case WANI_STREAM_BYTES:
     case WANI_TERMINAL_ANSI: return 1;
     case WANI_TERMINAL_UTF16: return sizeof(std::uint16_t);
+    case WANI_TERMINAL_RECORDS_ANSI:
+    case WANI_TERMINAL_RECORDS_UTF16: return WANI_TERMINAL_RECORD_BYTES;
     default: return 0;
     }
 }
@@ -386,6 +389,8 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.offset == 0 && request.length == 0 && terminal_query_size(request.handle, request.flags) != 0;
     case Operation::terminal_set_attributes:
         return request.offset == 0 && request.length == 0 && request.flags <= UINT16_MAX;
+    case Operation::terminal_set_mode:
+        return request.offset == 0 && request.length == 0;
     case Operation::clock_zone:
         return request.handle == 0 && request.offset == 0 && request.length == 0 &&
             (request.flags == WANI_CLOCK_ZONE_DISPLAY ||

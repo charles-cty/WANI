@@ -80,3 +80,14 @@ The PE SDK tests check the shell/kernelbase export identity, pointer results and
 dynamic module lookup at both guest widths. These cases cover ordinary path
 combinations; the pinned algorithms still differ from Windows for some oversized
 single components and other path helpers.
+
+## Console input declaration
+
+`0015-console-wide-declaration.patch` adds the public `_getwch` declaration to
+the pinned CRT header. Its implementation remains Wine-owned. The SDK supplies
+console mode changes and ANSI/UTF-16 input records through the existing broker
+terminal service and cancellable input thread.
+`0016-crt-console-handles.patch` obtains private copies of granted standard
+console handles through `guest/crt.c`. It retains Wine's lazy handle caching,
+console lock, character selection and input mode restoration. The guest path
+namespace does not expose console device paths.

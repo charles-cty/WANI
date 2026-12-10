@@ -731,6 +731,8 @@ original implementations through the guest NT layer.
 | Query and write to a console output stream | `GetConsoleMode`, `GetConsoleOutputCP`, and `WriteConsoleW/A` | Guest standard stream handles | `terminal_query` and encoded `io_write` |
 | Query console screen state | `GetConsoleScreenBufferInfo` | Inherited console output handles | A fixed screen record through `terminal_query` |
 | Read from a console input stream | `GetConsoleMode`, `GetConsoleCP`, `ReadConsoleW/A`, and `ReadFile` | Guest standard input handle with the explicit console input grant | `terminal_query` and `io_read` with the selected encoding |
+| Read console input events | `ReadConsoleInputA/W` | Guest console input handle | ANSI or UTF-16 20-byte event records through the cancellable `terminal_read` path |
+| Change console modes | `SetConsoleMode` | Inherited console input or output handles | `terminal_set_mode` with native mode validation |
 | Enumerate with file IDs | `GetFileInformationByHandleEx` with ID-both or ID-extended directory classes | `NtQueryDirectoryFile` with the corresponding NT class | `directory_query` |
 | Flush file buffers | `FlushFileBuffers` | `NtFlushBuffersFile` for a full flush. Direct `NtFlushBuffersFileEx` callers can select the cache scope | `file_flush` |
 | Cancel I/O on an idle handle | `CancelIo` and `CancelIoEx` | `NtCancelIoFile` and `NtCancelIoFileEx` validate the handle and report that there is no pending I/O to cancel | Guest handle state |

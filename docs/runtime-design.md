@@ -36,7 +36,7 @@ Only `wani_v6` is supported.
 | Threads | `thread_spawn`, `thread_spawn_suspended`, `thread_resume`, `thread_join`, `thread_id`, `thread_priority`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
 | Control events | `event_start`, `event_wait`, `event_stop` |
 | Shared guest objects | `object_service`, `pipe_service` |
-| Terminals | `terminal_read`, `terminal_write`, `terminal_query`, `terminal_set_attributes` |
+| Terminals | `terminal_read`, `terminal_write`, `terminal_query`, `terminal_set_attributes`, `terminal_set_mode` |
 | Clocks | `clock_read`, `clock_wait`, `clock_adjustment`, `clock_zone`, `clock_zone_lookup`, `clock_convert`, `clock_calendar` |
 | Text and entropy | `text_convert`, `text_compare`, `text_service`, `random_bytes` |
 
@@ -109,11 +109,15 @@ The worker checks startup limits and each destination range.
 
 Standard streams use ordinary I/O handles. `--stdin` permits inherited disk or
 pipe input; `--console-input` permits console input. Terminal operations use
-these same IDs. `terminal_read` and `terminal_write` require ANSI or UTF-16
-terminal encoding and count bytes, including for UTF-16. UTF-16 byte lengths
-must be even. `terminal_query` selects mode, code page or screen state.
+these same IDs. `terminal_write` uses ANSI or UTF-16 text and counts bytes.
+`terminal_read` also accepts ANSI or UTF-16 console input records. Text byte
+lengths must match their character width; input record lengths must be multiples
+of the fixed 20-byte Windows INPUT_RECORD layout. The records contain no pointers.
+`terminal_query` selects mode, code page or screen state.
 Raw byte I/O uses `io_read` and `io_write` instead.
 `terminal_set_attributes` changes a console output handle's text attributes.
+`terminal_set_mode` applies the native input or output mode to a granted console
+handle. The host validates mode flags. Redirected handles cannot change a console.
 Inherited input waits run on a cancellable broker I/O thread. The worker polls
 pending reads between independent broker exchanges, so control handlers can
 issue downcalls while the application waits for input.
@@ -172,7 +176,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 19 uses fixed-width little-endian records. `Request` is
+Transport version 20 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 88 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest

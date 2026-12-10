@@ -63,8 +63,10 @@ try {
         & $launcher @arguments -- ungranted
         if ($LASTEXITCODE) { throw "wasm$width received disk input without a grant: $LASTEXITCODE" }
     }
-    $consoleArguments = @("$BuildDirectory\wani.exe", "$BuildDirectory\win32\streams.wasm", "$root\input", "$root\output")
-    & "$BuildDirectory\win32\console-native.exe" @consoleArguments
-    if ($LASTEXITCODE) { throw "Console stream test failed: $LASTEXITCODE" }
+    foreach ($width in 32, 64) {
+        $consoleArguments = @("$BuildDirectory\wani.exe", "$BuildDirectory\win$width\streams.wasm", "$root\input", "$root\output")
+        & "$BuildDirectory\win32\console-native.exe" @consoleArguments
+        if ($LASTEXITCODE) { throw "Console stream test failed at width $width`: $LASTEXITCODE" }
+    }
     'Redirected streams, console output, stream quotas, closure, broken pipe, and deadlines passed'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

@@ -14,6 +14,20 @@ extern int CDECL MSVCRT_atexit(void (CDECL*)(void));
 
 int CDECL atexit(void (CDECL* callback)(void)) { return MSVCRT_atexit(callback); }
 
+HANDLE wani_crt_console_handle(DWORD kind)
+{
+    const HANDLE source = GetStdHandle(kind);
+    DWORD mode;
+    if (!source || !GetConsoleMode(source, &mode)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE handle;
+    if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &handle, 0, FALSE,
+        DUPLICATE_SAME_ACCESS)) return INVALID_HANDLE_VALUE;
+    return handle;
+}
+
 void wani_crt_exit(int code)
 {
     _cexit();

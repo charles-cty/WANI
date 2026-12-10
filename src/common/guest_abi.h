@@ -114,6 +114,9 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 #define WANI_STREAM_BYTES 0u
 #define WANI_TERMINAL_ANSI 1u
 #define WANI_TERMINAL_UTF16 2u
+#define WANI_TERMINAL_RECORDS_ANSI 3u
+#define WANI_TERMINAL_RECORDS_UTF16 4u
+#define WANI_TERMINAL_RECORD_BYTES 20u
 #define WANI_TERMINAL_MODE 1u
 #define WANI_TERMINAL_CODE_PAGE 2u
 #define WANI_TERMINAL_SCREEN 4u
@@ -497,7 +500,9 @@ WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t le
 /* Terminal text uses an I/O handle and an explicit ANSI or UTF-16 encoding. */
 WANI_IMPORT("terminal_write") uint32_t wani_terminal_write(uint32_t handle, uint32_t encoding, const void* buffer,
     uint32_t length, uint32_t* transferred);
-/* A zero capacity validates the terminal without consuming input. */
+/* Reads use byte counts. Record modes carry pointer-free Windows INPUT_RECORD
+ * layouts of WANI_TERMINAL_RECORD_BYTES, with ANSI or UTF-16 character fields.
+ * A zero capacity validates the terminal without consuming input. */
 WANI_IMPORT("terminal_read") uint32_t wani_terminal_read(uint32_t handle, uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
 /* Terminal dimensions use character cells. */
 typedef struct wani_terminal_extent {
@@ -510,6 +515,7 @@ typedef struct wani_terminal_screen {
 } wani_terminal_screen;
 WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
 WANI_IMPORT("terminal_set_attributes") uint32_t wani_terminal_set_attributes(uint32_t stream, uint32_t attributes);
+WANI_IMPORT("terminal_set_mode") uint32_t wani_terminal_set_mode(uint32_t stream, uint32_t mode);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

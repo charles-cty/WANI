@@ -1241,6 +1241,16 @@ const char* terminal_set_attributes(GuestVm&, const std::uint64_t* arguments, st
     if (!exchange(request, response)) return failed_channel;
     return complete(status, response.status);
 }
+const char* terminal_set_mode(GuestVm&, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    wani::Request request{};
+    request.operation = wani::Operation::terminal_set_mode;
+    request.handle = static_cast<std::uint32_t>(arguments[0]);
+    request.flags = static_cast<std::uint32_t>(arguments[1]);
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    return complete(status, response.status);
+}
 const char* event_stop(GuestVm&, const std::uint64_t*, std::uint32_t& status)
 {
     return complete(status, wani::host::stop_console_events());
@@ -1356,6 +1366,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"process_terminate", {"iii", broker_import<process_control<wani::Operation::process_terminate>>}},
         {"process_close", {"ii", broker_import<process_control<wani::Operation::process_close>>}},
         {"terminal_set_attributes", {"iii", broker_import<terminal_set_attributes>}},
+        {"terminal_set_mode", {"iii", broker_import<terminal_set_mode>}},
         {"memory_usage", {"ip", memory_usage}},
         {"vm_allocate", {"ipii", vm_allocate}},
         {"vm_free", {"ipi", vm_free}},

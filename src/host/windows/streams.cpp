@@ -15,6 +15,7 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryInformationFile(HANDLE, P
     PVOID, ULONG, FILE_INFORMATION_CLASS);
 
 namespace wani::host {
+static_assert(sizeof(INPUT_RECORD) == WANI_TERMINAL_RECORD_BYTES);
 struct InputRead::State {
     std::vector<unsigned char> buffer;
     std::uint32_t mode;
@@ -126,6 +127,11 @@ FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attribute
     return SetConsoleTextAttribute(standard_handle(stream), attributes) ? FileResult{} : FileResult{terminal_error()};
 }
 
+FileResult set_terminal_mode(std::uint32_t stream, std::uint32_t mode)
+{
+    return SetConsoleMode(standard_handle(stream), mode) ? FileResult{} : FileResult{terminal_error()};
+}
+
 FileResult stdin_kind(bool redirected, bool console)
 {
     if (redirected || console) {
@@ -194,11 +200,18 @@ FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t mode, 
 {
     const auto kind = stdin_kind(redirected, console);
     if (kind.status) return kind;
-    if (mode && kind.value != WANI_STREAM_CHARACTER) return {WANI_STATUS_WIN32 | ERROR_INVALID_FUNCTION};
-    if (!capacity) return {};
-
     const HANDLE handle = standard_handle(0);
     DWORD count = 0;
+    if (mode == WANI_TERMINAL_RECORDS_ANSI || mode == WANI_TERMINAL_RECORDS_UTF16) {
+        auto records = static_cast<INPUT_RECORD*>(buffer);
+        const auto length = capacity / static_cast<DWORD>(sizeof(INPUT_RECORD));
+        const auto success = mode == WANI_TERMINAL_RECORDS_ANSI ?
+            ReadConsoleInputA(handle, records, length, &count) : ReadConsoleInputW(handle, records, length, &count);
+        return success ? FileResult{WANI_STATUS_SUCCESS, count * static_cast<DWORD>(sizeof(INPUT_RECORD))} :
+            FileResult{terminal_error()};
+    }
+    if (mode && kind.value != WANI_STREAM_CHARACTER) return {WANI_STATUS_WIN32 | ERROR_INVALID_FUNCTION};
+    if (!capacity) return {};
     if (mode == WANI_TERMINAL_UTF16) {
         if (!ReadConsoleW(handle, buffer, capacity / sizeof(wchar_t), &count, nullptr)) return {terminal_error()};
         return {WANI_STATUS_SUCCESS, count * static_cast<DWORD>(sizeof(wchar_t))};

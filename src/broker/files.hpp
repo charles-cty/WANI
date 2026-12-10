@@ -30,6 +30,7 @@ public:
     FileResult terminal_write(std::uint32_t id, std::uint32_t encoding, const void* buffer, std::uint32_t length);
     FileResult terminal_query(std::uint32_t id, std::uint32_t kind, void* buffer);
     FileResult terminal_set_attributes(std::uint32_t id, std::uint16_t attributes);
+    FileResult terminal_set_mode(std::uint32_t id, std::uint32_t mode);
     FileResult query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);

@@ -231,6 +231,12 @@ BOOL WINAPI GetConsoleMode(HANDLE handle, DWORD* mode)
     return TRUE;
 }
 
+BOOL WINAPI SetConsoleMode(HANDLE handle, DWORD mode)
+{
+    if (stream_slot(handle) < 0) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus((NTSTATUS)wani_terminal_set_mode(stream_id(handle), mode));
+}
+
 UINT WINAPI GetConsoleCP(void)
 {
     if (!find_stream(WANI_STDIN_HANDLE)) {
@@ -324,6 +330,18 @@ BOOL WINAPI ReadConsoleA(HANDLE handle, void* buffer, DWORD capacity, DWORD* rea
 BOOL WINAPI ReadConsoleW(HANDLE handle, void* buffer, DWORD capacity, DWORD* read, void* control)
 {
     return read_console(handle, buffer, capacity, read, control, WANI_TERMINAL_UTF16, sizeof(WCHAR));
+}
+
+_Static_assert(sizeof(INPUT_RECORD) == WANI_TERMINAL_RECORD_BYTES, "Console record ABI");
+
+BOOL WINAPI ReadConsoleInputA(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL, WANI_TERMINAL_RECORDS_ANSI, sizeof(*buffer));
+}
+
+BOOL WINAPI ReadConsoleInputW(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL, WANI_TERMINAL_RECORDS_UTF16, sizeof(*buffer));
 }
 
 HANDLE WINAPI GetStdHandle(DWORD kind)

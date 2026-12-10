@@ -38,4 +38,5 @@ FileResult stdin_read_only_section(bool redirected, std::uint64_t requested, std
 FileResult stream_kind(std::uint32_t stream);
 FileResult query_terminal(std::uint32_t stream, std::uint32_t kind, void* buffer);
 FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attributes);
+FileResult set_terminal_mode(std::uint32_t stream, std::uint32_t mode);
 }

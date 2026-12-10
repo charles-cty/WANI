@@ -92,6 +92,29 @@ int launch_with_console_handles(wchar_t** args)
         SetConsoleTextAttribute(output.get(), FOREGROUND_GREEN | BACKGROUND_BLUE), "Cannot set console test state");
     if (const auto code = launch(L" --stdin -- terminal")) return static_cast<int>(code);
     if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
+    INPUT_RECORD records[3]{};
+    records[0].EventType = KEY_EVENT;
+    records[0].Event.KeyEvent = {TRUE, 3, 'A', 0x1e, {L'A'}, LEFT_CTRL_PRESSED | SHIFT_PRESSED};
+    records[1].EventType = WINDOW_BUFFER_SIZE_EVENT;
+    records[1].Event.WindowBufferSizeEvent.dwSize = {37, 19};
+    records[2].EventType = KEY_EVENT;
+    records[2].Event.KeyEvent = {FALSE, 2, 'Z', 0x2c, {0x03a9}, 0};
+    DWORD written;
+    check(FlushConsoleInputBuffer(input.get()) && WriteConsoleInputW(input.get(), records, 3, &written) && written == 3,
+        "Cannot queue console input records");
+    if (const auto code = launch(L" --console-input -- key-records")) return static_cast<int>(code);
+    records[0].Event.KeyEvent = {FALSE, 1, 'A', 0x1e, {L'A'}, 0};
+    records[1].EventType = KEY_EVENT;
+    records[1].Event.KeyEvent = {TRUE, 1, 'K', 0x25, {L'K'}, 0};
+    records[2].Event.KeyEvent = {TRUE, 1, 'Z', 0x2c, {0x03a9}, 0};
+    check(FlushConsoleInputBuffer(input.get()) && WriteConsoleInputW(input.get(), records, 3, &written) && written == 3,
+        "Cannot queue CRT input records");
+    if (const auto code = launch(L" --console-input -- getch")) return static_cast<int>(code);
+    DWORD input_mode;
+    check(GetConsoleMode(input.get(), &input_mode), "Cannot save console mode for cancellation test");
+    const auto cancelled = launch(L" --console-input --timeout-ms 1000 -- key-timeout");
+    check(SetConsoleMode(input.get(), input_mode), "Cannot restore console mode after cancellation test");
+    if (cancelled != 1) return 165;
     return launch(L" --console-input --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
 }
 

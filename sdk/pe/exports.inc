@@ -65,5 +65,7 @@ WANI_PE_EXPORT(CopyFileExW, u32, sdk, (pointer, pointer, pointer, pointer, point
 WANI_PE_EXPORT(FormatMessageA, u32, sdk, (u32, pointer, u32, u32, pointer, u32, pointer), pe_format(c, a, FALSE))
 WANI_PE_EXPORT(FormatMessageW, u32, sdk, (u32, pointer, u32, u32, pointer, u32, pointer), pe_format(c, a, TRUE))
 WANI_PE_EXPORT(SetConsoleCtrlHandler, u32, sdk, (pointer, u32), pe_control(c, a))
+WANI_PE_EXPORT(ReadConsoleInputA, u32, sdk, (handle, pointer, u32, pointer), ReadConsoleInputA((HANDLE)(uintptr_t)wani_pe_decode_handle(c->address_bits, a[0]), (INPUT_RECORD*)(uintptr_t)a[1], (DWORD)a[2], (DWORD*)(uintptr_t)a[3]))
+WANI_PE_EXPORT(ReadConsoleInputW, u32, sdk, (handle, pointer, u32, pointer), ReadConsoleInputW((HANDLE)(uintptr_t)wani_pe_decode_handle(c->address_bits, a[0]), (INPUT_RECORD*)(uintptr_t)a[1], (DWORD)a[2], (DWORD*)(uintptr_t)a[3]))
 WANI_PE_EXPORT(_open_osfhandle, u32, sdk, (handle, u32), pe_open_osfhandle(c, a))
 WANI_PE_EXPORT(_get_osfhandle, handle, sdk, (u32), (uintptr_t)_get_osfhandle((int)a[0]))
