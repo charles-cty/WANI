@@ -8,6 +8,23 @@
 #include "crt-hooks.h"
 
 static _Thread_local wani_pe_context* active_pe_context;
+static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
+static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
+
+uint32_t wani_crt_current_domain(void) { return active_crt_domain; }
+uint32_t wani_crt_select_domain(uint32_t domain)
+{
+    if (domain >= WANI_CRT_DOMAIN_COUNT) __builtin_trap();
+    const uint32_t previous = active_crt_domain;
+    if (domain != WANI_CRT_SHARED) active_crt_domain = domain;
+    return previous;
+}
+void* wani_crt_thread_data_get(void) { return crt_thread_data[active_crt_domain]; }
+int wani_crt_thread_data_set(void* value)
+{
+    crt_thread_data[active_crt_domain] = value;
+    return TRUE;
+}
 
 wani_pe_context* wani_pe_select_context(wani_pe_context* context)
 {
@@ -358,6 +375,12 @@ static const Export exports[] = {
 extern uint64_t wani_pe_auto_abi(void);
 extern uint32_t wani_pe_auto_invoke(uint32_t bits, uint32_t id, const uint64_t* arguments,
     uint32_t count, uint64_t* result);
+extern uint32_t wani_pe_export_domain(uint32_t id);
+extern uint32_t wani_pe_export_target(uint32_t id);
+static void wani_pe_restore_domain(uint32_t* previous)
+{
+    active_crt_domain = *previous;
+}
 
 uint64_t wani_pe_abi(void)
 {
@@ -367,10 +390,17 @@ uint64_t wani_pe_abi(void)
 uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* arguments, uint32_t count, uint64_t* result)
 {
     if (context->address_bits != 32 && context->address_bits != 64) return 1;
+    const uint32_t domain = wani_pe_export_domain(id);
+    if (domain >= WANI_CRT_DOMAIN_COUNT) return 1;
+    const uint32_t previous = active_crt_domain;
+    if (domain != WANI_CRT_SHARED && !(domain == WANI_CRT_APPLICATION && previous == WANI_CRT_SYSTEM))
+        active_crt_domain = domain;
+    __attribute__((cleanup(wani_pe_restore_domain))) uint32_t restore_domain = previous;
     context->callback_status = 0;
-    if (id >= sizeof(exports) / sizeof(exports[0]))
+    const uint32_t target = wani_pe_export_target(id);
+    if (target >= sizeof(exports) / sizeof(exports[0]))
         return wani_pe_auto_invoke(context->address_bits, id, arguments, count, result);
-    const Export* item = &exports[id];
+    const Export* item = &exports[target];
     unsigned expected = 0;
     for (const char* p = item->parameters; *p; ++p) if (*p == ',' || (*p == '(' && p[1] != ')')) ++expected;
     if (count != expected || item->behavior[0] != 's') return 1;

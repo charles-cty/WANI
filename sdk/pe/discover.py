@@ -6,6 +6,7 @@ calls from that data; this tool does not emit source code.
 """
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -532,6 +533,31 @@ def main():
     for entry in automatic:
         entry["id"] = len(base["exports"])
         base["exports"].append(entry)
+    # A domain is part of an export identity. Keep the implementation target
+    # separate so ordinary and explicit adapters can share compiler-checked code.
+    originals = []
+    clones = []
+    for entry in base["exports"]:
+        groups = {}
+        for binding in entry["bindings"]:
+            if binding["library"] == "ucrtbase.dll":
+                domain = 2 if binding["name"].startswith("_o_") else 1
+            elif binding["library"] == "msvcrt.dll":
+                domain = 3
+            else:
+                domain = 0
+            groups.setdefault(domain, []).append(binding)
+        for index, (domain, bindings) in enumerate(sorted(groups.items())):
+            selected = copy.deepcopy(entry)
+            selected["implementation"] = entry["id"]
+            selected["crt_domain"] = domain
+            selected["bindings"] = bindings
+            (originals if index == 0 else clones).append(selected)
+    base["exports"] = originals
+    for entry in clones:
+        entry["id"] = len(base["exports"])
+        base["exports"].append(entry)
+    automatic = [entry for entry in base["exports"] if "plans" in entry]
     for library in {b["library"] for e in base["exports"] for b in e["bindings"]}:
         bindings = sorted(
             (
@@ -572,6 +598,7 @@ def main():
     for path in [
         source / "guest/pe.c",
         source / "guest/pe.h",
+        source / "guest/crt-domain.h",
         source / "sdk/pe/api.h",
         source / "sdk/pe/exports.inc",
         source / "sdk/pe/bridge.zig",
@@ -638,7 +665,8 @@ def main():
             mask = sum(1 if bits == 32 else 2 for bits in binding["architectures"])
             names.append(
                 "\t".join(
-                    [str(entry["id"]), binding["library"], binding["name"], str(mask)]
+                    [str(entry["id"]), binding["library"], binding["name"], str(mask),
+                     str(entry["crt_domain"]), str(entry["implementation"])]
                 )
             )
     write_data(args.output / "pe-names.tsv", "\n".join(names) + "\n")

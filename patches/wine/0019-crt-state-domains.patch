@@ -1,0 +1,121 @@
+Subject: [PATCH] msvcrt: select thread data and allocation mode by CRT domain
+
+--- a/dlls/msvcrt/thread.c
++++ b/dlls/msvcrt/thread.c
+@@ -47,11 +47,11 @@ thread_data_t *CDECL msvcrt_get_thread_data(void)
+     thread_data_t *ptr;
+     DWORD err = GetLastError();  /* need to preserve last error */
+ 
+-    if (!(ptr = TlsGetValue( msvcrt_tls_index )))
++    if (!(ptr = wani_crt_thread_data_get()))
+     {
+-        if (!(ptr = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*ptr) )))
++        if (!(ptr = wani_crt_allocate_thread_data(sizeof(*ptr))))
+             _amsg_exit( _RT_THREAD );
+-        if (!TlsSetValue( msvcrt_tls_index, ptr )) _amsg_exit( _RT_THREAD );
++        if (!wani_crt_thread_data_set(ptr)) _amsg_exit( _RT_THREAD );
+         ptr->tid = GetCurrentThreadId();
+         ptr->handle = INVALID_HANDLE_VALUE;
+         ptr->random_seed = 1;
+@@ -77,5 +77,5 @@
+   TRACE("(void)\n");
+ 
+-  tls = TlsGetValue(msvcrt_tls_index);
++  tls = wani_crt_thread_data_get();
+   if (tls && tls->handle != INVALID_HANDLE_VALUE)
+   {
+@@ -99,3 +99,3 @@
+   {
+-      thread_data_t *tls = TlsGetValue(msvcrt_tls_index);
++      thread_data_t *tls = wani_crt_thread_data_get();
+ 
+--- a/dlls/msvcrt/heap.c
++++ b/dlls/msvcrt/heap.c
+@@ -45,8 +45,10 @@ static HANDLE heap, sb_heap;
+ 
+ typedef int (CDECL *MSVCRT_new_handler_func)(size_t size);
+ 
+-static MSVCRT_new_handler_func MSVCRT_new_handler;
+-static LONG MSVCRT_new_mode;
++static MSVCRT_new_handler_func domain_new_handlers[WANI_CRT_DOMAIN_COUNT];
++static LONG domain_new_modes[WANI_CRT_DOMAIN_COUNT];
++#define MSVCRT_new_handler domain_new_handlers[wani_crt_current_domain()]
++#define MSVCRT_new_mode domain_new_modes[wani_crt_current_domain()]
+ 
+ /* FIXME - According to documentation it should be 8*1024, at runtime it returns 16 */ 
+ static unsigned int MSVCRT_amblksiz = 16;
+--- a/dlls/msvcrt/main.c
++++ b/dlls/msvcrt/main.c
+@@ -62,9 +62,9 @@ static inline BOOL msvcrt_free_tls(void)
+   return TRUE;
+ }
+ 
+-static inline void msvcrt_free_tls_mem(void)
++static void msvcrt_free_domain_tls_mem(void)
+ {
+-  thread_data_t *tls = TlsGetValue(msvcrt_tls_index);
++  thread_data_t *tls = wani_crt_thread_data_get();
+ 
+   if (tls)
+   {
+@@ -85,5 +85,18 @@ static inline void msvcrt_free_tls_mem(void)
+   }
+-  HeapFree(GetProcessHeap(), 0, tls);
++  wani_crt_free_thread_data(tls);
++  wani_crt_thread_data_set(NULL);
++}
++
++static inline void msvcrt_free_tls_mem(void)
++{
++  unsigned int domain;
++  const unsigned int previous = wani_crt_current_domain();
++  for (domain = WANI_CRT_APPLICATION; domain < WANI_CRT_DOMAIN_COUNT; ++domain)
++  {
++    wani_crt_select_domain(domain);
++    msvcrt_free_domain_tls_mem();
++  }
++  wani_crt_select_domain(previous);
+ }
+ 
+ /*********************************************************************
+--- a/dlls/msvcrt/locale.c
++++ b/dlls/msvcrt/locale.c
+@@ -42,9 +42,2 @@
+ #define MAX_LOCALE_LENGTH 256
+-_locale_t MSVCRT_locale = NULL;
+-unsigned short *MSVCRT__pctype = NULL;
+-unsigned int MSVCRT___lc_codepage = 0;
+-int MSVCRT___lc_collate_cp = 0;
+-LCID MSVCRT___lc_handle[LC_MAX - LC_MIN + 1] = { 0 };
+-int MSVCRT___mb_cur_max = 1;
+-BOOL initial_locale = TRUE;
+ 
+@@ -2130,3 +2123,3 @@
+ 
+-BOOL msvcrt_init_locale(void)
++static BOOL init_domain_locale(void)
+ {
+@@ -2151,6 +2144,23 @@
+     return TRUE;
+ }
+ 
++BOOL msvcrt_init_locale(void)
++{
++    unsigned int domain;
++    const unsigned int previous = wani_crt_current_domain();
++    for (domain = WANI_CRT_APPLICATION; domain < WANI_CRT_DOMAIN_COUNT; ++domain)
++    {
++        wani_crt_select_domain(domain);
++        if (!init_domain_locale())
++        {
++            wani_crt_select_domain(previous);
++            return FALSE;
++        }
++    }
++    wani_crt_select_domain(previous);
++    return TRUE;
++}
++
+ #if _MSVCR_VER >= 120
+ /*********************************************************************
+  *      wctrans (MSVCR120.@)

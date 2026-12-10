@@ -37,7 +37,7 @@ const manifest = blk: {
 const names_data = @embedFile("names");
 const names = blk: {
     @setEvalBranchQuota(10_000_000);
-    const Name = struct { id: u32, library: []const u8, name: []const u8, mask: u8 };
+    const Name = struct { id: u32, library: []const u8, name: []const u8, mask: u8, domain: u32, implementation: u32 };
     var parsed: [std.mem.count(u8, names_data, "\n")]Name = undefined;
     var lines = std.mem.tokenizeScalar(u8, names_data, '\n');
     for (&parsed) |*entry| {
@@ -46,6 +46,8 @@ const names = blk: {
         entry.library = fields.next().?;
         entry.name = fields.next().?;
         entry.mask = std.fmt.parseInt(u8, fields.next().?, 10) catch unreachable;
+        entry.domain = std.fmt.parseInt(u32, fields.next().?, 10) catch unreachable;
+        entry.implementation = std.fmt.parseInt(u32, fields.next().?, 10) catch unreachable;
         std.debug.assert(fields.next() == null);
     }
     break :blk parsed;
@@ -234,6 +236,16 @@ export fn wani_pe_auto_invoke(bits: u32, id: u32, arguments: [*]const u64, count
 
 export fn wani_pe_auto_abi() u64 {
     return manifest.abi;
+}
+
+export fn wani_pe_export_domain(id: u32) u32 {
+    for (names) |entry| if (entry.id == id) return entry.domain;
+    return c.WANI_CRT_DOMAIN_COUNT;
+}
+
+export fn wani_pe_export_target(id: u32) u32 {
+    for (names) |entry| if (entry.id == id) return entry.implementation;
+    return std.math.maxInt(u32);
 }
 
 export fn wani_pe_find_export(library: [*:0]const u8, name: [*:0]const u8, bits: u32) u32 {

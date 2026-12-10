@@ -30,6 +30,7 @@
 #include <process.h>
 #include <corecrt_startup.h>
 #include <new.h>
+#include "crt-domain.h"
 
 /* Wine implements both CRT app-type exports through this forwarding target. */
 void CDECL __set_app_type(int);

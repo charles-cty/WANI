@@ -119,11 +119,24 @@ static BOOL copied_bytes(const WCHAR* name)
 static int crt_aliases(unsigned bits)
 {
     uint64_t result;
+    uint64_t application_errno, system_errno;
+    CHECK(!invoke(bits, "ucrtbase.dll", "_errno", NULL, 0, &application_errno));
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__errno", NULL, 0, &system_errno));
+    CHECK(application_errno != system_errno);
+    int* app_error = (int*)(uintptr_t)application_errno;
+    int* os_error = (int*)(uintptr_t)system_errno;
+    const int old_app_error = *app_error, old_os_error = *os_error;
+    const uint64_t app_value[] = {81}, os_value[] = {93};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_set_errno", app_value, 1, &result));
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_errno", os_value, 1, &result));
+    CHECK(*app_error == 81 && *os_error == 93);
+    *app_error = old_app_error;
+    *os_error = old_os_error;
     extern int MSVCRT_app_type;
     const int previous_app_type = MSVCRT_app_type;
     const int previous_new_mode = _query_new_mode();
     const int app_types[] = {0, 1, 2, -1, 0x418013ff};
-    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__set_app_type", bits) ==
+    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__set_app_type", bits) !=
         wani_pe_find_export("ucrtbase.dll", "_set_app_type", bits));
     for (unsigned i = 0; i < ARRAYSIZE(app_types); ++i) {
         const uint64_t type[] = {(uint32_t)app_types[i]};
@@ -134,11 +147,17 @@ static int crt_aliases(unsigned bits)
     CHECK(!invoke(bits, "msvcrt.dll", "__set_app_type", restore_type, 1, &result));
     CHECK(MSVCRT_app_type == previous_app_type);
     const uint64_t enabled[] = {1}, disabled[] = {0};
-    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_new_mode", enabled, 1, &result) && result == (uint32_t)previous_new_mode);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_new_mode", disabled, 1, &result));
+    const uint32_t previous_system_mode = (uint32_t)result;
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_new_mode", enabled, 1, &result) && result == 0);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_query_new_mode", NULL, 0, &result) && result == (uint32_t)previous_new_mode);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_set_new_mode", enabled, 1, &result) && result == (uint32_t)previous_new_mode);
     CHECK(!invoke(bits, "ucrtbase.dll", "_query_new_mode", NULL, 0, &result) && result == 1);
     CHECK(!invoke(bits, "ucrtbase.dll", "_set_new_mode", disabled, 1, &result) && result == 1);
     CHECK(!invoke(bits, "ucrtbase.dll", "_query_new_mode", NULL, 0, &result) && !result);
     CHECK(_set_new_mode(previous_new_mode) == 0);
+    const uint64_t restore_system_mode[] = {previous_system_mode};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__set_new_mode", restore_system_mode, 1, &result) && result == 1);
     uint32_t clock32[] = {0x418013ff, 0, 0xff138041};
     const uint64_t clock[] = {(uintptr_t)&clock32[1]};
     CHECK(!invoke(bits, "ucrtbase.dll", "_time32", clock, 1, &result));
@@ -157,7 +176,7 @@ static int crt_aliases(unsigned bits)
     SetLastError(0);
     CHECK(!invoke(bits, "kernel32.dll", "GetFileType", closed, 1, &result) &&
         result == FILE_TYPE_UNKNOWN && GetLastError() == ERROR_INVALID_HANDLE);
-    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__creat", bits) ==
+    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__creat", bits) !=
         wani_pe_find_export("ucrtbase.dll", "_creat", bits));
     const uint64_t create[] = {(uintptr_t)"output\\auto-crt.bin", _S_IREAD | _S_IWRITE};
     CHECK(!invoke(bits, "ucrtbase.dll", "_o__creat", create, 2, &result) && result != UINT32_MAX);

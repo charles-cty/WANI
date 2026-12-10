@@ -2,6 +2,7 @@
 #ifndef WANI_PE_H
 #define WANI_PE_H
 #include <stdint.h>
+#include "crt-domain.h"
 
 typedef uint32_t (*wani_pe_callback)(void* context, uint64_t address,
     const uint64_t* arguments, const uint8_t* widths, uint32_t count, uint64_t* result);
@@ -11,6 +12,7 @@ typedef struct {
     wani_pe_callback callback;
     uint32_t callback_status;
     uint32_t (*invalid_parameter)(void* context, const uint64_t* arguments);
+    uint32_t crt_domain;
 } wani_pe_context;
 wani_pe_context* wani_pe_select_context(wani_pe_context* context);
 

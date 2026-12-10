@@ -6,6 +6,14 @@ use Wine changes for algorithm corrections or explicit architecture boundaries.
 
 ## C runtime boundary
 
+`0019-crt-state-domains.patch` selects lazy CRT thread data and allocation
+mode by the active execution domain. WANI owns domain selection and storage;
+Wine retains its thread-data initialization and locale algorithms. Locale
+globals use domain-specific storage. Thread cleanup releases each domain's
+thread data. Thread data uses PE32-addressable VM storage so field pointers
+also fit PE32 callers of a wasm64 SDK. Application type and exit queues retain
+shared ownership.
+
 `0011-crt-platform-hooks.patch` changes three CRT files at six function boundaries:
 
 - `main.c` skips native CPU exception initialization. The build renames `DllMain`

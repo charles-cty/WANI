@@ -89,6 +89,7 @@ Set-Content -LiteralPath "$sdk\c-abi.txt" -Value $cAbi -Encoding ascii
 Copy-Item -LiteralPath "$OutputDirectory\generated\include" -Destination $sdk -Recurse -Force
 Copy-Item -LiteralPath "$source\guest\wani-sdk.h" -Destination "$sdk\include\wani-sdk.h" -Force
 Copy-Item -LiteralPath "$source\guest\pe.h" -Destination "$sdk\include\wani-pe.h" -Force
+Copy-Item -LiteralPath "$source\guest\crt-domain.h" -Destination "$sdk\include\crt-domain.h" -Force
 & cl.exe /nologo /W4 /WX "$source\sdk\pe\catalog.c" "/Fe:$OutputDirectory\pe-catalog.exe" "/Fo:$OutputDirectory\pe-catalog.obj"
 & "$OutputDirectory\pe-catalog.exe" | Set-Content -LiteralPath "$OutputDirectory\pe-overrides.json" -Encoding utf8NoBOM
 $archive = "$OutputDirectory\wani-win32.a"
