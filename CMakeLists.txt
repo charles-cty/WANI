@@ -196,7 +196,7 @@ if(WASI_SDK_DIR)
     set(WANI_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned WINE source checkout")
     if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
-        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
+        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/sync.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/path.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c")
         message(FATAL_ERROR "Initialize the WINE submodule with git submodule update --init")
     endif()
@@ -230,13 +230,14 @@ if(WASI_SDK_DIR)
                 tests/crt.c tests/control-events.c tests/pe-auto.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
-                "${WANI_WINE_DIR}/dlls/kernelbase/sync.c"
+                "${WANI_WINE_DIR}/dlls/kernelbase/sync.c" "${WANI_WINE_DIR}/dlls/kernelbase/path.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c" VERBATIM)
         add_custom_target(win${width}_guests ALL DEPENDS ${guest_outputs})
     endforeach()
     if(BUILD_TESTING)
         add_executable(uppercase-native examples/win32/uppercase.c)
         add_executable(win32-tests-native tests/win32.c)
+        target_link_libraries(win32-tests-native PRIVATE shlwapi)
         add_executable(commandline-native tests/commandline.c)
         target_link_libraries(commandline-native PRIVATE mincore ntdll)
         add_executable(streams-native tests/streams.c)

@@ -27,9 +27,13 @@ function Read-ApplicationOutput([string]$Directory, [string]$Case, [bool]$Guest)
     $output = "$Directory\output"
     $files = @(Get-ChildItem -LiteralPath $output -Recurse -File -Force)
     $clockZone = $null
+    $pathCombinations = $null
     if ($Case -eq 'nt-files') {
         $clockZone = (Get-FileHash -LiteralPath "$output\clock-zone.bin").Hash
         $files = @($files | Where-Object FullName -ne "$output\clock-zone.bin")
+    } elseif ($Case -eq 'win32-tests') {
+        $pathCombinations = (Get-FileHash -LiteralPath "$output\path-combinations.bin").Hash
+        $files = @($files | Where-Object Name -ne 'path-combinations.bin')
     } elseif ($Case -eq 'file-operations') {
         $generated = @(Get-ChildItem -LiteralPath "$directory\output" -Filter 'gen*.tmp' -File)
         if ($generated.Count -ne 1 -or $generated[0].Length -ne 0) {
@@ -58,7 +62,7 @@ function Read-ApplicationOutput([string]$Directory, [string]$Case, [bool]$Guest)
             $_.Name -notin 'progress.bin', 'narrow.bin', 'stopped.bin' -and $_.Name -notlike 'gen*.tmp'
         })
     }
-    [pscustomobject]@{ Output = $output; Files = $files; ClockZone = $clockZone }
+    [pscustomobject]@{ Output = $output; Files = $files; ClockZone = $clockZone; PathCombinations = $pathCombinations }
 }
 
 try {
@@ -77,6 +81,7 @@ try {
             Invoke-Application $Runtime $arguments $directory
             $guest = Read-ApplicationOutput $directory $case $true
             if ($guest.ClockZone -cne $native.ClockZone) { throw "Time zone records differ in wasm$width" }
+            if ($guest.PathCombinations -cne $native.PathCombinations) { throw "Path combinations differ in wasm$width" }
             if ($native.Files.Count -ne 1 -or $guest.Files.Count -ne 1) { throw 'Unexpected output count' }
             $nativePath = [IO.Path]::GetRelativePath($native.Output, $native.Files[0].FullName)
             $guestPath = [IO.Path]::GetRelativePath($guest.Output, $guest.Files[0].FullName)

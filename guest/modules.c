@@ -12,15 +12,17 @@ NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE, void*, I
 
 typedef struct GuestModule {
     const WCHAR* name;
+    const char* library;
     ULONG references;
-    enum { application_module, win32_module, nt_module, crt_module, random_module } kind;
+    enum { application_module, win32_module, nt_module, crt_module, random_module, utility_module } kind;
 } GuestModule;
 
 static GuestModule modules[] = {
-    {L"", 1, application_module}, {L"kernel32.dll", 1, win32_module},
-    {L"kernelbase.dll", 1, win32_module}, {L"ntdll.dll", 1, nt_module},
-    {L"ucrtbase.dll", 1, crt_module}, {L"msvcrt.dll", 1, crt_module},
-    {L"bcryptprimitives.dll", 1, random_module}
+    {L"", NULL, 1, application_module}, {L"kernel32.dll", "kernel32.dll", 1, win32_module},
+    {L"kernelbase.dll", "kernelbase.dll", 1, win32_module}, {L"ntdll.dll", "ntdll.dll", 1, nt_module},
+    {L"ucrtbase.dll", "ucrtbase.dll", 1, crt_module}, {L"msvcrt.dll", "msvcrt.dll", 1, crt_module},
+    {L"bcryptprimitives.dll", "bcryptprimitives.dll", 1, random_module},
+    {L"shlwapi.dll", "shlwapi.dll", 1, utility_module}
 };
 
 static GuestModule* module_record(HMODULE module)
@@ -99,9 +101,7 @@ FARPROC WINAPI GetProcAddress(HMODULE module, const char* name)
     const GuestModule* record = module_record(module);
     if (!record) { SetLastError(ERROR_INVALID_HANDLE); return NULL; }
     if ((uintptr_t)name <= UINT16_MAX) { SetLastError(ERROR_PROC_NOT_FOUND); return NULL; }
-    const char* library = record->kind == win32_module ? (record == &modules[2] ? "kernelbase.dll" : "kernel32.dll") :
-        record->kind == nt_module ? "ntdll.dll" : record->kind == crt_module ? (record == &modules[5] ? "msvcrt.dll" : "ucrtbase.dll") :
-        record->kind == random_module ? "bcryptprimitives.dll" : NULL;
+    const char* library = record->library;
     if (library) {
         const uintptr_t address = wani_sdk_address(library, name);
         if (address) return (FARPROC)address;

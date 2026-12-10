@@ -211,6 +211,7 @@ def exports(wine, symbols):
         "ucrtbase",
         "msvcrt",
         "bcryptprimitives",
+        "shlwapi",
     ]
     for module in modules:
         library = module + ".dll"

@@ -1,0 +1,26 @@
+diff --git a/dlls/kernelbase/path.c b/dlls/kernelbase/path.c
+--- a/dlls/kernelbase/path.c
++++ b/dlls/kernelbase/path.c
+@@ -1436,7 +1436,11 @@ WCHAR * WINAPI PathCombineW(WCHAR *dst, const WCHAR *dir, const WCHAR *file)
+         lstrcpynW(tmp, dir, ARRAY_SIZE(tmp));
+         if (strip)
+         {
+-            PathStripToRootW(tmp);
++            if (!PathStripToRootW(tmp))
++            {
++                dst[0] = 0;
++                return NULL;
++            }
+             file++; /* Skip '\' */
+         }
+ 
+@@ -1449,7 +1453,8 @@ WCHAR * WINAPI PathCombineW(WCHAR *dst, const WCHAR *dir, const WCHAR *file)
+         lstrcatW(tmp, file);
+     }
+ 
+-    PathCanonicalizeW(dst, tmp);
++    if (FAILED(PathCchCanonicalizeEx(dst, MAX_PATH, tmp, PATHCCH_NONE)))
++        return NULL;
+     return dst;
+ }
+ 

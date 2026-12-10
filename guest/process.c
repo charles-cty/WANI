@@ -1122,12 +1122,5 @@ INT WINAPI CompareStringOrdinal(const WCHAR* left, INT left_units, const WCHAR* 
     return CSTR_EQUAL + order;
 }
 
-WCHAR* WINAPI PathFindFileNameW(const WCHAR* path)
-{
-    const WCHAR* result = path;
-    for (; *path; ++path)
-        if ((*path == '/' || *path == '\\' || *path == ':') && path[1]) result = path + 1;
-    return (WCHAR*)result;
-}
 /* The guest namespace contains grant paths only. Devices never resolve here. */
 ULONG WINAPI RtlIsDosDeviceName_U(const WCHAR* name) { (void)name; return 0; }

@@ -59,3 +59,24 @@ whole Wine files or extracting source fragments during the build.
 
 The build can validate only the pinned revision. Applying cleanly to a later Wine
 revision does not establish semantic compatibility with that revision.
+
+## Path combinations
+
+The SDK compiles the complete pinned `dlls/kernelbase/path.c` translation unit.
+Its `PathFindFileNameW` replaces the former guest subset. Public path declarations
+come from `shlwapi.h` and `pathcch.h`; SDK discovery retains only exports whose
+transitive dependencies link. The SDK provides the static `shlwapi.dll` module
+identity. PathCch API sets use their existing kernelbase host.
+
+`0014-path-combine-canonicalization.patch` corrects `PathCombineW` at two
+boundaries: a rooted file cannot obtain a root from a relative directory, and
+the combined temporary path uses bounded PathCch canonicalization. The separate
+`PathCanonicalizeW` entry retains the pinned implementation.
+
+The application integration test compares return values and UTF-16 output for
+88 directory/file combinations with native Windows. It also checks overlapping
+buffers, repeated separators and both sides of the MAX_PATH output boundary.
+The PE SDK tests check the shell/kernelbase export identity, pointer results and
+dynamic module lookup at both guest widths. These cases cover ordinary path
+combinations; the pinned algorithms still differ from Windows for some oversized
+single components and other path helpers.

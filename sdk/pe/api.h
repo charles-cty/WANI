@@ -11,6 +11,8 @@
 #include "winnls.h"
 #include "wincon.h"
 #include "bcrypt.h"
+#include "shlwapi.h"
+#include "pathcch.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>

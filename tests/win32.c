@@ -1,12 +1,60 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
 #include <stdint.h>
+#include <shlwapi.h>
+#include <wchar.h>
 #ifdef __wasm__
 #include <winternl.h>
 #endif
 
 #define CHECK(condition, code) do { if (!(condition)) return (code); } while (0)
 static unsigned char buffer[131077];
+
+static int check_path_combinations(void)
+{
+    static const WCHAR* const directories[] = {
+        NULL, L"", L"C:", L"C:\\base\\child", L"C:\\base\\child\\",
+        L"relative\\child", L"\\root\\child", L"\\\\server\\share\\child"
+    };
+    static const WCHAR* const files[] = {
+        NULL, L"", L"leaf", L".\\leaf", L"..\\leaf", L"..\\..\\leaf",
+        L"\\leaf", L"D:leaf", L"D:\\leaf", L"\\\\other\\share\\leaf", L"a/b"
+    };
+    HANDLE output = CreateFileW(L"output\\path-combinations.bin", GENERIC_WRITE, 0,
+        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(output != INVALID_HANDLE_VALUE, 81);
+    for (unsigned directory = 0; directory < sizeof(directories) / sizeof(*directories); ++directory) {
+        for (unsigned file = 0; file < sizeof(files) / sizeof(*files); ++file) {
+            struct { uint32_t before; WCHAR text[MAX_PATH]; uint32_t after; } value;
+            value.before = 0x418013ff;
+            value.after = 0xff138041;
+            WCHAR* result = PathCombineW(value.text, directories[directory], files[file]);
+            CHECK(!result || result == value.text, 82);
+            CHECK(value.before == 0x418013ff && value.after == 0xff138041, 83);
+            DWORD count;
+            const unsigned char success = result != NULL;
+            CHECK(WriteFile(output, &success, sizeof(success), &count, NULL) && count == sizeof(success), 84);
+            const DWORD bytes = (DWORD)(wcslen(value.text) + 1) * (DWORD)sizeof(WCHAR);
+            CHECK(WriteFile(output, value.text, bytes, &count, NULL) && count == bytes, 85);
+        }
+    }
+    CHECK(CloseHandle(output), 86);
+    WCHAR path[MAX_PATH];
+    CHECK(PathCombineW(path, L"C:\\base\\child", L"..\\leaf") == path &&
+        !wcscmp(path, L"C:\\base\\leaf"), 87);
+    CHECK(PathCombineW(path, L"C:\\base\\child", L"\\leaf") == path && !wcscmp(path, L"C:\\leaf"), 88);
+    for (unsigned index = 0; index < MAX_PATH - 3; ++index) path[index] = index % 2 ? '\\' : 'a';
+    path[MAX_PATH - 3] = 0;
+    CHECK(PathCombineW(path, path, L"b") == path && wcslen(path) == MAX_PATH - 1, 89);
+    for (unsigned index = 0; index < MAX_PATH - 3; ++index) path[index] = index % 2 ? '\\' : 'a';
+    path[MAX_PATH - 3] = 0;
+    CHECK(!PathCombineW(path, path, L"bc") && !path[0], 90);
+    path[0] = 'b';
+    path[1] = 0;
+    CHECK(PathCombineW(path, L"C:\\base", path) == path && !wcscmp(path, L"C:\\base\\b"), 91);
+    CHECK(!wcscmp(PathFindFileNameW(L"C:\\a\\\\b\\\\"), L"b\\\\"), 92);
+    return 0;
+}
 
 #ifdef __wasm__
 static int check_memory_peaks(DWORD page_bytes)
@@ -97,6 +145,8 @@ static int check_system_memory(void)
 
 int main(void)
 {
+    const int paths = check_path_combinations();
+    if (paths) return paths;
     const int system = check_system_memory();
     if (system) return system;
     HANDLE missing = CreateFileW(L"input\\missing.bin", GENERIC_READ, FILE_SHARE_READ,

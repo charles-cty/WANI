@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <wchar.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include "win32-check.h"
@@ -113,6 +114,13 @@ static int crt_aliases(unsigned bits)
 
 static int check_width(unsigned bits)
 {
+    WCHAR combined[MAX_PATH];
+    uint64_t combined_result;
+    const uint64_t combine[] = {(uintptr_t)combined, (uintptr_t)L"C:\\base\\child", (uintptr_t)L"..\\leaf"};
+    CHECK(wani_pe_find_export("shlwapi.dll", "PathCombineW", bits) ==
+        wani_pe_find_export("kernelbase.dll", "PathCombineW", bits));
+    CHECK(!invoke(bits, "shlwapi.dll", "PathCombineW", combine, ARRAYSIZE(combine), &combined_result) &&
+        combined_result == (uintptr_t)combined && !wcscmp(combined, L"C:\\base\\leaf"));
     CHECK(!crt_aliases(bits));
     uint64_t result;
     const uint64_t comparison[] = {0x0409, NORM_IGNORECASE, (uintptr_t)"Alpha", UINT32_MAX,
@@ -247,6 +255,14 @@ static int check_width(unsigned bits)
 
 int main(void)
 {
+    typedef WCHAR* (WINAPI* Combine)(WCHAR*, const WCHAR*, const WCHAR*);
+    HMODULE paths = LoadLibraryW(L"shlwapi.dll");
+    CHECK(paths);
+    Combine combine = (Combine)GetProcAddress(paths, "PathCombineW");
+    WCHAR combined[MAX_PATH];
+    CHECK(combine && combine(combined, L"C:\\base", L"leaf") == combined &&
+        !wcscmp(combined, L"C:\\base\\leaf"));
+    CHECK(FreeLibrary(paths));
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     HMODULE crt = GetModuleHandleW(L"msvcrt.dll");

@@ -14,14 +14,14 @@ test "$(git -C "$wine_dir" rev-parse HEAD)" = "$expected_wine"
 mkdir -p -- "$generated_dir" "$output_dir/lib" "$output_dir/objects"
 git -C "$wine_dir" archive --format=tar HEAD -- COPYING.LIB include \
     dlls/kernelbase/file.c dlls/kernelbase/volume.c dlls/kernelbase/memory.c \
-    dlls/kernelbase/process.c dlls/kernelbase/sync.c dlls/kernelbase/kernelbase.h \
+    dlls/kernelbase/process.c dlls/kernelbase/sync.c dlls/kernelbase/path.c dlls/kernelbase/kernelbase.h \
     dlls/bcryptprimitives/main.c dlls/msvcrt dlls/ucrtbase dlls/ntdll/rtlbitmap.c \
     dlls/ntdll/actctx.c dlls/ntdll/ntdll_misc.h dlls/ntdll/unixlib.h dlls/ntdll/error.h libs/musl | tar -xf - -C "$generated_dir"
 cp -- "$generated_dir/dlls/ntdll/error.h" "$generated_dir/include/wani-nt-error-table.h"
 for patch in "$source_dir"/patches/wine/*.patch; do
     git -C "$generated_dir" --git-dir="$generated_dir/.git" apply --no-index "$patch"
 done
-for name in wtypesbase wtypes unknwn objidlbase objidl shtypes propidl oaidl; do
+for name in wtypesbase wtypes unknwn objidlbase objidl shtypes propidl oaidl oleidl servprov msxml urlmon; do
     widl --win32 --nostdinc -I "$generated_dir/include" -h \
         -o "$generated_dir/include/$name.h" "$generated_dir/include/$name.idl"
 done
@@ -35,7 +35,7 @@ if [[ $address_bits == 64 ]]; then
     flags+=(-D_WIN64)
 fi
 objects=()
-for name in file volume memory process sync; do
+for name in file volume memory process sync path; do
     object="$output_dir/objects/wine-$name.o"
     zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
         -c "$generated_dir/dlls/kernelbase/$name.c" -o "$object"

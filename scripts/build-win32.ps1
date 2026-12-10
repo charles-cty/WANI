@@ -35,7 +35,7 @@ if ($AddressBits -eq 64) {
 $flags += $abiFlags
 $wineSources = "$OutputDirectory\generated\dlls"
 $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
-    "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\bcryptprimitives\main.c",
+    "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\kernelbase\path.c", "$wineSources\bcryptprimitives\main.c",
     "$wineSources\ntdll\actctx.c")
 $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
