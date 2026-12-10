@@ -1,0 +1,31 @@
+diff --git a/include/msvcrt/stdlib.h b/include/msvcrt/stdlib.h
+--- a/include/msvcrt/stdlib.h
++++ b/include/msvcrt/stdlib.h
+@@ -258,4 +258,5 @@ _ACRTIMP unsigned int  __cdecl _set_abort_behavior(unsigned int flags, unsigned int mask);
+
+ typedef void (__cdecl *_purecall_handler)(void);
++_ACRTIMP int __cdecl _purecall(void);
+ _ACRTIMP _purecall_handler __cdecl _set_purecall_handler(_purecall_handler);
+ _ACRTIMP _purecall_handler __cdecl _get_purecall_handler(void);
+
+diff --git a/dlls/msvcrt/msvcrt.h b/dlls/msvcrt/msvcrt.h
+--- a/dlls/msvcrt/msvcrt.h
++++ b/dlls/msvcrt/msvcrt.h
+@@ -234,2 +234,2 @@
+-void __cdecl _purecall(void);
++int __cdecl _purecall(void);
+ void __cdecl _amsg_exit(int errnum);
+
+diff --git a/dlls/msvcrt/exit.c b/dlls/msvcrt/exit.c
+--- a/dlls/msvcrt/exit.c
++++ b/dlls/msvcrt/exit.c
+@@ -499,3 +499,3 @@
+-void CDECL _purecall(void)
++int CDECL _purecall(void)
+ {
+   TRACE("(void)\n");
+@@ -505,3 +505,4 @@
+       purecall_handler();
+   _amsg_exit( 25 );
++  return 0;
+ }

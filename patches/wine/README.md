@@ -104,3 +104,8 @@ selected PE context, the patch invokes the guest handler for an invalid file
 descriptor, including zero-length reads, with EBADF set before the callback.
 It releases the descriptor lock before calling guest code.
 SDK calls outside that context retain the pinned Wine behavior.
+
+`0018-crt-purecall-declaration.patch` exposes `_purecall` in the public header
+and aligns the internal declaration and definition with its integer return
+type. PE calls use the execution engine's handler registration and callback
+execution. The static SDK retains Wine's handler and termination behavior.
