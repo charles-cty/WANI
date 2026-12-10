@@ -5,7 +5,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 foreach ($width in @('native', '32', '64')) {
     $modes = @('handlers', 'signal', 'default', 'blocked', 'break', 'break-signal', 'mutations')
-    if ($width -ne 'native') { $modes += @('pe32', 'pe64', 'exhausted', 'fuel') }
+    if ($width -ne 'native') { $modes += @('pe32', 'pe64', 'pe-signal32', 'pe-signal64', 'exhausted', 'fuel') }
     foreach ($mode in $modes) {
         "CONTROL`t$width`t$mode"
         if ($width -eq 'native') {

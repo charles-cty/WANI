@@ -32,3 +32,5 @@
 
 /* Exported by the SDK's bcryptprimitives implementation. */
 BOOL WINAPI ProcessPrng(unsigned char*, SIZE_T);
+int CDECL _XcptFilter(NTSTATUS, EXCEPTION_POINTERS*);
+int CDECL __CppXcptFilter(NTSTATUS, EXCEPTION_POINTERS*);

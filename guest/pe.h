@@ -23,6 +23,7 @@ typedef struct {
     uint32_t (*thread_enter)(void* process, void** thread);
     wani_pe_callback invoke;
     void (*thread_leave)(void* thread);
+    uint32_t (*signal)(void* thread, uint32_t number, uint32_t* handled);
 } wani_pe_control_executor;
 uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* executor);
 uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* path);

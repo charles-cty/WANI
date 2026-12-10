@@ -274,6 +274,14 @@ static int locale_checks(void)
 }
 
 static int received_signal, signal_count, signal_context_clear;
+#ifdef __wasm__
+int CDECL _XcptFilter(LONG, EXCEPTION_POINTERS*);
+static DWORD WINAPI signal_thread(void* context)
+{
+    (void)context;
+    return signal(SIGILL, SIG_DFL) == SIG_DFL ? 13 : 14;
+}
+#endif
 
 static void CDECL signal_handler(int number)
 {
@@ -291,6 +299,10 @@ static int signal_checks(void)
     CHECK(signal(SIGTERM, SIG_DFL) == SIG_IGN);
     CHECK(signal(SIGILL, signal_handler) == SIG_DFL);
 #ifdef __wasm__
+    HANDLE thread = CreateThread(NULL, 0, signal_thread, NULL, 0, NULL);
+    DWORD code;
+    CHECK(thread && WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 &&
+        GetExitCodeThread(thread, &code) && code == 13 && CloseHandle(thread));
     void** context = __pxcptinfoptrs();
     void* previous = *context;
     *context = (void*)(uintptr_t)0x1234;
@@ -304,6 +316,10 @@ static int signal_checks(void)
 #ifdef __wasm__
     /* Preserve Wine's explicit fault-signal reset rule. */
     CHECK(signal(SIGILL, SIG_DFL) == SIG_DFL);
+    CHECK(signal(SIGILL, SIG_IGN) == SIG_DFL);
+    CHECK(_XcptFilter(EXCEPTION_ILLEGAL_INSTRUCTION, NULL) == EXCEPTION_CONTINUE_EXECUTION);
+    CHECK(_XcptFilter(EXCEPTION_PRIV_INSTRUCTION, NULL) == EXCEPTION_CONTINUE_EXECUTION);
+    CHECK(signal(SIGILL, SIG_DFL) == SIG_IGN);
 #else
     signal(SIGILL, SIG_DFL);
 #endif

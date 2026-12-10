@@ -7,6 +7,7 @@
 #include <wani-pe.h>
 static LONG pe_enters, pe_leaves;
 static wani_pe_context pe_context;
+static BOOL pe_signals;
 #endif
 
 static volatile LONG received, failure, order;
@@ -94,7 +95,7 @@ static uint32_t pe_invoke(void* context, uint64_t address, const uint64_t* argum
 static void pe_leave(void* context)
 {
     PeThread* thread = context;
-    if (thread->calls != 2 || thread->id != GetCurrentThreadId()) InterlockedExchange(&failure, 7);
+    if (thread->calls != (pe_signals ? 1u : 2u) || thread->id != GetCurrentThreadId()) InterlockedExchange(&failure, 7);
     HeapFree(GetProcessHeap(), 0, thread);
     InterlockedIncrement(&pe_leaves);
 }
@@ -113,9 +114,22 @@ static void on_signal(int number)
     InterlockedIncrement(&received);
 }
 
+#ifdef __wasm__
+static uint32_t pe_signal(void* context, uint32_t number, uint32_t* handled)
+{
+    PeThread* thread = context;
+    if (thread->id != GetCurrentThreadId() || number != (uint32_t)expected_signal) return 94;
+    ++thread->calls;
+    on_signal(number);
+    *handled = TRUE;
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv)
 {
-    const BOOL signals = argc > 1 && (!strcmp(argv[1], "signal") || !strcmp(argv[1], "break-signal"));
+    const BOOL signals = argc > 1 && (!strcmp(argv[1], "signal") || !strcmp(argv[1], "break-signal") ||
+        !strcmp(argv[1], "pe-signal32") || !strcmp(argv[1], "pe-signal64"));
     const BOOL defaults = argc > 1 && !strcmp(argv[1], "default");
     const BOOL blocked = argc > 1 && !strcmp(argv[1], "blocked");
     const BOOL pe = argc > 1 && (!strcmp(argv[1], "pe32") || !strcmp(argv[1], "pe64"));
@@ -129,6 +143,16 @@ int main(int argc, char** argv)
     tls_index = TlsAlloc();
     if (tls_index == TLS_OUT_OF_INDEXES || !TlsSetValue(tls_index, (void*)(uintptr_t)0x123u)) return 71;
     if (signals) {
+#ifdef __wasm__
+        pe_signals = !strcmp(argv[1], "pe-signal32") || !strcmp(argv[1], "pe-signal64");
+        if (pe_signals) {
+            pe_context.address_bits = !strcmp(argv[1], "pe-signal32") ? 32 : 64;
+            const wani_pe_control_executor executor = {.address_bits = pe_context.address_bits,
+                .context = &pe_context, .thread_enter = pe_enter, .invoke = pe_invoke,
+                .thread_leave = pe_leave, .signal = pe_signal};
+            if (wani_pe_register_control_executor(&executor)) return 99;
+        }
+#endif
         if (on_signal == SIG_DFL || on_signal == SIG_IGN || on_signal == SIG_ERR) return 78;
         signal(expected_signal, on_signal);
     }
@@ -165,6 +189,12 @@ int main(int argc, char** argv)
     if (!signals && InterlockedCompareExchange(&order, 0, 2) != 2) return 75;
     emit("WANI-CONTROL-AGAIN\r\n");
     while (InterlockedCompareExchange(&received, 0, 0) != 2) {}
+#ifdef __wasm__
+    if (pe_signals) {
+        while (InterlockedCompareExchange(&pe_leaves, 0, 0) != 2) {}
+        if (pe_enters != 2) return 100;
+    }
+#endif
     if (failure) return 80 + (int)failure;
     if (!signals && !pe && (!SetConsoleCtrlHandler(mutate_handlers ? replacement : second, FALSE) ||
         !SetConsoleCtrlHandler(first, FALSE))) return 76;

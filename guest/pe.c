@@ -36,6 +36,24 @@ static wani_pe_control_executor control_executor;
 static PeControlHandler* control_handlers;
 static BOOL control_bridge_registered;
 
+BOOL wani_pe_dispatch_signal(int number, BOOL* handled)
+{
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (!executor.signal) return FALSE;
+    void* thread = NULL;
+    uint32_t status = executor.thread_enter(executor.context, &thread);
+    uint32_t result = 0;
+    if (!status) {
+        status = executor.signal(thread, number, &result);
+        executor.thread_leave(thread);
+    }
+    if (status) ExitProcess(status);
+    *handled = !!result;
+    return TRUE;
+}
+
 typedef struct PeHandle {
     uint64_t value;
     uint32_t index;

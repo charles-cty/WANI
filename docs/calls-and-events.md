@@ -60,6 +60,17 @@ SIGINT. Explicit `raise` retains its own behavior. Its reset and default-exit
 rules must not be substituted for console signal delivery. Signal disposition
 access must be synchronized once handlers can run concurrently.
 
+The PE control executor also receives CRT console signals on its fresh guest
+control thread. Its signal entry selects and invokes the process registration
+with guest cdecl. The signal callback returns a handled flag; default handling
+remains available when no handler is registered. SIGSEGV, SIGILL and SIGFPE
+registration is per thread; ordinary signals share process registration.
+CRT SEH filters select by the supplied exception code, temporarily bind the
+thread's exception-pointer slot and restore it after a nested callback. The
+engine owns PE-width exception-pointer storage separately from SDK pointers.
+FPE callbacks also bind their subtype in thread-local CRT storage and restore
+the previous code on return.
+
 Application cancellation remains application policy. A long computation must
 be interruptible without issuing another Win32 or WANI call. After a handled
 event, the application must be able to continue normal execution.
