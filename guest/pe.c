@@ -4,6 +4,7 @@
 #include "consoleapi.h"
 #include "wincon.h"
 #include "winnls.h"
+#include <io.h>
 
 typedef struct PeControlHandler {
     uint64_t address;
@@ -161,6 +162,11 @@ static uint64_t pe_control(wani_pe_context* context, const uint64_t* args)
 static HANDLE pe_handle(const wani_pe_context* context, uint64_t value)
 {
     return (HANDLE)(uintptr_t)wani_pe_decode_handle(context->address_bits, value);
+}
+
+static uint64_t pe_open_osfhandle(const wani_pe_context* context, const uint64_t* arguments)
+{
+    return (uint32_t)_open_osfhandle((intptr_t)pe_handle(context, arguments[0]), (int)arguments[1]);
 }
 
 static uint64_t pe_transfer(wani_pe_context* context, const uint64_t* a, BOOL write)

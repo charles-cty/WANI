@@ -3,6 +3,9 @@
 #include <wani-pe.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include "win32-check.h"
 
 static uint32_t invoke(unsigned bits, const char* library, const char* name,
@@ -55,8 +58,62 @@ static BOOL copied_bytes(const WCHAR* name)
     return success && read == 3 && bytes[0] == 0x41 && bytes[1] == 0x80 && bytes[2] == 0x13;
 }
 
+static int crt_aliases(unsigned bits)
+{
+    uint64_t result;
+    uint32_t clock32[] = {0x418013ff, 0, 0xff138041};
+    const uint64_t clock[] = {(uintptr_t)&clock32[1]};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_time32", clock, 1, &result));
+    CHECK(result == clock32[1] && result > 0 && result < INT32_MAX);
+    CHECK(clock32[0] == 0x418013ff && clock32[2] == 0xff138041);
+    const uint64_t open[] = {(uintptr_t)L"output\\auto-crt-handle.bin", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0};
+    CHECK(!invoke(bits, "kernel32.dll", "CreateFileW", open, 7, &result) && result != UINT64_MAX);
+    const uint64_t handle = result;
+    const uint64_t wrap[] = {handle, _O_RDWR | _O_BINARY};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__open_osfhandle", wrap, 2, &result) && result != UINT32_MAX);
+    const uint64_t descriptor[] = {result};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__get_osfhandle", descriptor, 1, &result) && result == handle);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__close", descriptor, 1, &result) && !result);
+    const uint64_t closed[] = {handle};
+    SetLastError(0);
+    CHECK(!invoke(bits, "kernel32.dll", "GetFileType", closed, 1, &result) &&
+        result == FILE_TYPE_UNKNOWN && GetLastError() == ERROR_INVALID_HANDLE);
+    CHECK(wani_pe_find_export("ucrtbase.dll", "_o__creat", bits) ==
+        wani_pe_find_export("ucrtbase.dll", "_creat", bits));
+    const uint64_t create[] = {(uintptr_t)"output\\auto-crt.bin", _S_IREAD | _S_IWRITE};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__creat", create, 2, &result) && result != UINT32_MAX);
+    const uint64_t file = result;
+    const uint64_t binary[] = {file, _O_BINARY};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__setmode", binary, 2, &result) && result != UINT32_MAX);
+    const unsigned char bytes[] = {0x41, 0x80, 0x13};
+    const uint64_t write[] = {file, (uintptr_t)bytes, sizeof(bytes)};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__write", write, 3, &result) && result == sizeof(bytes));
+    const uint64_t duplicate[] = {file};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__dup", duplicate, 1, &result) && result != UINT32_MAX);
+    const uint64_t other = result;
+    const uint64_t original[] = {file};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__close", original, 1, &result) && !result);
+    const uint64_t tell[] = {other};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__tell", tell, 1, &result) && result == 3);
+    const uint64_t seek[] = {other, 1, SEEK_SET};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__lseek", seek, 3, &result) && result == 1);
+    unsigned char tail[4] = {0x93, 0x93, 0x93, 0x93};
+    const uint64_t read[] = {other, (uintptr_t)(tail + 1), 2};
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__read", read, 3, &result) && result == 2);
+    CHECK(tail[0] == 0x93 && tail[1] == 0x80 && tail[2] == 0x13 && tail[3] == 0x93);
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o__close", tell, 1, &result) && !result);
+    CHECK(copied_bytes(L"output\\auto-crt.bin"));
+    /* Function-pointer tables require guest callbacks, even with visible declarations. */
+    CHECK(wani_pe_find_export("ucrtbase.dll", "_initterm", bits) != UINT32_MAX);
+    const uint64_t empty_initializers[] = {0, 0};
+    CHECK(invoke(bits, "ucrtbase.dll", "_initterm", empty_initializers, 2, &result) == 1);
+    return 0;
+}
+
 static int check_width(unsigned bits)
 {
+    CHECK(!crt_aliases(bits));
     uint64_t result;
     const uint64_t comparison[] = {0x0409, NORM_IGNORECASE, (uintptr_t)"Alpha", UINT32_MAX,
         (uintptr_t)"alpha", UINT32_MAX - 1};

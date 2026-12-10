@@ -18,6 +18,15 @@
 #include <ctype.h>
 #include <string.h>
 #include <signal.h>
+#include <time.h>
+#include <locale.h>
+#include <io.h>
+#include <conio.h>
+#include <direct.h>
+#include <fcntl.h>
+#include <malloc.h>
+#include <process.h>
+#include <corecrt_startup.h>
 
 /* Exported by the SDK's bcryptprimitives implementation. */
 BOOL WINAPI ProcessPrng(unsigned char*, SIZE_T);
