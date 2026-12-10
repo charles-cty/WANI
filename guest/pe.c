@@ -5,6 +5,27 @@
 #include "wincon.h"
 #include "winnls.h"
 #include <io.h>
+#include "crt-hooks.h"
+
+static _Thread_local wani_pe_context* active_pe_context;
+
+wani_pe_context* wani_pe_select_context(wani_pe_context* context)
+{
+    wani_pe_context* previous = active_pe_context;
+    active_pe_context = context;
+    return previous;
+}
+
+BOOL wani_crt_invalid_parameter(const WCHAR* expression, const WCHAR* function, const WCHAR* file,
+    unsigned line, uintptr_t reserved)
+{
+    wani_pe_context* context = active_pe_context;
+    if (!context || !context->invalid_parameter) return FALSE;
+    const uint64_t arguments[] = {(uintptr_t)expression, (uintptr_t)function, (uintptr_t)file, line, reserved};
+    if (!context->callback_status)
+        context->callback_status = context->invalid_parameter(context->context, arguments);
+    return TRUE;
+}
 
 typedef struct PeControlHandler {
     uint64_t address;

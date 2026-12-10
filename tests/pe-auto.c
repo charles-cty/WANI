@@ -5,8 +5,11 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <wchar.h>
 #include <fcntl.h>
+#include <io.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include "win32-check.h"
 
@@ -17,6 +20,58 @@ static uint32_t invoke(unsigned bits, const char* library, const char* name,
     const uint32_t id = wani_pe_find_export(library, name, bits);
     if (id == UINT32_MAX) return 99;
     return wani_pe_invoke(&context, id, arguments, count, result);
+}
+
+typedef struct InvalidContext {
+    wani_pe_context context;
+    struct InvalidContext* nested;
+    unsigned calls;
+    unsigned failed;
+    uint32_t status;
+} InvalidContext;
+
+static uint32_t invalid_parameter(void* opaque, const uint64_t* arguments)
+{
+    InvalidContext* state = opaque;
+    ++state->calls;
+    int error = 0;
+    if (_get_errno(&error) || error != EBADF) state->failed = 1;
+    for (unsigned i = 0; i < 5; ++i)
+        if (arguments[i]) state->failed = 1;
+    if (state->nested) {
+        wani_pe_context* previous = wani_pe_select_context(&state->nested->context);
+        char byte = 'Z';
+        if (previous != &state->context || _read(-1, &byte, 1) != -1 || byte != 'Z')
+            state->failed = 1;
+        if (wani_pe_select_context(previous) != &state->nested->context) state->failed = 1;
+    }
+    return state->status;
+}
+
+static int crt_invalid_context(void)
+{
+    InvalidContext inner = {.context = {.invalid_parameter = invalid_parameter}, .status = 2};
+    InvalidContext outer = {.context = {.invalid_parameter = invalid_parameter}, .nested = &inner};
+    inner.context.context = &inner;
+    outer.context.context = &outer;
+    CHECK(!wani_pe_select_context(&outer.context));
+    char byte = 'Z';
+    CHECK(_read(-1, &byte, 1) == -1 && byte == 'Z');
+    CHECK(!outer.failed && !inner.failed && outer.calls == 1 && inner.calls == 1);
+    CHECK(!outer.context.callback_status && inner.context.callback_status == 2);
+    CHECK(_read(1, &byte, 0) == 0 && outer.calls == 1);
+    outer.nested = NULL;
+    CHECK(_read(-1, &byte, 0) == -1 && outer.calls == 2);
+    const int closed = _dup(1);
+    CHECK(closed >= 0 && !_close(closed));
+    CHECK(_read(closed, &byte, 1) == -1 && outer.calls == 3);
+    outer.status = 3;
+    CHECK(_read(-1, &byte, 1) == -1 && outer.calls == 4 && outer.context.callback_status == 3);
+    CHECK(_read(-1, &byte, 1) == -1 && outer.calls == 4);
+    CHECK(wani_pe_select_context(NULL) == &outer.context);
+    CHECK(!wani_pe_select_context(NULL));
+    CHECK(_read(-1, &byte, 0) == 0);
+    return 0;
 }
 
 typedef struct {
@@ -269,6 +324,7 @@ static int check_width(unsigned bits)
 
 int main(void)
 {
+    CHECK(!crt_invalid_context());
     typedef WCHAR* (WINAPI* Combine)(WCHAR*, const WCHAR*, const WCHAR*);
     HMODULE paths = LoadLibraryW(L"shlwapi.dll");
     CHECK(paths);

@@ -10,7 +10,9 @@ typedef struct {
     void* context;
     wani_pe_callback callback;
     uint32_t callback_status;
+    uint32_t (*invalid_parameter)(void* context, const uint64_t* arguments);
 } wani_pe_context;
+wani_pe_context* wani_pe_select_context(wani_pe_context* context);
 
 /* Process-lifetime executor. Each asynchronous event gets fresh machine state
  * on the calling guest control thread. thread_enter installs per-thread code

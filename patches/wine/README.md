@@ -34,8 +34,6 @@ The following upstream files remain unchanged by the CRT port:
 - `dlls/msvcrt/data.c`: SDK `GetVersion`, `GetVersionExA` and `GetVersionExW`
   provide the guest NT contract through `guest/version.c`. `guest/version.h`
   is also used by the Wine preinclude to eliminate Win9x branches at compile time.
-- `dlls/msvcrt/errno.c`: fatal native raises use the SDK's `RaiseException` trap
-  boundary. Installed invalid-parameter handlers remain Wine-owned.
 - `dlls/msvcrt/except.c`: native SEH and C++ unwinding are excluded at the source
   manifest boundary. Explicit C signals use the small Wine-derived
   `guest/crt-signals.c` adapter. There are no conditional ranges hiding arbitrary
@@ -91,3 +89,18 @@ terminal service and cancellable input thread.
 console handles through `guest/crt.c`. It retains Wine's lazy handle caching,
 console lock, character selection and input mode restoration. The guest path
 namespace does not expose console device paths.
+
+## CRT invalid parameters
+
+`0017-crt-invalid-parameter.patch` routes implicit CRT parameter failures through
+the calling PE executor when it has selected a `wani_pe_context`. The executor
+owns PE handler addresses and calling conventions. The SDK records callback
+failure status in the borrowed context. Nested SDK calls select their own
+context and restore the previous one before returning. Outside a selected PE
+context, Wine retains handler ownership and its existing failure behavior.
+The patch also declares the two noinfo entry points in the public CRT header.
+The pinned Wine `_read` path returns EBADF without invoking a handler. In a
+selected PE context, the patch invokes the guest handler for an invalid file
+descriptor, including zero-length reads, with EBADF set before the callback.
+It releases the descriptor lock before calling guest code.
+SDK calls outside that context retain the pinned Wine behavior.

@@ -1,0 +1,43 @@
+diff --git a/dlls/msvcrt/errno.c b/dlls/msvcrt/errno.c
+--- a/dlls/msvcrt/errno.c
++++ b/dlls/msvcrt/errno.c
+@@ -461,4 +461,8 @@ void __cdecl _invalid_parameter(const wchar_t *expr, const wchar_t *func,
+                                        const wchar_t *file, unsigned int line, uintptr_t arg)
+ {
++#ifdef __wasm__
++    if (wani_crt_invalid_parameter(expr, func, file, line, arg)) return;
++#endif
++
+ #if _MSVCR_VER >= 140
+     thread_data_t *data = msvcrt_get_thread_data();
+diff --git a/include/msvcrt/stdlib.h b/include/msvcrt/stdlib.h
+--- a/include/msvcrt/stdlib.h
++++ b/include/msvcrt/stdlib.h
+@@ -268,5 +268,7 @@ _ACRTIMP _invalid_parameter_handler __cdecl _set_thread_local_invalid_parameter_handler(_invalid_parameter_handler);
+ void __cdecl _invalid_parameter(const wchar_t *expr, const wchar_t *func, const wchar_t *file,
+                                 unsigned int line, uintptr_t arg);
++_ACRTIMP void __cdecl _invalid_parameter_noinfo(void);
++_ACRTIMP void __cdecl _invalid_parameter_noinfo_noreturn(void);
+
+ #ifdef __cplusplus
+ extern "C++" {
+
+diff --git a/dlls/msvcrt/file.c b/dlls/msvcrt/file.c
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -3081,3 +3081,15 @@ int CDECL _read(int fd, void *buf, unsigned int count)
+     info = get_ioinfo(fd);
++#ifdef __wasm__
++    if (info->handle == INVALID_HANDLE_VALUE)
++    {
++        int previous_errno = *_errno();
++        release_ioinfo(info);
++        *_errno() = EBADF;
++        if (wani_crt_invalid_parameter(NULL, NULL, NULL, 0, 0))
++            return -1;
++        *_errno() = previous_errno;
++        info = get_ioinfo(fd);
++    }
++#endif
+     num_read = read_i(fd, info, buf, count);
+     release_ioinfo(info);

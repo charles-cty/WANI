@@ -13,9 +13,12 @@ for the broker's Ctrl+C and Ctrl+Break synchronization objects.
 ## Execution rules
 
 Synchronous callbacks use the calling thread, keep their arguments live until
-return, and permit nested SDK calls. `wani_pe_context` version 1 implements this
-contract for PE progress callbacks. Its borrowed context must not escape the
-call. It is not an asynchronous execution context.
+return, and permit nested SDK calls. `wani_pe_context` implements this contract
+for PE progress callbacks and implicit CRT invalid-parameter checks. Its borrowed
+context must stay within the call. The PE executor selects the context on the
+calling SDK thread and restores the previous context after nested calls. The
+SDK records a failed upcall in `callback_status`; the executor checks this field
+before using the SDK result. The context has synchronous call lifetime.
 
 Asynchronous console events run on a guest control thread. That thread has its
 own Store, stack, TLS, TEB, LastError, and execution state, and shares application
