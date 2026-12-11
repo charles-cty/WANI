@@ -1,4 +1,7 @@
 {
+  "implementation_targets": {
+    "_stdio_common_vfprintf": "__stdio_common_vfprintf"
+  },
   "execution_conventions": {
     "unexpected": "cdecl"
   },
@@ -18,6 +21,7 @@
     "RtlRaiseStatus": "Exception delivery requires the x86 exception context."
   },
   "pe32": {
+    "__iob_func": "The SDK stream array has SDK element strides; PE32 requires individual opaque stream identities.",
     "VirtualAllocExNuma": "PE32 automatic reservations require the WANI_VM_ADDRESS32 constraint.",
     "VirtualAllocFromApp": "PE32 automatic reservations require the WANI_VM_ADDRESS32 constraint.",
     "VirtualAlloc2": "PE32 extended address requirements require a VM placement adapter.",

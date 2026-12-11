@@ -112,8 +112,46 @@ The [patch maintenance guide](../patches/wine/README.md) records the small CRT
 platform hooks, independent varargs patch and Wine update procedure. SDK version
 queries live in `guest/version.c`, with shared constants in `guest/version.h`;
 logging policy lives in `guest/wine-debug.h`.
-The CRT port leaves Wine's debug header, version initialization and invalid-
-parameter implementation unchanged.
+The CRT port uses WANI hooks for invalid parameters, thread state and execution
+callbacks. The patched sources remain in the SDK build directory.
+
+## Guest floating state and Windows argument lists
+
+Each thread owns raw x87 control/status and MXCSR state. Public UCRT, private
+UCRT and MSVCRT share this record. Translated SDK calls select the machine's
+record; callbacks retain their changes. New threads start with Windows defaults.
+Control/status APIs preserve Windows flag encodings, PE32 precision and ambiguous
+control words. Wasm arithmetic keeps its Wasm rounding and exception contract;
+storing guest control state does not change host or Wasm arithmetic behavior.
+The translator rejects floating instructions outside its model capability.
+
+PE `__stdio_common_vfprintf` and wide, positional and secure variants use Wine's
+formatter with checked guest-memory readers. PE32 uses four-byte argument slots
+with eight-byte values where required; PE64 uses eight-byte slots. Windows long,
+pointer, double and long-double widths remain independent of the SDK C ABI.
+Guest strings are copied with precision bounds, and count writes use checked
+memory with the requested integer width. Ordinary `%n` starts disabled and its
+enable state is shared by public/private UCRT. Secure and positional variants
+reject `%n` even when ordinary count output is enabled.
+
+FILE pointers must identify existing SDK streams. Stream records use the
+existing low-address VM allocator, so returned identities fit PE32 and PE64.
+Both the standard stream pool and dynamic blocks use the same placement rule.
+These pointers are opaque CRT identities; guest structure-field access requires
+the guest's actual FILE layout and is outside this adapter contract.
+Default/thread locales use
+the current CRT locale. Unregistered FILE pointers and explicit locale records
+return an execution capability error. Reserved guest memory returns a memory
+fault through the PE context. String, field-width and precision work is limited
+to one MiB per conversion. Total formatted output is limited to 1,048,576
+characters. Oversized requests return a resource-limit error.
+PE contexts provide read/write callbacks for these argument and string accesses.
+Wasm C callers continue to use their compiler's own variadic ABI.
+Other Windows va_list functions remain unavailable to PE callers until they
+have an explicit argument adapter. SDK discovery records that reason.
+Standard-rounding floating conversions currently require round-to-nearest;
+other guest rounding modes return Capability. The ordinary legacy-rounding
+formatter retains Wine's mode-independent half-away behavior.
 
 ## Verification
 

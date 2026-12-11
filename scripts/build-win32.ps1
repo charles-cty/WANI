@@ -40,7 +40,7 @@ $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume
 $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
     "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
-    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\nls.c", "$source\guest\version.c",
+    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\crt-format.c", "$source\guest\nls.c", "$source\guest\version.c",
     "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
     "$source\guest\parameters.c", "$source\guest\console.c",
     "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
@@ -55,7 +55,7 @@ foreach ($unit in ($wineUnits + $guestUnits)) {
         $internal = @('-D__WINESRC__', '-include', "$source\guest\wine-platform.h")
     } elseif ($name -in @('nt', 'process')) {
         $internal = @('-D__WINESRC__')
-    } elseif ($name -in @('crt-thread', 'crt-signals')) {
+    } elseif ($name -in @('crt-thread', 'crt-signals', 'crt-format')) {
         $internal = @('-D__WINESRC__', '-D_CORECRT_BUILD', '-D_MSVCR_VER=140', "-I$OutputDirectory\generated\dlls\msvcrt")
     }
     $object = Join-Path $OutputDirectory "$name.o"

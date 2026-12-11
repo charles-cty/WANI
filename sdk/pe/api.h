@@ -36,6 +36,8 @@
 /* These x86 CRT declarations remain available in a wasm64 SDK for PE32. */
 int CDECL __control87_2(unsigned, unsigned, unsigned*, unsigned*);
 void CDECL _statusfp2(unsigned*, unsigned*);
+int CDECL __stdio_common_vfprintf_p(unsigned __int64, FILE*, const char*, _locale_t, va_list);
+int CDECL __stdio_common_vfwprintf_p(unsigned __int64, FILE*, const wchar_t*, _locale_t, va_list);
 
 /* Wine implements both CRT app-type exports through this forwarding target. */
 void CDECL __set_app_type(int);

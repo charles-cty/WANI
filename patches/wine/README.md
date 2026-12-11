@@ -18,6 +18,24 @@ thread data. Thread data uses PE32-addressable VM storage so field pointers
 also fit PE32 callers of a wasm64 SDK. Application type and exit queues retain
 shared ownership.
 
+`0020-crt-guest-floating-state.patch` routes Wasm control/status operations
+through the thread-owned raw x87/MXCSR record. Runtime PE width selects x87/SSE
+behavior independently of SDK pointer width. The hooks retain Windows control
+encodings and invalid-parameter output ordering. Arithmetic capabilities remain
+part of the execution engine's contract.
+
+`0021-crt-windows-printf-arguments.patch` retains Wine's format parser and output
+algorithms while accepting checked Windows argument readers. Guest pointer
+width selects native integer and pointer rendering. Count writes use checked
+guest memory, while C callers retain their own va_list callback. The patch also
+handles char integer modifiers, bounds numeric field parsing, and stops output
+after a guest read fails. Stream identity and adapter resource limits belong to
+`guest/crt-format.c`; the SDK discovers explicit common formatter adapters.
+Standard stream records and dynamic stream blocks use the existing ADDRESS32
+VM allocator. Their addresses can cross the PE32 boundary as opaque identities.
+The `__iob_func` array keeps its PE32 restriction because its element stride
+still follows the SDK's internal FILE layout.
+
 `0011-crt-platform-hooks.patch` changes three CRT files at six function boundaries:
 
 - `main.c` skips native CPU exception initialization. The build renames `DllMain`

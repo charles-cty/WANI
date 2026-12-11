@@ -161,6 +161,9 @@ class Types:
         elif kind == "pointer":
             pointee = self.resolve(spelling)[:-1].strip()
             resolved = self.resolve(pointee)
+            # Stream records have SDK-owned ADDRESS32 placement and opaque identity.
+            if resolved in {"struct _iobuf", "struct __iobuf"}:
+                return kind, "direct"
             if resolved == "struct _SECURITY_ATTRIBUTES":
                 plan = "security"
             elif resolved == "struct _OVERLAPPED":
@@ -202,7 +205,7 @@ class Types:
         return False
 
 
-def exports(wine, symbols, execution_conventions=None):
+def exports(wine, symbols, execution_conventions=None, implementation_targets=None):
     result = {}
     # These are the public module identities provided by guest/modules.c.
     modules = [
@@ -252,6 +255,7 @@ def exports(wine, symbols, execution_conventions=None):
                 continue
             name = match[4]
             target = match[6] or name
+            target = (implementation_targets or {}).get(target, target)
             if target not in symbols and name not in symbols:
                 continue
             # WANI can replace a Wine internal forwarding target with a public
@@ -316,7 +320,12 @@ def main():
     base = json.loads(args.base.read_text(encoding="utf-8-sig"))
     policy = json.loads((source / "sdk/pe/policy.json").read_text(encoding="utf-8"))
     local_names = {item["name"] for item in base["exports"] if item["behavior"] == "local"}
-    candidates = exports(args.wine, symbols | local_names, policy.get("execution_conventions"))
+    candidates = exports(
+        args.wine,
+        symbols | local_names,
+        policy.get("execution_conventions"),
+        policy.get("implementation_targets"),
+    )
     includes = [
         args.generated / "include/msvcrt",
         args.generated / "include",
@@ -433,6 +442,11 @@ def main():
             reason = policy["execution"][name]
         elif item["convention"] == "varargs" or node.get("variadic"):
             reason = "A variadic call requires a guest va_list adapter."
+        elif any(
+            re.search(r"\b(?:va_list|__va_list|__builtin_va_list|__ms_va_list)\b", p)
+            for p in parameters
+        ):
+            reason = "A Windows va_list requires an explicit guest argument adapter."
         elif result in {"aggregate", "callback", "f32", "f64"} or any(
             k in {"aggregate", "callback", "f32", "f64"} for k in kinds
         ):
@@ -470,9 +484,8 @@ def main():
         )
         if result == "pointer":
             pointee = declarations[64].resolve(return_spelling)[:-1].strip()
-            if declarations[64].resolve(pointee) != "void" and not declarations[
-                64
-            ].shared(pointee):
+            resolved = declarations[64].resolve(pointee)
+            if resolved not in {"void", "struct _iobuf", "struct __iobuf"} and not declarations[64].shared(pointee):
                 entry["supported32"] = False
                 entry["restriction32"] = (
                     "The returned pointer addresses an SDK structure with a different PE32 layout."

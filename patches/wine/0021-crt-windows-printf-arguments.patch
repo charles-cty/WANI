@@ -1,0 +1,330 @@
+Subject: [PATCH] msvcrt: accept checked Windows argument readers in the formatter
+
+--- a/dlls/msvcrt/printf.h
++++ b/dlls/msvcrt/printf.h
+@@ -58,8 +58,9 @@
+     *val = 0;
+ 
+     while (*fmt >= '0' && *fmt <= '9') {
+-        *val *= 10;
+-        *val += *fmt++ - '0';
++        const int digit = *fmt++ - '0';
++        if (*val > (INT_MAX - digit) / 10) *val = INT_MAX;
++        else *val = *val * 10 + digit;
+     }
+ 
+     return fmt;
+@@ -995,6 +996,15 @@
+     APICHAR buf[32];
+     int written = 0, pos, i;
+     pf_flags flags;
++#ifdef __wasm__
++    const unsigned pointer_bytes = pf_args ? sizeof(void*) : wani_crt_printf_bits(args_ctx) / 8;
++#define PF_ARGS(position, type) (pf_args ? pf_args(args_ctx, position, type, valist) : \
++        wani_crt_printf_arg(args_ctx, position, type, flags.Format, \
++            FUNC_NAME(pf_is_str_wide)(&flags, legacy_wide), flags.Precision))
++#else
++    const unsigned pointer_bytes = sizeof(void*);
++#define PF_ARGS(position, type) pf_args(args_ctx, position, type, valist)
++#endif
+     BOOL positional_params = options & MSVCRT_PRINTF_POSITIONAL_PARAMS;
+     BOOL invoke_invalid_param_handler = options & MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER;
+ #if _MSVCR_VER >= 140
+@@ -1069,7 +1079,13 @@
+             else
+                 i = -1;
+ 
+-            flags.FieldLength = pf_args(args_ctx, i, VT_INT, valist).get_int;
++            flags.FieldLength = PF_ARGS(i, VT_INT).get_int;
++#ifdef __wasm__
++            if (!pf_args && flags.FieldLength == INT_MIN) {
++                wani_crt_printf_limit(args_ctx);
++                return -1;
++            }
++#endif
+             if(flags.FieldLength < 0) {
+                 flags.LeftAlign = TRUE;
+                 flags.FieldLength = -flags.FieldLength;
+@@ -1082,8 +1098,9 @@
+ #endif
+ 
+         while (*p >= '0' && *p <= '9') {
+-            flags.FieldLength *= 10;
+-            flags.FieldLength += *p++ - '0';
++            const int digit = *p++ - '0';
++            if (flags.FieldLength > (INT_MAX - digit) / 10) flags.FieldLength = INT_MAX;
++            else flags.FieldLength = flags.FieldLength * 10 + digit;
+         }
+ 
+         /* parse the precision */
+@@ -1098,10 +1115,11 @@
+                 else
+                     i = -1;
+ 
+-                flags.Precision = pf_args(args_ctx, i, VT_INT, valist).get_int;
++                flags.Precision = PF_ARGS(i, VT_INT).get_int;
+             } else while (*p >= '0' && *p <= '9') {
+-                flags.Precision *= 10;
+-                flags.Precision += *p++ - '0';
++                const int digit = *p++ - '0';
++                if (flags.Precision > (INT_MAX - digit) / 10) flags.Precision = INT_MAX;
++                else flags.Precision = flags.Precision * 10 + digit;
+             }
+         }
+ 
+@@ -1113,7 +1131,8 @@
+             } else if(*p=='l') {
+                 flags.IntegerLength = LEN_LONG;
+             } else if(*p == 'h') {
+-                flags.IntegerLength = LEN_SHORT;
++                flags.IntegerLength = p[1] == 'h' ? LEN_CHAR : LEN_SHORT;
++                if (p[1] == 'h') ++p;
+             } else if(*p == 'I') {
+                 if(*(p+1)=='6' && *(p+2)=='4') {
+                     flags.IntegerDouble = TRUE;
+@@ -1146,19 +1165,25 @@
+         }
+ 
+         flags.Format = *p;
++#ifdef __wasm__
++        if (!pf_args && (flags.FieldLength > 1024 * 1024 || flags.Precision > 1024 * 1024)) {
++            wani_crt_printf_limit(args_ctx);
++            return -1;
++        }
++#endif
+ 
+         if(flags.Format == 's' || flags.Format == 'S') {
+             i = FUNC_NAME(pf_handle_string)(pf_puts, puts_ctx,
+-                    pf_args(args_ctx, pos, VT_PTR, valist).get_ptr,
++                    PF_ARGS(pos, VT_PTR).get_ptr,
+                     -1,  &flags, locale, legacy_wide);
+         } else if(flags.Format == 'c' || flags.Format == 'C') {
+-            int ch = pf_args(args_ctx, pos, VT_INT, valist).get_int;
++            int ch = PF_ARGS(pos, VT_INT).get_int;
+ 
+             i = FUNC_NAME(pf_handle_string)(pf_puts, puts_ctx, &ch, 1, &flags, locale, legacy_wide);
+             if(i < 0) i = 0; /* ignore conversion error */
+         } else if(flags.Format == 'Z') {
+             /* UNICODE_STRING and ANSI_STRING have the same layout. */
+-            UNICODE_STRING *ustr = pf_args(args_ctx, pos, VT_PTR, valist).get_ptr;
++            UNICODE_STRING *ustr = PF_ARGS(pos, VT_PTR).get_ptr;
+             void *str = ustr ? ustr->Buffer : NULL;
+             int len = ustr ? ustr->Length : 0;
+ 
+@@ -1175,9 +1200,9 @@
+             flags.Format = 'X';
+             flags.PadZero = TRUE;
+             i = flags.Precision;
+-            flags.Precision = 2*sizeof(void*);
++            flags.Precision = 2 * pointer_bytes;
+             FUNC_NAME(pf_integer_conv)(buf, &flags,
+-                    (ULONG_PTR)pf_args(args_ctx, pos, VT_PTR, valist).get_ptr);
++                    (ULONG_PTR)PF_ARGS(pos, VT_PTR).get_ptr);
+             flags.PadZero = FALSE;
+             flags.Precision = i;
+ 
+@@ -1194,8 +1219,19 @@
+                 return -1;
+             }
+ 
+-            used = pf_args(args_ctx, pos, VT_PTR, valist).get_ptr;
+-            *used = written;
++#ifdef __wasm__
++            if (!pf_args) {
++                unsigned bytes = flags.IntegerDouble ? 8 :
++                    flags.IntegerNative ? pointer_bytes :
++                    flags.IntegerLength == LEN_CHAR ? 1 :
++                    flags.IntegerLength == LEN_SHORT ? 2 : 4;
++                if (wani_crt_printf_count(args_ctx, pos, written, bytes) < 0) return -1;
++            } else
++#endif
++            {
++                used = PF_ARGS(pos, VT_PTR).get_ptr;
++                *used = written;
++            }
+             i = 0;
+         } else if(flags.Format && strchr("diouxX", flags.Format)) {
+             APICHAR *tmp = buf;
+@@ -1212,19 +1248,20 @@
+             if(!tmp)
+                 return -1;
+ 
+-            if(flags.IntegerDouble || (flags.IntegerNative && sizeof(void*) == 8))
+-                FUNC_NAME(pf_integer_conv)(tmp, &flags, pf_args(args_ctx, pos,
+-                            VT_I8, valist).get_longlong);
++            if(flags.IntegerDouble || (flags.IntegerNative && pointer_bytes == 8))
++                FUNC_NAME(pf_integer_conv)(tmp, &flags, PF_ARGS(pos, VT_I8).get_longlong);
+             else if(flags.Format=='d' || flags.Format=='i')
+                 FUNC_NAME(pf_integer_conv)(tmp, &flags,
++                        flags.IntegerLength == LEN_CHAR ? (signed char)PF_ARGS(pos, VT_INT).get_int :
+                         flags.IntegerLength != LEN_SHORT ?
+-                        pf_args(args_ctx, pos, VT_INT, valist).get_int :
+-                        (short)pf_args(args_ctx, pos, VT_INT, valist).get_int);
++                        PF_ARGS(pos, VT_INT).get_int :
++                        (short)PF_ARGS(pos, VT_INT).get_int);
+             else
+                 FUNC_NAME(pf_integer_conv)(tmp, &flags,
++                        flags.IntegerLength == LEN_CHAR ? (unsigned char)PF_ARGS(pos, VT_INT).get_int :
+                         flags.IntegerLength != LEN_SHORT ?
+-                        (unsigned)pf_args(args_ctx, pos, VT_INT, valist).get_int :
+-                        (unsigned short)pf_args(args_ctx, pos, VT_INT, valist).get_int);
++                        (unsigned)PF_ARGS(pos, VT_INT).get_int :
++                        (unsigned short)PF_ARGS(pos, VT_INT).get_int);
+ 
+ #ifdef PRINTF_WIDE
+             i = FUNC_NAME(pf_output_format_wstr)(pf_puts, puts_ctx, tmp, -1, &flags, locale);
+@@ -1235,11 +1272,14 @@
+                 HeapFree(GetProcessHeap(), 0, tmp);
+         } else if(flags.Format && strchr("aAeEfFgG", flags.Format)) {
+ #ifdef __wasm__
+-            const int type = flags.LongDouble ? MSVCRT_ARG_LONG_DOUBLE : VT_R8;
++            if (!pf_args && standard_rounding && wani_crt_printf_rounding(args_ctx) < 0) return -1;
++#endif
++#ifdef __wasm__
++            const int type = (pf_args && flags.LongDouble) ? MSVCRT_ARG_LONG_DOUBLE : VT_R8;
+ #else
+             const int type = VT_R8;
+ #endif
+-            double val = pf_args(args_ctx, pos, type, valist).get_double;
++            double val = PF_ARGS(pos, type).get_double;
+ 
+             if(signbit(val)) {
+                 flags.Sign = '-';
+@@ -1273,6 +1313,8 @@
+ 
+     return written;
+ }
++
++#undef PF_ARGS
+ 
+ #ifndef PRINTF_WIDE
+ enum types_clbk_flags {
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -247,9 +247,20 @@
+     FILE file;
+     CRITICAL_SECTION crit;
+ } file_crit;
++#ifdef __wasm__
++#define calloc_streams wani_crt_allocate_streams
++#define free_streams wani_crt_free_streams
++#else
++#define calloc_streams calloc
++#define free_streams free
++#endif
+ 
+ #if _MSVCR_VER >= 140
++#ifdef __wasm__
++static file_crit *MSVCRT__iob;
++#else
+ file_crit MSVCRT__iob[_IOB_ENTRIES] = { 0 };
++#endif
+ 
+ static FILE* iob_get_file(int i)
+ {
+@@ -502,7 +513,7 @@
+ 
+     ret = MSVCRT_fstream[i/MSVCRT_FD_BLOCK_SIZE];
+     if(!ret) {
+-        MSVCRT_fstream[i/MSVCRT_FD_BLOCK_SIZE] = calloc(MSVCRT_FD_BLOCK_SIZE, sizeof(file_crit));
++        MSVCRT_fstream[i/MSVCRT_FD_BLOCK_SIZE] = calloc_streams(MSVCRT_FD_BLOCK_SIZE, sizeof(file_crit));
+         if(!MSVCRT_fstream[i/MSVCRT_FD_BLOCK_SIZE]) {
+             ERR("out of memory\n");
+             *_errno() = ENOMEM;
+@@ -701,6 +712,10 @@
+   int           i;
+   ioinfo        *fdinfo;
+ 
++#if defined(__wasm__) && _MSVCR_VER >= 140
++  MSVCRT__iob = calloc_streams(_IOB_ENTRIES, sizeof(*MSVCRT__iob));
++  if (!MSVCRT__iob) __builtin_trap();
++#endif
+   GetStartupInfoA(&si);
+   if (si.cbReserved2 >= sizeof(unsigned int) && si.lpReserved2 != NULL)
+   {
+@@ -1388,7 +1403,11 @@
+     }
+ 
+     for(i=0; i<ARRAY_SIZE(MSVCRT_fstream); i++)
+-        free(MSVCRT_fstream[i]);
++        free_streams(MSVCRT_fstream[i]);
++#if defined(__wasm__) && _MSVCR_VER >= 140
++    free_streams(MSVCRT__iob);
++    MSVCRT__iob = NULL;
++#endif
+ }
+ 
+ /*********************************************************************
+@@ -5233,6 +5252,49 @@
+     return len;
+ }
+ 
++#ifdef __wasm__
++typedef struct {
++    FILE *file;
++    void *arguments;
++} wani_printf_output;
++static int wani_puts_a(void *context, int count, const char *bytes)
++{
++    wani_printf_output *output = context;
++    if (wani_crt_printf_output(output->arguments, count) < 0) return -1;
++    return puts_clbk_file_a(output->file, count, bytes);
++}
++static int wani_puts_w(void *context, int count, const wchar_t *bytes)
++{
++    wani_printf_output *output = context;
++    if (wani_crt_printf_output(output->arguments, count) < 0) return -1;
++    return puts_clbk_file_w(output->file, count, bytes);
++}
++int wani_crt_printf_file(unsigned options, FILE *file, const void *format,
++        _locale_t locale, int wide, void *arguments)
++{
++    BOOL known = FALSE, tmp_buf;
++    wani_printf_output output = {file, arguments};
++    int result;
++    if (!MSVCRT_CHECK_PMT(file != NULL)) return -1;
++    if (!MSVCRT_CHECK_PMT(format != NULL)) return -1;
++    LOCK_FILES();
++    for (int index = 0; index < MSVCRT_stream_idx; ++index) {
++        if (msvcrt_get_file(index) == file) { known = TRUE; break; }
++    }
++    UNLOCK_FILES();
++    if (!known) { wani_crt_printf_unsupported(arguments); return -1; }
++    _lock_file(file);
++    tmp_buf = add_std_buffer(file);
++    if (wide) result = pf_printf_w(wani_puts_w, &output, format, locale,
++            options, NULL, arguments, NULL);
++    else result = pf_printf_a(wani_puts_a, &output, format, locale,
++            options, NULL, arguments, NULL);
++    if (tmp_buf) remove_std_buffer(file);
++    _unlock_file(file);
++    return result;
++}
++#endif
++
+ static int vfprintf_helper(DWORD options, FILE* file, const char *format,
+         _locale_t locale, va_list valist)
+ {
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -36,7 +36,7 @@
+ 
+ typedef struct
+ {
+-    enum { LEN_DEFAULT, LEN_SHORT, LEN_LONG } IntegerLength;
++    enum { LEN_DEFAULT, LEN_SHORT, LEN_LONG, LEN_CHAR } IntegerLength;
+     BOOLEAN IntegerDouble, IntegerNative, LeftAlign, Alternate, PadZero;
+     BOOLEAN WideString, NaturalString;
+ #ifdef __wasm__
+@@ -46,7 +46,11 @@
+     char Sign, Format;
+ } pf_flags;
+ 
++#ifdef __wasm__
++static BOOL n_format_enabled = FALSE;
++#else
+ static BOOL n_format_enabled = TRUE;
++#endif
+ 
+ #include "printf.h"
+ #define PRINTF_WIDE

@@ -13,8 +13,12 @@ typedef struct {
     uint32_t callback_status;
     uint32_t (*invalid_parameter)(void* context, const uint64_t* arguments);
     uint32_t crt_domain;
+    uint32_t (*read_memory)(void* context, uint64_t address, void* bytes, uint32_t count);
+    uint32_t (*write_memory)(void* context, uint64_t address, const void* bytes, uint32_t count);
 } wani_pe_context;
 wani_pe_context* wani_pe_select_context(wani_pe_context* context);
+
+uint64_t wani_pe_vfprintf(wani_pe_context*, const uint64_t* arguments, int wide, int mode);
 
 /* Process-lifetime executor. Each asynchronous event gets fresh machine state
  * on the calling guest control thread. thread_enter installs per-thread code

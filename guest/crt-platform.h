@@ -8,6 +8,19 @@
 #include "common/guest_abi.h"
 #include "crt-hooks.h"
 #include "crt-domain.h"
+#include "pe.h"
+
+/* The Wine formatter calls these readers only for a Windows guest va_list. */
+printf_arg wani_crt_printf_arg(void*, int position, int type, int format, int wide, int precision);
+unsigned wani_crt_printf_bits(void*);
+int wani_crt_printf_count(void*, int position, int written, unsigned bytes);
+void wani_crt_printf_unsupported(void*);
+void wani_crt_printf_limit(void*);
+int wani_crt_printf_rounding(void*);
+int wani_crt_printf_output(void*, int count);
+int wani_crt_printf_file(unsigned, FILE*, const void*, _locale_t, int wide, void*);
+void* wani_crt_allocate_streams(size_t count, size_t size);
+void wani_crt_free_streams(void*);
 typedef struct {
     _locale_t locale;
     unsigned short* pctype;

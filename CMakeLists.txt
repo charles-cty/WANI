@@ -227,7 +227,7 @@ if(WASI_SDK_DIR)
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
-                tests/crt.c tests/control-events.c tests/pe-auto.c
+                tests/crt.c tests/control-events.c tests/pe-auto.c tests/pe-format.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/sync.c" "${WANI_WINE_DIR}/dlls/kernelbase/path.c"
