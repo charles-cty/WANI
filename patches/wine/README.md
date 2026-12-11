@@ -147,3 +147,7 @@ SDK calls outside that context retain the pinned Wine behavior.
 and aligns the internal declaration and definition with its integer return
 type. PE calls use the execution engine's handler registration and callback
 execution. The static SDK retains Wine's handler and termination behavior.
+
+`0023-crt-commit-mode-declaration.patch` exposes Wine's existing `__p__commode`
+accessor. Public and private UCRT names retain the same process state, as on
+native Windows. The discovery catalog supplies the existing export aliases.

@@ -1,0 +1,10 @@
+Subject: [PATCH] msvcrt: declare the commit-mode state accessor
+
+--- a/include/msvcrt/stdlib.h
++++ b/include/msvcrt/stdlib.h
+@@ -96,4 +96,5 @@
+ _ACRTIMP char***       __cdecl __p__environ(void);
+ _ACRTIMP wchar_t***    __cdecl __p__wenviron(void);
+ _ACRTIMP int*          __cdecl __p__fmode(void);
++_ACRTIMP unsigned int* __cdecl __p__commode(void);
+ #define _osver               (*__p__osver())

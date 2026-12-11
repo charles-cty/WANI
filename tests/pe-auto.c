@@ -119,6 +119,18 @@ static BOOL copied_bytes(const WCHAR* name)
 static int crt_aliases(unsigned bits)
 {
     uint64_t result;
+    uint64_t application_commode, system_commode;
+    CHECK(!invoke(bits, "ucrtbase.dll", "__p__commode", NULL, 0, &application_commode));
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o___p__commode", NULL, 0, &system_commode));
+    CHECK(application_commode == system_commode && application_commode == (uintptr_t)__p__commode());
+    unsigned int* commit_mode = (unsigned int*)(uintptr_t)application_commode;
+    const unsigned int previous_commit_mode = *commit_mode;
+    *commit_mode = 0x4000;
+    CHECK(*__p__commode() == 0x4000);
+    *commit_mode = 0x418013ff;
+    CHECK(!invoke(bits, "ucrtbase.dll", "_o___p__commode", NULL, 0, &result) &&
+        *(unsigned int*)(uintptr_t)result == 0x418013ff);
+    *commit_mode = previous_commit_mode;
     uint64_t application_errno, system_errno;
     CHECK(!invoke(bits, "ucrtbase.dll", "_errno", NULL, 0, &application_errno));
     CHECK(!invoke(bits, "ucrtbase.dll", "_o__errno", NULL, 0, &system_errno));
