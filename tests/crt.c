@@ -17,6 +17,7 @@ _Static_assert(sizeof(sig_atomic_t) == sizeof(int), "Signal atomic type must use
 #include <wchar.h>
 #ifdef __wasm__
 #include <wani-sdk.h>
+#include <crt-domain.h>
 #endif
 
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "CRT check failed at %d: %s\n", __LINE__, #condition); return __LINE__; } } while (0)
@@ -235,6 +236,71 @@ static void CDECL detached_crt_thread(void* argument)
     InterlockedExchange(completed, result);
 }
 
+static unsigned CDECL floating_thread(void* argument)
+{
+    (void)argument;
+    if ((_controlfp(0, 0) & _MCW_RC) != _RC_NEAR) return 21;
+    _controlfp(_RC_UP, _MCW_RC);
+    return 13;
+}
+
+static int floating_checks(void)
+{
+    _fpreset();
+    const unsigned initial = _controlfp(0, 0);
+    CHECK((initial & (_MCW_EM | _MCW_RC)) == _MCW_EM);
+    const unsigned rounding[] = {_RC_DOWN, _RC_UP, _RC_CHOP, _RC_NEAR};
+    unsigned current;
+    for (unsigned index = 0; index < 4; ++index) {
+        CHECK(!_controlfp_s(&current, rounding[index], _MCW_RC));
+        CHECK(current == ((initial & ~_MCW_RC) | rounding[index]));
+        CHECK(_controlfp(0, 0) == current);
+    }
+    CHECK(!_controlfp_s(&current, _PC_24, _MCW_PC));
+#ifdef _WIN64
+    CHECK((current & _MCW_PC) == 0);
+#else
+    CHECK((current & _MCW_PC) == _PC_24);
+#endif
+    _fpreset();
+#ifdef __wasm__
+    wani_crt_float_state raw = {0x27f, 0x12, 0x1f85, sizeof(void*) * 8};
+    wani_crt_float_state* previous = wani_crt_float_select(&raw);
+    CHECK(_statusfp() == (sizeof(void*) == 4 ?
+        (_SW_DENORMAL | _SW_UNDERFLOW | _SW_INVALID | _SW_ZERODIVIDE) :
+        (_SW_INVALID | _SW_ZERODIVIDE)));
+    CHECK(_clearfp() != 0 && !_statusfp());
+    CHECK(raw.x87_status == (sizeof(void*) == 4 ? 0 : 0x12));
+    CHECK(raw.mxcsr == 0x1f80);
+    const unsigned exceptions[] = {
+        _SW_INVALID, _SW_DENORMAL, _SW_ZERODIVIDE, _SW_OVERFLOW, _SW_UNDERFLOW, _SW_INEXACT
+    };
+    for (unsigned bits = 0; bits < 64; ++bits) {
+        unsigned expected = 0;
+        for (unsigned bit = 0; bit < 6; ++bit)
+            if (bits & (1u << bit)) expected |= exceptions[bit];
+        raw.x87_status = 0;
+        raw.mxcsr = 0x1f80 | bits;
+        CHECK(_statusfp() == expected && _clearfp() == expected && !_statusfp());
+        if (sizeof(void*) == 4) {
+            raw.x87_status = bits;
+            CHECK(_statusfp() == expected && _clearfp() == expected && !_statusfp());
+        }
+    }
+    wani_crt_float_select(previous);
+#endif
+    CHECK(!_statusfp() && !_clearfp());
+    _controlfp(_RC_DOWN, _MCW_RC);
+    HANDLE thread = (HANDLE)_beginthreadex(NULL, 0, floating_thread, NULL, 0, NULL);
+    DWORD code;
+    CHECK(thread && WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0 &&
+        GetExitCodeThread(thread, &code) && code == 13 && CloseHandle(thread));
+    CHECK((_controlfp(0, 0) & _MCW_RC) == _RC_DOWN);
+    _fpreset();
+    CHECK(_controlfp(0, 0) == initial);
+    return 0;
+}
+
 static int thread_checks(void)
 {
     errno = EDOM;
@@ -373,7 +439,7 @@ int main(int argc, char** argv)
     }
     int result;
     if ((result = data_model_checks()) || (result = memory_checks()) || (result = string_checks()) || (result = file_checks()) ||
-        (result = thread_checks()) || (result = locale_checks()) || (result = signal_checks())) return result;
+        (result = floating_checks()) || (result = thread_checks()) || (result = locale_checks()) || (result = signal_checks())) return result;
 #ifdef __wasm__
     if ((result = version_checks())) return result;
 #endif

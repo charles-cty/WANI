@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
+#include <float.h>
 #include <wchar.h>
 #include <ctype.h>
 #include <string.h>
@@ -31,6 +32,10 @@
 #include <corecrt_startup.h>
 #include <new.h>
 #include "crt-domain.h"
+
+/* These x86 CRT declarations remain available in a wasm64 SDK for PE32. */
+int CDECL __control87_2(unsigned, unsigned, unsigned*, unsigned*);
+void CDECL _statusfp2(unsigned*, unsigned*);
 
 /* Wine implements both CRT app-type exports through this forwarding target. */
 void CDECL __set_app_type(int);
