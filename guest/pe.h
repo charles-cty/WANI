@@ -19,6 +19,8 @@ typedef struct {
 wani_pe_context* wani_pe_select_context(wani_pe_context* context);
 
 uint64_t wani_pe_vfprintf(wani_pe_context*, const uint64_t* arguments, int wide, int mode);
+uint64_t wani_pe_vsscanf(wani_pe_context*, const uint64_t* arguments, int wide);
+uint64_t wani_pe_vsprintf(wani_pe_context*, const uint64_t* arguments, int wide, int secure);
 
 /* Process-lifetime executor. Each asynchronous event gets fresh machine state
  * on the calling guest control thread. thread_enter installs per-thread code

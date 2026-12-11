@@ -49,6 +49,21 @@ typedef struct {
     BOOL collect, positional, sequential, invalid_positions, forbid_count;
 } FormatArguments;
 
+typedef struct {
+    FormatArguments arguments;
+    unsigned options;
+    BOOL stopped;
+} ScanArguments;
+static _Thread_local ScanArguments* active_scan;
+
+int wani_crt_scan_active(void) { return active_scan != NULL; }
+int wani_crt_scan_failed(void) { return active_scan && (active_scan->stopped || active_scan->arguments.pe->callback_status); }
+int wani_crt_scan_narrow_default(void)
+{
+    return active_scan && !(active_scan->options & _CRT_INTERNAL_SCANF_LEGACY_WIDE_SPECIFIERS);
+}
+unsigned wani_crt_scan_bits(void) { return active_scan->arguments.pe->address_bits; }
+
 static void fail(FormatArguments* arguments, uint32_t status)
 {
     if (!arguments->pe->callback_status)
@@ -134,6 +149,52 @@ static uint64_t read_argument(FormatArguments* arguments, int position, int type
     else
         arguments->cursor += slot;
     return value;
+}
+
+uint64_t wani_crt_scan_argument(int pointer)
+{
+    const uint64_t value = read_argument(&active_scan->arguments, -1, pointer ? VT_PTR : VT_INT);
+    if (pointer && !value && !active_scan->arguments.pe->callback_status &&
+        (active_scan->options & _CRT_INTERNAL_SCANF_SECURECRT)) {
+        MSVCRT_INVALID_PMT(0, EINVAL);
+        active_scan->stopped = TRUE;
+    }
+    return value;
+}
+
+void wani_crt_scan_limit(void) { fail(&active_scan->arguments, PE_LIMIT); }
+unsigned wani_crt_scan_character(unsigned value, int converting)
+{
+    if (active_scan && converting && value > 0x7f)
+        fail(&active_scan->arguments, PE_CAPABILITY);
+    return value;
+}
+int wani_crt_scan_rounding(void)
+{
+    return !active_scan || wani_crt_printf_rounding(&active_scan->arguments) == 0;
+}
+
+void wani_crt_scan_store(void* pointer, const void* bytes, unsigned count)
+{
+    FormatArguments* arguments = &active_scan->arguments;
+    wani_pe_context* pe = arguments->pe;
+    if (pe->callback_status)
+        return;
+    const uint64_t address = (uintptr_t)pointer;
+    const uint64_t maximum = pe->address_bits == 32 ? UINT32_MAX : UINT64_MAX;
+    if (address > maximum || (count && count - 1 > maximum - address)) {
+        fail(arguments, PE_MEMORY_FAULT);
+        return;
+    }
+    if (!pe->write_memory) {
+        fail(arguments, PE_CAPABILITY);
+        return;
+    }
+    if (wani_crt_printf_output(arguments, count) < 0)
+        return;
+    const uint32_t status = pe->write_memory(pe->context, address, bytes, count);
+    if (status)
+        fail(arguments, status);
 }
 
 static FormatAllocation* allocate(FormatArguments* arguments, unsigned size)
@@ -320,6 +381,151 @@ uint64_t wani_pe_vfprintf(wani_pe_context* pe, const uint64_t* values, int wide,
     }
     if (!pe->callback_status)
         result = wani_crt_printf_file(options, (FILE*)(uintptr_t)values[1], format, NULL, wide, &arguments);
+done:
+    while (arguments.allocations) {
+        FormatAllocation* allocation = arguments.allocations;
+        arguments.allocations = allocation->next;
+        free(allocation->bytes);
+        free(allocation);
+    }
+    return (uint32_t)result;
+}
+
+uint64_t wani_pe_vsscanf(wani_pe_context* pe, const uint64_t* values, int wide)
+{
+    ScanArguments scan = { .arguments = { .pe = pe, .cursor = values[5] }, .options = values[0] };
+    FormatArguments* arguments = &scan.arguments;
+    int result = -1;
+    if (!MSVCRT_CHECK_PMT(values[1] != 0) || !MSVCRT_CHECK_PMT(values[3] != 0))
+        goto done;
+    if (values[0] & ~UINT64_C(3)) {
+        fail(arguments, PE_CAPABILITY);
+        goto done;
+    }
+    if (values[4]) {
+        fail(arguments, PE_CAPABILITY);
+        goto done;
+    }
+    const uint64_t maximum = pe->address_bits == 32 ? UINT32_MAX : UINT64_MAX;
+    if (values[2] != maximum && values[2] > FORMAT_LIMIT) {
+        fail(arguments, PE_LIMIT);
+        goto done;
+    }
+    const int precision = values[2] == maximum ? -1 : (int)values[2];
+    const void* input = copy_string(arguments, values[1], wide, precision);
+    const void* format = copy_string(arguments, values[3], wide, -1);
+    if (pe->callback_status)
+        goto done;
+    ScanArguments* previous = active_scan;
+    active_scan = &scan;
+    result = wani_crt_scan_string(scan.options, input, precision < 0 ? SIZE_MAX : values[2], format, wide);
+    active_scan = previous;
+done:
+    while (arguments->allocations) {
+        FormatAllocation* allocation = arguments->allocations;
+        arguments->allocations = allocation->next;
+        free(allocation->bytes);
+        free(allocation);
+    }
+    return (uint32_t)result;
+}
+
+typedef struct {
+    FormatArguments* arguments;
+    uint64_t address;
+    unsigned capacity, written, unit;
+    BOOL truncated, legacy, standard, sizing;
+} FormatBuffer;
+
+static BOOL write_bytes(FormatArguments* arguments, uint64_t address, const void* bytes, unsigned count)
+{
+    wani_pe_context* pe = arguments->pe;
+    if (pe->callback_status)
+        return FALSE;
+    const uint64_t maximum = pe->address_bits == 32 ? UINT32_MAX : UINT64_MAX;
+    if (address > maximum || (count && count - 1 > maximum - address)) {
+        fail(arguments, PE_MEMORY_FAULT);
+        return FALSE;
+    }
+    if (!count)
+        return TRUE;
+    if (!pe->write_memory) {
+        fail(arguments, PE_CAPABILITY);
+        return FALSE;
+    }
+    const uint32_t status = pe->write_memory(pe->context, address, bytes, count);
+    if (status)
+        fail(arguments, status);
+    return !status;
+}
+
+static int put_buffer(FormatBuffer* buffer, int count, const void* bytes)
+{
+    if (wani_crt_printf_output(buffer->arguments, count) < 0)
+        return -1;
+    if (buffer->sizing)
+        return count;
+    const unsigned limit = buffer->legacy ? buffer->capacity : buffer->capacity ? buffer->capacity - 1
+                                                                                : 0;
+    const unsigned remaining = limit - buffer->written;
+    const unsigned copied = min((unsigned)count, remaining);
+    const uint64_t offset = (uint64_t)buffer->written * buffer->unit;
+    if (buffer->address > UINT64_MAX - offset || !write_bytes(buffer->arguments, buffer->address + offset, bytes, copied * buffer->unit)) {
+        fail(buffer->arguments, PE_MEMORY_FAULT);
+        return -1;
+    }
+    buffer->written += copied;
+    if (copied < (unsigned)count) {
+        buffer->truncated = TRUE;
+        return buffer->standard ? count : -1;
+    }
+    return count;
+}
+static int put_buffer_a(void* context, int count, const char* bytes) { return put_buffer(context, count, bytes); }
+static int put_buffer_w(void* context, int count, const wchar_t* bytes) { return put_buffer(context, count, bytes); }
+
+uint64_t wani_pe_vsprintf(wani_pe_context* pe, const uint64_t* values, int wide, int secure)
+{
+    FormatArguments arguments = { .pe = pe, .cursor = values[5], .forbid_count = secure };
+    int result = -1;
+    const unsigned short zero = 0;
+    if (!MSVCRT_CHECK_PMT(values[1] != 0 || (!secure && !values[2])) || (secure && !MSVCRT_CHECK_PMT(values[2] != 0)))
+        goto done;
+    if (values[2] > FORMAT_LIMIT) {
+        fail(&arguments, PE_LIMIT);
+        goto done;
+    }
+    FormatBuffer buffer = { .arguments = &arguments, .address = values[1], .capacity = values[2], .unit = wide ? 2 : 1 };
+    buffer.sizing = !values[1];
+    buffer.legacy = !secure && (values[0] & _CRT_INTERNAL_PRINTF_LEGACY_VSPRINTF_NULL_TERMINATION);
+    buffer.standard = !secure && !buffer.legacy && (values[0] & _CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR);
+    if (!MSVCRT_CHECK_PMT(values[3] != 0)) {
+        if (buffer.capacity && buffer.address)
+            write_bytes(&arguments, buffer.address, &zero, buffer.unit);
+        goto done;
+    }
+    if (values[4]) {
+        fail(&arguments, PE_CAPABILITY);
+        goto done;
+    }
+    const void* format = copy_string(&arguments, values[3], wide, -1);
+    if (pe->callback_status)
+        goto done;
+    const unsigned options = (values[0] & UCRTBASE_PRINTF_MASK) | (secure ? MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER : 0);
+    result = wide ? pf_printf_w(put_buffer_w, &buffer, format, NULL, options, NULL, &arguments, NULL) : pf_printf_a(put_buffer_a, &buffer, format, NULL, options, NULL, &arguments, NULL);
+    if (!pe->callback_status && !buffer.sizing) {
+        const uint64_t offset = (uint64_t)buffer.written * buffer.unit;
+        if (buffer.address > UINT64_MAX - offset)
+            fail(&arguments, PE_MEMORY_FAULT);
+        else if (buffer.written < buffer.capacity)
+            write_bytes(&arguments, buffer.address + offset, &zero, buffer.unit);
+        if (secure && result < 0)
+            write_bytes(&arguments, buffer.address, &zero, buffer.unit);
+        if (secure && buffer.truncated)
+            MSVCRT_INVALID_PMT(0, ERANGE);
+        if (!secure && buffer.truncated && !buffer.standard)
+            result = !buffer.capacity || buffer.legacy ? -1 : -2;
+    }
 done:
     while (arguments.allocations) {
         FormatAllocation* allocation = arguments.allocations;

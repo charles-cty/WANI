@@ -21,6 +21,16 @@ int wani_crt_printf_output(void*, int count);
 int wani_crt_printf_file(unsigned, FILE*, const void*, _locale_t, int wide, void*);
 void* wani_crt_allocate_streams(size_t count, size_t size);
 void wani_crt_free_streams(void*);
+int wani_crt_scan_active(void);
+int wani_crt_scan_failed(void);
+int wani_crt_scan_narrow_default(void);
+unsigned wani_crt_scan_bits(void);
+uint64_t wani_crt_scan_argument(int pointer);
+void wani_crt_scan_store(void*, const void*, unsigned bytes);
+void wani_crt_scan_limit(void);
+unsigned wani_crt_scan_character(unsigned value, int converting);
+int wani_crt_scan_rounding(void);
+int wani_crt_scan_string(unsigned options, const void*, size_t, const void*, int wide);
 typedef struct {
     _locale_t locale;
     unsigned short* pctype;

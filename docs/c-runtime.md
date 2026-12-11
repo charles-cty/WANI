@@ -153,6 +153,22 @@ Standard-rounding floating conversions currently require round-to-nearest;
 other guest rounding modes return Capability. The ordinary legacy-rounding
 formatter retains Wine's mode-independent half-away behavior.
 
+PE common string scanners use the same Windows argument reader and checked
+stores. They retain guest pointer widths, secure destination capacities, count
+destination widths, suppressed assignments, scansets and finite input lengths.
+Windows long-double destinations use eight bytes. The UCRT legacy-wide option
+selects the default character destination encoding. Same-encoding strings and
+ASCII conversion are supported; non-ASCII cross-encoding conversion, explicit
+locale objects, hex-float scanning, legacy nan/inf mode and directed floating
+rounding report Capability. Input, format, width and output work retain the
+adapter's one-MiB resource limit. Wasm C scanner calls keep their native va_list.
+
+Common narrow/wide buffer formatting uses the same parser and checked stores.
+Default, legacy termination and standard snprintf options retain their distinct
+truncation and size-query results. Secure variants reject count output, clear
+the first character on truncation and report an invalid parameter. Capacity is
+in output characters, including the terminator when the mode requires it.
+
 ## Verification
 
 The `c_runtime` CTest case builds the same C source with MSVC and for both guest

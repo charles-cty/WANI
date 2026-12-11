@@ -107,6 +107,10 @@ int main(void) { return wani_test_missing_symbol(); }
     & "$build\wani.exe" run "$root\pe-auto.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\pe-format.c" -OutputFile "$root\pe-format.wasm" @compileOptions
     & "$build\wani.exe" run "$root\pe-format.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\' --handles 128
+    & $compile -SourceFiles "$source\tests\pe-scan.c" -OutputFile "$root\pe-scan.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\pe-scan.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\'
+    & $compile -SourceFiles "$source\tests\pe-buffer.c" -OutputFile "$root\pe-buffer.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\pe-buffer.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\debug-events.c" -OutputFile "$root\debug-events.wasm" @compileOptions
     & "$build\wani.exe" run "$root\debug-events.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\'
     & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'

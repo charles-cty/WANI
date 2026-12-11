@@ -1,0 +1,445 @@
+Subject: [PATCH] msvcrt: use checked Windows string-scan arguments and stores
+
+--- a/dlls/msvcrt/scanf.h
++++ b/dlls/msvcrt/scanf.h
+@@ -30,7 +30,11 @@
+ #define _EOF_RET (short)WEOF
+ #define _ISSPACE_(c) iswspace(c)
+ #define _WIDE2SUPPORTED_(c) c /* No conversion needed (wide to wide) */
+-#define _CHAR2SUPPORTED_(c) c /* FIXME: convert char to wide char */
++#ifdef __wasm__
++#define _CHAR2SUPPORTED_(c) wani_crt_scan_character(c, 1)
++#else
++#define _CHAR2SUPPORTED_(c) c
++#endif
+ #define _CHAR2DIGIT_(c, base) wchar2digit((c), (base))
+ #define _BITMAPSIZE_ 256*256
+ #else /* WIDE_SCANF */
+@@ -39,7 +43,11 @@
+ #define _EOF_ EOF
+ #define _EOF_RET EOF
+ #define _ISSPACE_(c) isspace(c)
+-#define _WIDE2SUPPORTED_(c) c /* FIXME: convert wide char to char */
++#ifdef __wasm__
++#define _WIDE2SUPPORTED_(c) wani_crt_scan_character((unsigned char)(c), 1)
++#else
++#define _WIDE2SUPPORTED_(c) c
++#endif
+ #define _CHAR2SUPPORTED_(c) c /* No conversion needed (char to char) */
+ #define _CHAR2DIGIT_(c, base) char2digit((c), (base))
+ #define _BITMAPSIZE_ 256
+@@ -195,6 +203,22 @@
+     }
+     context->unget = context->cur;
+ }
++#endif
++
++#ifdef __wasm__
++#define SCAN_ARG(type) __extension__ ({     type argument = wani_crt_scan_active() ? (type)(uintptr_t)wani_crt_scan_argument(__builtin_classify_type((type)0) == 5) : va_arg(ap, type);     if (wani_crt_scan_failed()) { _UNLOCK_FILE_(file); return rd; }     argument; })
++#define SCAN_STORE(pointer, value) do { \
++    __typeof__(pointer) stored_pointer = (pointer); \
++    __typeof__(*stored_pointer) stored_value = (value); \
++    if (wani_crt_scan_active()) wani_crt_scan_store(stored_pointer, &stored_value, sizeof(stored_value)); \
++    else *stored_pointer = stored_value; \
++} while (0)
++#define SCAN_POINTER_BYTES (wani_crt_scan_active() ? wani_crt_scan_bits() / 8 : sizeof(void*))
++#else
++#define SCAN_ARG(type) va_arg(ap, type)
++#define SCAN_STORE(pointer, value) (*(pointer) = (value))
++#define SCAN_POINTER_BYTES sizeof(void*)
++#define wani_crt_scan_narrow_default() 0
+ #endif
+ 
+ _FUNCTION_ {
+@@ -230,6 +254,9 @@
+         locinfo = locale->locinfo;
+ 
+     while (*format) {
++#ifdef __wasm__
++        if (wani_crt_scan_failed()) break;
++#endif
+ 	/* a whitespace character in the format string causes scanf to read,
+ 	 * but not store, all consecutive white-space characters in the input
+ 	 * up to the next non-white-space character.  One white space character
+@@ -264,8 +291,9 @@
+ 	    while (!prefix_finished) {
+                 /* look for width specification */
+                 while (*format >= '0' && *format <= '9') {
+-                    width *= 10;
+-                    width += *format++ - '0';
++                    const int digit = *format++ - '0';
++                    if (width > (INT_MAX - digit) / 10) width = INT_MAX;
++                    else width = width * 10 + digit;
+                 }
+ 
+ 		switch(*format) {
+@@ -296,9 +324,10 @@
+ 		    }
+ 		    /* fall through */
+ #if _MSVCR_VER == 0 || _MSVCR_VER >= 140
++                case 't':
+                 case 'z':
+ #endif
+-                    if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
++                    if (SCAN_POINTER_BYTES == sizeof(LONGLONG)) I64_prefix = 1;
+                     break;
+ 		default:
+ 		    prefix_finished = 1;
+@@ -307,10 +336,20 @@
+ 	    }
+ 	    if (width==0) width=-1; /* no width spec seen */
+ 	    /* read type */
++#ifdef __wasm__
++            if (wani_crt_scan_active() && width > 1024 * 1024) {
++                wani_crt_scan_limit();
++                break;
++            }
++            if (wani_crt_scan_active() && (*format == 'a' || *format == 'A')) {
++                wani_crt_scan_character(128, 1);
++                break;
++            }
++#endif
+             switch(*format) {
+ 	    case 'p':
+ 	    case 'P': /* pointer. */
+-                if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
++                if (SCAN_POINTER_BYTES == sizeof(LONGLONG)) I64_prefix = 1;
+                 /* fall through */
+ 	    case 'x':
+ 	    case 'X': /* hexadecimal integer. */
+@@ -383,7 +422,7 @@
+ 		    if (!seendigit) break; /* not a valid number */
+                     st = 1;
+                     if (!suppress) {
+-#define _SET_NUMBER_(type) *va_arg(ap, type*) = negative ? -cur : cur
++#define _SET_NUMBER_(type) do { type *destination = SCAN_ARG(type*); SCAN_STORE(destination, negative ? -cur : cur); } while (0)
+ 			if (I64_prefix) _SET_NUMBER_(LONGLONG);
+ 			else if (l_prefix) _SET_NUMBER_(LONG);
+ 			else if (h_prefix == 1) _SET_NUMBER_(short int);
+@@ -399,6 +438,9 @@
+             case 'f':
+             case 'g':
+             case 'G': { /* read a float */
++#ifdef __wasm__
++                    if (!wani_crt_scan_rounding()) break;
++#endif
+ #ifdef CONSOLE
+                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, 0, width};
+ #else
+@@ -439,7 +481,7 @@
+                     st = 1;
+                     if (!suppress) {
+ #ifdef __wasm__
+-                        if (L_prefix) _SET_NUMBER_(long double);
++                        if (L_prefix && !wani_crt_scan_active()) _SET_NUMBER_(long double);
+                         else
+ #endif
+                         if (L_prefix || l_prefix) _SET_NUMBER_(double);
+@@ -457,7 +499,8 @@
+ 		    if (w_prefix || l_prefix) goto widecharstring;
+ 		    else if (h_prefix) goto charstring;
+ #ifdef WIDE_SCANF
+-		    else goto widecharstring;
++		    else if (wani_crt_scan_narrow_default()) goto charstring;
++                    else goto widecharstring;
+ #else /* WIDE_SCANF */
+ 		    else goto charstring;
+ #endif /* WIDE_SCANF */
+@@ -465,15 +508,16 @@
+ 		    if (w_prefix || l_prefix) goto widecharstring;
+ 		    else if (h_prefix) goto charstring;
+ #ifdef WIDE_SCANF
+-		    else goto charstring;
++		    else if (wani_crt_scan_narrow_default()) goto widecharstring;
++                    else goto charstring;
+ #else /* WIDE_SCANF */
+ 		    else goto widecharstring;
+ #endif /* WIDE_SCANF */
+ 	    charstring: { /* read a word into a char */
+-		    char *sptr = suppress ? NULL : va_arg(ap, char*);
++		    char *sptr = suppress ? NULL : SCAN_ARG(char*);
+                     char *sptr_beg = sptr;
+ #ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
++                    unsigned size = suppress ? UINT_MAX : SCAN_ARG(unsigned);
+ #else
+                     unsigned size = UINT_MAX;
+ #endif
+@@ -483,11 +527,13 @@
+                     /* read until whitespace */
+                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                         if (!suppress) {
+-                            *sptr++ = _CHAR2SUPPORTED_(nch);
+-                            if(size>1) size--;
++                            if(size>1) { size--; SCAN_STORE(sptr++, _CHAR2SUPPORTED_(nch)); }
+                             else {
+                                 _UNLOCK_FILE_(file);
+-                                *sptr_beg = 0;
++                                SCAN_STORE(sptr_beg, 0);
++#ifdef __wasm__
++                                if (wani_crt_scan_active() && !rd && _GETC_(file) == _EOF_) return _EOF_RET;
++#endif
+                                 return rd;
+                             }
+                         }
+@@ -501,14 +547,14 @@
+                         return _EOF_RET;
+                     }
+                     /* terminate */
+-                    if (st && !suppress) *sptr = 0;
++                    if (st && !suppress) SCAN_STORE(sptr, 0);
+                 }
+                 break;
+ 	    widecharstring: { /* read a word into a wchar_t* */
+-		    wchar_t *sptr = suppress ? NULL : va_arg(ap, wchar_t*);
++		    wchar_t *sptr = suppress ? NULL : SCAN_ARG(wchar_t*);
+                     wchar_t *sptr_beg = sptr;
+ #ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
++                    unsigned size = suppress ? UINT_MAX : SCAN_ARG(unsigned);
+ #else
+                     unsigned size = UINT_MAX;
+ #endif
+@@ -518,11 +564,13 @@
+                     /* read until whitespace */
+                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                         if (!suppress) {
+-                            *sptr++ = _WIDE2SUPPORTED_(nch);
+-                            if(size>1) size--;
++                            if(size>1) { size--; SCAN_STORE(sptr++, _WIDE2SUPPORTED_(nch)); }
+                             else {
+                                 _UNLOCK_FILE_(file);
+-                                *sptr_beg = 0;
++                                SCAN_STORE(sptr_beg, 0);
++#ifdef __wasm__
++                                if (wani_crt_scan_active() && !rd && _GETC_(file) == _EOF_) return _EOF_RET;
++#endif
+                                 return rd;
+                             }
+                         }
+@@ -538,7 +586,7 @@
+                     }
+ #endif
+                     /* terminate */
+-                    if (st && !suppress) *sptr = 0;
++                    if (st && !suppress) SCAN_STORE(sptr, 0);
+                 }
+                 break;
+             /* 'c' and 'C work analogously to 's' and 'S' as described
+@@ -547,7 +595,8 @@
+ 		    if (w_prefix || l_prefix) goto widecharacter;
+ 		    else if (h_prefix) goto character;
+ #ifdef WIDE_SCANF
+-		    else goto widecharacter;
++		    else if (wani_crt_scan_narrow_default()) goto character;
++                    else goto widecharacter;
+ #else /* WIDE_SCANF */
+ 		    else goto character;
+ #endif /* WIDE_SCANF */
+@@ -555,15 +604,16 @@
+ 		    if (w_prefix || l_prefix) goto widecharacter;
+ 		    else if (h_prefix) goto character;
+ #ifdef WIDE_SCANF
+-		    else goto character;
++		    else if (wani_crt_scan_narrow_default()) goto widecharacter;
++                    else goto character;
+ #else /* WIDE_SCANF */
+ 		    else goto widecharacter;
+ #endif /* WIDE_SCANF */
+ 	  character: { /* read single character into char */
+-                    char *str = suppress ? NULL : va_arg(ap, char*);
++                    char *str = suppress ? NULL : SCAN_ARG(char*);
+                     char *pstr = str;
+ #ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
++                    unsigned size = suppress ? UINT_MAX : SCAN_ARG(unsigned);
+ #else
+                     unsigned size = UINT_MAX;
+ #endif
+@@ -574,10 +624,13 @@
+                             if(size) size--;
+                             else {
+                                 _UNLOCK_FILE_(file);
+-                                *pstr = 0;
++                                SCAN_STORE(pstr, 0);
++#ifdef __wasm__
++                                if (wani_crt_scan_active() && !rd && _GETC_(file) == _EOF_) return _EOF_RET;
++#endif
+                                 return rd;
+                             }
+-                            *str++ = _CHAR2SUPPORTED_(nch);
++                            SCAN_STORE(str++, _CHAR2SUPPORTED_(nch));
+                         }
+                         st++;
+                         width--;
+@@ -586,10 +639,10 @@
+                 }
+ 		break;
+ 	  widecharacter: { /* read single character into a wchar_t */
+-                    wchar_t *str = suppress ? NULL : va_arg(ap, wchar_t*);
++                    wchar_t *str = suppress ? NULL : SCAN_ARG(wchar_t*);
+                     wchar_t *pstr = str;
+ #ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
++                    unsigned size = suppress ? UINT_MAX : SCAN_ARG(unsigned);
+ #else
+                     unsigned size = UINT_MAX;
+ #endif
+@@ -600,10 +653,13 @@
+                             if(size) size--;
+                             else {
+                                 _UNLOCK_FILE_(file);
+-                                *pstr = 0;
++                                SCAN_STORE(pstr, 0);
++#ifdef __wasm__
++                                if (wani_crt_scan_active() && !rd && _GETC_(file) == _EOF_) return _EOF_RET;
++#endif
+                                 return rd;
+                             }
+-                            *str++ = _WIDE2SUPPORTED_(nch);
++                            SCAN_STORE(str++, _WIDE2SUPPORTED_(nch));
+                         }
+                         st++;
+                         width--;
+@@ -613,8 +669,15 @@
+ 		break;
+ 	    case 'n': {
+  		    if (!suppress) {
+-			int*n = va_arg(ap, int*);
+-			*n = consumed - 1;
++			int *n = SCAN_ARG(int*);
++#ifdef __wasm__
++                        if (wani_crt_scan_active()) {
++                            unsigned bytes = I64_prefix ? 8 : h_prefix == 2 ? 1 : h_prefix == 1 ? 2 : 4;
++                            int64_t count = consumed - 1;
++                            wani_crt_scan_store(n, &count, bytes);
++                        } else
++#endif
++                        *n = consumed - 1;
+ 		    }
+ 		    /* This is an odd one: according to the standard,
+ 		     * "Execution of a %n directive does not increment the
+@@ -632,13 +695,16 @@
+ 	        }
+ 		break;
+ 	    case '[': {
+-                    _CHAR_ *str = suppress ? NULL : va_arg(ap, _CHAR_*);
++                    _CHAR_ *str = suppress ? NULL : SCAN_ARG(_CHAR_*);
+                     _CHAR_ *sptr = str;
++#if defined(WIDE_SCANF) && defined(__wasm__)
++                    const BOOL narrow_destination = wani_crt_scan_narrow_default();
++#endif
+ 		    RTL_BITMAP bitMask;
+                     ULONG *Mask;
+ 		    int invert = 0; /* Set if we are NOT to find the chars */
+ #ifdef SECURE
+-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
++                    unsigned size = suppress ? UINT_MAX : SCAN_ARG(unsigned);
+ #else
+                     unsigned size = UINT_MAX;
+ #endif
+@@ -672,14 +738,46 @@
+ 		    }
+                     /* read until char is not suitable */
+                     while ((width != 0) && (nch != _EOF_)) {
++#ifdef __wasm__
++                        if (wani_crt_scan_active() &&
++                            !(invert ? RtlAreBitsClear(&bitMask, nch, 1) : RtlAreBitsSet(&bitMask, nch, 1))) break;
++                        if (wani_crt_scan_active() && !suppress && size <= 1) {
++                            _UNLOCK_FILE_(file);
++#if defined(WIDE_SCANF) && defined(__wasm__)
++                            if (narrow_destination) { SCAN_STORE((char*)str, 0); }
++                            else
++#endif
++                            { SCAN_STORE(str, 0); }
++                            HeapFree(GetProcessHeap(), 0, Mask);
++                            return !rd && _GETC_(file) == _EOF_ ? _EOF_RET : rd;
++                        }
++#endif
+ 			if(!invert) {
+ 			    if(RtlAreBitsSet(&bitMask, nch, 1)) {
+-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
++				if (!suppress) {
++#if defined(WIDE_SCANF) && defined(__wasm__)
++                                    if (narrow_destination) {
++                                        char *destination = (char*)sptr;
++                                        SCAN_STORE(destination++, wani_crt_scan_character(nch, 1));
++                                        sptr = (_CHAR_*)destination;
++                                    } else
++#endif
++                                    { SCAN_STORE(sptr++, nch); }
++                                }
+ 			    } else
+ 				break;
+ 			} else {
+ 			    if(RtlAreBitsClear(&bitMask, nch, 1)) {
+-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
++				if (!suppress) {
++#if defined(WIDE_SCANF) && defined(__wasm__)
++                                    if (narrow_destination) {
++                                        char *destination = (char*)sptr;
++                                        SCAN_STORE(destination++, wani_crt_scan_character(nch, 1));
++                                        sptr = (_CHAR_*)destination;
++                                    } else
++#endif
++                                    { SCAN_STORE(sptr++, nch); }
++                                }
+ 			    } else
+ 				break;
+ 			}
+@@ -689,13 +787,19 @@
+                         if(size>1) size--;
+                         else {
+                             _UNLOCK_FILE_(file);
+-                            *str = 0;
++                            SCAN_STORE(str, 0);
+                             HeapFree(GetProcessHeap(), 0, Mask);
+                             return rd;
+                         }
+                     }
+                     /* terminate */
+-                    if (!suppress) *sptr = 0;
++                    if (!suppress) {
++#if defined(WIDE_SCANF) && defined(__wasm__)
++                        if (narrow_destination) { SCAN_STORE((char*)sptr, 0); }
++                        else
++#endif
++                        { SCAN_STORE(sptr, 0); }
++                    }
+ 		    HeapFree(GetProcessHeap(), 0, Mask);
+                 }
+                 break;
+@@ -754,3 +858,10 @@
+ #undef _UNLOCK_FILE_
+ #undef _FUNCTION_
+ #undef _BITMAPSIZE_
++
++#undef SCAN_ARG
++#undef SCAN_STORE
++#undef SCAN_POINTER_BYTES
++#ifndef __wasm__
++#undef wani_crt_scan_narrow_default
++#endif
+--- a/dlls/msvcrt/scanf.c
++++ b/dlls/msvcrt/scanf.c
+@@ -818,3 +818,20 @@
+ }
+ 
+ #endif /* _MSVCR_VER>=120 */
++
++#ifdef __wasm__
++int wani_crt_scan_string(unsigned options, const void *input, size_t length,
++        const void *format, int wide)
++{
++    va_list unused;
++    memset(&unused, 0, sizeof(unused));
++    if (wide) {
++        if (options & _CRT_INTERNAL_SCANF_SECURECRT)
++            return vsnwscanf_s_l(input, length, format, NULL, unused);
++        return vsnwscanf_l(input, length, format, NULL, unused);
++    }
++    if (options & _CRT_INTERNAL_SCANF_SECURECRT)
++        return vsnscanf_s_l(input, length, format, NULL, unused);
++    return vsnscanf_l(input, length, format, NULL, unused);
++}
++#endif

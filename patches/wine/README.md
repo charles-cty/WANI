@@ -36,6 +36,14 @@ VM allocator. Their addresses can cross the PE32 boundary as opaque identities.
 The `__iob_func` array keeps its PE32 restriction because its element stride
 still follows the SDK's internal FILE layout.
 
+`0022-crt-windows-scan-arguments.patch` routes argument reads and result stores
+through the checked PE context for common string scans. Native C scanf calls
+retain their own argument handling. Guest width controls pointer-sized numeric
+fields. UCRT wide-specifier options and Windows long-double/count widths are
+explicit. Secure string capacity checks run before writing the reserved
+terminator slot. Character conversion and rounding limits are enforced at the
+conversion that requires them.
+
 `0011-crt-platform-hooks.patch` changes three CRT files at six function boundaries:
 
 - `main.c` skips native CPU exception initialization. The build renames `DllMain`
