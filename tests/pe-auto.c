@@ -230,6 +230,10 @@ static uint32_t math_error_callback(void* opaque, struct _exception* error, int*
     ++*calls;
     if (error->type != 1 || strcmp(error->name, "sqrt") || error->arg1 != -4.5 ||
         error->arg2 != 0 || error->retval == error->retval) return 1;
+    if (*calls == 2) {
+        *handled = 0;
+        return 0;
+    }
     error->retval = 3.75;
     *handled = 1;
     return *calls == 1 ? 0 : 7;
@@ -241,10 +245,16 @@ static int check_width(unsigned bits)
     wani_pe_context context = {.address_bits = bits, .context = &calls, .math_error = math_error_callback};
     CHECK(!wani_pe_select_context(&context));
     CHECK(MSVCRT_sqrt(9) == 3 && !calls);
+    CHECK(!_set_errno(0));
     CHECK(MSVCRT_sqrt(-4.5) == 3.75 && calls == 1 && !context.callback_status);
+    int error = 0;
+    CHECK(!_get_errno(&error) && error == 0);
+    const double declined = MSVCRT_sqrt(-4.5);
+    CHECK(declined != declined && calls == 2 && !context.callback_status);
+    CHECK(!_get_errno(&error) && error == EDOM);
     MSVCRT_sqrt(-4.5);
     MSVCRT_sqrt(-4.5);
-    CHECK(calls == 2 && context.callback_status == 7);
+    CHECK(calls == 3 && context.callback_status == 7);
     CHECK(wani_pe_select_context(NULL) == &context);
     CHECK(wani_pe_find_export("kernel32.dll", "TlsGetValue", bits) != UINT32_MAX);
     CHECK(wani_pe_find_export("ucrtbase.dll", "__setusermatherr", bits) != UINT32_MAX);
