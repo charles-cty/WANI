@@ -7,6 +7,8 @@
 
 /* The Wine algorithms call these WANI-owned process and thread operations. */
 HANDLE wani_crt_console_handle(DWORD);
+struct _exception;
+BOOL wani_crt_math_error(struct _exception*, int* handled);
 BOOL wani_crt_invalid_parameter(const WCHAR*, const WCHAR*, const WCHAR*, unsigned, uintptr_t);
 BOOL wani_pe_dispatch_signal(int, BOOL*);
 DECLSPEC_NORETURN void wani_crt_exit(int code);

@@ -57,11 +57,13 @@ typed calls in `sdk/pe/bridge.zig`; discovery emits metadata only.
 The Windows SDK build uses MSVC for the override metadata utility and the
 WASI SDK's Clang, nm and linker for discovery. Both SDK builds require uv.
 
-The checked wasm64 catalog contains 1,111 targets in kernel32, kernelbase,
-ntdll, msvcrt, ucrtbase and bcryptprimitives. Ten entries describe
-execution-engine services for LastError, process exit and guest module loading
-and lookup. The count follows the SDK implementations, independently of the
-validation coverage. Ordinary SDK entries use
+The catalog identifies execution-engine services for LastError, process exit,
+module loading, dynamic TLS, exceptions and CRT callbacks. The PE executor
+owns dynamic TLS indices and the TEB of each guest thread. It also stores
+`__setusermatherr` handlers in the corresponding CRT domains. Wine reports
+math errors through the selected PE context. The executor adapts the record
+and calls the guest handler with the guest calling convention.
+Ordinary SDK entries use
 `wani_pe_invoke(context, id, arguments, count, result)`. The adapter owns
 PE32 structure conversion and pseudohandle conversion. It calls the same Wine
 functions as SDK C applications. Shared-layout records, SECURITY_ATTRIBUTES,

@@ -151,3 +151,8 @@ execution. The static SDK retains Wine's handler and termination behavior.
 `0023-crt-commit-mode-declaration.patch` exposes Wine's existing `__p__commode`
 accessor. Public and private UCRT names retain the same process state, as on
 native Windows. The discovery catalog supplies the existing export aliases.
+
+`0024-crt-pe-math-error.patch` sends Wine math errors to the selected PE
+executor. It gives the executor the SDK record for the duration of the call.
+Wine applies its errno rules if the guest handler declines the error. Outside
+a PE context Wine uses its own registered callback.

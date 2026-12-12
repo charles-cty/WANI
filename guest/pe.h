@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "crt-domain.h"
 
+struct _exception;
 typedef uint32_t (*wani_pe_callback)(void* context, uint64_t address,
     const uint64_t* arguments, const uint8_t* widths, uint32_t count, uint64_t* result);
 typedef struct {
@@ -15,6 +16,8 @@ typedef struct {
     uint32_t crt_domain;
     uint32_t (*read_memory)(void* context, uint64_t address, void* bytes, uint32_t count);
     uint32_t (*write_memory)(void* context, uint64_t address, const void* bytes, uint32_t count);
+    /* The executor copies this SDK record into guest memory at the guest width. */
+    uint32_t (*math_error)(void* context, struct _exception* error, int* handled);
 } wani_pe_context;
 wani_pe_context* wani_pe_select_context(wani_pe_context* context);
 

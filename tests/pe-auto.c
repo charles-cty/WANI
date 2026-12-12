@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <errno.h>
+#include <math.h>
 #include <new.h>
 #include <sys/stat.h>
 #include "win32-check.h"
@@ -220,8 +221,34 @@ static int crt_aliases(unsigned bits)
     return 0;
 }
 
+/* Call the Wine CRT implementation directly to exercise its domain error path. */
+extern double __cdecl MSVCRT_sqrt(double);
+
+static uint32_t math_error_callback(void* opaque, struct _exception* error, int* handled)
+{
+    unsigned* calls = opaque;
+    ++*calls;
+    if (error->type != 1 || strcmp(error->name, "sqrt") || error->arg1 != -4.5 ||
+        error->arg2 != 0 || error->retval == error->retval) return 1;
+    error->retval = 3.75;
+    *handled = 1;
+    return *calls == 1 ? 0 : 7;
+}
+
 static int check_width(unsigned bits)
 {
+    unsigned calls = 0;
+    wani_pe_context context = {.address_bits = bits, .context = &calls, .math_error = math_error_callback};
+    CHECK(!wani_pe_select_context(&context));
+    CHECK(MSVCRT_sqrt(9) == 3 && !calls);
+    CHECK(MSVCRT_sqrt(-4.5) == 3.75 && calls == 1 && !context.callback_status);
+    MSVCRT_sqrt(-4.5);
+    MSVCRT_sqrt(-4.5);
+    CHECK(calls == 2 && context.callback_status == 7);
+    CHECK(wani_pe_select_context(NULL) == &context);
+    CHECK(wani_pe_find_export("kernel32.dll", "TlsGetValue", bits) != UINT32_MAX);
+    CHECK(wani_pe_find_export("ucrtbase.dll", "__setusermatherr", bits) != UINT32_MAX);
+    CHECK(wani_pe_find_export("msvcrt.dll", "__setusermatherr", bits) != UINT32_MAX);
     uint64_t console_handle, console_result;
     const uint64_t standard_output[] = {(uint32_t)STD_OUTPUT_HANDLE};
     CHECK(!invoke(bits, "kernel32.dll", "GetStdHandle", standard_output, 1, &console_handle));

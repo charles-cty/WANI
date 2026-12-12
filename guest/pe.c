@@ -44,6 +44,18 @@ BOOL wani_crt_invalid_parameter(const WCHAR* expression, const WCHAR* function, 
     return TRUE;
 }
 
+BOOL wani_crt_math_error(struct _exception* error, int* handled)
+{
+    wani_pe_context* context = active_pe_context;
+    if (!context || !context->math_error) return FALSE;
+    *handled = 0;
+    if (!context->callback_status)
+        context->callback_status = context->math_error(context->context, error, handled);
+    /* Preserve callback failures through the return to the guest executor. */
+    if (context->callback_status) *handled = 1;
+    return TRUE;
+}
+
 typedef struct PeControlHandler {
     uint64_t address;
     struct PeControlHandler* next;

@@ -6,10 +6,6 @@
     "unexpected": "cdecl"
   },
   "execution": {
-    "TlsAlloc": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",
-    "TlsFree": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",
-    "TlsGetValue": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",
-    "TlsSetValue": "Dynamic TLS must use the x86 TEB and the process TLS generation state.",
     "NtCurrentTeb": "This API must return the execution engine's x86 TEB.",
     "RtlGetCurrentPeb": "This API must return the execution engine's x86 PEB.",
     "GetModuleFileNameA": "Module names must come from the execution engine's PE registry.",
