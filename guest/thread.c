@@ -19,7 +19,7 @@ DWORD WINAPI TlsAlloc(void)
             return index;
         }
     }
-    SetLastError(ERROR_NO_MORE_ITEMS);
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return TLS_OUT_OF_INDEXES;
 }
 
@@ -38,35 +38,37 @@ BOOL WINAPI TlsFree(DWORD index)
     return FALSE;
 }
 
-static void** tls_slot(DWORD index)
+static void** tls_slot(DWORD index, BOOL create)
 {
     TEB* teb = NtCurrentTeb();
     if (index < tls_fixed_slots) return &teb->TlsSlots[index];
-    teb->TlsExpansionSlots = expansion;
+    if (create) teb->TlsExpansionSlots = expansion;
     return &expansion[index - tls_fixed_slots];
 }
 
+/* Get and set check the index range. Only free requires an allocated slot.
+ * The next allocation invalidates writes made during a free generation. */
 BOOL WINAPI TlsSetValue(DWORD index, void* value)
 {
-    const uint64_t generation = index < tls_slots ? __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE) : 0;
-    if (!(generation & 1)) {
+    if (index >= tls_slots) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    *tls_slot(index) = value;
+    const uint64_t generation = __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE);
+    *tls_slot(index, TRUE) = value;
     thread_generations[index] = generation;
     return TRUE;
 }
 
 void* WINAPI TlsGetValue(DWORD index)
 {
-    const uint64_t generation = index < tls_slots ? __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE) : 0;
-    if (!(generation & 1)) {
+    if (index >= tls_slots) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    const uint64_t generation = __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE);
     SetLastError(ERROR_SUCCESS);
-    return thread_generations[index] == generation ? *tls_slot(index) : NULL;
+    return thread_generations[index] == generation ? *tls_slot(index, FALSE) : NULL;
 }
 
 DWORD WINAPI GetCurrentThreadId(void)

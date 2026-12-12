@@ -129,8 +129,13 @@ or a current-process handle with `PROCESS_CREATE_THREAD`. Pass a null
 attribute list to `CreateRemoteThreadEx`. Each secondary thread receives a
 64 KiB stack, an independent TEB, and C thread-local storage. Threads share
 the process heap, address space, and global data.
-Use `TlsAlloc`, `TlsGetValue`, `TlsSetValue`, and `TlsFree` for dynamic TLS
-slots. The process heap and critical sections serialize concurrent callers.
+Use `TlsAlloc`, `TlsGetValue`, `TlsSetValue`, and `TlsFree` for dynamic TLS.
+The SDK supports indices 0 through 1087. The CRT can reserve indices before
+`main` starts. A successful read clears LastError even when the value is
+null. Each allocation starts with a null value on every thread. On exhaustion
+`TlsAlloc` returns `TLS_OUT_OF_INDEXES` and sets `ERROR_NOT_ENOUGH_MEMORY`.
+
+The process heap and critical sections serialize concurrent callers.
 Synchronous file operations serialize changes to guest handles and file
 positions. Duplicated file handles share their file position.
 

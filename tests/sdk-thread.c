@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <stdint.h>
+#include "win32-check.h"
 
 static _Thread_local volatile DWORD tls_value = 11;
 static LONG ready;
@@ -205,6 +206,43 @@ static int check_thread_entry_points(void)
     return CloseHandle(query_only) && CloseHandle(process) ? 0 : 42;
 }
 
+static int check_dynamic_tls(void)
+{
+    /* The CRT owns slots before main starts. Only release our own slots. */
+    BYTE acquired[1088] = {0};
+    const DWORD boundaries[] = {63, 64, 1087};
+    for (unsigned i = 0; i < ARRAYSIZE(boundaries); ++i) {
+        SetLastError(555);
+        CHECK(!TlsGetValue(boundaries[i]) && GetLastError() == ERROR_SUCCESS);
+    }
+    CHECK(!TlsGetValue(1088) && GetLastError() == ERROR_INVALID_PARAMETER);
+    CHECK(!TlsSetValue(TLS_OUT_OF_INDEXES, NULL) && GetLastError() == ERROR_INVALID_PARAMETER);
+
+    for (;;) {
+        const DWORD index = TlsAlloc();
+        if (index == TLS_OUT_OF_INDEXES) break;
+        CHECK(index < ARRAYSIZE(acquired) && !acquired[index]);
+        acquired[index] = 1;
+    }
+    CHECK(GetLastError() == ERROR_NOT_ENOUGH_MEMORY);
+    for (unsigned i = 0; i < ARRAYSIZE(boundaries); ++i) {
+        const DWORD index = boundaries[i];
+        CHECK(acquired[index]);
+        CHECK(TlsSetValue(index, (void*)(uintptr_t)123));
+        CHECK(TlsFree(index));
+        CHECK(!TlsGetValue(index) && GetLastError() == ERROR_SUCCESS);
+        CHECK(!TlsFree(index) && GetLastError() == ERROR_INVALID_PARAMETER);
+        SetLastError(555);
+        CHECK(TlsSetValue(index, (void*)(uintptr_t)60) && GetLastError() == 555);
+        CHECK(TlsGetValue(index) == (void*)(uintptr_t)60 && GetLastError() == ERROR_SUCCESS);
+        CHECK(TlsAlloc() == index);
+        CHECK(!TlsGetValue(index) && GetLastError() == ERROR_SUCCESS);
+    }
+    for (unsigned i = 0; i < ARRAYSIZE(acquired); ++i)
+        if (acquired[i]) CHECK(TlsFree(i));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2) {
@@ -215,6 +253,8 @@ int main(int argc, char** argv)
         WaitForSingleObject(thread, INFINITE);
         return 21;
     }
+    const int tls_error = check_dynamic_tls();
+    if (tls_error) return tls_error;
     const int query_error = check_thread_information();
     if (query_error) return query_error;
     const int entry_error = check_thread_entry_points();
