@@ -37,6 +37,8 @@ using TrapHandler = bool (*)(std::uintptr_t, std::uintptr_t, bool, std::uintptr_
 
 extern "C" {
 __declspec(dllimport) NTSTATUS NTAPI NtResumeThread(HANDLE, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtCreateEvent(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, BOOLEAN);
+__declspec(dllimport) NTSTATUS NTAPI NtSetEvent(HANDLE, PLONG);
 #ifndef WANI_STANDARD_RUNTIME
 int _fltused = 0x9875;
 #endif
@@ -67,6 +69,7 @@ __declspec(dllimport) void NTAPI RtlAcquireSRWLockShared(PSRWLOCK);
 __declspec(dllimport) void NTAPI RtlReleaseSRWLockShared(PSRWLOCK);
 __declspec(dllimport) NTSTATUS NTAPI NtCreateThreadEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, HANDLE,
     PVOID, PVOID, ULONG, SIZE_T, SIZE_T, SIZE_T, PVOID);
+__declspec(dllimport) NTSTATUS NTAPI NtDuplicateObject(HANDLE, HANDLE, HANDLE, PHANDLE, ACCESS_MASK, ULONG, ULONG);
 }
 
 namespace {
@@ -209,6 +212,29 @@ extern "C" NTSTATUS wani_thread_create(DWORD (WINAPI *entry)(void*), void* conte
     const auto status = NtCreateThreadEx(&thread, SYNCHRONIZE | THREAD_SUSPEND_RESUME |
         THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, nullptr, current_process(),
         reinterpret_cast<void*>(entry), context, suspended ? 1 : 0, 0, 0, 0, nullptr);
+    if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(thread);
+    return status;
+}
+
+// The primary Store can finish its guest thread before its host thread returns.
+extern "C" NTSTATUS wani_primary_event(std::uintptr_t* result)
+{
+    HANDLE event = nullptr;
+    const auto status = NtCreateEvent(&event, SYNCHRONIZE | EVENT_MODIFY_STATE, nullptr, 0, FALSE);
+    if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(event);
+    return status;
+}
+
+extern "C" void wani_primary_complete(std::uintptr_t event)
+{
+    if (NtSetEvent(reinterpret_cast<HANDLE>(event), nullptr) < 0) wani_engine_abort();
+}
+
+extern "C" NTSTATUS wani_primary_thread(std::uintptr_t* result)
+{
+    HANDLE thread = nullptr;
+    const auto status = NtDuplicateObject(current_process(), reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(-2)),
+        current_process(), &thread, THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, 0, 0);
     if (status >= 0) *result = reinterpret_cast<std::uintptr_t>(thread);
     return status;
 }

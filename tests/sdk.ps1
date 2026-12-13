@@ -125,6 +125,15 @@ int main(void) { return wani_test_missing_symbol(); }
         if ($LASTEXITCODE -ne 71) { throw 'ExitProcess on the main thread failed' }
         & "$build\wani.exe" run "$root\thread.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --timeout-ms 5000 -- child
         if ($LASTEXITCODE -ne 73) { throw 'ExitProcess on a secondary thread failed' }
+        foreach ($mode in 'prepare-main','prepare-child','prepare-race') {
+            & "$build\wani.exe" run "$root\thread.wasm" --memory-mib 64 --gas 1000000000 --timeout-ms 10000 -- $mode
+            if ($LASTEXITCODE -ne 79) { throw "Process exit preparation failed: $mode" }
+        }
+        foreach ($mode in 'primary-return','primary-exit') {
+            & "$build\wani.exe" run "$root\thread.wasm" --memory-mib 64 --gas 1000000000 --timeout-ms 10000 -- $mode
+            $expected = if ($mode -eq 'primary-return') { 81 } else { 83 }
+            if ($LASTEXITCODE -ne $expected) { throw "Primary thread exit failed: $mode" }
+        }
     }
     $mapped = [byte[]]::new(65539)
     $mapped[0] = 37

@@ -75,6 +75,53 @@ static RTL_CRITICAL_SECTION pe_control_lock = {.LockCount = -1};
 static wani_pe_control_executor control_executor;
 static PeControlHandler* control_handlers;
 static BOOL control_bridge_registered;
+static LONG application_threads = 1;
+
+uint32_t wani_pe_complete_thread(void)
+{
+    const LONG remaining = InterlockedDecrement(&application_threads);
+    if (remaining < 0) __builtin_trap();
+    return remaining;
+}
+
+typedef struct PeThreadStart {
+    wani_pe_control_executor executor;
+    uint64_t entry, argument;
+} PeThreadStart;
+
+static DWORD WINAPI pe_thread_start(void* context)
+{
+    const PeThreadStart start = *(PeThreadStart*)context;
+    RtlFreeHeap(GetProcessHeap(), 0, context);
+    return start.executor.worker(start.executor.context, start.entry, start.argument);
+}
+
+static uint64_t pe_create_thread(wani_pe_context* context, const uint64_t* arguments)
+{
+    if (arguments[0]) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+    if (!arguments[2]) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (!executor.worker || executor.address_bits != context->address_bits) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    PeThreadStart* start = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*start));
+    if (!start) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    *start = (PeThreadStart){executor, arguments[2], arguments[3]};
+    InterlockedIncrement(&application_threads);
+    HANDLE thread = CreateThread(NULL, (SIZE_T)arguments[1], pe_thread_start, start,
+        (DWORD)arguments[4], (DWORD*)(uintptr_t)arguments[5]);
+    if (!thread) {
+        const DWORD error = GetLastError();
+        wani_pe_complete_thread();
+        RtlFreeHeap(GetProcessHeap(), 0, start);
+        SetLastError(error);
+        return 0;
+    }
+    return (uintptr_t)thread;
+}
 
 BOOL wani_pe_dispatch_signal(int number, BOOL* handled)
 {
@@ -174,6 +221,7 @@ uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* execu
     RtlEnterCriticalSection(&pe_control_lock);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &pe_control_lock;
     if (control_executor.invoke) return ERROR_ALREADY_INITIALIZED;
+    application_threads = 1;
     control_executor = *executor;
     return ERROR_SUCCESS;
 }

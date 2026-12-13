@@ -146,6 +146,13 @@ the start routine or calling `ExitThread`. Closing the handle leaves the
 thread running. Returning from C `main` finishes the CRT and exits the process,
 including its remaining threads. A raw `wani_main` entry retains the runtime's
 join-on-return behavior.
+Calling `ExitThread` on the primary thread lets secondary threads continue.
+Duplicated primary-thread handles signal completion and retain its exit code.
+The last application thread supplies the process exit code.
+The runtime import `process_exit_prepare` stops other guest execution and new
+thread creation while the caller runs final cleanup. Repeated preparation by
+that caller is permitted. Finish with `process_exit`; a competing exit cannot
+resume guest code.
 For a duplicate used by `GetExitCodeThread` or `GetThreadId`, request
 `THREAD_QUERY_INFORMATION` or `THREAD_QUERY_LIMITED_INFORMATION`.
 `ExitProcess` ends the session with the supplied code from any thread.

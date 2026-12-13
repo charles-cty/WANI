@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <winternl.h>
 #include <stdint.h>
+#include <string.h>
+#include "../src/common/guest_abi.h"
 #include "win32-check.h"
 
 static _Thread_local volatile DWORD tls_value = 11;
@@ -12,6 +14,87 @@ static DWORD total;
 static DWORD slot;
 static HANDLE output;
 static volatile LONG* section_value;
+static volatile LONG exit_ready, exit_counter, exit_release, exit_resumed, exit_begin, exit_owners;
+static HANDLE exit_suspended;
+static HANDLE primary_completion;
+
+static DWORD WINAPI after_primary(void* argument)
+{
+    DWORD code;
+    if (WaitForSingleObject(primary_completion, INFINITE) != WAIT_OBJECT_0) ExitProcess(86);
+    if (!GetExitCodeThread(primary_completion, &code)) ExitProcess(87);
+    if (code != 17) ExitProcess(88);
+    if (argument) ExitThread(83);
+    return 81;
+}
+
+static int check_primary_exit(char mode)
+{
+    HANDLE duplicate;
+    CHECK(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+        &primary_completion, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(DuplicateHandle(GetCurrentProcess(), primary_completion, GetCurrentProcess(),
+        &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS) && CloseHandle(duplicate));
+    CHECK(CreateThread(NULL, 0, after_primary, (void*)(uintptr_t)(mode == 'e'), 0, NULL));
+    ExitThread(17);
+    return 89;
+}
+
+static DWORD WINAPI exit_probe(void* argument)
+{
+    const ULONG_PTR mode = (ULONG_PTR)argument;
+    if (mode == 0) {
+        InterlockedOr(&exit_ready, 1);
+        for (;;) InterlockedIncrement(&exit_counter);
+    }
+    if (mode == 1) {
+        InterlockedOr(&exit_ready, 2);
+        LONG expected = 0;
+        while (!InterlockedCompareExchange(&exit_release, 0, 0))
+            WaitOnAddress(&exit_release, &expected, sizeof(expected), INFINITE);
+    }
+    InterlockedIncrement(&exit_resumed);
+    return 97;
+}
+
+static DWORD WINAPI finish_prepared_exit(void* argument)
+{
+    (void)argument;
+    while (!InterlockedCompareExchange(&exit_begin, 0, 0)) SwitchToThread();
+    if (wani_process_exit_prepare() || wani_process_exit_prepare()) ExitProcess(90);
+    if (InterlockedIncrement(&exit_owners) != 1) ExitProcess(91);
+    const DWORD id = GetCurrentThreadId();
+    SetLastError(555);
+    if (!id || GetLastError() != 555) ExitProcess(92);
+    const LONG before = InterlockedCompareExchange(&exit_counter, 0, 0);
+    InterlockedExchange(&exit_release, 1);
+    WakeByAddressAll((void*)&exit_release);
+    if (ResumeThread(exit_suspended) != 1) ExitProcess(93);
+    for (unsigned index = 0; index < 200; ++index) SwitchToThread();
+    if (before != InterlockedCompareExchange(&exit_counter, 0, 0) || exit_resumed) ExitProcess(94);
+    if (CreateThread(NULL, 0, exit_probe, (void*)2, 0, NULL)) ExitProcess(95);
+    ExitProcess(79);
+    return 96;
+}
+
+static int check_prepare_exit(char mode)
+{
+    CHECK(CreateThread(NULL, 0, exit_probe, NULL, 0, NULL));
+    CHECK(CreateThread(NULL, 0, exit_probe, (void*)1, 0, NULL));
+    exit_suspended = CreateThread(NULL, 0, exit_probe, (void*)2, CREATE_SUSPENDED, NULL);
+    CHECK(exit_suspended);
+    while (InterlockedCompareExchange(&exit_ready, 0, 0) != 3 ||
+        InterlockedCompareExchange(&exit_counter, 0, 0) < 100) SwitchToThread();
+    if (mode == 'm') {
+        InterlockedExchange(&exit_begin, 1);
+        finish_prepared_exit(NULL);
+    }
+    CHECK(CreateThread(NULL, 0, finish_prepared_exit, NULL, 0, NULL));
+    if (mode == 'r') CHECK(CreateThread(NULL, 0, finish_prepared_exit, NULL, 0, NULL));
+    InterlockedExchange(&exit_begin, 1);
+    Sleep(INFINITE);
+    return 98;
+}
 
 static BOOL exercise_shared_state(void)
 {
@@ -245,6 +328,8 @@ static int check_dynamic_tls(void)
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !strncmp(argv[1], "prepare-", 8)) return check_prepare_exit(argv[1][8]);
+    if (argc == 2 && !strncmp(argv[1], "primary-", 8)) return check_primary_exit(argv[1][8]);
     if (argc == 2) {
         const BOOL use_child = argv[1][0] == 'c';
         HANDLE thread = CreateThread(NULL, 0, exit_process, (void*)(uintptr_t)use_child, 0, NULL);

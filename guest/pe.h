@@ -35,11 +35,14 @@ typedef struct {
     wani_pe_callback invoke;
     void (*thread_leave)(void* thread);
     uint32_t (*signal)(void* thread, uint32_t number, uint32_t* handled);
+    uint32_t (*worker)(void* process, uint64_t entry, uint64_t argument);
 } wani_pe_control_executor;
 uint32_t wani_pe_register_control_executor(const wani_pe_control_executor* executor);
 uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* path);
 uint32_t wani_pe_unregister_image(uint64_t base);
 void wani_pe_shutdown_controls(void);
+/* Count application threads independently of console dispatcher threads. */
+uint32_t wani_pe_complete_thread(void);
 
 uint64_t wani_pe_abi(void);
 /* UINT32_MAX means that the symbol is absent from this PE catalog. */

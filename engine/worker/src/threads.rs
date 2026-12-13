@@ -10,7 +10,9 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
-use wasmtime::{Caller, FuncType, Instance, InstancePre, Linker, Result, Store, Val, ValType};
+use wasmtime::{
+    AsContextMut, Caller, FuncType, Instance, InstancePre, Linker, Result, Store, Val, ValType,
+};
 
 const STACK_BYTES: usize = 64 * 1024;
 const THREAD_LIMIT: usize = 32;
@@ -42,6 +44,9 @@ unsafe extern "C" {
     fn wani_native_thread_close(handle: usize);
     fn wani_native_thread_resume(handle: usize, previous: *mut u32) -> u32;
     fn wani_native_thread_priority(handle: usize, set: bool, priority: *mut i32) -> u32;
+    fn wani_primary_event(result: *mut usize) -> i32;
+    fn wani_primary_complete(event: usize);
+    fn wani_primary_thread(result: *mut usize) -> i32;
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
 }
@@ -140,6 +145,7 @@ struct Thread {
     outcome: Arc<Lock<ThreadExit>>,
     suspended: Lock<bool>,
     cancelled: Arc<AtomicBool>,
+    control: bool,
 }
 
 impl Thread {
@@ -185,6 +191,7 @@ struct Registry {
     unreaped: usize,
     threads: Vec<ThreadEntry>,
     detached_error: Option<wasmtime::Error>,
+    last_code: Option<u32>,
 }
 
 struct ThreadEntry {
@@ -200,11 +207,19 @@ pub(crate) struct ThreadGroup {
     address_bits: u32,
     tls: Option<TlsLayout>,
     fuel: Arc<Fuel>,
+    primary: Arc<Thread>,
+    primary_native: usize,
 }
 
 pub(crate) struct TlsLayout {
     size: usize,
     alignment: usize,
+}
+
+impl Drop for ThreadGroup {
+    fn drop(&mut self) {
+        unsafe { wani_native_thread_close(self.primary_native) };
+    }
 }
 
 impl TlsLayout {
@@ -253,8 +268,20 @@ impl ThreadGroup {
         address_bits: u32,
         tls: Option<TlsLayout>,
         fuel: Arc<Fuel>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        let mut event = 0;
+        let status = unsafe { wani_primary_event(&mut event) };
+        wasmtime::ensure!(
+            status >= 0,
+            "cannot create primary thread completion: {status:#x}"
+        );
+        let mut primary_native = 0;
+        let status = unsafe { wani_primary_thread(&mut primary_native) };
+        if status < 0 {
+            unsafe { wani_native_thread_close(event) };
+            wasmtime::bail!("cannot retain primary thread: {status:#x}");
+        }
+        Ok(Self {
             instance,
             registry: Lock::new(Registry {
                 next_id: 2,
@@ -262,12 +289,24 @@ impl ThreadGroup {
                 unreaped: 0,
                 threads: Vec::new(),
                 detached_error: None,
+                last_code: None,
             }),
             space,
             address_bits,
             tls,
             fuel,
-        }
+            primary: Arc::new(Thread {
+                handle: event,
+                outcome: Arc::new(Lock::new(ThreadExit {
+                    code: STILL_ACTIVE,
+                    error: None,
+                })),
+                suspended: Lock::new(false),
+                cancelled: Arc::new(AtomicBool::new(false)),
+                control: false,
+            }),
+            primary_native,
+        })
     }
 
     fn spawn(
@@ -280,7 +319,7 @@ impl ThreadGroup {
         accounts: &mut Accounts,
     ) -> core::result::Result<u32, u32> {
         let mut registry = self.registry.lock();
-        if registry.closing {
+        if registry.closing || !accounts.accepts_threads() {
             return Err(INVALID_PARAMETER);
         }
         if registry.unreaped >= THREAD_LIMIT || registry.next_id > MAX_THREAD_ID {
@@ -347,6 +386,7 @@ impl ThreadGroup {
                 outcome,
                 suspended: Lock::new(suspended),
                 cancelled,
+                control: fatal,
             }),
             open: true,
         });
@@ -354,6 +394,9 @@ impl ThreadGroup {
     }
 
     fn find(&self, id: u32) -> Option<Arc<Thread>> {
+        if id == 1 {
+            return Some(self.primary.clone());
+        }
         self.registry
             .lock()
             .threads
@@ -363,6 +406,9 @@ impl ThreadGroup {
     }
 
     fn close(&self, id: u32) -> u32 {
+        if id == 1 {
+            return 0;
+        }
         let mut registry = self.registry.lock();
         let Some(entry) = registry
             .threads
@@ -468,6 +514,26 @@ impl ThreadGroup {
         }
         first_error.map_or(Ok(()), Err)
     }
+
+    pub(crate) fn finish_primary(&self, code: u32) -> u32 {
+        self.primary.outcome.lock().code = code;
+        unsafe { wani_primary_complete(self.primary.handle) };
+        loop {
+            let mut registry = self.registry.lock();
+            let next = registry
+                .threads
+                .iter()
+                .find(|entry| !entry.thread.control && entry.thread.wait(Some(0)) == TIMEOUT)
+                .map(|entry| entry.thread.clone());
+            if let Some(thread) = next {
+                drop(registry);
+                thread.await_exit();
+            } else {
+                registry.closing = true;
+                return registry.last_code.unwrap_or(code);
+            }
+        }
+    }
 }
 
 struct Task {
@@ -486,6 +552,9 @@ impl Task {
     fn run(&self) -> ThreadOutcome {
         if self.cancelled.load(Ordering::Acquire) {
             return Ok((0, self.fuel));
+        }
+        if self.group.fuel.stopping(self.id) {
+            await_process_exit();
         }
         let group = &self.group;
         let mut store = crate::new_store(
@@ -546,7 +615,7 @@ unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
             ThreadExit { code, error: None }
         }
         Err(error) => {
-            if task.group.fuel.stopping() {
+            if task.group.fuel.stopping(task.id) {
                 await_process_exit();
             }
             let context = if task.fatal {
@@ -557,7 +626,11 @@ unsafe extern "system" fn thread_entry(context: *mut c_void) -> u32 {
             fail_execution(&alloc::format!("{context} failed: {error:#}"));
         }
     };
+    let code = outcome.code;
     *task.outcome.lock() = outcome;
+    if !task.fatal {
+        task.group.registry.lock().last_code = Some(code);
+    }
     0
 }
 
@@ -596,6 +669,24 @@ pub(crate) fn link(
         _ => unreachable!(),
     };
     let (operation, ty) = match name {
+        "process_exit_prepare" => {
+            linker.func_wrap(
+                "wani_v6",
+                name,
+                |mut caller: Caller<'_, Session>| -> Result<u32> {
+                    Fuel::publish(&caller)?;
+                    let fuel = caller.data().fuel.clone().unwrap();
+                    // Skip this preparation's epoch on the owner only. Subsequent
+                    // external interrupts retain the ordinary one-epoch deadline.
+                    caller.as_context_mut().set_epoch_deadline(2);
+                    fuel.prepare_exit(caller.engine(), caller.data().thread_id, caller.get_fuel()?);
+                    unsafe { wani_control_stop() };
+                    caller.as_context_mut().set_epoch_deadline(1);
+                    Ok(0)
+                },
+            )?;
+            return Ok(true);
+        }
         "thread_resume" => {
             let ty = FuncType::new(linker.engine(), [ValType::I32, pointer()], [ValType::I32]);
             linker.func_new("wani_v6", name, ty, move |caller, args, results| {
@@ -700,7 +791,15 @@ pub(crate) fn link(
                 let handle = if id == caller.data().thread_id {
                     Some(-2isize as usize)
                 } else {
-                    thread.as_ref().map(|thread| thread.handle)
+                    if id == 1 {
+                        caller
+                            .data()
+                            .threads
+                            .as_ref()
+                            .map(|group| group.primary_native)
+                    } else {
+                        thread.as_ref().map(|thread| thread.handle)
+                    }
                 };
                 let status = match handle {
                     Some(handle) => unsafe {

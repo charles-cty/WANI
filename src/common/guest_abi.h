@@ -388,6 +388,8 @@ static inline uint32_t wani_inherited_handle(uint32_t slot)
     return slot == 0 ? handles.input : slot == 1 ? handles.output : handles.error;
 }
 WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
+/* Stop other guest execution while the calling thread runs final cleanup. */
+WANI_IMPORT("process_exit_prepare") uint32_t wani_process_exit_prepare(void);
 /* End the current guest with a 32-bit application exit code. */
 #if defined(__cplusplus)
 [[noreturn]]

@@ -51,6 +51,7 @@ const WaniImport* lookup_import(const char* name, WaniImportLookup find_import)
         const char* name;
         WaniImport binding;
     } imports[]{
+        {"process_exit_prepare", {"i", fixed_result<WANI_STATUS_SUCCESS>}},
         {"thread_id", {"ip", thread_id}},
         {"thread_stack_bounds", {"vp", thread_stack_bounds}},
         {"thread_wait", {"iiiI", thread_wait}},

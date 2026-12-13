@@ -3,6 +3,23 @@ use crate::{Session, threads::Lock};
 use alloc::{collections::BTreeMap, sync::Arc};
 use wasmtime::{Caller, Engine, Result, Store, Trap};
 
+#[derive(Clone, Copy)]
+enum Phase {
+    Running,
+    Preparing(u32),
+    Exiting,
+}
+
+impl Phase {
+    fn blocks(self, id: u32) -> bool {
+        match self {
+            Self::Running => false,
+            Self::Preparing(owner) => owner != id,
+            Self::Exiting => true,
+        }
+    }
+}
+
 enum Balance {
     Running,
     Host(u64),
@@ -10,12 +27,16 @@ enum Balance {
 }
 
 pub(crate) struct Accounts {
-    stopping: bool,
+    phase: Phase,
     balances: BTreeMap<u32, Balance>,
     pub(crate) control: Option<u64>,
 }
 
 impl Accounts {
+    pub(crate) fn accepts_threads(&self) -> bool {
+        matches!(self.phase, Phase::Running)
+    }
+
     pub(crate) fn reserve(&mut self, id: u32, fuel: u64) {
         assert!(self.balances.insert(id, Balance::Host(fuel)).is_none());
     }
@@ -39,7 +60,7 @@ pub(crate) struct Fuel {
 impl Fuel {
     pub(crate) fn new(fuel: u64, control: Option<u64>) -> Arc<Self> {
         let mut accounts = Accounts {
-            stopping: false,
+            phase: Phase::Running,
             balances: BTreeMap::new(),
             control,
         };
@@ -49,8 +70,8 @@ impl Fuel {
         })
     }
 
-    pub(crate) fn stopping(&self) -> bool {
-        self.accounts.lock().stopping
+    pub(crate) fn stopping(&self, id: u32) -> bool {
+        self.accounts.lock().phase.blocks(id)
     }
 
     pub(crate) fn install(self: &Arc<Self>, store: &mut Store<Session>) {
@@ -63,10 +84,10 @@ impl Fuel {
                 // machine register. Only an explicit WANI import or successful
                 // guest return can publish a refundable Store balance.
                 *accounts.balances.get_mut(&id).unwrap() = Balance::Host(0);
-            } else if !accounts.stopping {
+            } else if !accounts.phase.blocks(id) {
                 *accounts.balances.get_mut(&id).unwrap() = Balance::Running;
             }
-            if hook.exiting_host() && accounts.stopping {
+            if hook.exiting_host() && accounts.phase.blocks(id) {
                 return Err(Trap::Interrupt.into());
             }
             Ok(())
@@ -80,7 +101,7 @@ impl Fuel {
         let mut accounts = fuel.accounts.lock();
         *accounts.balances.get_mut(&caller.data().thread_id).unwrap() =
             Balance::Host(caller.get_fuel()?);
-        if accounts.stopping {
+        if accounts.phase.blocks(caller.data().thread_id) {
             return Err(Trap::Interrupt.into());
         }
         Ok(())
@@ -93,7 +114,7 @@ impl Fuel {
         action: impl FnOnce(&mut Accounts, &mut Caller<'_, Session>) -> Result<T>,
     ) -> Result<T> {
         let mut accounts = self.accounts.lock();
-        if accounts.stopping {
+        if accounts.phase.blocks(caller.data().thread_id) {
             return Err(Trap::Interrupt.into());
         }
         let result = action(&mut accounts, caller);
@@ -106,34 +127,49 @@ impl Fuel {
         *self.accounts.lock().balances.get_mut(&id).unwrap() = Balance::Finished(fuel);
     }
 
-    pub(crate) fn exit(&self, engine: &Engine, id: u32, fuel: u64) -> u64 {
+    pub(crate) fn reclaim(&self, id: u32) -> u64 {
+        self.accounts.lock().reclaim(id)
+    }
+
+    pub(crate) fn prepare_exit(&self, engine: &Engine, id: u32, fuel: u64) {
         {
             let mut accounts = self.accounts.lock();
-            if accounts.stopping {
+            if accounts.phase.blocks(id) {
                 drop(accounts);
                 crate::threads::await_process_exit();
             }
-            accounts.stopping = true;
+            accounts.phase = Phase::Preparing(id);
             *accounts.balances.get_mut(&id).unwrap() = Balance::Host(fuel);
         }
-        // Host calls cannot reenter Wasm after stopping. Epoch checks stop
-        // running Stores; their unpublished register balances are not refunded.
+        // Only the exit owner can resume guest code. Other Stores publish or
+        // lose their register balances at the epoch boundary before cleanup.
         engine.increment_epoch();
         loop {
             let accounts = self.accounts.lock();
-            let mut unused = accounts.control.unwrap_or(0);
-            let mut running = false;
-            for balance in accounts.balances.values() {
-                match balance {
-                    Balance::Running => running = true,
-                    Balance::Host(fuel) | Balance::Finished(fuel) => unused += fuel,
-                }
-            }
-            if !running {
-                return unused;
+            if !accounts
+                .balances
+                .iter()
+                .any(|(thread, balance)| *thread != id && matches!(balance, Balance::Running))
+            {
+                return;
             }
             drop(accounts);
             crate::threads::wait_for_fuel_publication();
         }
+    }
+
+    pub(crate) fn exit(&self, engine: &Engine, id: u32, fuel: u64) -> u64 {
+        self.prepare_exit(engine, id, fuel);
+        let mut accounts = self.accounts.lock();
+        accounts.phase = Phase::Exiting;
+        accounts.control.unwrap_or(0)
+            + accounts
+                .balances
+                .values()
+                .map(|balance| match balance {
+                    Balance::Host(fuel) | Balance::Finished(fuel) => *fuel,
+                    Balance::Running => unreachable!(),
+                })
+                .sum::<u64>()
     }
 }

@@ -2383,6 +2383,12 @@ static void initialize_inherited_handles(void)
     RtlFreeHeap(GetProcessHeap(), 0, data);
 }
 
+static NTSTATUS current_thread_object(const void* context, uint32_t* id)
+{
+    *id = *(const uint32_t*)context;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE target_process,
     HANDLE* result, ACCESS_MASK access, ULONG attributes, ULONG options)
 {
@@ -2394,6 +2400,20 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
     if (!result && (target_process || !close_source)) return STATUS_ACCESS_VIOLATION;
     NTSTATUS status = wani_check_process_access(source_process, PROCESS_DUP_HANDLE);
     if (status) return status;
+    if (source == NtCurrentThread()) {
+        status = wani_check_process_access(target_process, PROCESS_DUP_HANDLE);
+        if (status) return status;
+        if (options & DUPLICATE_SAME_ACCESS) access = THREAD_ALL_ACCESS;
+        if (access & ~THREAD_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+        const uint32_t id = GetCurrentThreadId();
+        for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot) {
+            const GuestHandle* handle = &handles[slot];
+            if (handle->object && handle->object->type == WANI_OBJECT_THREAD && handle->object->id == id)
+                return duplicate_handle(handle, result, access, attributes, options & ~DUPLICATE_CLOSE_SOURCE);
+        }
+        return wani_create_object(WANI_OBJECT_THREAD, 0, access, attributes,
+            current_thread_object, &id, NULL, result);
+    }
 
     const GuestHandle current = {.local_kind = local_process, .access = guest_process_rights};
     GuestHandle inherited = {0};

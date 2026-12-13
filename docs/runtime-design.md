@@ -15,10 +15,10 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 83 `wani_v6` function imports.
-The C++ worker binds 71 and the Rust thread module binds twelve. The runtime
+[`guest_abi.h`](../src/common/guest_abi.h) declares 85 `wani_v6` function imports.
+The C++ worker binds 72 and the Rust thread module binds thirteen. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
-of 84 function imports. A module can import shared memory as `wani_v6.memory`
+of 86 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.
 SDK modules use shared memory, atomics and bulk memory for thread support.
 Rebuild applications and SDK archives together when changing this internal ABI.
@@ -29,7 +29,7 @@ Only `wani_v6` is supported.
 | I/O objects | `open`, `io_read`, `io_write`, `io_seek`, `close`, `io_duplicate`, `file_reopen`, `io_query`, `path_info`, `file_name` |
 | File mutation | `file_copy_range`, `file_set_basic`, `file_delete_pending`, `file_rename`, `resize`, `file_allocate`, `file_set_sparse`, `file_zero_range`, `file_allocated_ranges`, `file_flush`, `file_lock` |
 | Directories | `directory_query` |
-| Startup and process | `startup_read`, `sdk_abi`, `process_id`, `process_exit`, `process_times`, `process_cycles` |
+| Startup and process | `startup_read`, `sdk_abi`, `process_id`, `process_exit_prepare`, `process_exit`, `process_times`, `process_cycles` |
 | Memory | `memory_usage`, `vm_allocate`, `vm_free`, `vm_offer`, `vm_protect`, `vm_pin`, `vm_reset`, `vm_query`, `vm_readable`, `vm_transfer` |
 | Sections | `section_create`, `section_map`, `section_unmap`, `section_close`, `section_query`, `view_flush` |
 | Address synchronization | `address_wait`, `address_wake` |
