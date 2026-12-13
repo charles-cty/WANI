@@ -241,6 +241,30 @@ static uint32_t math_error_callback(void* opaque, struct _exception* error, int*
 
 static int check_width(unsigned bits)
 {
+    const uint64_t mask = bits == 32 ? UINT32_MAX : UINT64_MAX;
+    const uint64_t samples[] = {0, 1, 0x80000000, UINT32_MAX, 0x1234567887654321, UINT64_MAX};
+    for (unsigned i = 0; i < ARRAYSIZE(samples); ++i) {
+        const uint64_t original = samples[i] & mask;
+        uint64_t encoded, decoded;
+        CHECK(!invoke(bits, "kernel32.dll", "EncodePointer", &original, 1, &encoded));
+        CHECK(!(encoded & ~mask) && (original || encoded));
+        CHECK(!invoke(bits, "kernel32.dll", "DecodePointer", &encoded, 1, &decoded) && decoded == original);
+        CHECK(!invoke(bits, "ntdll.dll", "RtlDecodePointer", &encoded, 1, &decoded) && decoded == original);
+    }
+    DECLSPEC_ALIGN(16) unsigned char slist[32];
+    memset(slist, 0xa5, sizeof(slist));
+    const uint64_t list_argument = (uintptr_t)slist;
+    uint64_t ignored;
+    CHECK(!invoke(bits, "kernel32.dll", "InitializeSListHead", &list_argument, 1, &ignored));
+    const unsigned header_bytes = bits == 64 ? 16 : 8;
+    for (unsigned i = 0; i < sizeof(slist); ++i)
+        CHECK(slist[i] == (i < header_bytes ? (i == 8 ? 1 : 0) : 0xa5));
+    const TIME_ZONE_INFORMATION zone = {.Bias = 330};
+    const SYSTEMTIME utc = {.wYear = 2024, .wMonth = 1, .wDay = 1, .wHour = 2, .wMinute = 15};
+    SYSTEMTIME local;
+    const uint64_t calendar[] = {(uintptr_t)&zone, (uintptr_t)&utc, (uintptr_t)&local};
+    CHECK(!invoke(bits, "kernel32.dll", "SystemTimeToTzSpecificLocalTime", calendar, 3, &ignored) && ignored);
+    CHECK(local.wYear == 2023 && local.wMonth == 12 && local.wDay == 31 && local.wHour == 20 && local.wMinute == 45);
     unsigned calls = 0;
     wani_pe_context context = {.address_bits = bits, .context = &calls, .math_error = math_error_callback};
     CHECK(!wani_pe_select_context(&context));

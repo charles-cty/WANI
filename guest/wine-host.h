@@ -36,6 +36,7 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
     ULONG length, LARGE_INTEGER* source_offset, LARGE_INTEGER* destination_offset,
     ULONG* source_key, ULONG* destination_key, ULONG flags);
 LONG wani_process_base_priority(void);
+uint64_t wani_pointer_transform(uint64_t value, unsigned bits, BOOL decode);
 extern const ULONG_PTR wani_guest_affinity;
 typedef enum {
     WANI_OBJECT_THREAD,

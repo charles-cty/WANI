@@ -236,7 +236,7 @@ def exports(wine, symbols, execution_conventions=None, implementation_targets=No
                 item["bindings"].append(binding)
                 continue
             match = re.match(
-                r"\s*(@|\d+)\s+(stdcall|cdecl|varargs)\s+((?:-\S+\s+)*)([^\s(]+)\(([^)]*)\)(?:\s+(\S+))?",
+                r"\s*(@|\d+)\s+(stdcall|cdecl|varargs)\s+((?:-\S+\s+)*)([^\s(]+)\s*\(([^)]*)\)(?:\s+(\S+))?",
                 line,
             )
             if not match or "-private" in match[3] or "-noname" in match[3]:
@@ -255,6 +255,10 @@ def exports(wine, symbols, execution_conventions=None, implementation_targets=No
                 continue
             name = match[4]
             target = match[6] or name
+            if "." in target:
+                host, forwarded = target.rsplit(".", 1)
+                if host.lower() in modules:
+                    target = forwarded
             target = (implementation_targets or {}).get(target, target)
             if target not in symbols and name not in symbols:
                 continue

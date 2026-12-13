@@ -22,6 +22,11 @@ static DebugObject* process_debugger;
 static uint32_t next_debug_id = 1;
 static LONG debug_generation;
 
+BOOL WINAPI IsDebuggerPresent(void)
+{
+    return __atomic_load_n(&NtCurrentTeb()->Peb->BeingDebugged, __ATOMIC_ACQUIRE);
+}
+
 static RTL_CRITICAL_SECTION* lock_debug(void)
 {
     RtlEnterCriticalSection(&debug_lock);
@@ -96,6 +101,7 @@ NTSTATUS wani_debug_close(uint32_t id)
     object->closed = TRUE;
     if (process_debugger == object) {
         process_debugger = NULL;
+        __atomic_store_n(&NtCurrentTeb()->Peb->BeingDebugged, FALSE, __ATOMIC_RELEASE);
         if (object->kill_on_close) ExitProcess(STATUS_DEBUGGER_INACTIVE);
         release_debug(object);
     }
@@ -116,6 +122,7 @@ NTSTATUS WINAPI NtDebugActiveProcess(HANDLE process, HANDLE handle)
     if (!object) return STATUS_INVALID_HANDLE;
     if (process_debugger) return STATUS_PORT_ALREADY_SET;
     process_debugger = object;
+    __atomic_store_n(&NtCurrentTeb()->Peb->BeingDebugged, TRUE, __ATOMIC_RELEASE);
     ++object->references;
     return STATUS_SUCCESS;
 }
@@ -131,6 +138,7 @@ NTSTATUS WINAPI NtRemoveProcessDebug(HANDLE process, HANDLE handle)
     if (!process_debugger || process_debugger->id != id) return STATUS_PORT_NOT_SET;
     DebugObject* object = process_debugger;
     process_debugger = NULL;
+    __atomic_store_n(&NtCurrentTeb()->Peb->BeingDebugged, FALSE, __ATOMIC_RELEASE);
     cancel_events(object);
     release_debug(object);
     return STATUS_SUCCESS;

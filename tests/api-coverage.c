@@ -143,6 +143,16 @@ static DWORD WINAPI cancelled_pipe_read(void* context)
 
 int main(void)
 {
+    const uintptr_t pointer_values[] = {0, 1, UINT32_MAX, (uintptr_t)UINT64_C(0x1234567887654321), UINTPTR_MAX};
+    for (unsigned i = 0; i < ARRAYSIZE(pointer_values); ++i) {
+        void* value = (void*)pointer_values[i];
+        void* encoded = EncodePointer(value);
+        CHECK(DecodePointer(encoded) == value && (value || encoded));
+    }
+    SLIST_HEADER list;
+    memset(&list, 0xa5, sizeof(list));
+    InitializeSListHead(&list);
+    CHECK(!list.Alignment);
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     CHECK(kernel && nt && GetModuleHandleW(NULL));

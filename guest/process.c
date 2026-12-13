@@ -20,6 +20,49 @@ static NTSTATUS fill_random_bytes(void* buffer, ULONG length)
     return STATUS_SUCCESS;
 }
 
+uint64_t wani_pointer_transform(uint64_t value, unsigned bits, BOOL decode)
+{
+    static WaniMutex mutex;
+    static ULONG cookie;
+    wani_mutex_lock(&mutex);
+    while (!cookie) {
+        if (fill_random_bytes(&cookie, sizeof(cookie))) __builtin_trap();
+    }
+    const ULONG key = cookie;
+    wani_mutex_unlock(&mutex);
+    const unsigned rotate = key % bits, reverse = (bits - rotate) % bits;
+    if (bits == 32) value = (uint32_t)value;
+    if (decode) value = ((value << rotate) | (value >> reverse)) ^ key;
+    else {
+        value ^= key;
+        value = (value >> rotate) | (value << reverse);
+    }
+    return bits == 32 ? (uint32_t)value : value;
+}
+
+void* WINAPI RtlEncodePointer(void* pointer)
+{
+    return (void*)(uintptr_t)wani_pointer_transform((uintptr_t)pointer, sizeof(pointer) * 8, FALSE);
+}
+
+void* WINAPI RtlDecodePointer(void* pointer)
+{
+    return (void*)(uintptr_t)wani_pointer_transform((uintptr_t)pointer, sizeof(pointer) * 8, TRUE);
+}
+
+void* WINAPI EncodePointer(void* pointer) { return RtlEncodePointer(pointer); }
+void* WINAPI DecodePointer(void* pointer) { return RtlDecodePointer(pointer); }
+
+void WINAPI RtlInitializeSListHead(SLIST_HEADER* list)
+{
+    memset(list, 0, sizeof(*list));
+#ifdef _WIN64
+    list->Header16.HeaderType = 1;
+#endif
+}
+
+void WINAPI InitializeSListHead(SLIST_HEADER* list) { RtlInitializeSListHead(list); }
+
 BOOLEAN WINAPI SystemFunction036(void* buffer, ULONG length)
 {
     return set_ntstatus(fill_random_bytes(buffer, length));

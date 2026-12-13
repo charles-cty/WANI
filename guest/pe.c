@@ -11,6 +11,17 @@ static _Thread_local wani_pe_context* active_pe_context;
 static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
 static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
 
+static uint64_t pe_initialize_slist(wani_pe_context* context, uint64_t address)
+{
+    unsigned char* list = (void*)(uintptr_t)address;
+    memset(list, 0, context->address_bits == 64 ? 16 : 8);
+    if (context->address_bits == 64) {
+        const uint64_t header_type = 1;
+        memcpy(list + 8, &header_type, sizeof(header_type));
+    }
+    return 0;
+}
+
 uint32_t wani_crt_current_domain(void) { return active_crt_domain; }
 uint32_t wani_crt_select_domain(uint32_t domain)
 {

@@ -2,6 +2,13 @@
 /* Execution services and explicit ABI adapters. Ordinary APIs are discovered. */
 WANI_PE_EXPORT(GetLastError, u32, local, (), 0)
 WANI_PE_EXPORT(SetLastError, void, local, (u32), 0)
+WANI_PE_EXPORT(IsDebuggerPresent, u32, local, (), 0)
+WANI_PE_EXPORT(RtlEncodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, FALSE))
+WANI_PE_EXPORT(RtlDecodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, TRUE))
+WANI_PE_EXPORT(RtlInitializeSListHead, void, sdk, (pointer), pe_initialize_slist(c, a[0]))
+WANI_PE_EXPORT(EncodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, FALSE))
+WANI_PE_EXPORT(DecodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, TRUE))
+WANI_PE_EXPORT(InitializeSListHead, void, sdk, (pointer), pe_initialize_slist(c, a[0]))
 WANI_PE_EXPORT(TlsAlloc, u32, local, (), 0)
 WANI_PE_EXPORT(TlsFree, u32, local, (u32), 0)
 WANI_PE_EXPORT(TlsGetValue, pointer, local, (u32), 0)
