@@ -21,6 +21,7 @@ function Reject([string[]]$Arguments, [string]$Message, [string]$Executable = "$
 try {
     New-Item -ItemType Directory "$root\input", "$root\output", "$root\bin" | Out-Null
     $module = "$build\standard_zero.wasm"
+    Reject @('run', $module, '--cache', 'off', '--timeout-ms', '1') 'AOT compilation deadline exceeded'
     Reject @('compile', $module, '--cache', 'refresh') 'Unknown cache policy'
     Reject @('run', $module, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\', '--cache', 'refresh') 'Unknown cache policy'
     Reject @('compile', $module, '--cache-dir', "$root\cache", '--cache', 'require') 'missing'

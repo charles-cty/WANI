@@ -23,7 +23,7 @@ void check(bool condition, const char* message)
 }
 }
 host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
-    host::RunMetrics& metrics)
+    host::RunMetrics& metrics, std::uint32_t timeout_ms)
 {
     const auto start = std::chrono::steady_clock::now();
     std::ifstream file(module, std::ios::binary | std::ios::ate);
@@ -34,13 +34,13 @@ host::CompiledGuest prepare_module(const std::filesystem::path& module, const ho
     file.seekg(0);
     check(static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), length)), "Cannot read WASM module");
     metrics.module_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    return host::prepare_aot(bytes, options, metrics);
+    return host::prepare_aot(bytes, options, metrics, timeout_ms);
 }
 int run(const std::filesystem::path& module,
     const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
 {
     host::RunMetrics metrics;
-    const auto compiled = prepare_module(module, config.aot, metrics);
+    const auto compiled = prepare_module(module, config.aot, metrics, config.timeout_ms);
     Limits family = config;
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
         config.write_bytes, config.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);

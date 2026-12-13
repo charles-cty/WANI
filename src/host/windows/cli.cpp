@@ -171,7 +171,7 @@ int wmain(int argc, wchar_t** argv)
         }
         if (compile_only) {
             wani::host::RunMetrics metrics;
-            wani::prepare_module(argv[2], limits.aot, metrics);
+            wani::prepare_module(argv[2], limits.aot, metrics, limits.timeout_ms);
             wani::host::write_metrics(limits.aot.metrics, metrics);
             return 0;
         }

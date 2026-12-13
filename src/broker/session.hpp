@@ -32,7 +32,7 @@ struct Limits {
     std::shared_ptr<GuestProcess> process;
 };
 host::CompiledGuest prepare_module(const std::filesystem::path& module, const host::AotOptions& options,
-    host::RunMetrics& metrics);
+    host::RunMetrics& metrics, std::uint32_t timeout_ms);
 struct Arguments {
     std::vector<char> bytes;
     std::uint32_t count = 0;
