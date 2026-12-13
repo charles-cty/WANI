@@ -3,6 +3,8 @@
 WANI_PE_EXPORT(GetLastError, u32, local, (), 0)
 WANI_PE_EXPORT(SetLastError, void, local, (u32), 0)
 WANI_PE_EXPORT(IsDebuggerPresent, u32, local, (), 0)
+WANI_PE_EXPORT(GetStartupInfoW, void, sdk, (pointer), pe_startup(c, a[0], TRUE))
+WANI_PE_EXPORT(GetStartupInfoA, void, sdk, (pointer), pe_startup(c, a[0], FALSE))
 WANI_PE_EXPORT(RtlEncodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, FALSE))
 WANI_PE_EXPORT(RtlDecodePointer, pointer, sdk, (pointer), wani_pointer_transform(a[0], c->address_bits, TRUE))
 WANI_PE_EXPORT(RtlInitializeSListHead, void, sdk, (pointer), pe_initialize_slist(c, a[0]))

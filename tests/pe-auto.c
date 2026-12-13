@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <windows.h>
+#include <winternl.h>
 #include <wincon.h>
 #include <wani-pe.h>
 #include <stdint.h>
@@ -491,8 +492,50 @@ static int heap_address_width(void)
     return 0;
 }
 
+static int startup_layout(void)
+{
+#ifdef __wasm64__
+    unsigned char* storage = VirtualAlloc((void*)(uintptr_t)UINT64_C(0x200000000), 65536, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(storage);
+    memcpy(storage, L"Title\0Desktop", 28);
+    storage[64] = 0x91; storage[65] = 0x37; storage[66] = 0x71;
+    RTL_USER_PROCESS_PARAMETERS* parameters = NtCurrentTeb()->Peb->ProcessParameters;
+    RTL_USER_PROCESS_PARAMETERS saved = *parameters;
+    parameters->WindowTitle = (UNICODE_STRING){10, 12, (WCHAR*)storage};
+    parameters->Desktop = (UNICODE_STRING){14, 16, (WCHAR*)(storage + 12)};
+    parameters->RuntimeInfo = (UNICODE_STRING){2, 3, (WCHAR*)(storage + 64)};
+    parameters->dwX = 0x1379; parameters->dwFlags = 0;
+    uint32_t words[18];
+    for (unsigned index = 0; index < ARRAYSIZE(words); ++index) words[index] = 0xa5a5a5a5;
+    const uint64_t arguments[] = {(uintptr_t)words};
+    uint64_t result;
+    CHECK(!invoke(32, "kernel32.dll", "GetStartupInfoW", arguments, 1, &result));
+    *parameters = saved;
+    CHECK(words[0] == 68 && words[4] == 0x1379 && words[11] == 0);
+    CHECK(!wcscmp((WCHAR*)(uintptr_t)words[2], L"Desktop") && !wcscmp((WCHAR*)(uintptr_t)words[3], L"Title"));
+    CHECK(((uint16_t*)words)[25] == 3 && !memcmp((void*)(uintptr_t)words[13], storage + 64, 3));
+    CHECK(words[14] == 0xa5a5a5a5 && words[15] == 0xa5a5a5a5 && words[16] == 0xa5a5a5a5 && words[17] == 0xa5a5a5a5);
+    CHECK(VirtualFree(storage, 0, MEM_RELEASE));
+#endif
+    return 0;
+}
+
 int main(void)
 {
+    CHECK(!startup_layout());
+    struct { uint32_t before, words[17], after; } startup = {.before = 0x9137, .after = 0x7139};
+    uint64_t startup_result;
+    const uint64_t startup_args[] = {(uintptr_t)startup.words};
+    SetLastError(0x3197);
+    CHECK(!invoke(32, "kernel32.dll", "GetStartupInfoW", startup_args, 1, &startup_result));
+    CHECK(startup.words[0] == 68 && GetLastError() == 0x3197);
+    CHECK(startup.before == 0x9137 && startup.after == 0x7139);
+    if (startup.words[11] & STARTF_USESTDHANDLES) {
+        CHECK(wani_pe_decode_handle(32, startup.words[15]) == (uintptr_t)GetStdHandle(STD_OUTPUT_HANDLE));
+        CHECK(wani_pe_decode_handle(32, startup.words[16]) == (uintptr_t)GetStdHandle(STD_ERROR_HANDLE));
+    }
+    CHECK(!invoke(32, "kernel32.dll", "GetStartupInfoA", startup_args, 1, &startup_result));
+    CHECK(startup.words[0] == 68 && startup.before == 0x9137 && startup.after == 0x7139);
     CHECK(!heap_address_width());
     CHECK(!critical_layout());
     CHECK(!crt_invalid_context());

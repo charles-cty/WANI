@@ -12,6 +12,80 @@ static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
 static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
 
 typedef struct {
+    DWORD cb, reserved, desktop, title;
+    DWORD x, y, width, height, columns, rows, fill, flags;
+    WORD show, reserved_bytes;
+    DWORD reserved_data, input, output, error;
+} PeStartup32;
+_Static_assert(sizeof(PeStartup32) == 68 && offsetof(PeStartup32, input) == 56, "PE32 startup layout");
+
+static RTL_CRITICAL_SECTION startup_lock = {.LockCount = -1};
+static struct { void* data; SIZE_T capacity; } startup_copies[2][4];
+static uint32_t pe_startup_pointer(const void* source, SIZE_T bytes, unsigned variant, unsigned field)
+{
+    if (!source) return 0;
+    if ((uintptr_t)source <= UINT32_MAX && bytes <= UINT32_MAX - (uintptr_t)source + UINT64_C(1))
+        return (uint32_t)(uintptr_t)source;
+    if (startup_copies[variant][field].capacity < bytes) {
+        void* copy = startup_copies[variant][field].data
+            ? RtlReAllocateHeap(GetProcessHeap(), 0, startup_copies[variant][field].data, bytes)
+            : RtlAllocateHeap(GetProcessHeap(), 0, bytes);
+        if (!copy || (uintptr_t)copy > UINT32_MAX) return 0;
+        startup_copies[variant][field].data = copy;
+        startup_copies[variant][field].capacity = bytes;
+    }
+    memcpy(startup_copies[variant][field].data, source, bytes);
+    return (uint32_t)(uintptr_t)startup_copies[variant][field].data;
+}
+
+static uint64_t pe_startup(wani_pe_context* context, uint64_t address, BOOL wide)
+{
+    if (context->address_bits == sizeof(void*) * 8) {
+        if (wide) GetStartupInfoW((void*)(uintptr_t)address);
+        else GetStartupInfoA((void*)(uintptr_t)address);
+        return 0;
+    }
+    STARTUPINFOW native = {0};
+    if (wide) GetStartupInfoW(&native);
+    else GetStartupInfoA((STARTUPINFOA*)&native);
+    PeStartup32* output = (void*)(uintptr_t)address;
+    RtlEnterCriticalSection(&startup_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &startup_lock;
+    const void* strings[] = {native.lpReserved, native.lpDesktop, native.lpTitle};
+    uint32_t pointers[4] = {0};
+    for (unsigned index = 0; index < ARRAYSIZE(strings); ++index) {
+        if (!strings[index]) continue;
+        const SIZE_T bytes = wide ? (wcslen(strings[index]) + 1) * sizeof(WCHAR) : strlen(strings[index]) + 1;
+        pointers[index] = pe_startup_pointer(strings[index], bytes, wide, index);
+        if (!pointers[index]) { context->callback_status = 8; return 0; }
+    }
+    if (native.cbReserved2 && native.lpReserved2) {
+        pointers[3] = pe_startup_pointer(native.lpReserved2, native.cbReserved2, wide, 3);
+        if (!pointers[3]) { context->callback_status = 8; return 0; }
+    }
+    uint64_t handles[3] = {0};
+    if (native.dwFlags & STARTF_USESTDHANDLES) {
+        const HANDLE input[] = {native.hStdInput, native.hStdOutput, native.hStdError};
+        for (unsigned index = 0; index < ARRAYSIZE(input); ++index) {
+            const uint32_t status = wani_pe_encode_handle(32, (uintptr_t)input[index], &handles[index]);
+            if (status) { context->callback_status = status; return 0; }
+        }
+    }
+    output->cb = sizeof(*output);
+    output->reserved = pointers[0]; output->desktop = pointers[1]; output->title = pointers[2];
+    output->x = native.dwX; output->y = native.dwY;
+    output->width = native.dwXSize; output->height = native.dwYSize;
+    output->columns = native.dwXCountChars; output->rows = native.dwYCountChars;
+    output->fill = native.dwFillAttribute; output->flags = native.dwFlags;
+    output->show = native.wShowWindow; output->reserved_bytes = native.cbReserved2;
+    output->reserved_data = pointers[3];
+    if (native.dwFlags & STARTF_USESTDHANDLES) {
+        output->input = handles[0]; output->output = handles[1]; output->error = handles[2];
+    }
+    return 0;
+}
+
+typedef struct {
     uint32_t debug;
     LONG lock, recursion;
     uint32_t owner, semaphore, spin;
