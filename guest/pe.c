@@ -560,6 +560,11 @@ static void wani_pe_restore_domain(uint32_t* previous)
     active_crt_domain = *previous;
 }
 
+static void pe_restore_heap_width(BOOL* previous)
+{
+    wani_heap_address32(*previous);
+}
+
 uint64_t wani_pe_abi(void)
 {
     return wani_pe_auto_abi();
@@ -568,6 +573,7 @@ uint64_t wani_pe_abi(void)
 uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* arguments, uint32_t count, uint64_t* result)
 {
     if (context->address_bits != 32 && context->address_bits != 64) return 1;
+    __attribute__((cleanup(pe_restore_heap_width))) BOOL previous_heap_width = wani_heap_address32(context->address_bits == 32);
     const uint32_t domain = wani_pe_export_domain(id);
     if (domain >= WANI_CRT_DOMAIN_COUNT) return 1;
     const uint32_t previous = active_crt_domain;

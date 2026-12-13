@@ -121,7 +121,21 @@ static uint32_t process_heap_owner;
 static LONG heap_generation;
 static SIZE_T pending_trim_bytes;
 static SIZE_T reuse_cache_limit;
+static _Thread_local BOOL heap_address32;
 _Static_assert(sizeof(HeapBlock) % 16 == 0, "Heap block alignment");
+
+BOOL wani_heap_address32(BOOL enabled)
+{
+    const BOOL previous = heap_address32;
+    heap_address32 = enabled;
+    return previous;
+}
+
+static BOOL heap_range_fits(const HeapBlock* block, SIZE_T bytes)
+{
+    return !heap_address32 || ((uintptr_t)(block + 1) <= UINT32_MAX &&
+        bytes <= UINT32_MAX - (uintptr_t)(block + 1) + UINT64_C(1));
+}
 
 void wani_mutex_lock(WaniMutex* mutex)
 {
@@ -333,7 +347,7 @@ static HeapBlock* try_allocate_block(HANDLE heap, SIZE_T size)
     HeapBlock* selected = NULL;
     HeapBlock* tail = NULL;
     for (HeapBlock* block = blocks; block; block = block->next) {
-        if (block->size == HEAP_BLOCK_FREE && block->capacity >= capacity) {
+        if (block->size == HEAP_BLOCK_FREE && block->capacity >= capacity && heap_range_fits(block, capacity)) {
             if (block->owner == free_owner) { selected = block; break; }
             if (!block->owner && !shared) shared = block;
         }
@@ -344,7 +358,7 @@ static HeapBlock* try_allocate_block(HANDLE heap, SIZE_T size)
     const BOOL reused = selected && (selected->flags & HEAP_BLOCK_USED);
     if (!selected) {
         wani_vm_range range = {0, capacity + sizeof(HeapBlock)};
-        if (wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) return NULL;
+        if (wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT | (heap_address32 ? WANI_VM_ADDRESS32 : 0), PAGE_READWRITE)) return NULL;
         selected = (HeapBlock*)(uintptr_t)range.address;
         selected->capacity = range.bytes - sizeof(HeapBlock);
         selected->flags = 0;
@@ -467,7 +481,7 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
     if (size > WANI_MAX_MEMORY_BYTES) return NULL;
     const uint32_t capacity = ((size ? size : 1) + 15) & ~15u;
     const SIZE_T old_size = block->size;
-    if (size <= block->capacity || grow_block_in_place(block, capacity)) {
+    if (heap_range_fits(block, capacity) && (size <= block->capacity || grow_block_in_place(block, capacity))) {
         if ((flags & HEAP_ZERO_MEMORY) && size > old_size)
             memset((unsigned char*)pointer + old_size, 0, size - old_size);
         block->size = size;
@@ -485,8 +499,8 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
     allocated->user_value = block->user_value;
     allocated->user_flags = block->user_flags;
     void* replacement = allocated + 1;
-    memcpy(replacement, pointer, old_size);
-    if (flags & HEAP_ZERO_MEMORY) memset((unsigned char*)replacement + old_size, 0, size - old_size);
+    memcpy(replacement, pointer, min(old_size, size));
+    if ((flags & HEAP_ZERO_MEMORY) && size > old_size) memset((unsigned char*)replacement + old_size, 0, size - old_size);
     free_heap_block(heap, pointer);
     return replacement;
 }
@@ -515,7 +529,7 @@ HANDLE WINAPI RtlCreateHeap(ULONG flags, void* base, SIZE_T reserve, SIZE_T comm
         HeapBlock* block = NULL;
         if (sizeof(void*) == 8) {
             wani_vm_range reservation = {0, initial + sizeof(HeapBlock)};
-            if (!wani_vm_allocate(&reservation, MEM_RESERVE, PAGE_READWRITE)) {
+            if (!wani_vm_allocate(&reservation, MEM_RESERVE | (heap_address32 ? WANI_VM_ADDRESS32 : 0), PAGE_READWRITE)) {
                 wani_vm_range backing = {reservation.address, commit + sizeof(HeapBlock)};
                 NTSTATUS status = wani_vm_allocate(&backing, MEM_COMMIT, PAGE_READWRITE);
                 if (status) {

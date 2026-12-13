@@ -90,6 +90,8 @@ execution-export declarations in `sdk/pe/policy.json` for newer executor APIs.
 `FlsGetValue2` shares executor-owned FLS values and preserves LastError for all
 indices. Critical-section adapters use the 24-byte PE32 layout, including
 recursive ownership, wait/wake operations, spin counts, and debug records.
+PE32 SDK calls constrain heap allocation and reallocation to 32-bit addresses,
+including internal SDK allocations. Nested calls restore the previous constraint.
 
 The execution context supplies guest address width and a synchronous guest callback
 entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a

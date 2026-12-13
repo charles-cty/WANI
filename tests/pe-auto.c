@@ -468,8 +468,32 @@ static int critical_layout(void)
     return 0;
 }
 
+static int heap_address_width(void)
+{
+    uint64_t heap, result;
+    CHECK(!invoke(32, "kernel32.dll", "GetProcessHeap", NULL, 0, &heap));
+    void* native = HeapAlloc(GetProcessHeap(), 0, 131073);
+    CHECK(native && HeapFree(GetProcessHeap(), 0, native));
+    const uint64_t allocate[] = {heap, HEAP_ZERO_MEMORY, 17};
+    CHECK(!invoke(32, "kernel32.dll", "HeapAlloc", allocate, 3, &result) && result && result <= UINT32_MAX);
+    unsigned char* bytes = (void*)(uintptr_t)result;
+    CHECK(!bytes[0] && !bytes[16]);
+    bytes[0] = 0x91;
+    bytes[16] = 0x37;
+    const uint64_t grow[] = {heap, HEAP_ZERO_MEMORY, result, 131073};
+    CHECK(!invoke(32, "ntdll.dll", "RtlReAllocateHeap", grow, 4, &result) && result && result <= UINT32_MAX - 131072);
+    bytes = (void*)(uintptr_t)result;
+    CHECK(bytes[0] == 0x91 && bytes[16] == 0x37 && !bytes[17] && !bytes[131072]);
+    const uint64_t shrink[] = {heap, HEAP_REALLOC_IN_PLACE_ONLY, result, 1};
+    CHECK(!invoke(32, "kernel32.dll", "HeapReAlloc", shrink, 4, &result) && result == (uintptr_t)bytes && bytes[0] == 0x91);
+    const uint64_t release[] = {heap, 0, result};
+    CHECK(!invoke(32, "ntdll.dll", "RtlFreeHeap", release, 3, &result) && result);
+    return 0;
+}
+
 int main(void)
 {
+    CHECK(!heap_address_width());
     CHECK(!critical_layout());
     CHECK(!crt_invalid_context());
     typedef WCHAR* (WINAPI* Combine)(WCHAR*, const WCHAR*, const WCHAR*);
