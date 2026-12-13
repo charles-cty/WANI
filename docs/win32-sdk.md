@@ -94,6 +94,7 @@ PE32 SDK calls constrain heap allocation and reallocation to 32-bit addresses,
 including internal SDK allocations. Nested calls restore the previous constraint.
 Startup-info adapters write the 68-byte PE32 layout, encode standard handles,
 and keep returned strings and runtime data in PE32-addressable storage.
+Code-page information uses its fixed 20-byte layout at both PE widths.
 
 The execution context supplies guest address width and a synchronous guest callback
 entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a

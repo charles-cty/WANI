@@ -11,6 +11,9 @@ static _Thread_local wani_pe_context* active_pe_context;
 static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
 static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
 
+_Static_assert(sizeof(CPINFO) == 20 && offsetof(CPINFO, DefaultChar) == 4 &&
+    offsetof(CPINFO, LeadByte) == 6, "PE code-page information layout");
+
 typedef struct {
     DWORD cb, reserved, desktop, title;
     DWORD x, y, width, height, columns, rows, fill, flags;

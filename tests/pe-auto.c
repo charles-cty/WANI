@@ -522,6 +522,18 @@ static int startup_layout(void)
 
 int main(void)
 {
+    struct { uint32_t before; CPINFO value; uint32_t after; } cp = {.before = 0x9137, .after = 0x7139};
+    uint64_t cp_result;
+    for (unsigned bits = 32; bits <= sizeof(void*) * 8; bits += 32) {
+        const uint64_t cp_args[] = {CP_UTF8, (uintptr_t)&cp.value};
+        CHECK(!invoke(bits, "kernel32.dll", "GetCPInfo", cp_args, 2, &cp_result) && cp_result);
+        CHECK(cp.value.MaxCharSize == 4 && cp.value.DefaultChar[0] == '?' && !cp.value.DefaultChar[1]);
+        for (unsigned i = 0; i < sizeof(cp.value.LeadByte); ++i) CHECK(!cp.value.LeadByte[i]);
+        CHECK(cp.before == 0x9137 && cp.after == 0x7139);
+        const uint64_t null_args[] = {CP_UTF8, 0};
+        CHECK(!invoke(bits, "kernelbase.dll", "GetCPInfo", null_args, 2, &cp_result) && !cp_result);
+        CHECK(GetLastError() == ERROR_INVALID_PARAMETER);
+    }
     CHECK(!startup_layout());
     struct { uint32_t before, words[17], after; } startup = {.before = 0x9137, .after = 0x7139};
     uint64_t startup_result;
