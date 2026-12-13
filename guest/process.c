@@ -688,12 +688,13 @@ ULONG WINAPI RtlCompactHeap(HANDLE heap, ULONG flags)
 
 NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, ULONG spin, ULONG flags)
 {
+    flags &= RTL_CRITICAL_SECTION_ALL_FLAG_BITS;
     if ((flags & ~(RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO | RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO)) ||
         (flags & RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO && flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO))
         return STATUS_INVALID_PARAMETER;
     memset(section, 0, sizeof(*section));
     section->LockCount = -1;
-    section->SpinCount = spin;
+    section->SpinCount = (spin & 0x00ffffff) | (flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO);
     if (flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO) return STATUS_SUCCESS;
     section->DebugInfo = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*section->DebugInfo));
     if (!section->DebugInfo) return STATUS_NO_MEMORY;
@@ -704,6 +705,18 @@ NTSTATUS WINAPI RtlInitializeCriticalSectionEx(RTL_CRITICAL_SECTION* section, UL
 NTSTATUS WINAPI RtlInitializeCriticalSectionAndSpinCount(RTL_CRITICAL_SECTION* section, ULONG spin)
 {
     return RtlInitializeCriticalSectionEx(section, spin, 0);
+}
+
+ULONG WINAPI RtlSetCriticalSectionSpinCount(RTL_CRITICAL_SECTION* section, ULONG spin)
+{
+    const ULONG previous = section->SpinCount & 0x00ffffff;
+    section->SpinCount = (section->SpinCount & RTL_CRITICAL_SECTION_ALL_FLAG_BITS) | (spin & 0x00ffffff);
+    return previous;
+}
+
+DWORD WINAPI SetCriticalSectionSpinCount(CRITICAL_SECTION* section, DWORD spin)
+{
+    return RtlSetCriticalSectionSpinCount(section, spin);
 }
 
 NTSTATUS WINAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION* section)

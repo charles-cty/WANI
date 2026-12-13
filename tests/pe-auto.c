@@ -435,8 +435,42 @@ static int check_width(unsigned bits)
     return 0;
 }
 
+static int critical_layout(void)
+{
+    struct { uint32_t before, words[6], after; } record = {.before = 0x9137, .after = 0x7139};
+    uint64_t result;
+    const uint64_t initialize[] = {(uintptr_t)record.words, 4000, 0x01000000};
+    SetLastError(0x7139);
+    CHECK(!invoke(32, "kernel32.dll", "InitializeCriticalSectionEx", initialize, 3, &result) && result);
+    CHECK(GetLastError() == 0x7139 && record.words[1] == UINT32_MAX && record.words[5] == 0x01000fa0);
+    const uint64_t section[] = {(uintptr_t)record.words};
+    CHECK(!invoke(32, "ntdll.dll", "RtlEnterCriticalSection", section, 1, &result) && !result);
+    CHECK(!invoke(32, "kernel32.dll", "TryEnterCriticalSection", section, 1, &result) && result);
+    CHECK(record.words[2] == 2 && record.words[3] == GetCurrentThreadId());
+    CHECK(!invoke(32, "kernel32.dll", "LeaveCriticalSection", section, 1, &result));
+    CHECK(!invoke(32, "ntdll.dll", "RtlLeaveCriticalSection", section, 1, &result) && !result);
+    const uint64_t spin[] = {section[0], 29};
+    CHECK(!invoke(32, "kernelbase.dll", "SetCriticalSectionSpinCount", spin, 2, &result) && result == 4000);
+    CHECK(record.words[5] == 0x0100001d);
+    CHECK(!invoke(32, "ntdll.dll", "RtlDeleteCriticalSection", section, 1, &result) && !result);
+    const uint64_t plain[] = {section[0], 17};
+    CHECK(!invoke(32, "kernel32.dll", "InitializeCriticalSectionAndSpinCount", plain, 2, &result) && result);
+    CHECK(!invoke(32, "kernel32.dll", "DeleteCriticalSection", section, 1, &result));
+    const uint64_t debug[] = {section[0], 0, 0x10000000};
+    CHECK(!invoke(32, "ntdll.dll", "RtlInitializeCriticalSectionEx", debug, 3, &result) && !result);
+    CHECK(record.words[0] && record.words[0] != UINT32_MAX);
+    CHECK(((uint32_t*)(uintptr_t)record.words[0])[1] == (uint32_t)section[0]);
+    CHECK(!invoke(32, "kernel32.dll", "DeleteCriticalSection", section, 1, &result));
+    const uint64_t invalid[] = {section[0], 0, 0x11000000};
+    CHECK(!invoke(32, "kernel32.dll", "InitializeCriticalSectionEx", invalid, 3, &result) && !result && GetLastError() == 87);
+    CHECK(!invoke(32, "ntdll.dll", "RtlInitializeCriticalSectionEx", invalid, 3, &result) && result == 0xc000000d);
+    CHECK(record.before == 0x9137 && record.after == 0x7139);
+    return 0;
+}
+
 int main(void)
 {
+    CHECK(!critical_layout());
     CHECK(!crt_invalid_context());
     typedef WCHAR* (WINAPI* Combine)(WCHAR*, const WCHAR*, const WCHAR*);
     HMODULE paths = LoadLibraryW(L"shlwapi.dll");

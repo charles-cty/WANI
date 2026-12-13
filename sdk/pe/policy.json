@@ -5,6 +5,12 @@
   "execution_conventions": {
     "unexpected": "cdecl"
   },
+  "execution_exports": {
+    "FlsGetValue2": {
+      "convention": "stdcall",
+      "libraries": ["kernel32.dll", "kernelbase.dll"]
+    }
+  },
   "execution": {
     "NtCurrentTeb": "This API must return the execution engine's x86 TEB.",
     "RtlGetCurrentPeb": "This API must return the execution engine's x86 PEB.",

@@ -11,6 +11,113 @@ static _Thread_local wani_pe_context* active_pe_context;
 static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
 static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
 
+typedef struct {
+    uint32_t debug;
+    LONG lock, recursion;
+    uint32_t owner, semaphore, spin;
+} PeCritical32;
+typedef struct {
+    WORD type, backtrace;
+    uint32_t section, next, previous, entries, contentions, flags;
+    WORD backtrace_high, spare;
+} PeCriticalDebug32;
+_Static_assert(sizeof(PeCritical32) == 24 && offsetof(PeCritical32, spin) == 20, "PE32 critical section layout");
+_Static_assert(sizeof(PeCriticalDebug32) == 32 && offsetof(PeCriticalDebug32, section) == 4, "PE32 critical debug layout");
+
+static uint64_t pe_critical_initialize(wani_pe_context* context, uint64_t address,
+    DWORD spin, DWORD flags, BOOL win32)
+{
+    NTSTATUS status = STATUS_SUCCESS;
+    if (context->address_bits == sizeof(void*) * 8) {
+        status = RtlInitializeCriticalSectionEx((void*)(uintptr_t)address, spin, flags);
+    } else {
+        flags &= RTL_CRITICAL_SECTION_ALL_FLAG_BITS;
+        if ((flags & ~(RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO | RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO)) ||
+            (flags & RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO && flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO)) {
+            status = STATUS_INVALID_PARAMETER;
+        } else {
+            PeCritical32* section = (void*)(uintptr_t)address;
+            *section = (PeCritical32){.debug = UINT32_MAX, .lock = -1,
+                .spin = (spin & 0x00ffffff) | (flags & RTL_CRITICAL_SECTION_FLAG_NO_DEBUG_INFO)};
+            if (flags & RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO) {
+                wani_vm_range range = {0, sizeof(PeCriticalDebug32)};
+                status = (NTSTATUS)wani_vm_allocate(&range, MEM_RESERVE | MEM_COMMIT | WANI_VM_ADDRESS32, PAGE_READWRITE);
+                if (!status) {
+                    section->debug = (uint32_t)range.address;
+                    PeCriticalDebug32* debug = (void*)(uintptr_t)range.address;
+                    *debug = (PeCriticalDebug32){.section = (uint32_t)address,
+                        .next = (uint32_t)range.address + 8, .previous = (uint32_t)range.address + 8};
+                }
+            }
+        }
+    }
+    if (!win32) return (uint32_t)status;
+    if (status) SetLastError(RtlNtStatusToDosError(status));
+    return !status;
+}
+
+static BOOL pe_critical_try32(PeCritical32* section)
+{
+    const DWORD self = GetCurrentThreadId();
+    if (__atomic_load_n(&section->owner, __ATOMIC_RELAXED) != self) {
+        LONG unlocked = -1;
+        if (!__atomic_compare_exchange_n(&section->lock, &unlocked, 0, FALSE,
+            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return FALSE;
+        __atomic_store_n(&section->owner, self, __ATOMIC_RELAXED);
+    }
+    ++section->recursion;
+    return TRUE;
+}
+
+enum PeCriticalOperation { PE_CRITICAL_TRY, PE_CRITICAL_ENTER, PE_CRITICAL_LEAVE, PE_CRITICAL_DELETE, PE_CRITICAL_SPIN };
+static uint64_t pe_critical(wani_pe_context* context, uint64_t address, enum PeCriticalOperation operation, DWORD spin)
+{
+    if (context->address_bits == sizeof(void*) * 8) {
+        RTL_CRITICAL_SECTION* section = (void*)(uintptr_t)address;
+        switch (operation) {
+        case PE_CRITICAL_TRY: return RtlTryEnterCriticalSection(section);
+        case PE_CRITICAL_ENTER: return (uint32_t)RtlEnterCriticalSection(section);
+        case PE_CRITICAL_LEAVE: return (uint32_t)RtlLeaveCriticalSection(section);
+        case PE_CRITICAL_DELETE: return (uint32_t)RtlDeleteCriticalSection(section);
+        case PE_CRITICAL_SPIN: return RtlSetCriticalSectionSpinCount(section, spin);
+        }
+    }
+    PeCritical32* section = (void*)(uintptr_t)address;
+    switch (operation) {
+    case PE_CRITICAL_TRY: return pe_critical_try32(section);
+    case PE_CRITICAL_ENTER:
+        if (!pe_critical_try32(section)) {
+            const LONG contended = 1;
+            while (__atomic_exchange_n(&section->lock, contended, __ATOMIC_ACQUIRE) != -1)
+                if (RtlWaitOnAddress(&section->lock, &contended, sizeof(contended), NULL)) __builtin_trap();
+            __atomic_store_n(&section->owner, GetCurrentThreadId(), __ATOMIC_RELAXED);
+            section->recursion = 1;
+        }
+        return STATUS_SUCCESS;
+    case PE_CRITICAL_LEAVE:
+        if (__atomic_load_n(&section->owner, __ATOMIC_RELAXED) != GetCurrentThreadId()) __builtin_trap();
+        if (!--section->recursion) {
+            __atomic_store_n(&section->owner, 0, __ATOMIC_RELAXED);
+            if (__atomic_exchange_n(&section->lock, -1, __ATOMIC_RELEASE) == 1) RtlWakeAddressSingle(&section->lock);
+        }
+        return STATUS_SUCCESS;
+    case PE_CRITICAL_DELETE:
+        if (__atomic_load_n(&section->lock, __ATOMIC_RELAXED) != -1) __builtin_trap();
+        if (section->debug && section->debug != UINT32_MAX) {
+            wani_vm_range range = {section->debug, 0};
+            if (wani_vm_free(&range, MEM_RELEASE)) __builtin_trap();
+        }
+        section->debug = 0;
+        return STATUS_SUCCESS;
+    case PE_CRITICAL_SPIN: {
+        const DWORD previous = section->spin & 0x00ffffff;
+        section->spin = (section->spin & RTL_CRITICAL_SECTION_ALL_FLAG_BITS) | (spin & 0x00ffffff);
+        return previous;
+    }
+    }
+    __builtin_trap();
+}
+
 static uint64_t pe_initialize_slist(wani_pe_context* context, uint64_t address)
 {
     unsigned char* list = (void*)(uintptr_t)address;

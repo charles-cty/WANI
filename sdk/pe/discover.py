@@ -205,7 +205,8 @@ class Types:
         return False
 
 
-def exports(wine, symbols, execution_conventions=None, implementation_targets=None):
+def exports(wine, symbols, execution_conventions=None, implementation_targets=None,
+            execution_exports=None):
     result = {}
     # These are the public module identities provided by guest/modules.c.
     modules = [
@@ -273,6 +274,15 @@ def exports(wine, symbols, execution_conventions=None, implementation_targets=No
                 binding["ordinal"] = int(match[1])
             if binding not in item["bindings"]:
                 item["bindings"].append(binding)
+    for name, declaration in (execution_exports or {}).items():
+        if name not in symbols or name in result:
+            raise ValueError(f"Invalid explicit execution export: {name}")
+        result[name] = {
+            "name": name,
+            "convention": declaration["convention"],
+            "bindings": [{"library": library, "name": name, "architectures": [32, 64]}
+                         for library in declaration["libraries"]],
+        }
     return result
 
 
@@ -329,6 +339,7 @@ def main():
         symbols | local_names,
         policy.get("execution_conventions"),
         policy.get("implementation_targets"),
+        policy.get("execution_exports"),
     )
     includes = [
         args.generated / "include/msvcrt",

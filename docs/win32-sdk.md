@@ -85,7 +85,11 @@ and PE32 mode restrictions. New ordinary APIs require no manual catalog entry.
 The catalog and callback contexts use a single current layout, with required
 fields and no format-version selection. SDK GetProcAddress resolves through
 the generated native export table. PE callers use the generated machine ABI
-adapters; both tables derive their DLL identities from the Wine specifications.
+adapters. DLL identities derive from Wine specifications and the explicit
+execution-export declarations in `sdk/pe/policy.json` for newer executor APIs.
+`FlsGetValue2` shares executor-owned FLS values and preserves LastError for all
+indices. Critical-section adapters use the 24-byte PE32 layout, including
+recursive ownership, wait/wake operations, spin counts, and debug records.
 
 The execution context supplies guest address width and a synchronous guest callback
 entry. Arguments use 64-bit slots with width 0 for a guest pointer, 4 for a
