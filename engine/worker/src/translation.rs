@@ -359,8 +359,28 @@ pub(super) fn link(
             wasmtime::ensure!((1..=16).contains(&count), "invalid code-module entry count");
             let entry_address =
                 instance.get_typed_func::<i32, i64>(&mut caller, "w32w_code_address")?;
+            // Publish only after relocations and the ABI check. Slots are
+            // append-only and belong to this Store, like translated entries.
+            let publish = caller
+                .get_export("w32w_register_slot")
+                .and_then(Extern::into_func);
+            let slot = if publish.is_some() {
+                let slot = table
+                    .grow(&mut caller, 1, Ref::Func(Some(function)))
+                    .unwrap_or(0);
+                i32::try_from(slot)?
+            } else {
+                0
+            };
             for index in 0..count {
                 let pc = entry_address.call(&mut caller, index)? as u64;
+                if let Some(register) = publish {
+                    register.call(
+                        &mut caller,
+                        &[params[0].clone(), Val::I64(pc as i64), Val::I32(slot)],
+                        &mut [],
+                    )?;
+                }
                 caller
                     .data_mut()
                     .translated
