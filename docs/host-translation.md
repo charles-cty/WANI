@@ -104,3 +104,13 @@ register and memory effects with the formal model and exercise code mutation,
 overlapping streams, code-module relocation, cache reuse and memory faults.
 Use its Windows test runner with the three translation options. Build both
 repositories before changing the broker transport or code-module ABI.
+
+## Registered entry probe
+
+New applications can call `wani_v6.try_registered(context, pc: i64) -> i32`
+before taking a snapshot. The context uses the application's address width.
+The worker publishes fuel and checks candidates in this Store only. Each
+module validates its assumptions. Zero means that execution has completed,
+one means all candidates declined without effects, and higher status codes
+propagate the accepted entry's failure. Only one permits a translation request.
+The original translate import remains available to older applications.

@@ -108,6 +108,28 @@ fn call_entry(
     Ok(result[0].unwrap_i32())
 }
 
+// No borrow of Session may span a Wasm call. A callback can register more
+// variants while the current call is active. Only try the original candidates.
+fn registered(
+    caller: &mut Caller<'_, Session>,
+    context: Val,
+    address: u64,
+) -> wasmtime::Result<i32> {
+    let count = caller
+        .data()
+        .translated
+        .get(&address)
+        .map_or(0, vec::Vec::len);
+    for index in (0..count).rev() {
+        let function = caller.data().translated[&address][index];
+        let status = call_entry(caller, function, context.clone(), address)?;
+        if status != 1 {
+            return Ok(status);
+        }
+    }
+    Ok(1)
+}
+
 pub(super) fn link(
     linker: &mut Linker<Session>,
     name: &str,
@@ -116,6 +138,35 @@ pub(super) fn link(
     space: crate::memory::AddressSpace,
     find_import: Option<crate::ImportLookup>,
 ) -> wasmtime::Result<bool> {
+    if name == "try_registered" {
+        let ExternType::Func(ty) = ty else {
+            wasmtime::bail!("try_registered import must be a function")
+        };
+        let mut args = ty.params();
+        wasmtime::ensure!(
+            matches!(
+                (address_bits, args.next()),
+                (32, Some(ValType::I32)) | (64, Some(ValType::I64))
+            ) && matches!(args.next(), Some(ValType::I64))
+                && args.next().is_none()
+                && matches!(
+                    ty.results().collect::<vec::Vec<_>>().as_slice(),
+                    [ValType::I32]
+                ),
+            "invalid registered entry signature"
+        );
+        drop(args);
+        linker.func_new("wani_v6", name, ty, |mut caller, params, results| {
+            crate::fuel::Fuel::publish(&caller)?;
+            results[0] = Val::I32(registered(
+                &mut caller,
+                params[0].clone(),
+                pointer(&params[1])?,
+            )?);
+            Ok(())
+        })?;
+        return Ok(true);
+    }
     if name != "translate" {
         return Ok(false);
     }
@@ -178,14 +229,11 @@ pub(super) fn link(
             let mut output = [Val::I64(0)];
             pc.call(&mut caller, &[params[0].clone()], &mut output)?;
             let address = output[0].unwrap_i64() as u64;
-            if let Some(functions) = caller.data().translated.get(&address).cloned() {
-                for function in functions {
-                    let status = call_entry(&mut caller, function, params[0].clone(), address)?;
-                    if status != 1 {
-                        results[0] = Val::I32(status);
-                        return Ok(());
-                    }
-                }
+            // Legacy applications may import translate alone.
+            let status = registered(&mut caller, params[0].clone(), address)?;
+            if status != 1 {
+                results[0] = Val::I32(status);
+                return Ok(());
             }
             let mut length = 0;
             let buffer = Buffer(unsafe {
