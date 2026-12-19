@@ -236,8 +236,8 @@ flag is clear. `FileRemoteProtocolInformation` returns
 Directory handles, masks, cursor state, and supported record classes are detailed
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Shared writable file mappings require a read-write file
-handle and a writable mount. Asynchronous I/O, registry access, and
-semaphores are outside this implementation. Guest
+handle and a writable mount. See the [guest registry](registry.md) for key and value operations.
+Asynchronous file I/O and semaphores are outside this implementation. Guest
 named mutexes and byte and message pipes follow the bounded contracts below.
 
 ## Handle attributes
@@ -249,8 +249,8 @@ guest handle. Protecting a handle from
 close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
 cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
-for inspection and copying. Child creation currently rejects arbitrary handle
-inheritance. Child workers receive the configured mounts and stream authority.
+for inspection and copying. Child creation supports inheritance of selected files, directories, streams,
+events, mutants and pipes. See [child processes](broker-processes.md).
 
 Each process argument to `NtDuplicateObject` can be the current process
 pseudohandle or an open handle with `PROCESS_DUP_HANDLE`. With
@@ -812,7 +812,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 83
+The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 87
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.
@@ -826,4 +826,4 @@ number of PAL operations needed.
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic event/mutant waits, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits, and semaphore support |
-| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry, access to other processes, networking, and GUI require review of their resource and authority models |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry notifications, access to other processes, networking, and GUI require review of their resource and authority models |
