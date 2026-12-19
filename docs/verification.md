@@ -28,6 +28,23 @@ imported shared memory, concurrent host allocation and guest growth, and rejecti
 of native-only VM operations.
 `wasm64_guest_sdk` and `aot_worker` check native mappings and page faults.
 
+### NT bindings and disk I/O
+
+On December 19, 2026, the Windows build at `13effb2` passed all 39 CTest
+tests. The run used two jobs with `process_creation` in a separate pass.
+Both SDK tests verified all [102 traced names](../tests/nt-workload-20261217.txt)
+against the PE export catalogs. See [NT coverage](nt-coverage.md#native-trace-boundaries)
+for the difference between name coverage and supported parameter layouts.
+
+The two `nt_compat` tests, `file_authority` and `object_authority` each
+passed five consecutive runs. The [overlapped disk test](../tests/sdk-async.c)
+also passed ten consecutive runs per width. It accepts either a completed
+read or a canceled read when cancellation races with the last packet.
+It checks the byte count, data, completion key and original request address
+in both cases.
+
+### Memory boundaries
+
 The [semantic contract](wasm-semantics.md) has additional boundary checks:
 
 - `runtime` executes the same zero-length `memory.copy`, `memory.fill`, and
