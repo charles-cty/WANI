@@ -14,3 +14,11 @@ typedef struct {
 ULONG wani_device_name(const UNICODE_STRING*);
 ULONG wani_drive_mask(void);
 NTSTATUS wani_device_control(const DeviceControl*, uint32_t, void*, ULONG, ULONG_PTR*);
+void wani_volume_link(WCHAR drive, WCHAR link[49]);
+WCHAR wani_volume_letter(const WCHAR* name, SIZE_T units);
+NTSTATUS wani_mount_control(const DeviceControl*, void*, ULONG, ULONG_PTR*);
+static inline WCHAR wani_drive_letter(WCHAR c)
+{
+    if (c >= 'a' && c <= 'z') return c - 'a' + 'A';
+    return c >= 'A' && c <= 'Z' ? c : 0;
+}

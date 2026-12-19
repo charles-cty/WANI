@@ -575,6 +575,11 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second.opened->file;
     switch (kind) {
+    case WANI_VOLUME_WRITABLE: {
+        const std::uint32_t writable = mounts_[found->second.mount].writable;
+        std::memcpy(buffer, &writable, sizeof(writable));
+        return {};
+    }
     case WANI_VOLUME_SERIAL: return query_record(buffer, file, &host::File::volume_serial);
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);

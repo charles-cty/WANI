@@ -90,3 +90,12 @@ writes and reports EOF on reads. Console input and output aliases duplicate
 a live console stream. Local control handles share an object across duplicate
 handles. Child startup carries the local identity, type and access mask.
 The broker does not interpret these identities as file grants.
+
+A virtual volume represents one exposed drive letter. Its GUID and device
+number are deterministic functions of that letter. Use the mount manager
+to translate between the GUID, drive path and NT device name. These names
+do not reveal host disk names. A volume handle permits metadata queries
+only. A file handle selects its own backing mount for capacity, sector and
+write-policy queries. A volume handle selects the root mount. Geometry uses
+one track per allocation unit. Disk length equals the reported unit count
+times the allocation unit size. A writable mount still enforces write quotas.

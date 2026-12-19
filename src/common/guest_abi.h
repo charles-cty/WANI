@@ -139,6 +139,7 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 #define WANI_VOLUME_SPACE 3u
 #define WANI_VOLUME_SECTORS 6u
 #define WANI_VOLUME_ATTRIBUTES 7u
+#define WANI_VOLUME_WRITABLE 8u
 #define WANI_ANSI_TO_UTF16 1u
 #define WANI_OEM_TO_UTF16 2u
 #define WANI_UTF16_TO_ANSI 3u

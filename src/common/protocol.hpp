@@ -257,6 +257,7 @@ inline std::uint32_t metadata_size(Operation operation, std::uint32_t kind, std:
         }
     } else if (operation == Operation::io_query && domain == WANI_QUERY_VOLUME) {
         switch (kind) {
+        case WANI_VOLUME_WRITABLE:
         case WANI_VOLUME_SERIAL: return sizeof(std::uint32_t);
         case WANI_VOLUME_FILESYSTEM: return sizeof(wani_filesystem_info);
         case WANI_VOLUME_SPACE: return sizeof(wani_volume_space);

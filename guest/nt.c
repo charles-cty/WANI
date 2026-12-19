@@ -1179,6 +1179,18 @@ NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR* source, UNI
     if (!source || !result) return STATUS_OBJECT_NAME_INVALID;
     const WCHAR* alias = source;
     if (!wcsnicmp(source, L"\\\\.\\", 4) || !wcsnicmp(source, L"\\\\?\\", 4)) alias += 4;
+    WCHAR translated[DOS_PATH_CAPACITY];
+    if (alias != source && !wcsnicmp(alias, L"Volume{", 7)) {
+        SIZE_T units = wcslen(source);
+        WCHAR letter = wani_volume_letter(source, units);
+        if (!letter || (units > 48 && !path_separator(source[48]))) return STATUS_OBJECT_PATH_NOT_FOUND;
+        if (units >= DOS_PATH_CAPACITY) return STATUS_NAME_TOO_LONG;
+        translated[0] = letter;
+        translated[1] = ':';
+        memcpy(translated + 2, source + 48, (units - 47) * 2);
+        if (units == 48) alias = translated;
+        else alias = source = translated;
+    }
     if (!wcsicmp(alias, L"NUL") || !wcsicmp(alias, L"CONIN$") || !wcsicmp(alias, L"CONOUT$") ||
         (alias != source && (!wcsicmp(alias, L"MountPointManager") || !wcsicmp(alias, L"KsecDD") ||
          !wcsicmp(alias, L"ConDrv") || (alias[0] && alias[1] == ':' && !alias[2])))) {
@@ -1438,6 +1450,7 @@ static NTSTATUS open_device(ULONG device, HANDLE* result, ACCESS_MASK access, co
         !(device == DevNull && disposition == FILE_OVERWRITE_IF)) return STATUS_INVALID_PARAMETER;
     if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | FILE_GENERIC_READ;
     if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | FILE_GENERIC_WRITE;
+    if (device >= 'A' && (device > 'Z' || !drive_exists(device))) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (device == DevInput || device == DevOutput) {
         HANDLE stream = device == DevInput ? WANI_STDIN_HANDLE : WANI_STDOUT_HANDLE;
         DWORD mode;
@@ -2258,8 +2271,8 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE handle, WCHAR* output, DWORD capac
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    if (flags & VOLUME_NAME_GUID) {
-        SetLastError(ERROR_NOT_SUPPORTED);
+    if ((flags & VOLUME_NAME_GUID) && (flags & (VOLUME_NAME_NT | VOLUME_NAME_NONE))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
     const BOOL normalized = !(flags & FILE_NAME_OPENED);
@@ -2295,6 +2308,7 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE handle, WCHAR* output, DWORD capac
         const WCHAR* name = info->Name.Buffer + ARRAYSIZE(nt_dos_prefix);
         DWORD units = info->Name.Length / sizeof(WCHAR) - ARRAYSIZE(nt_dos_prefix);
         const WCHAR* prefix = L"\\\\?\\";
+        WCHAR guid[49];
         DWORD prefix_units = 4;
         if (flags != VOLUME_NAME_DOS) {
             const unsigned drive = find_drive(name[0]);
@@ -2303,6 +2317,12 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE handle, WCHAR* output, DWORD capac
             units -= 2;
             prefix = guest_drives[drive].device.Buffer;
             prefix_units = flags == VOLUME_NAME_NT ? guest_drives[drive].device.Length / sizeof(WCHAR) : 0;
+            if (flags == VOLUME_NAME_GUID) {
+                wani_volume_link(guest_drives[drive].name[0], guid);
+                guid[1] = '\\';
+                prefix = guid;
+                prefix_units = 48;
+            }
         }
         result = prefix_units + units;
         if (result < capacity) {
@@ -3822,28 +3842,21 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
 {
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    if (code != IOCTL_STORAGE_QUERY_PROPERTY) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = find_handle(handle) == ARRAYSIZE(handles) ?
-        STATUS_INVALID_HANDLE : STATUS_INVALID_DEVICE_REQUEST;
-    ULONG query[2];
-    if (input_length < sizeof(query)) return io->Status = STATUS_INVALID_PARAMETER;
-    if (!input) return io->Status = STATUS_ACCESS_VIOLATION;
-    memcpy(query, input, sizeof(query));
-    /* StorageAccessAlignmentProperty, standard and existence queries. */
-    if (query[0] != 6 || query[1] > 1) return io->Status = STATUS_NOT_SUPPORTED;
-    wani_volume_sectors sectors;
-    NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_VOLUME, WANI_VOLUME_SECTORS, &sectors);
-    if (status || query[1]) return io->Status = status;
-    if (output_length < 2 * sizeof(ULONG)) return io->Status = STATUS_BUFFER_TOO_SMALL;
-    if (!output) return io->Status = STATUS_ACCESS_VIOLATION;
-    const ULONG descriptor[7] = {sizeof(descriptor), sizeof(descriptor), 0, 0,
-        sectors.logical_bytes, sectors.atomic_bytes, sectors.sector_offset};
-    io->Information = output_length < sizeof(descriptor) ? 2 * sizeof(ULONG) : sizeof(descriptor);
-    memcpy(output, descriptor, io->Information);
-    return io->Status = STATUS_SUCCESS;
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles))
+        return io->Status = find_stream(handle) ? STATUS_INVALID_DEVICE_REQUEST : STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &handles[slot];
+    if (!entry->file && (!entry->object || entry->object->type != WANI_OBJECT_DEVICE))
+        return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+    const ULONG access = entry->file ? entry->file->access : entry->access;
+    const ULONG required = (code >> 14) & 3;
+    if ((required & access) != required) return io->Status = STATUS_ACCESS_DENIED;
+    const DeviceControl request = {entry->file ? wani_drive_letter(entry->file->drive) :
+        entry->object->subtype & ~DevAsync, code, input, input_length};
+    return io->Status = wani_device_control(&request, entry->file ? entry->id : 0,
+        output, output_length, &io->Information);
 }
 
 static const WCHAR volume_name[] = L"WANI";

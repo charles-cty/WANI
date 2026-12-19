@@ -637,7 +637,7 @@ reopen a granted file.
 Use an NT device path with `NtOpenFile` to reopen a granted file through
 the same access policy. `GetFileInformationByHandleEx(FileNormalizedNameInfo)`
 returns the normalized relative name in a counted `FILE_NAME_INFO` record.
-Volume GUID paths are outside the guest namespace.
+Each visible drive has a virtual volume GUID. Use GetVolumeNameForVolumeMountPointW at the drive root to obtain it. The GUID path resolves under the same mount rules.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 a configured mount. They report available space and capacity on the backing volume.
