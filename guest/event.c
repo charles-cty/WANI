@@ -119,41 +119,50 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
 {
     if (!count || count > MAXIMUM_WAIT_OBJECTS || (type != WaitAll && type != WaitAny)) return STATUS_INVALID_PARAMETER;
     if (!handles) return STATUS_ACCESS_VIOLATION;
-    if (alertable) return STATUS_NOT_SUPPORTED;
     struct { wani_object_request header; uint32_t ids[MAXIMUM_WAIT_OBJECTS]; } request = {
-        .header = {WANI_OBJECT_WAIT, 0, GetCurrentThreadId(), type == WaitAll, count * sizeof(uint32_t)}};
+        .header = {WANI_OBJECT_WAIT, 0, GetCurrentThreadId(), type == WaitAll, 0}};
+    ULONG indices[MAXIMUM_WAIT_OBJECTS], local[MAXIMUM_WAIT_OBJECTS], shared = 0, others = 0;
     for (unsigned i = 0; i < count; ++i) {
-        NTSTATUS status = wani_object_id(handles[i], WANI_OBJECT_EVENT, SYNCHRONIZE, &request.ids[i]);
-        if (status == STATUS_OBJECT_TYPE_MISMATCH)
-            status = wani_object_id(handles[i], WANI_OBJECT_MUTANT, SYNCHRONIZE, &request.ids[i]);
-        if (status == STATUS_OBJECT_TYPE_MISMATCH)
-            status = wani_object_id(handles[i], WANI_OBJECT_SEMAPHORE, SYNCHRONIZE, &request.ids[i]);
-        if (status == STATUS_OBJECT_TYPE_MISMATCH)
-            status = wani_object_id(handles[i], WANI_OBJECT_TIMER, SYNCHRONIZE, &request.ids[i]);
+        for (unsigned j = 0; j < i; ++j) if (handles[i] == handles[j]) return STATUS_INVALID_PARAMETER;
+        NTSTATUS status = wani_wait_target(handles[i], &request.ids[shared]);
         if (status) return status;
+        if (request.ids[shared]) indices[shared++] = i;
+        else local[others++] = i;
     }
-    LARGE_INTEGER deadline = {{0}};
-    if (timeout) {
-        if (timeout->QuadPart >= 0) deadline = *timeout;
-        else {
-            NtQuerySystemTime(&deadline);
-            deadline.QuadPart = timeout->QuadPart == INT64_MIN || deadline.QuadPart > INT64_MAX + timeout->QuadPart ?
-                INT64_MAX : deadline.QuadPart - timeout->QuadPart;
-        }
-    }
+    const LARGE_INTEGER deadline = wani_deadline(timeout), poll = {0};
     for (;;) {
-        wani_object_state state;
-        NTSTATUS status = (NTSTATUS)wani_object_service(&request, sizeof(request.header) + count * sizeof(uint32_t), &state);
-        if (!status) return (state.flags ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + state.count;
-        if (status != STATUS_TIMEOUT) return status;
-        LARGE_INTEGER delay = {.QuadPart = -10000};
-        if (timeout) {
-            LARGE_INTEGER now;
-            NtQuerySystemTime(&now);
-            if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
-            if (deadline.QuadPart - now.QuadPart < -delay.QuadPart) delay.QuadPart = now.QuadPart - deadline.QuadPart;
+        if (alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
+        /* Poll non-consuming targets first. For WaitAny, only an earlier
+         * broker object can take precedence over a ready local target. */
+        ULONG selected = count, limit = shared;
+        NTSTATUS status = STATUS_SUCCESS;
+        {
+            /* Keep local file readiness stable through the broker acquisition. */
+            __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock =
+                others ? wani_inheritance_lock() : NULL;
+            for (ULONG i = 0; i < others; ++i) {
+                status = NtWaitForSingleObject(handles[local[i]], FALSE, &poll);
+                if (status && status != STATUS_TIMEOUT) return status;
+                if (type == WaitAll && status) break;
+                if (type == WaitAny && !status) {
+                    selected = local[i];
+                    while (limit && indices[limit - 1] > selected) --limit;
+                    break;
+                }
+            }
+            if (type == WaitAny || !status) {
+                if (limit) {
+                    wani_object_state state;
+                    request.header.name_bytes = limit * sizeof(uint32_t);
+                    status = (NTSTATUS)wani_object_service(&request, sizeof(request.header) + request.header.name_bytes, &state);
+                    if (!status) return state.flags ? STATUS_ABANDONED_WAIT_0 + indices[state.count] :
+                        type == WaitAll ? STATUS_SUCCESS : STATUS_WAIT_0 + indices[state.count];
+                    if (status != STATUS_TIMEOUT) return status;
+                } else if (type == WaitAll) return STATUS_SUCCESS;
+                if (selected < count) return STATUS_WAIT_0 + selected;
+            }
         }
-        status = NtDelayExecution(FALSE, &delay);
+        status = wani_wait_slice(deadline);
         if (status) return status;
     }
 }

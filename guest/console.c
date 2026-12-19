@@ -96,10 +96,12 @@ void wani_console_ready(void)
 }
 
 extern void wani_shutdown_timers(void);
+extern void wani_async_shutdown(void);
 
 void wani_console_shutdown(void)
 {
     wani_shutdown_timers();
+    wani_async_shutdown();
     {
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_console();
         if (console_closing) return;

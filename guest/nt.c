@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "wine-host.h"
+#include "async.h"
 #include "consoleapi.h"
 #include "realtimeapiset.h"
 #include "wincon.h"
@@ -34,6 +34,7 @@ typedef struct GuestOpenFile {
     unsigned references;
     WCHAR* name;
     DirectoryBatch listing;
+    WaniAsync async;
     WCHAR initial_name[];
 } GuestOpenFile;
 typedef struct GuestObject {
@@ -43,6 +44,7 @@ typedef struct GuestObject {
     unsigned references;
     void* state;
     unsigned handle_count;
+    WaniAsync async;
 } GuestObject;
 static void release_object(GuestObject*);
 typedef struct GuestStream GuestStream;
@@ -542,8 +544,14 @@ DWORD WINAPI GetTickCount(void) { return NtGetTickCount(); }
 
 NTSTATUS WINAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
-    /* The guest has no APC queue. The worker always waits without native APCs. */
-    (void)alertable;
+    if (alertable) {
+        LARGE_INTEGER deadline = wani_deadline(timeout);
+        for (;;) {
+            if (wani_dispatch_apcs()) return STATUS_USER_APC;
+            NTSTATUS status = wani_wait_slice(deadline);
+            if (status) return status == STATUS_TIMEOUT ? STATUS_SUCCESS : status;
+        }
+    }
     LONGLONG ticks = INT64_MIN;
     if (timeout) memcpy(&ticks, timeout, sizeof(ticks));
     // NULL and the largest relative interval both outlast the session deadline.
@@ -1403,9 +1411,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     (void)ea;
     io->Information = 0;
-    const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT;
+    const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | (options & FILE_SYNCHRONOUS_IO_NONALERT);
     const uint32_t io_flags = open_io_flags(options);
-    const ULONG file_mode = FILE_SYNCHRONOUS_IO_NONALERT | (options & (FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY));
+    const ULONG file_mode = options & (FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY);
     options &= ~(FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY | FILE_RANDOM_ACCESS | FILE_OPEN_REPARSE_POINT);
     if (attributes->RootDirectory && (options & ~FILE_OPEN_FOR_BACKUP_INTENT) == allowed_options)
         options = allowed_options;
@@ -1574,6 +1582,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->delete_pending = FALSE;
         opened->drive = drive;
         opened->mode = file_mode;
+        opened->async = (WaniAsync){0};
         opened->access = access & ~(GENERIC_READ | GENERIC_WRITE);
         if (access & GENERIC_READ) opened->access |= FILE_GENERIC_READ;
         if (access & GENERIC_WRITE) opened->access |= FILE_GENERIC_WRITE;
@@ -1604,7 +1613,9 @@ static NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG
 {
     if (slot == ARRAYSIZE(handles) || next_local_handle == WANI_SECTION_HANDLE_BASE)
         return STATUS_TOO_MANY_OPENED_FILES;
-    const uint32_t id = next_local_handle++;
+    /* OVERLAPPED.hEvent reserves bit zero to suppress completion packets. */
+    const uint32_t id = next_local_handle;
+    next_local_handle += 4;
     handles[slot] = (GuestHandle){id, NULL, flags, kind, access};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
@@ -1630,6 +1641,7 @@ NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK a
     object->references = 1;
     object->state = NULL;
     object->handle_count = 1;
+    object->async = (WaniAsync){0};
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes & OBJ_INHERIT) != 0, FALSE};
     if (open_local_handle(slot, local_object, flags, access, result)) __builtin_trap();
     handles[slot].object = object;
@@ -1689,6 +1701,30 @@ NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required
     if ((entry->access & required) != required) return STATUS_ACCESS_DENIED;
     *id = entry->object->id;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS wani_reference(HANDLE handle, WaniObjectType type, ACCESS_MASK access, WaniReference* ref)
+{
+    NTSTATUS status = wani_object_id(handle, type, access, &ref->id);
+    if (!status) {
+        ref->object = handles[find_handle(handle)].object;
+        ++ref->object->references;
+    }
+    return status;
+}
+
+void wani_dereference(WaniReference ref)
+{
+    if (ref.object) release_object(ref.object);
+}
+
+static WaniAsync* async_state(const GuestHandle* entry)
+{
+    if (entry->file && !entry->file->directory && !(entry->file->mode & FILE_SYNCHRONOUS_IO_NONALERT))
+        return &entry->file->async;
+    if (entry->object && entry->object->type == WANI_OBJECT_PIPE && entry->object->subtype)
+        return &entry->object->async;
+    return NULL;
 }
 
 NTSTATUS wani_registry_handle(HANDLE handle, uint32_t* id, ACCESS_MASK* access)
@@ -2358,6 +2394,7 @@ static NTSTATUS pack_handle(const GuestHandle* handle, BOOL standard, unsigned c
         if (*bytes > WANI_MAX_TRANSFER_BYTES - sizeof(wani_inherited_record)) return STATUS_NAME_TOO_LONG;
         if (output) {
             const wani_inherited_record record = {.id = handle->id, .object = handle->object->id,
+                .mode = handle->object->type == WANI_OBJECT_PIPE ? handle->object->subtype : 0,
                 .access = handle->access, .flags = OBJ_INHERIT | (handle->flags.ProtectFromClose ? OBJ_PROTECT_CLOSE : 0),
                 .type = handle->object->type == WANI_OBJECT_SEMAPHORE ? WANI_INHERITED_SEMAPHORE :
                     handle->object->type == WANI_OBJECT_EVENT ? WANI_INHERITED_EVENT :
@@ -2480,6 +2517,7 @@ static void initialize_inherited_handles(void)
                 object = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
                 if (!object) __builtin_trap();
                 object->id = record.object;
+                if (type == WANI_OBJECT_PIPE) object->subtype = record.mode;
                 object->type = type;
             }
             ++object->references;
@@ -2487,7 +2525,7 @@ static void initialize_inherited_handles(void)
             handle->object = object;
             handle->access = record.access;
             handle->local_kind = local_object;
-            if (next_local_handle <= record.id) next_local_handle = record.id + 1;
+            if (next_local_handle <= record.id) next_local_handle = (record.id | 3u) + 1;
         } else if (record.type >= WANI_INHERITED_STREAM) {
             GuestStream* stream = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*stream));
             if (!stream) __builtin_trap();
@@ -2559,12 +2597,6 @@ HANDLE WINAPI OpenThread(DWORD access, BOOL inherit, DWORD id)
     InitializeObjectAttributes(&attributes, NULL, inherit ? OBJ_INHERIT : 0, NULL, NULL);
     HANDLE handle;
     return set_ntstatus(NtOpenThread(&handle, access, &attributes, &client)) ? handle : NULL;
-}
-
-NTSTATUS WINAPI NtTestAlert(void)
-{
-    /* The guest has no pending user APCs or thread alerts. */
-    return STATUS_SUCCESS;
 }
 
 static NTSTATUS current_thread_object(const void* context, uint32_t* id)
@@ -2690,7 +2722,10 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     if (!file) {
         if (handles[slot].object) {
             GuestObject* object = handles[slot].object;
-            if (!--object->handle_count && object->type == WANI_OBJECT_PIPE) wani_pipe_cancel(object->id);
+            if (!--object->handle_count && object->type == WANI_OBJECT_PIPE) {
+                wani_async_close(&object->async);
+                wani_pipe_cancel(object->id);
+            }
             release_object(object);
         }
         handles[slot] = (GuestHandle){0};
@@ -2698,7 +2733,16 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     }
     NTSTATUS status = (NTSTATUS)wani_close(handles[slot].id);
     if (!status) {
+        if (file->references > 1 && file->async.pending) {
+            for (unsigned i = 0; i < ARRAYSIZE(handles); ++i) {
+                if (i != slot && handles[i].file == file) {
+                    wani_redirect(&file->async, handles[slot].id, handles[i].id);
+                    break;
+                }
+            }
+        }
         if (!--file->references) {
+            wani_async_close(&file->async);
             if (file->listing.data) RtlFreeHeap(GetProcessHeap(), 0, file->listing.data);
             if (file->name != file->initial_name) RtlFreeHeap(GetProcessHeap(), 0, file->name);
             RtlFreeHeap(GetProcessHeap(), 0, file);
@@ -3477,6 +3521,18 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     const unsigned pipe_slot = find_handle(handle);
+    if (kind == FileCompletionInformation) {
+        if (pipe_slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+        if (length < sizeof(FILE_COMPLETION_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
+        if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
+        WaniAsync* state = async_state(&handles[pipe_slot]);
+        if (!state || state->port.object || state->pending) return io->Status = STATUS_INVALID_PARAMETER;
+        FILE_COMPLETION_INFORMATION info;
+        memcpy(&info, buffer, sizeof(info));
+        NTSTATUS status = wani_reference(info.CompletionPort, WANI_OBJECT_PORT, IO_COMPLETION_MODIFY_STATE, &state->port);
+        if (!status) state->key = info.CompletionKey;
+        return io->Status = status;
+    }
     if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE)
         return io->Status = wani_pipe_set(handles[pipe_slot].object->id, kind, buffer, length);
     if (stream_slot(handle) == 0) {
@@ -3554,29 +3610,30 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     return io->Status = (NTSTATUS)wani_io_seek(handles[slot].id, value.QuadPart);
 }
 
-static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, NTSTATUS completion)
+static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, IO_STATUS_BLOCK* request, BOOL current)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!result) return STATUS_ACCESS_VIOLATION;
-    if (find_file_handle(handle) == ARRAYSIZE(handles) && !find_stream(handle)) {
+    const unsigned slot = find_handle(handle);
+    WaniAsync* state = slot < ARRAYSIZE(handles) ? async_state(&handles[slot]) : NULL;
+    if (!state && find_file_handle(handle) == ARRAYSIZE(handles) && !find_stream(handle)) {
         if (handle == NtCurrentProcess() || find_handle(handle) < ARRAYSIZE(handles))
             return STATUS_OBJECT_TYPE_MISMATCH;
         return STATUS_INVALID_HANDLE;
     }
-    // Each guest I/O operation completes before execution returns to the caller.
+    BOOL matched = state && wani_cancel(state, request, current ? GetCurrentThreadId() : 0);
     result->Information = 0;
-    return result->Status = completion;
+    return result->Status = current || matched ? STATUS_SUCCESS : STATUS_NOT_FOUND;
 }
 
 NTSTATUS WINAPI NtCancelIoFile(HANDLE handle, IO_STATUS_BLOCK* result)
 {
-    return cancel_file_io(handle, result, STATUS_SUCCESS);
+    return cancel_file_io(handle, result, NULL, TRUE);
 }
 
 NTSTATUS WINAPI NtCancelIoFileEx(HANDLE handle, IO_STATUS_BLOCK* request, IO_STATUS_BLOCK* result)
 {
-    (void)request;
-    return cancel_file_io(handle, result, STATUS_NOT_FOUND);
+    return cancel_file_io(handle, result, request, FALSE);
 }
 
 NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
@@ -3614,13 +3671,17 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    /* The controls below complete inline and do not use the caller's context. */
-    (void)context;
-    if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
     const unsigned pipe_slot = find_handle(handle);
+    if (code == FSCTL_PIPE_LISTEN && pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object &&
+        async_state(&handles[pipe_slot]) && !input_length) {
+        GuestObject* pipe = handles[pipe_slot].object;
+        return wani_submit(&pipe->async, pipe->id, TRUE, AsyncListen, event, apc, context, io, NULL, 0, 0, FALSE);
+    }
+    if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
     if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
         if (input_length) return io->Status = STATUS_NOT_SUPPORTED;
         GuestObject* object = handles[pipe_slot].object;
+        if (code == FSCTL_PIPE_DISCONNECT && object->async.pending) wani_cancel(&object->async, NULL, 0);
         ++object->references;
         RtlLeaveCriticalSection(lock);
         lock = NULL;
@@ -3866,11 +3927,29 @@ NTSTATUS wani_query_volume_attributes(HANDLE handle, void* volume, ULONG volume_
 static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key, BOOL writing)
 {
+    if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     GuestObject* pipe = NULL;
     {
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         const unsigned slot = find_handle(handle);
+        WaniAsync* state = slot < ARRAYSIZE(handles) ? async_state(&handles[slot]) : NULL;
+        if (state) {
+            const GuestHandle* entry = &handles[slot];
+            const ACCESS_MASK access = entry->file ? entry->file->access : entry->access;
+            if (!(access & (writing ? FILE_WRITE_DATA | FILE_APPEND_DATA : FILE_READ_DATA))) return STATUS_ACCESS_DENIED;
+            if (key) return STATUS_NOT_SUPPORTED;
+            const BOOL append = entry->file && writing && (!(access & FILE_WRITE_DATA) ||
+                (offset && offset->QuadPart == -1));
+            uint64_t at = 0;
+            if (entry->file && !append) {
+                if (!offset || offset->QuadPart < 0 || offset->QuadPart > INT64_MAX - length)
+                    return STATUS_INVALID_PARAMETER;
+                at = offset->QuadPart;
+            }
+            return wani_submit(state, entry->file ? entry->id : entry->object->id, !entry->file,
+                writing ? AsyncWrite : AsyncRead, event, apc, context, io, buffer, length, at, append);
+        }
         if (slot < ARRAYSIZE(handles) && handles[slot].object && handles[slot].object->type == WANI_OBJECT_PIPE) {
             if (event || apc || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
             if (!(handles[slot].access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
@@ -3956,14 +4035,24 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
     } while (io->Information < length);
     return io->Status = status;
 }
+void wani_count_io(BOOL writing, ULONG_PTR bytes)
+{
+    if (writing) {
+        ++process_io.WriteOperationCount;
+        process_io.WriteTransferCount += bytes;
+    } else {
+        ++process_io.ReadOperationCount;
+        process_io.ReadTransferCount += bytes;
+    }
+}
+
 NTSTATUS WINAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
-    if (length && (!status || status == STATUS_END_OF_FILE || io->Information)) {
+    if (length && status != STATUS_PENDING && (!status || status == STATUS_END_OF_FILE || (io && io->Information))) {
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        ++process_io.ReadOperationCount;
-        process_io.ReadTransferCount += io->Information;
+        wani_count_io(FALSE, io->Information);
     }
     return status;
 }
@@ -3971,10 +4060,9 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
     IO_STATUS_BLOCK* io, const void* buffer, ULONG length, LARGE_INTEGER* offset, ULONG* key)
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
-    if (length && (!status || io->Information)) {
+    if (length && status != STATUS_PENDING && (!status || (io && io->Information))) {
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        ++process_io.WriteOperationCount;
-        process_io.WriteTransferCount += io->Information;
+        wani_count_io(TRUE, io->Information);
     }
     return status;
 }
@@ -4054,10 +4142,30 @@ NTSTATUS WINAPI NtUnlockFile(HANDLE handle, IO_STATUS_BLOCK* io, LARGE_INTEGER* 
     return file_lock(handle, io, offset, length, key, WANI_UNLOCK);
 }
 
+NTSTATUS wani_wait_target(HANDLE handle, uint32_t* id)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &handles[slot];
+    if (!((entry->file ? entry->file->access : entry->access) & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
+    *id = 0;
+    if (entry->file || async_state(entry)) return STATUS_SUCCESS;
+    if (!entry->object) return STATUS_OBJECT_TYPE_MISMATCH;
+    switch (entry->object->type) {
+    case WANI_OBJECT_EVENT: case WANI_OBJECT_MUTANT: case WANI_OBJECT_TIMER: case WANI_OBJECT_SEMAPHORE:
+        *id = entry->object->id;
+        return STATUS_SUCCESS;
+    case WANI_OBJECT_THREAD: case WANI_OBJECT_CHILD_THREAD: case WANI_OBJECT_CHILD_PROCESS:
+        return STATUS_SUCCESS;
+    default: return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+}
+
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
+    if (alertable) return NtWaitForMultipleObjects(1, &handle, WaitAny, TRUE, timeout);
     if (wani_is_child(handle, FALSE) || wani_is_child(handle, TRUE)) {
-        if (alertable) return STATUS_NOT_SUPPORTED;
         return wani_child_wait(handle, wani_is_child(handle, TRUE), timeout);
     }
     uint32_t thread;
@@ -4074,27 +4182,35 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             thread = entry->object->id;
         } else if (entry->object && entry->object->type == WANI_OBJECT_MUTANT) {
-            if (alertable) return STATUS_NOT_SUPPORTED;
             if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             RtlLeaveCriticalSection(lock);
             lock = NULL;
             return wait_mutant(handle, timeout);
         } else if (entry->object && (entry->object->type == WANI_OBJECT_EVENT ||
                    entry->object->type == WANI_OBJECT_SEMAPHORE || entry->object->type == WANI_OBJECT_TIMER)) {
-            if (alertable) return STATUS_NOT_SUPPORTED;
             if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             RtlLeaveCriticalSection(lock);
             lock = NULL;
             return wani_event_wait_handle(handle, timeout);
         } else {
             const GuestOpenFile* file = entry->file;
-            if (!file) return STATUS_NOT_SUPPORTED;
-            if (!(file->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
-            /* File and directory operations finish before control returns to the guest. */
+            WaniAsync* state = async_state(entry);
+            if (!file && !state) return STATUS_NOT_SUPPORTED;
+            if (!((file ? file->access : entry->access) & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
+            if (state && state->pending) {
+                LARGE_INTEGER deadline = wani_deadline(timeout);
+                do {
+                    RtlLeaveCriticalSection(lock);
+                    lock = NULL;
+                    NTSTATUS status = wani_wait_slice(deadline);
+                    if (status) return status;
+                    lock = lock_handles();
+                    if (slot != find_handle(handle)) return STATUS_INVALID_HANDLE;
+                } while (state->pending);
+            }
             return STATUS_SUCCESS;
         }
     }
-    if (alertable) return STATUS_NOT_SUPPORTED;
     return (NTSTATUS)wani_thread_wait(thread, timeout != NULL, timeout ? timeout->QuadPart : 0);
 }
 

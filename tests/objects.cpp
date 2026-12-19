@@ -111,9 +111,9 @@ static void completion_checks()
     require(!child.inherit_from(owner, {event}).status, "Cannot inherit wait target");
 
     // The completion follows a 20-byte header without alignment padding.
-    auto post = [&](unsigned id, unsigned target) {
+    auto post = [&](unsigned id, unsigned target, unsigned flags = 0) {
         wani_object_request header{target ? WANI_PACKET_ASSOCIATE : WANI_PORT_POST,
-            target ? packet : port, 1, target ? port : 0, sizeof(wani_completion)};
+            target ? packet : port, 1, target ? port : flags, sizeof(wani_completion)};
         wani_completion entry{id, 0, 0, 0, target};
         unsigned char wire[sizeof(header) + sizeof(entry)];
         std::memcpy(wire, &header, sizeof(header));
@@ -121,7 +121,11 @@ static void completion_checks()
         return owner.request(wire, sizeof(wire), state).status;
     };
     require(!post(255, event) && !state.flags, "Cannot reserve queue space");
-    for (unsigned i = 0; i < 255; ++i) require(!post(i, 0), "Premature queue overflow");
+    require(post(0, 0, WANI_POST_COMMIT), "I/O consumed a wait reservation");
+    require(!request(owner, WANI_PORT_POST, port, 1, WANI_POST_RESERVE, {}, state).status, "Cannot reserve I/O");
+    for (unsigned i = 0; i < 254; ++i) require(!post(i, 0), "Premature queue overflow");
+    require(post(254, 0) == WANI_STATUS_QUOTA_EXCEEDED, "Post took I/O capacity");
+    require(!post(254, 0, WANI_POST_COMMIT), "Cannot commit reserved I/O");
     require(post(256, 0) == WANI_STATUS_QUOTA_EXCEEDED, "Post took reserved queue space");
     require(!request(child, WANI_EVENT_SET, event, 1, 0, {}, state).status, "Cannot signal wait target");
     require(!request(owner, WANI_EVENT_QUERY, event, 1, 0, {}, state).status && !state.count,

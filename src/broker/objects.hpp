@@ -17,7 +17,7 @@ class ObjectGroup {
     enum class Kind { mutant, event, semaphore, port, packet, timer, section };
     struct Queue {
         std::deque<wani_completion> items;
-        unsigned reserved = 0;
+        unsigned reserved = 0, io_reserved = 0;
     };
     struct Object {
         Kind kind = Kind::mutant;

@@ -65,7 +65,15 @@ typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
     WaniObjectCreate create, const void* context, uint32_t* id, HANDLE* result);
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id);
+struct WaniApc* wani_io_apc(PIO_APC_ROUTINE, void*, IO_STATUS_BLOCK*);
+void wani_apc_ready(struct WaniApc*);
+void wani_apc_discard(struct WaniApc*);
+BOOL wani_dispatch_apcs(void);
+void wani_apc_detach(void);
+LARGE_INTEGER wani_deadline(const LARGE_INTEGER*);
+NTSTATUS wani_wait_slice(LARGE_INTEGER);
 void wani_abandon_thread_objects(uint32_t thread);
+NTSTATUS wani_wait_target(HANDLE, uint32_t*);
 NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout);
 NTSTATUS wani_debug_close(uint32_t id);
 BOOL wani_debug_exception(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments);

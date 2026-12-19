@@ -787,6 +787,45 @@ static int check_output_lifecycle(void)
     return 0;
 }
 
+#ifdef __wasm__
+static DWORD completed_on;
+static void CALLBACK read_complete(DWORD error, DWORD bytes, OVERLAPPED* op)
+{
+    if (!error && bytes == 3 && op->Offset == 2) completed_on = GetCurrentThreadId();
+}
+
+static int async_file(void)
+{
+    HANDLE file = CreateFileW(L"output/async.bin", GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+        FILE_FLAG_OVERLAPPED | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    OVERLAPPED op = {.Offset = 2, .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL)};
+    CHECK(op.hEvent && !WriteFile(file, "ABC", 3, NULL, &op) && GetLastError() == ERROR_IO_PENDING);
+    DWORD bytes;
+    CHECK(GetOverlappedResultEx(file, &op, &bytes, 3000, FALSE) && bytes == 3);
+    LARGE_INTEGER zero = {0}, position;
+    CHECK(SetFilePointerEx(file, zero, &position, FILE_CURRENT) && !position.QuadPart);
+    char data[3] = {0};
+    CHECK(ReadFileEx(file, data, 3, &op, read_complete));
+    CHECK(SleepEx(3000, TRUE) == WAIT_IO_COMPLETION && completed_on == GetCurrentThreadId());
+    CHECK(!memcmp(data, "ABC", 3));
+    HANDLE port = CreateIoCompletionPort(file, NULL, 123, 0);
+    CHECK(port);
+    CHECK(!ReadFile(file, data, 3, NULL, &op) && GetLastError() == ERROR_IO_PENDING);
+    OVERLAPPED* item;
+    ULONG_PTR key;
+    CHECK(GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
+    CHECK(bytes == 3 && item == &op && key == 123);
+    op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent | 1);
+    CHECK(!ReadFile(file, data, 3, NULL, &op) && GetLastError() == ERROR_IO_PENDING);
+    op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent & ~(ULONG_PTR)1);
+    CHECK(GetOverlappedResultEx(file, &op, &bytes, 3000, FALSE) && bytes == 3);
+    CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 0) && !item);
+    CHECK(CloseHandle(file) && CloseHandle(op.hEvent) && CloseHandle(port));
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'q') {
@@ -794,6 +833,10 @@ int main(int argc, char** argv)
         CHECK(GetLastError() == ERROR_NOT_ENOUGH_QUOTA);
         return 0;
     }
+#ifdef __wasm__
+    const int async_error = async_file();
+    if (async_error) return async_error;
+#endif
     const int reopen_error = check_reopen_file();
     if (reopen_error) return reopen_error;
     const int timestamp_error = check_timestamp_suppression();

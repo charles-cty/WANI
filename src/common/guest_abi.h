@@ -205,6 +205,10 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_PACKET_CREATE 21u
 #define WANI_TIMER_CREATE 22u
 #define WANI_PORT_POST 23u
+/* Flags for asynchronous I/O. Reserve a slot before returning STATUS_PENDING. */
+#define WANI_POST_RESERVE 1u
+#define WANI_POST_COMMIT 2u
+#define WANI_POST_RELEASE 3u
 #define WANI_PORT_REMOVE 24u
 #define WANI_PORT_QUERY 25u
 #define WANI_PACKET_ASSOCIATE 26u

@@ -292,7 +292,22 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
     auto& object = *found->second.object;
     const auto expected = op <= WANI_PORT_QUERY ? Kind::port : op <= WANI_PACKET_CANCEL ? Kind::packet : Kind::timer;
     if (object.kind != expected) return mismatch;
-    if (op != WANI_PACKET_ASSOCIATE && op != WANI_PACKET_CANCEL && request.flags) return invalid;
+    if (op == WANI_PORT_POST && request.flags) {
+        auto& queue = *object.queue;
+        if (request.flags == WANI_POST_RESERVE && !request.name_bytes) {
+            if (queue.items.size() + queue.reserved >= capacity) return {WANI_STATUS_QUOTA_EXCEEDED};
+            ++queue.reserved;
+            ++queue.io_reserved;
+            return {};
+        }
+        if (!queue.io_reserved) return invalid;
+        if (request.flags == WANI_POST_RELEASE && !request.name_bytes) {
+            --queue.io_reserved;
+            --queue.reserved;
+            return {};
+        }
+        if (request.flags != WANI_POST_COMMIT) return invalid;
+    } else if (op != WANI_PACKET_ASSOCIATE && op != WANI_PACKET_CANCEL && request.flags) return invalid;
     if (op == WANI_TIMER_SET) {
         if (request.name_bytes != sizeof(wani_timer_setting)) return invalid;
         wani_timer_setting setting;
@@ -316,7 +331,10 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
         std::memcpy(&item, payload, sizeof(item));
         if (op == WANI_PORT_POST) {
             if (item.packet) return invalid;
-            if (object.queue->items.size() + object.queue->reserved >= capacity) return {WANI_STATUS_QUOTA_EXCEEDED};
+            if (request.flags == WANI_POST_COMMIT) {
+                --object.queue->io_reserved;
+                --object.queue->reserved;
+            } else if (object.queue->items.size() + object.queue->reserved >= capacity) return {WANI_STATUS_QUOTA_EXCEEDED};
             object.queue->items.push_back(item);
             return {};
         }

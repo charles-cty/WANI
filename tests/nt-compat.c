@@ -402,6 +402,68 @@ static int cancellation(void)
     return 0;
 }
 
+static DWORD apc_thread;
+static void CALLBACK record_apc(ULONG_PTR value)
+{
+    apc_thread = GetCurrentThreadId() + value;
+}
+
+static DWORD WINAPI empty_thread(void* arg) { (void)arg; return 0; }
+
+static int mixed_wait(void)
+{
+    HANDLE pair[] = {CreateThread(NULL, 0, empty_thread, NULL, CREATE_SUSPENDED, NULL),
+        CreateEventW(NULL, FALSE, TRUE, NULL)};
+    CHECK(pair[0] && pair[1]);
+    CHECK(WaitForMultipleObjects(2, pair, TRUE, 0) == WAIT_TIMEOUT);
+    CHECK(WaitForMultipleObjects(2, pair, FALSE, 0) == WAIT_OBJECT_0 + 1);
+    CHECK(QueueUserAPC(record_apc, GetCurrentThread(), 1));
+    CHECK(WaitForSingleObjectEx(pair[1], 1000, TRUE) == WAIT_IO_COMPLETION);
+    CHECK(apc_thread == GetCurrentThreadId() + 1);
+    CHECK(ResumeThread(pair[0]) == 1 && SetEvent(pair[1]));
+    CHECK(WaitForMultipleObjects(2, pair, TRUE, 3000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(pair[1], 0) == WAIT_TIMEOUT);
+    CHECK(CloseHandle(pair[0]) && CloseHandle(pair[1]));
+    return 0;
+}
+
+static int async_pipe(void)
+{
+    const WCHAR* name = L"\\\\.\\pipe\\async";
+    HANDLE server = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        PIPE_TYPE_BYTE, 1, 64, 64, 0, NULL);
+    CHECK(server != INVALID_HANDLE_VALUE);
+    OVERLAPPED first = {.hEvent = CreateEventW(NULL, TRUE, TRUE, NULL)}, second = {0};
+    CHECK(first.hEvent && !ConnectNamedPipe(server, &first) && GetLastError() == ERROR_IO_PENDING);
+    HANDLE client = CreateFileW(name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    CHECK(client != INVALID_HANDLE_VALUE);
+    DWORD bytes;
+    CHECK(GetOverlappedResultEx(server, &first, &bytes, 3000, FALSE));
+    HANDLE port = CreateIoCompletionPort(server, NULL, 77, 0);
+    CHECK(port && !CreateIoCompletionPort(server, port, 0, 0));
+    BYTE data[2] = {0};
+    CHECK(!ReadFile(server, data, 1, NULL, &first) && GetLastError() == ERROR_IO_PENDING);
+    CHECK(!ReadFile(server, data + 1, 1, NULL, &second) && GetLastError() == ERROR_IO_PENDING);
+    CHECK(WaitForSingleObject(first.hEvent, 0) == WAIT_TIMEOUT && WaitForSingleObject(server, 0) == WAIT_TIMEOUT);
+    CHECK(CancelIoEx(server, &second));
+    ULONG_PTR key;
+    OVERLAPPED* item;
+    CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
+    CHECK(GetLastError() == ERROR_OPERATION_ABORTED && item == &second && key == 77 && !bytes);
+    OVERLAPPED write = {0};
+    CHECK(!WriteFile(client, "Q", 1, NULL, &write) && GetLastError() == ERROR_IO_PENDING);
+    CHECK(GetOverlappedResultEx(client, &write, &bytes, 3000, FALSE) && bytes == 1);
+    CHECK(GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
+    CHECK(item == &first && bytes == 1 && key == 77 && data[0] == 'Q');
+    CHECK(GetOverlappedResult(server, &first, &bytes, FALSE) && bytes == 1);
+    CHECK(!ReadFile(server, data, 1, NULL, &first) && GetLastError() == ERROR_IO_PENDING);
+    CHECK(CloseHandle(server));
+    CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000) &&
+        GetLastError() == ERROR_OPERATION_ABORTED && item == &first);
+    CHECK(CloseHandle(client) && CloseHandle(port) && CloseHandle(first.hEvent));
+    return 0;
+}
+
 static int port_boundary(void)
 {
     HANDLE port = (HANDLE)123;
@@ -419,6 +481,8 @@ static int port_boundary(void)
 int main(void)
 {
     int status = named_sections();
+    if (!status) status = mixed_wait();
+    if (!status) status = async_pipe();
     if (!status) status = port_boundary();
     if (!status) status = registry_watch();
     if (!status) status = cancellation();

@@ -46,9 +46,9 @@ work. The interfaces use the existing `wani_v6` imports.
 | `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Events, semaphores, timers and mutants share the wait path. WaitAny consumes only the selected object. WaitAll checks the complete set before it consumes any object. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
 | `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
-| `NtTestAlert` | Return success with no pending alert. Guest APC delivery and alertable object waits are unavailable. |
+| `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. |
 | `NtCancelSynchronousIoFile` | Match a pending standard input read or pipe transfer by thread and optional I/O status block. No match returns `STATUS_NOT_FOUND`. |
-| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. File association and asynchronous file completion are unavailable. |
+| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. File handles and overlapped pipes can reserve this queue and post one completion record when the request finishes. |
 | `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The broker checks deadlines during object requests. The clock has millisecond resolution. |
 | `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a one-shot wait on an event, semaphore or timer under the broker lock. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
 | `NtCreateWorkerFactory`, `NtSetInformationWorkerFactory`, `NtReleaseWorkerFactoryWorker`, `NtWorkerFactoryWorkerReady`, `NtWaitForWorkViaWorkerFactory` | Each factory retains a completion port and starts guest threads. A worker reports readiness before each batch. Close interrupts pending waits. The guest permits eight factories with up to eight workers each, subject to thread and fuel limits. |
@@ -60,6 +60,32 @@ deferred work, and APC returns need additional contracts. The Win32 thread
 pool timer APIs use a separate limit of eight timers. Each timer serializes
 callbacks on one guest thread. Disarm stops future dispatch. Wait drains
 a running callback. Close requests shutdown.
+
+
+### Asynchronous I/O subsystem
+
+`guest/async.c` uses one guest worker for up to 128 outstanding requests.
+Open an ordinary file or named pipe with `FILE_FLAG_OVERLAPPED`. Keep the
+buffer and `OVERLAPPED` alive until completion. Use a distinct record for
+each operation. The worker transfers one chunk per request per pass.
+It releases the handle lock between passes. A pending pipe read can share
+the worker with a write. Disk transfers use the broker's synchronous calls
+at explicit offsets. A slow disk operation can delay other requests.
+
+`NtSetInformationFile(FileCompletionInformation)` binds an idle asynchronous
+open to one IOCP. Duplicates share the association. Each accepted request
+with a completion context reserves one queue slot unless bit zero of the
+event handle is set. Completion publishes the status and byte count before
+it signals the event or posts the packet. APC completion requires an
+unassociated handle. `ReadFileEx` and `WriteFileEx` queue the callback
+for the issuing thread. A normal APC runs in `NtTestAlert` or an alertable
+wait. The guest allows 256 queued and reserved APCs.
+
+`NtCancelIoFile` selects requests from the calling thread.
+`NtCancelIoFileEx` selects all threads and can match one status block.
+The final close cancels outstanding requests. Cancellation preserves the
+byte count of completed chunks. `NtCancelSynchronousIoFile` applies only
+to blocking input and synchronous pipe operations.
 
 ## Native trace boundaries
 
@@ -108,7 +134,7 @@ imports and guest tests separately before attributing a call to an application.
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in nonalertable mode |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in normal or alertable mode |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
@@ -211,10 +237,14 @@ current position. Zero-byte transfers preserve it. Reads can return a short
 count. A subsequent read at EOF returns `STATUS_END_OF_FILE`.
 Negative offsets are rejected except for the documented position and append
 sentinels. The guest serializes the end-of-file lookup and write for an append.
-Writable opens preserve the requested read, write and delete sharing. For ordinary file transfers, the guest
-writes the completion status and byte count to `IO_STATUS_BLOCK` before
-returning. It ignores the completion context. Event and APC completion,
-completion ports, and keyed I/O are unsupported.
+Writable opens preserve the requested read, write and delete sharing. For synchronous
+file transfers, the guest writes the completion status and byte count before
+returning. An overlapped file or pipe request returns `STATUS_PENDING`,
+completes on a supplied event, and can post one record to an associated I/O
+completion port. A supplied I/O APC runs when the initiating thread enters an
+alertable wait. The request queue limits each guest to 128 pending operations
+and the completion port to 256 queued or reserved records. Keyed I/O remains
+unsupported.
 
 `NtCopyFileChunk` takes explicit source and destination offsets. A destination
 offset of `-1` selects EOF. A nonempty copy at or beyond source EOF returns
@@ -229,12 +259,12 @@ Disk stdin accepts explicit-offset reads and read-only or copy-on-write
 section creation.
 
 The guest treats synchronous file and directory handles as signaled because
-their operations complete before control returns to the caller. The wait uses
-guest handle state and completes regardless of the timeout or alertable flag.
-For thread handles, a zero timeout polls, a null timeout waits indefinitely,
-and a nonzero timeout specifies an NT interval or deadline. The handle must
-grant `SYNCHRONIZE`. An alertable
-thread wait returns `STATUS_NOT_SUPPORTED`.
+their operations complete before control returns to the caller. Overlapped
+handles remain unsignaled while a request is pending. Alertable waits dispatch
+APCs for the current guest thread and return `STATUS_USER_APC`. For thread
+handles, a zero timeout polls, a null timeout waits indefinitely, and a
+nonzero timeout specifies an NT interval or deadline. The handle must grant
+`SYNCHRONIZE`.
 
 The supported filesystem controls also write their status and byte count
 before returning and accept an unused completion context. The caller must
@@ -450,7 +480,7 @@ command line, environment and current directory. Normalized and relative
 process parameter strings are accepted. The client-ID attribute returns the
 child identities. The initial thread can start suspended, and `NtResumeThread`
 releases it before the first guest instruction. Process and initial-thread
-handles support basic queries and nonalertable completion waits.
+handles support basic queries and completion waits.
 `NtTerminateProcess` also accepts a child handle with termination access.
 Completion is separate from exit code 259.
 
@@ -506,9 +536,9 @@ and `NtClearEvent` use family-owned manual-reset and auto-reset events.
 Signals survive duplicated or inherited handles. `NtWaitForMultipleObjects`
 supports WaitAny and atomic WaitAll for events, semaphores, timers and mutants, with polling,
 finite deadlines and indefinite waits. A failed WaitAll consumes no signals.
-Alertable waits and thread/process mixtures require additional support.
+Mixed waits also accept threads, child processes and file handles. An alertable wait can dispatch guest APCs.
 
-Guest named pipes support synchronous byte-stream and message connections with independent
+Guest named pipes support synchronous and overlapped byte-stream and message connections with independent
 inbound and outbound buffers, each at most 65,536 bytes. Their names use the
 guest `\\.\pipe\` namespace and do not resolve to host pipe names. Clients open
 through CreateFile; servers use NtCreateNamedPipeFile or CreateNamedPipe.
@@ -520,7 +550,7 @@ retain their message boundaries, including messages larger than the buffer.
 Peek reports the first message length and the queued message count.
 Pending transfers retain their connection generation. Disconnect cancels old
 operations before a later connection can use their buffered state.
-APCs and overlapped I/O return explicit unsupported results. Connections can
+Overlapped pipe requests use the shared asynchronous I/O subsystem. Connections can
 cross workers within one process family. Pipe buffers reside in the broker.
 Blocking writes complete the requested byte count as readers free buffer space.
 Nonblocking buffered writes complete the request when it fits and report zero
@@ -675,9 +705,7 @@ changes while it reads the clock.
 [Windows shared clock data](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data)
 
 `NtDelayExecution` accepts NT relative intervals and absolute UTC deadlines.
-A null interval waits until the session deadline. The worker uses a native
-nonalertable wait. The guest has no APC queue, so `SleepEx` has no APC
-completion path.
+A null interval waits until the session deadline. An alertable delay checks the guest APC queue between one-millisecond waits.
 
 The clock adjustment query accepts the 12-byte standard layout and the
 24-byte precise layout. Other lengths report an NT length mismatch.
@@ -892,5 +920,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry APCs, access to other processes, networking, and GUI require review of their resource and authority models |

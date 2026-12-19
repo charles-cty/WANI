@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "wine-host.h"
+#include "async.h"
 #include "winioctl.h"
 
 BOOL wani_pipe_name(const UNICODE_STRING* name)
@@ -35,7 +35,7 @@ static NTSTATUS validate_pipe(OBJECT_ATTRIBUTES* attributes, ULONG options)
     if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT) ||
         options & ~(FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE)) return STATUS_NOT_SUPPORTED;
-    return options & FILE_SYNCHRONOUS_IO_NONALERT ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
 }
 
 static ACCESS_MASK normalize_access(ACCESS_MASK access)
@@ -61,7 +61,7 @@ NTSTATUS WINAPI NtCreateNamedPipeFile(HANDLE* result, ULONG access, OBJECT_ATTRI
     const PipeCreate create = {attributes, {WANI_PIPE_CREATE, 0, GetCurrentThreadId(),
         (type ? WANI_PIPE_MESSAGE : 0) | (read_mode ? WANI_PIPE_READ_MESSAGE : 0) |
         (completion ? WANI_PIPE_NOWAIT : 0), access, sharing, maximum, inbound, outbound, 0, 0}};
-    status = wani_create_object(WANI_OBJECT_PIPE, 0, access, attributes->Attributes, create_endpoint, &create, NULL, result);
+    status = wani_create_object(WANI_OBJECT_PIPE, !(options & FILE_SYNCHRONOUS_IO_NONALERT), access, attributes->Attributes, create_endpoint, &create, NULL, result);
     if (!status) io->Information = FILE_CREATED;
     return io->Status = status;
 }
@@ -76,7 +76,7 @@ NTSTATUS wani_pipe_open(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* a
     if (disposition != FILE_OPEN) return io->Status = STATUS_NOT_SUPPORTED;
     access = normalize_access(access);
     const PipeCreate create = {attributes, {WANI_PIPE_OPEN, 0, GetCurrentThreadId(), 0, access, 0, 0, 0, 0, 0, 0}};
-    status = wani_create_object(WANI_OBJECT_PIPE, 0, access, attributes->Attributes, create_endpoint, &create, NULL, result);
+    status = wani_create_object(WANI_OBJECT_PIPE, !(options & FILE_SYNCHRONOUS_IO_NONALERT), access, attributes->Attributes, create_endpoint, &create, NULL, result);
     if (!status) io->Information = FILE_OPENED;
     return io->Status = status;
 }
@@ -99,38 +99,56 @@ NTSTATUS wani_pipe_close(uint32_t id)
     return pipe_operation(id, WANI_PIPE_CLOSE, 0, NULL, 0, &result);
 }
 
+NTSTATUS wani_pipe_listen(uint32_t id)
+{
+    wani_pipe_result result;
+    return pipe_operation(id, WANI_PIPE_LISTEN, 0, NULL, 0, &result);
+}
+
+void wani_pipe_abort(uint32_t id, DWORD thread)
+{
+    const wani_pipe_request request = {.operation = WANI_PIPE_ABORT_WRITE, .object = id, .thread = thread};
+    wani_pipe_result result;
+    wani_pipe_service(&request, sizeof(request), NULL, 0, &result);
+}
+
+/* A single poll lets a blocked writer share the worker with its reader. */
+NTSTATUS wani_pipe_step(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual, DWORD thread)
+{
+    const ULONG limit = WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_request);
+    const ULONG count = min(bytes - *actual, limit);
+    const wani_pipe_request request = {.operation = writing ? WANI_PIPE_WRITE : WANI_PIPE_READ,
+        .object = id, .thread = thread, .flags = writing && bytes - *actual > count ? 8u : 0u,
+        .length = count, .cursor = *actual};
+    const ULONG size = sizeof(request) + (writing ? count : 0);
+    BYTE* data = RtlAllocateHeap(GetProcessHeap(), 0, size);
+    if (!data) return STATUS_NO_MEMORY;
+    memcpy(data, &request, sizeof(request));
+    if (writing && count) memcpy(data + sizeof(request), (BYTE*)buffer + *actual, count);
+    wani_pipe_result result = {0};
+    NTSTATUS status = (NTSTATUS)wani_pipe_service(data, size,
+        writing ? NULL : (BYTE*)buffer + *actual, writing ? 0 : count, &result);
+    RtlFreeHeap(GetProcessHeap(), 0, data);
+    *actual += result.bytes;
+    if (!writing && status == STATUS_PENDING && *actual == bytes) return STATUS_SUCCESS;
+    if (writing && !status && result.bytes && *actual < bytes) return STATUS_PENDING;
+    return status;
+}
+
 NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual)
 {
     *actual = 0;
-    const ULONG limit = WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_request);
-    unsigned char* data = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(wani_pipe_request) + (writing ? min(bytes, limit) : 0));
-    if (!data) return STATUS_NO_MEMORY;
-    NTSTATUS status;
-    do {
-        const ULONG count = min(bytes - *actual, limit);
-        const wani_pipe_request request = {.operation = writing ? WANI_PIPE_WRITE : WANI_PIPE_READ,
-            .object = id, .thread = GetCurrentThreadId(), .flags = writing && bytes - *actual > count ? 8u : 0u,
-            .length = count, .cursor = *actual};
-        memcpy(data, &request, sizeof(request));
-        if (writing && count) memcpy(data + sizeof(request), (unsigned char*)buffer + *actual, count);
-        wani_pipe_result result;
-        status = (NTSTATUS)wani_pipe_service(data, sizeof(request) + (writing ? count : 0),
-            writing ? NULL : (unsigned char*)buffer + *actual, writing ? 0 : count, &result);
-        *actual += result.bytes;
-        if (status == STATUS_PENDING) {
-            if (wani_io_cancelled()) {
-                if (writing) pipe_operation(id, WANI_PIPE_ABORT_WRITE, 0, NULL, 0, &result);
-                status = STATUS_CANCELLED;
-                break;
-            }
-            if (!writing && *actual == bytes) { status = STATUS_SUCCESS; break; }
-            const LARGE_INTEGER delay = {.QuadPart = -10000};
-            const NTSTATUS waited = NtDelayExecution(FALSE, &delay);
-            if (waited) { status = waited; break; }
-        } else if (!writing || !result.bytes || *actual == bytes) break;
-    } while (status == STATUS_PENDING || !status);
-    RtlFreeHeap(GetProcessHeap(), 0, data);
-    return status;
+    const DWORD thread = GetCurrentThreadId();
+    for (;;) {
+        NTSTATUS status = wani_pipe_step(id, writing, buffer, bytes, actual, thread);
+        if (status != STATUS_PENDING) return status;
+        const LARGE_INTEGER delay = {.QuadPart = -10000};
+        status = wani_io_cancelled() ? STATUS_CANCELLED : NtDelayExecution(FALSE, &delay);
+        if (status) {
+            if (writing) wani_pipe_abort(id, thread);
+            return status;
+        }
+    }
 }
 
 NTSTATUS wani_pipe_control(uint32_t id, ULONG code, void* output, ULONG bytes, ULONG_PTR* actual)

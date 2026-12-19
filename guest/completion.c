@@ -11,6 +11,12 @@ static NTSTATUS call_object(ULONG op, ULONG id, ULONG flags, const void* payload
     return (NTSTATUS)wani_object_service(&request, sizeof(request.header) + size, output);
 }
 
+NTSTATUS wani_io_post(uint32_t id, ULONG action, const wani_completion* item)
+{
+    wani_object_state state;
+    return call_object(WANI_PORT_POST, id, action, item, item ? sizeof(*item) : 0, &state);
+}
+
 static NTSTATUS allocate(const void* data, uint32_t* id)
 {
     const ULONG* args = data;
@@ -66,7 +72,6 @@ NTSTATUS WINAPI NtQueryIoCompletion(HANDLE handle, IO_COMPLETION_INFORMATION_CLA
 NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMATION* entries,
     ULONG capacity, ULONG* returned, LARGE_INTEGER* timeout, BOOLEAN alertable)
 {
-    if (alertable) return STATUS_NOT_SUPPORTED;
     if (!capacity) return STATUS_INVALID_PARAMETER;
     if (!entries || !returned) return STATUS_ACCESS_VIOLATION;
     uint32_t port;
@@ -76,6 +81,7 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMA
     ULONG count = 0;
     *returned = 0;
     while (count < capacity) {
+        if (!count && alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
         wani_completion item;
         status = call_object(WANI_PORT_REMOVE, port, 0, NULL, 0, &item);
         if (!status) {
