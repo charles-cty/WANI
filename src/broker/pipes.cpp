@@ -49,7 +49,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     std::memcpy(&request, data, sizeof(request));
     const auto payload = static_cast<const unsigned char*>(data) + sizeof(request);
     const auto payload_bytes = bytes - sizeof(request);
-    if (!request.thread || request.operation < WANI_PIPE_CREATE || request.operation > WANI_PIPE_CLOSE ||
+    if (!request.thread || request.operation < WANI_PIPE_CREATE || request.operation > WANI_PIPE_ABORT_WRITE ||
         request.length > WANI_MAX_TRANSFER_BYTES || capacity > WANI_MAX_TRANSFER_BYTES - sizeof(result))
         return {WANI_STATUS_INVALID_PARAMETER};
     std::lock_guard<std::mutex> lock(group_->mutex_);
@@ -129,6 +129,11 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
         return {};
     }
     if (!grant.open) return {0xc0000120u};
+    if (request.operation == WANI_PIPE_ABORT_WRITE) {
+        if (payload_bytes || request.flags || request.length || request.cursor) return {WANI_STATUS_INVALID_PARAMETER};
+        finish_pipe_writes(request.thread, endpoint->id);
+        return {};
+    }
     const auto allowed_flags = request.operation == WANI_PIPE_WRITE ? 8u :
         request.operation == WANI_PIPE_SET ? 6u : request.operation == WANI_PIPE_QUERY ? 1u : 0u;
     if (request.flags & ~allowed_flags || (request.operation != WANI_PIPE_WRITE && payload_bytes))

@@ -237,6 +237,7 @@ typedef struct wani_pipe_result { uint32_t object, flags, bytes, reserved; } wan
 #define WANI_PIPE_SET 9u
 #define WANI_PIPE_CANCEL 10u
 #define WANI_PIPE_CLOSE 11u
+#define WANI_PIPE_ABORT_WRITE 12u
 #define WANI_PIPE_MESSAGE 1u
 #define WANI_PIPE_READ_MESSAGE 2u
 #define WANI_PIPE_NOWAIT 4u

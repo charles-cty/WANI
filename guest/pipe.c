@@ -119,7 +119,7 @@ NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes
         *actual += result.bytes;
         if (status == STATUS_PENDING) {
             if (wani_io_cancelled()) {
-                if (writing) wani_pipe_cancel(id);
+                if (writing) pipe_operation(id, WANI_PIPE_ABORT_WRITE, 0, NULL, 0, &result);
                 status = STATUS_CANCELLED;
                 break;
             }
