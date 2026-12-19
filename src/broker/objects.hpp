@@ -13,12 +13,15 @@ namespace wani {
 class ObjectSession;
 class ObjectGroup {
     friend class ObjectSession;
-    struct Mutant {
+    enum class Kind { mutant, event, semaphore };
+    struct Object {
+        Kind kind = Kind::mutant;
+        std::uint32_t count = 0, maximum = 0;
         std::uint32_t id;
         std::u16string name;
         std::uint32_t process = 0, thread = 0, recursion = 0;
         bool abandoned = false;
-        bool event = false, manual = false, signaled = false;
+        bool manual = false, signaled = false;
     };
     struct PipeMessage { std::deque<unsigned char> data; bool complete = false; };
     struct PipeQueue {
@@ -40,8 +43,9 @@ class ObjectGroup {
         bool server, message_mode, nonblocking;
     };
     std::mutex mutex_;
+    std::uint64_t next_luid_ = UINT64_C(0x100000000);
     std::uint32_t next_id_ = 1;
-    std::vector<std::shared_ptr<Mutant>> mutants_;
+    std::vector<std::shared_ptr<Object>> objects_;
     std::vector<std::weak_ptr<Pipe>> pipes_;
 };
 
@@ -58,7 +62,7 @@ public:
     std::size_t size() const { return grants_.size() + pipe_grants_.size(); }
     void handle_limit(std::uint32_t limit) { limit_ = limit; }
 private:
-    struct Grant { std::shared_ptr<ObjectGroup::Mutant> object; unsigned references; };
+    struct Grant { std::shared_ptr<ObjectGroup::Object> object; unsigned references; };
     void abandon(std::uint32_t thread);
     void collect();
     void finish_pipe_writes(std::uint32_t thread = 0, std::uint32_t object = 0);

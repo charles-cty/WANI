@@ -1,22 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 
-typedef struct EventCreate {
+typedef struct SyncCreate {
     const OBJECT_ATTRIBUTES* attributes;
     ULONG operation, flags;
     BOOL existed;
-} EventCreate;
+    wani_semaphore_counts counts;
+} SyncCreate;
 
-static NTSTATUS create_event(const void* context, uint32_t* id)
+static NTSTATUS create_sync(const void* context, uint32_t* id)
 {
-    EventCreate* event = (EventCreate*)context;
+    SyncCreate* event = (SyncCreate*)context;
     const UNICODE_STRING* name = event->attributes ? event->attributes->ObjectName : NULL;
-    const ULONG bytes = name ? name->Length : 0;
+    const ULONG prefix = event->operation == WANI_SEMAPHORE_CREATE ? sizeof(event->counts) : 0;
+    const ULONG bytes = prefix + (name ? name->Length : 0);
+    if (bytes > WANI_MAX_PATH_BYTES) return STATUS_NAME_TOO_LONG;
     unsigned char* data = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(wani_object_request) + bytes);
     if (!data) return STATUS_NO_MEMORY;
     const wani_object_request request = {event->operation, 0, GetCurrentThreadId(), event->flags, bytes};
     memcpy(data, &request, sizeof(request));
-    if (bytes) memcpy(data + sizeof(request), name->Buffer, bytes);
+    if (prefix) memcpy(data + sizeof(request), &event->counts, prefix);
+    if (bytes > prefix) memcpy(data + sizeof(request) + prefix, name->Buffer, bytes - prefix);
     wani_object_state state;
     const NTSTATUS status = (NTSTATUS)wani_object_service(data, sizeof(request) + bytes, &state);
     RtlFreeHeap(GetProcessHeap(), 0, data);
@@ -24,7 +28,7 @@ static NTSTATUS create_event(const void* context, uint32_t* id)
     return status;
 }
 
-static NTSTATUS open_event(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+static NTSTATUS open_sync(BOOL semaphore, LONG count, LONG maximum, HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     EVENT_TYPE type, BOOLEAN initial, BOOL create)
 {
     if (!result) return STATUS_ACCESS_VIOLATION;
@@ -37,28 +41,35 @@ static NTSTATUS open_event(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTR
         if (name && ((name->Length & 1) || (name->Length && !name->Buffer))) return STATUS_INVALID_PARAMETER;
         if (name && name->Length > WANI_MAX_PATH_BYTES) return STATUS_NAME_TOO_LONG;
     }
+    if (semaphore && create && (count < 0 || maximum <= 0 || count > maximum)) return STATUS_INVALID_PARAMETER;
+    /* Both types use bit 0 for query and bit 1 for modification. */
     if (access & GENERIC_ALL) access = (access & ~GENERIC_ALL) | EVENT_ALL_ACCESS;
     if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | STANDARD_RIGHTS_READ | EVENT_QUERY_STATE;
     if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | STANDARD_RIGHTS_WRITE | EVENT_MODIFY_STATE;
     if (access & GENERIC_EXECUTE) access = (access & ~GENERIC_EXECUTE) | STANDARD_RIGHTS_EXECUTE | SYNCHRONIZE;
     if (access & ~EVENT_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     const ULONG flags = attributes ? attributes->Attributes : 0;
-    EventCreate event = {attributes, create ? WANI_EVENT_CREATE : WANI_EVENT_OPEN,
+    SyncCreate event = {attributes, create ? WANI_EVENT_CREATE : WANI_EVENT_OPEN,
         !!(flags & OBJ_CASE_INSENSITIVE) | (create && (flags & OBJ_OPENIF) ? 2u : 0u) |
         (create && initial ? 4u : 0u) | (create && type == NotificationEvent ? 8u : 0u)};
-    const NTSTATUS status = wani_create_object(WANI_OBJECT_EVENT, type, access, flags, create_event, &event, NULL, result);
+    if (semaphore) {
+        event.operation = create ? WANI_SEMAPHORE_CREATE : WANI_SEMAPHORE_OPEN;
+        event.counts = (wani_semaphore_counts){count, maximum};
+        event.flags &= 3;
+    }
+    const NTSTATUS status = wani_create_object(semaphore ? WANI_OBJECT_SEMAPHORE : WANI_OBJECT_EVENT, type, access, flags, create_sync, &event, NULL, result);
     return !status && create && event.existed ? STATUS_OBJECT_NAME_EXISTS : status;
 }
 
 NTSTATUS WINAPI NtCreateEvent(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     EVENT_TYPE type, BOOLEAN initial)
 {
-    return open_event(result, access, attributes, type, initial, TRUE);
+    return open_sync(FALSE, 0, 0, result, access, attributes, type, initial, TRUE);
 }
 
 NTSTATUS WINAPI NtOpenEvent(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
-    return open_event(result, access, attributes, NotificationEvent, FALSE, FALSE);
+    return open_sync(FALSE, 0, 0, result, access, attributes, NotificationEvent, FALSE, FALSE);
 }
 
 static NTSTATUS event_operation(HANDLE handle, ULONG operation, ACCESS_MASK access, wani_object_state* state)
@@ -115,6 +126,8 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
         NTSTATUS status = wani_object_id(handles[i], WANI_OBJECT_EVENT, SYNCHRONIZE, &request.ids[i]);
         if (status == STATUS_OBJECT_TYPE_MISMATCH)
             status = wani_object_id(handles[i], WANI_OBJECT_MUTANT, SYNCHRONIZE, &request.ids[i]);
+        if (status == STATUS_OBJECT_TYPE_MISMATCH)
+            status = wani_object_id(handles[i], WANI_OBJECT_SEMAPHORE, SYNCHRONIZE, &request.ids[i]);
         if (status) return status;
     }
     LARGE_INTEGER deadline = {{0}};
@@ -146,4 +159,75 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
 NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout)
 {
     return NtWaitForMultipleObjects(1, &handle, WaitAny, FALSE, timeout);
+}
+
+NTSTATUS WINAPI NtCreateSemaphore(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    LONG initial, LONG maximum)
+{
+    return open_sync(TRUE, initial, maximum, result, access, attributes, NotificationEvent, FALSE, TRUE);
+}
+
+NTSTATUS WINAPI NtOpenSemaphore(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
+{
+    return open_sync(TRUE, 0, 0, result, access, attributes, NotificationEvent, FALSE, FALSE);
+}
+
+NTSTATUS WINAPI NtReleaseSemaphore(HANDLE handle, LONG count, ULONG* previous)
+{
+    if (count <= 0) return STATUS_INVALID_PARAMETER;
+    uint32_t id;
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_SEMAPHORE, SEMAPHORE_MODIFY_STATE, &id);
+    if (status) return status;
+    const wani_object_request request = {WANI_SEMAPHORE_RELEASE, id, GetCurrentThreadId(), count, 0};
+    wani_object_state state;
+    status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
+    if (!status && previous) *previous = state.count;
+    return status;
+}
+
+NTSTATUS WINAPI NtQuerySemaphore(HANDLE handle, SEMAPHORE_INFORMATION_CLASS kind, void* output,
+    ULONG bytes, ULONG* returned)
+{
+    if (kind != SemaphoreBasicInformation) return STATUS_INVALID_INFO_CLASS;
+    if (returned) *returned = sizeof(SEMAPHORE_BASIC_INFORMATION);
+    if (bytes != sizeof(SEMAPHORE_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!output) return STATUS_ACCESS_VIOLATION;
+    uint32_t id;
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_SEMAPHORE, SEMAPHORE_QUERY_STATE, &id);
+    if (status) return status;
+    const wani_object_request request = {WANI_SEMAPHORE_QUERY, id, GetCurrentThreadId(), 0, 0};
+    wani_object_state state;
+    status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
+    if (!status) {
+        SEMAPHORE_BASIC_INFORMATION info = {state.count, state.flags};
+        memcpy(output, &info, sizeof(info));
+    }
+    return status;
+}
+
+HANDLE WINAPI CreateSemaphoreA(SECURITY_ATTRIBUTES* attributes, LONG initial, LONG maximum, const char* name)
+{
+    UNICODE_STRING wide = {0};
+    if (name && !RtlCreateUnicodeStringFromAsciiz(&wide, name)) {
+        SetLastError(ERROR_NO_UNICODE_TRANSLATION);
+        return NULL;
+    }
+    HANDLE handle = CreateSemaphoreW(attributes, initial, maximum, wide.Buffer);
+    RtlFreeUnicodeString(&wide);
+    return handle;
+}
+
+NTSTATUS WINAPI NtAllocateLocallyUniqueId(LUID* luid)
+{
+    if (!luid) return STATUS_ACCESS_VIOLATION;
+    const wani_object_request request = {WANI_ALLOCATE_LUID, 0, GetCurrentThreadId(), 0, 0};
+    wani_object_state state;
+    NTSTATUS status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
+    if (!status) *luid = (LUID){state.object, (LONG)state.flags};
+    return status;
+}
+
+BOOL WINAPI AllocateLocallyUniqueId(LUID* luid)
+{
+    return set_ntstatus(NtAllocateLocallyUniqueId(luid));
 }

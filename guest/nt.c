@@ -2231,13 +2231,15 @@ RTL_CRITICAL_SECTION* wani_inheritance_lock(void) { return lock_handles(); }
 
 static NTSTATUS pack_handle(const GuestHandle* handle, BOOL standard, unsigned char* output, ULONG* bytes)
 {
-    if (handle->object && (handle->object->type == WANI_OBJECT_MUTANT || handle->object->type == WANI_OBJECT_EVENT ||
+    if (handle->object && (handle->object->type == WANI_OBJECT_MUTANT ||
+        handle->object->type == WANI_OBJECT_SEMAPHORE || handle->object->type == WANI_OBJECT_EVENT ||
         handle->object->type == WANI_OBJECT_PIPE)) {
         if (*bytes > WANI_MAX_TRANSFER_BYTES - sizeof(wani_inherited_record)) return STATUS_NAME_TOO_LONG;
         if (output) {
             const wani_inherited_record record = {.id = handle->id, .object = handle->object->id,
                 .access = handle->access, .flags = OBJ_INHERIT | (handle->flags.ProtectFromClose ? OBJ_PROTECT_CLOSE : 0),
-                .type = handle->object->type == WANI_OBJECT_EVENT ? WANI_INHERITED_EVENT :
+                .type = handle->object->type == WANI_OBJECT_SEMAPHORE ? WANI_INHERITED_SEMAPHORE :
+                    handle->object->type == WANI_OBJECT_EVENT ? WANI_INHERITED_EVENT :
                     handle->object->type == WANI_OBJECT_PIPE ? WANI_INHERITED_PIPE : WANI_INHERITED_MUTANT};
             memcpy(output + *bytes, &record, sizeof(record));
         }
@@ -2345,8 +2347,9 @@ static void initialize_inherited_handles(void)
         GuestHandle* handle = &handles[i];
         *handle = (GuestHandle){.id = record.id, .flags = {
             !!(record.flags & OBJ_INHERIT), !!(record.flags & OBJ_PROTECT_CLOSE)}};
-        if (record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
-            const WaniObjectType type = record.type == WANI_INHERITED_EVENT ? WANI_OBJECT_EVENT :
+        if (record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
+            const WaniObjectType type = record.type == WANI_INHERITED_SEMAPHORE ? WANI_OBJECT_SEMAPHORE :
+                record.type == WANI_INHERITED_EVENT ? WANI_OBJECT_EVENT :
                 record.type == WANI_INHERITED_PIPE ? WANI_OBJECT_PIPE : WANI_OBJECT_MUTANT;
             GuestObject* object = NULL;
             for (unsigned j = 0; j < i; ++j)
@@ -2476,6 +2479,7 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
     case WANI_OBJECT_TOKEN: status = STATUS_SUCCESS; break;
+    case WANI_OBJECT_SEMAPHORE:
     case WANI_OBJECT_EVENT:
     case WANI_OBJECT_MUTANT: {
         const wani_object_request request = {WANI_MUTANT_CLOSE, object->id, GetCurrentThreadId(), 0, 0};
@@ -3895,7 +3899,8 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             RtlLeaveCriticalSection(lock);
             lock = NULL;
             return wait_mutant(handle, timeout);
-        } else if (entry->object && entry->object->type == WANI_OBJECT_EVENT) {
+        } else if (entry->object && (entry->object->type == WANI_OBJECT_EVENT ||
+                   entry->object->type == WANI_OBJECT_SEMAPHORE)) {
             if (alertable) return STATUS_NOT_SUPPORTED;
             if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             RtlLeaveCriticalSection(lock);

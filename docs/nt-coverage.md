@@ -237,8 +237,17 @@ Directory handles, masks, cursor state, and supported record classes are detaile
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Shared writable file mappings require a read-write file
 handle and a writable mount. See the [guest registry](registry.md) for key and value operations.
-Asynchronous file I/O and semaphores are outside this implementation. Guest
+Asynchronous file I/O is outside this implementation. Guest
 named mutexes and byte and message pipes follow the bounded contracts below.
+
+## Semaphores and identifiers
+
+`NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore` and
+`NtReleaseSemaphore` use the family object service. Use a relative name
+or an unnamed object. A successful wait consumes one unit. WaitAll checks
+all objects before consuming a unit. Release reports the previous count
+and fails without changing the count if the sum exceeds the maximum.
+`NtAllocateLocallyUniqueId` allocates an ID within the process family.
 
 ## Handle attributes
 
@@ -825,5 +834,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic event/mutant waits, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits, and semaphore support |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic event/mutant waits, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry notifications, access to other processes, networking, and GUI require review of their resource and authority models |

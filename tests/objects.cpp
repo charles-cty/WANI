@@ -74,6 +74,27 @@ static void event_checks()
         "Duplicate wait object was accepted");
 }
 
+static void semaphore_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession parent(group, 1, 4), child(group, 2, 4);
+    wani_object_state state{};
+    struct { wani_object_request header; wani_semaphore_counts counts; } create{
+        {WANI_SEMAPHORE_CREATE, 0, 1, 0, 8}, {2, 1}};
+    require(parent.request(&create, sizeof(create), state).status == WANI_STATUS_INVALID_PARAMETER,
+        "Invalid initial count accepted");
+    create.counts = {0, 1};
+    require(!parent.request(&create, sizeof(create), state).status, "Cannot create semaphore");
+    const auto id = state.object;
+    require(!child.inherit_from(parent, {id}).status, "Cannot inherit semaphore");
+    require(!request(child, WANI_SEMAPHORE_RELEASE, id, 1, 1, {}, state).status && !state.count,
+        "Cannot release inherited semaphore");
+    require(!request(parent, WANI_SEMAPHORE_QUERY, id, 1, 0, {}, state).status && state.count == 1,
+        "Parent missed semaphore release");
+    require(request(parent, WANI_EVENT_SET, id, 1, 0, {}, state).status == 0xc0000024u,
+        "Event operation accepted a semaphore");
+}
+
 static void pipe_checks()
 {
     auto group = std::make_shared<wani::ObjectGroup>();
@@ -127,6 +148,7 @@ static void pipe_checks()
 int main()
 try {
     event_checks();
+    semaphore_checks();
     pipe_checks();
     auto group = std::make_shared<wani::ObjectGroup>();
     auto parent = std::make_unique<wani::ObjectSession>(group, 13, 1);

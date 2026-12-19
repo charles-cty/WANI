@@ -172,9 +172,40 @@ static int compatibility(void)
     return 0;
 }
 
+static int synchronization(void)
+{
+    LUID a, b;
+    CHECK(!NtAllocateLocallyUniqueId(&a) && AllocateLocallyUniqueId(&b));
+    CHECK(a.LowPart != b.LowPart || a.HighPart != b.HighPart);
+    const LARGE_INTEGER poll = {0};
+    HANDLE event, alias, sem;
+    CHECK(!OpenSemaphoreW(SYNCHRONIZE, FALSE, L"count") && GetLastError() == ERROR_FILE_NOT_FOUND);
+    CHECK(!NtCreateEvent(&event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE));
+    CHECK((sem = CreateSemaphoreA(NULL, 1, 2, "count")) != NULL);
+    CHECK((alias = OpenSemaphoreW(SYNCHRONIZE, FALSE, L"count")) != NULL);
+    CHECK(!NtCompareObjects(sem, alias));
+    CHECK(NtReleaseSemaphore(alias, 1, NULL) == STATUS_ACCESS_DENIED);
+    HANDLE pair[] = {alias, event};
+    CHECK(NtWaitForMultipleObjects(2, pair, WaitAll, FALSE, &poll) == STATUS_TIMEOUT);
+    CHECK(!NtWaitForSingleObject(alias, FALSE, &poll));
+    CHECK(NtWaitForSingleObject(sem, FALSE, &poll) == STATUS_TIMEOUT);
+    LONG old;
+    CHECK(ReleaseSemaphore(sem, 2, &old) && !old);
+    CHECK(NtReleaseSemaphore(sem, 1, NULL) == STATUS_SEMAPHORE_LIMIT_EXCEEDED);
+    CHECK(SetEvent(event) && !NtWaitForMultipleObjects(2, pair, WaitAll, FALSE, &poll));
+    SEMAPHORE_BASIC_INFORMATION info;
+    CHECK(!NtQuerySemaphore(sem, SemaphoreBasicInformation, &info, sizeof(info), NULL));
+    CHECK(info.CurrentCount == 1 && info.MaximumCount == 2);
+    CHECK(!NtClose(sem) && !NtWaitForSingleObject(alias, FALSE, &poll));
+    CHECK(!NtClose(alias) && !NtClose(event));
+    CHECK(!OpenSemaphoreW(SYNCHRONIZE, FALSE, L"count"));
+    return 0;
+}
+
 int main(void)
 {
-    int status = tokens();
+    int status = synchronization();
+    if (!status) status = tokens();
     if (!status) status = pe32_token();
     if (!status) status = nls();
     if (!status) status = notifications();

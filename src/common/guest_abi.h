@@ -172,6 +172,7 @@ typedef struct wani_inherited_record {
 #define WANI_INHERITED_MUTANT 5u
 #define WANI_INHERITED_EVENT 6u
 #define WANI_INHERITED_PIPE 7u
+#define WANI_INHERITED_SEMAPHORE 8u
 #define WANI_INHERITED_STANDARD 0x80000000u
 #define WANI_INHERITED_STANDARD_HANDLES 1u
 typedef struct wani_inherited_handles {
@@ -194,6 +195,13 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_EVENT_SET 11u
 #define WANI_EVENT_RESET 12u
 #define WANI_OBJECT_WAIT 13u
+#define WANI_SEMAPHORE_CREATE 14u
+#define WANI_SEMAPHORE_OPEN 15u
+#define WANI_SEMAPHORE_QUERY 16u
+#define WANI_SEMAPHORE_RELEASE 17u
+#define WANI_ALLOCATE_LUID 18u
+/* The create request has this prefix before the UTF-16 name. */
+typedef struct wani_semaphore_counts { uint32_t initial, maximum; } wani_semaphore_counts;
 
 typedef struct wani_pipe_request {
     uint32_t operation, object, thread, flags, access, sharing, maximum, inbound, outbound, length;
