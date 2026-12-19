@@ -208,6 +208,7 @@ if(WASI_SDK_DIR)
     endif()
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
     file(GLOB WANI_GUEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/guest/*")
+    file(GLOB WANI_WINE_NLS CONFIGURE_DEPENDS "${WANI_WINE_DIR}/nls/*.nls")
     file(GLOB WANI_WINE_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/wine/*.patch")
     set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
     file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
@@ -226,8 +227,8 @@ if(WASI_SDK_DIR)
             COMMAND "${PWSH_EXECUTABLE}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-win32.ps1"
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width} -ClangExecutable "${WANI_CLANG_EXECUTABLE}"
-            DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
-                sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/crt-sources.txt
+            DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_NLS} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
+                sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/crt-sources.txt sdk/embed-nls.py
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
                 src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c

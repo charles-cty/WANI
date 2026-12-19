@@ -12,6 +12,7 @@ wine_dir="$source_dir/third_party/wine"
 expected_wine=$(git -C "$source_dir" rev-parse HEAD:third_party/wine)
 test "$(git -C "$wine_dir" rev-parse HEAD)" = "$expected_wine"
 mkdir -p -- "$generated_dir" "$output_dir/lib" "$output_dir/objects"
+uv run --no-project python "$source_dir/sdk/embed-nls.py" "$wine_dir/nls" "$generated_dir/wani-nls-data.h"
 git -C "$wine_dir" archive --format=tar HEAD -- COPYING.LIB include \
     dlls/kernelbase/file.c dlls/kernelbase/volume.c dlls/kernelbase/memory.c \
     dlls/kernelbase/process.c dlls/kernelbase/sync.c dlls/kernelbase/path.c dlls/kernelbase/kernelbase.h \
@@ -30,7 +31,8 @@ target="wasm$address_bits-freestanding"
 flags=(-target "$target" -O2 -ffreestanding -matomics -mbulk-memory \
     -fshort-wchar -fno-builtin -nostdlibinc -D_WIN32 -DWIN32_LEAN_AND_MEAN -DWINE_NO_DEBUG_MSGS -DWINE_NO_TRACE_MSGS \
     -DCOM_NO_WINDOWS_H -ffunction-sections -fdata-sections \
-    -I "$generated_dir/include/msvcrt" -I "$generated_dir/include" -I "$source_dir/guest" -I "$source_dir/src")
+    -I "$generated_dir/include/msvcrt" -I "$generated_dir/include" -I "$source_dir/guest" -I "$source_dir/src"
+    -I "$generated_dir")
 if [[ $address_bits == 64 ]]; then
     flags+=(-D_WIN64)
 fi
@@ -49,7 +51,7 @@ object="$output_dir/objects/wine-actctx.o"
 zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
     -c "$generated_dir/dlls/ntdll/actctx.c" -o "$object"
 objects+=("$object")
-for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals crt-float crt-format nls token version rtl-path rtl-strings image parameters console modules format activation debug child pipe event registry; do
+for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals crt-float crt-format nls nt-nls token version rtl-path rtl-strings image parameters console modules format activation debug child pipe event registry; do
     object="$output_dir/objects/$name.o"
     internal=()
     if [[ $name == nt || $name == process ]]; then internal+=(-D__WINESRC__); fi

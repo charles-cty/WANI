@@ -19,6 +19,9 @@ and `dlls/ucrtbase`, and the NT bitmap implementation. These files retain their
 LGPL-2.1-or-later notices. The source manifest is `sdk/crt-sources.txt`.
 The math implementation also uses the pinned Wine `libs/musl` sources under
 their MIT and file-specific notices; see `third_party/wine/libs/musl/COPYRIGHT`.
+
+The guest SDK embeds selected locale, case, code page, and normalization
+tables from `third_party/wine/nls` at the same pinned Wine revision.
 The SDK includes a separate Zig compiler-rt archive under Zig's MIT license.
 SDK builds copy these license notices into `sdk/licenses`.
 

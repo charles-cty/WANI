@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "winnls.h"
+#include "nls-profile.h"
 #include "common/text_service.h"
 #include <wchar.h>
 
@@ -39,6 +40,23 @@ static uint32_t wide_bytes(const WCHAR* text, int units)
 {
     if (units == -1 && text) return (wcslen(text) + 1) * sizeof(WCHAR);
     return units > 0 ? (uint32_t)units * sizeof(WCHAR) : 0;
+}
+
+static UINT resolve_code_page(UINT page)
+{
+    if (page == CP_ACP || page == CP_THREAD_ACP) return WANI_ANSI_CODE_PAGE;
+    if (page == CP_OEMCP) return WANI_OEM_CODE_PAGE;
+    return page;
+}
+
+static LCID resolve_locale(LCID locale)
+{
+    return locale == LOCALE_USER_DEFAULT || locale == LOCALE_SYSTEM_DEFAULT ? WANI_DEFAULT_LOCALE : locale;
+}
+
+static const WCHAR* resolve_locale_name(const WCHAR* locale)
+{
+    return !locale || !wcscmp(locale, LOCALE_NAME_SYSTEM_DEFAULT) ? WANI_DEFAULT_LOCALE_NAME : locale;
 }
 
 BOOLEAN WINAPI RtlIsTextUnicode(const void* source, INT bytes, INT* flags)
@@ -100,7 +118,7 @@ int WINAPI MultiByteToWideChar(UINT page, DWORD flags, const char* source, int b
         (capacity && (!output || (const void*)source == (void*)output))) {
         SetLastError(ERROR_INVALID_PARAMETER); return 0;
     }
-    const wani_text_request request = {.operation = WANI_TEXT_DECODE, .flags = flags, .id = page,
+    const wani_text_request request = {.operation = WANI_TEXT_DECODE, .flags = flags, .id = resolve_code_page(page),
         .source_bytes = bytes == -1 ? strlen(source) + 1 : (uint32_t)bytes};
     return text_call(request, NULL, source, NULL, output, (uint32_t)capacity * 2, NULL);
 }
@@ -114,7 +132,7 @@ int WINAPI WideCharToMultiByte(UINT page, DWORD flags, const WCHAR* source, int 
     }
     const uint32_t marker = 0;
     uint32_t detail = 0;
-    const wani_text_request request = {.operation = WANI_TEXT_ENCODE, .flags = flags, .id = page,
+    const wani_text_request request = {.operation = WANI_TEXT_ENCODE, .flags = flags, .id = resolve_code_page(page),
         .argument = fallback ? 0x100u | (unsigned char)*fallback : 0,
         .source_bytes = wide_bytes(source, units), .other_bytes = used_default ? sizeof(marker) : 0};
     const int result = text_call(request, NULL, source, &marker, output, capacity, &detail);
@@ -125,18 +143,12 @@ int WINAPI WideCharToMultiByte(UINT page, DWORD flags, const WCHAR* source, int 
 BOOL WINAPI GetCPInfo(UINT page, CPINFO* info)
 {
     if (!info) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    const wani_text_request request = {.operation = WANI_TEXT_CP_INFO, .id = page};
+    const wani_text_request request = {.operation = WANI_TEXT_CP_INFO, .id = resolve_code_page(page)};
     return text_call(request, NULL, NULL, NULL, info, sizeof(*info), NULL);
 }
 
-static UINT code_page(unsigned index)
-{
-    UINT pages[2];
-    const wani_text_request request = {.operation = WANI_TEXT_CODE_PAGES};
-    return text_call(request, NULL, NULL, NULL, pages, sizeof(pages), NULL) ? pages[index] : 0;
-}
-UINT WINAPI GetACP(void) { return code_page(0); }
-UINT WINAPI GetOEMCP(void) { return code_page(1); }
+UINT WINAPI GetACP(void) { return WANI_ANSI_CODE_PAGE; }
+UINT WINAPI GetOEMCP(void) { return WANI_OEM_CODE_PAGE; }
 BOOL WINAPI IsValidCodePage(UINT page) { CPINFO info; return GetCPInfo(page, &info); }
 BOOL WINAPI IsValidLocaleName(const WCHAR* locale) { return LocaleNameToLCID(locale, LOCALE_ALLOW_NEUTRAL_NAMES) != 0; }
 
@@ -144,7 +156,7 @@ BOOL WINAPI GetStringTypeExA(LCID locale, DWORD flags, const char* source, int b
 {
     if (!source || !output || bytes < -1 || !bytes) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     const uint32_t length = bytes == -1 ? strlen(source) + 1 : (uint32_t)bytes;
-    const wani_text_request request = {.operation = WANI_TEXT_CLASSIFY_ANSI, .flags = flags, .id = locale,
+    const wani_text_request request = {.operation = WANI_TEXT_CLASSIFY_ANSI, .flags = flags, .id = resolve_locale(locale),
         .source_bytes = length};
     return text_call(request, NULL, source, NULL, output, length * 2, NULL);
 }
@@ -153,47 +165,41 @@ int WINAPI GetLocaleInfoEx(const WCHAR* locale, LCTYPE flags, WCHAR* output, int
 {
     if (capacity < 0 || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     const wani_text_request request = {.operation = WANI_TEXT_LOCALE_INFO, .flags = flags};
-    return text_call(request, locale, NULL, NULL, output, (uint32_t)capacity * 2, NULL);
+    return text_call(request, resolve_locale_name(locale), NULL, NULL, output, (uint32_t)capacity * 2, NULL);
 }
 
 int WINAPI GetLocaleInfoW(LCID locale, LCTYPE flags, WCHAR* output, int capacity)
 {
     if (capacity < 0 || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    const wani_text_request request = {.operation = WANI_TEXT_LOCALE_INFO, .flags = flags, .id = locale};
+    const wani_text_request request = {.operation = WANI_TEXT_LOCALE_INFO, .flags = flags, .id = resolve_locale(locale)};
     return text_call(request, NULL, NULL, NULL, output, (uint32_t)capacity * 2, NULL);
 }
 
 LCID WINAPI LocaleNameToLCID(const WCHAR* locale, DWORD flags)
 {
     const wani_text_request request = {.operation = WANI_TEXT_LOCALE_ID, .flags = flags};
-    return text_call(request, locale, NULL, NULL, NULL, 0, NULL);
+    return text_call(request, resolve_locale_name(locale), NULL, NULL, NULL, 0, NULL);
 }
 
 int WINAPI LCIDToLocaleName(LCID locale, WCHAR* output, int capacity, DWORD flags)
 {
     if (capacity < 0 || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    const wani_text_request request = {.operation = WANI_TEXT_LOCALE_NAME, .flags = flags, .id = locale};
+    const wani_text_request request = {.operation = WANI_TEXT_LOCALE_NAME, .flags = flags, .id = resolve_locale(locale)};
     return text_call(request, NULL, NULL, NULL, output, (uint32_t)capacity * 2, NULL);
 }
 
-static int default_locale(unsigned system, WCHAR* output, int capacity)
+static int default_locale(WCHAR* output, int capacity)
 {
     if (capacity < 0 || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    const wani_text_request request = {.operation = WANI_TEXT_DEFAULT_LOCALE, .id = system};
-    return text_call(request, NULL, NULL, NULL, output, (uint32_t)capacity * 2, NULL);
+    static const WCHAR name[] = WANI_DEFAULT_LOCALE_NAME;
+    if (capacity && capacity < (int)ARRAYSIZE(name)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    if (capacity) memcpy(output, name, sizeof(name));
+    return ARRAYSIZE(name);
 }
-int WINAPI GetUserDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(0, output, capacity); }
-int WINAPI GetSystemDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(1, output, capacity); }
-LCID WINAPI GetUserDefaultLCID(void)
-{
-    WCHAR name[LOCALE_NAME_MAX_LENGTH];
-    return GetUserDefaultLocaleName(name, ARRAYSIZE(name)) ? LocaleNameToLCID(name, 0) : 0;
-}
-LCID WINAPI GetSystemDefaultLCID(void)
-{
-    WCHAR name[LOCALE_NAME_MAX_LENGTH];
-    return GetSystemDefaultLocaleName(name, ARRAYSIZE(name)) ? LocaleNameToLCID(name, 0) : 0;
-}
+int WINAPI GetUserDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(output, capacity); }
+int WINAPI GetSystemDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(output, capacity); }
+LCID WINAPI GetUserDefaultLCID(void) { return WANI_DEFAULT_LOCALE; }
+LCID WINAPI GetSystemDefaultLCID(void) { return WANI_DEFAULT_LOCALE; }
 LCID WINAPI GetThreadLocale(void) { return GetUserDefaultLCID(); }
 LANGID WINAPI GetUserDefaultLangID(void) { return LANGIDFROMLCID(GetUserDefaultLCID()); }
 LANGID WINAPI GetSystemDefaultLangID(void) { return LANGIDFROMLCID(GetSystemDefaultLCID()); }
@@ -229,7 +235,7 @@ int WINAPI LCMapStringEx(const WCHAR* locale, DWORD flags, const WCHAR* source, 
     }
     const wani_text_request request = {.operation = WANI_TEXT_MAP, .flags = flags,
         .source_bytes = wide_bytes(source, units)};
-    return text_call(request, locale, source, NULL, output,
+    return text_call(request, resolve_locale_name(locale), source, NULL, output,
         (uint32_t)capacity * (flags & LCMAP_SORTKEY ? 1 : 2), NULL);
 }
 
@@ -238,7 +244,7 @@ int WINAPI LCMapStringW(LCID locale, DWORD flags, const WCHAR* source, int units
     if (!source || units < -1 || capacity < 0 || (!output && capacity)) {
         SetLastError(ERROR_INVALID_PARAMETER); return 0;
     }
-    const wani_text_request request = {.operation = WANI_TEXT_MAP, .flags = flags, .id = locale,
+    const wani_text_request request = {.operation = WANI_TEXT_MAP, .flags = flags, .id = resolve_locale(locale),
         .source_bytes = wide_bytes(source, units)};
     return text_call(request, NULL, source, NULL, output,
         (uint32_t)capacity * (flags & LCMAP_SORTKEY ? 1 : 2), NULL);
@@ -252,14 +258,14 @@ int WINAPI CompareStringEx(const WCHAR* locale, DWORD flags, const WCHAR* left, 
     }
     const wani_text_request request = {.operation = WANI_TEXT_COMPARE, .flags = flags,
         .source_bytes = wide_bytes(left, left_units), .other_bytes = wide_bytes(right, right_units)};
-    return text_call(request, locale, left, right, NULL, 0, NULL);
+    return text_call(request, resolve_locale_name(locale), left, right, NULL, 0, NULL);
 }
 
 int WINAPI CompareStringA(LCID locale, DWORD flags, const char* left, int left_bytes,
     const char* right, int right_bytes)
 {
     if (!left || !right) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    const wani_text_request request = {.operation = WANI_TEXT_COMPARE_ANSI, .flags = flags, .id = locale,
+    const wani_text_request request = {.operation = WANI_TEXT_COMPARE_ANSI, .flags = flags, .id = resolve_locale(locale),
         .source_bytes = left_bytes < 0 ? strlen(left) : (uint32_t)left_bytes,
         .other_bytes = right_bytes < 0 ? strlen(right) : (uint32_t)right_bytes};
     return text_call(request, NULL, left, right, NULL, 0, NULL);
@@ -271,7 +277,7 @@ int WINAPI CompareStringW(LCID locale, DWORD flags, const WCHAR* left, int left_
     if (!left || !right || left_units < -1 || right_units < -1) {
         SetLastError(ERROR_INVALID_PARAMETER); return 0;
     }
-    const wani_text_request request = {.operation = WANI_TEXT_COMPARE, .flags = flags, .id = locale,
+    const wani_text_request request = {.operation = WANI_TEXT_COMPARE, .flags = flags, .id = resolve_locale(locale),
         .source_bytes = wide_bytes(left, left_units), .other_bytes = wide_bytes(right, right_units)};
     return text_call(request, NULL, left, right, NULL, 0, NULL);
 }

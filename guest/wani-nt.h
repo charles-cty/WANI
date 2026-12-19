@@ -10,6 +10,8 @@ extern "C" {
 #endif
 
 NTSTATUS WINAPI NtQuerySecurityAttributesToken(HANDLE, const UNICODE_STRING*, ULONG, void*, ULONG, ULONG*);
+NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG, ULONG*, void*);
+NTSTATUS WINAPI NtIsUILanguageComitted(void);
 
 #ifdef __cplusplus
 }

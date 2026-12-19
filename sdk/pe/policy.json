@@ -6,6 +6,14 @@
     "unexpected": "cdecl"
   },
   "execution_exports": {
+    "NtGetMUIRegistryInfo": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtIsUILanguageComitted": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "NtQuerySecurityAttributesToken": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
@@ -47,6 +55,8 @@
     "NtQueryVirtualMemory": "MEMORY_INFORMATION_CLASS selects the output layout.",
     "NtQueryObject": "OBJECT_INFORMATION_CLASS selects the output layout.",
     "NtSetInformationObject": "OBJECT_INFORMATION_CLASS selects the input layout.",
+    "NtGetNlsSectionPtr": "The mapped view must fit the caller's address width.",
+    "NtInitializeNlsFiles": "The mapped view must fit the caller's address width.",
     "NtQueryVolumeInformationFile": "FS_INFORMATION_CLASS selects the output layout.",
     "GetTokenInformation": "TOKEN_INFORMATION_CLASS selects the output layout."
   }

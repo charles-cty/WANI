@@ -25,10 +25,11 @@ if ($AddressBits -eq 64 -and $ClangExecutable) {
     $cAbi = 'llp64'
 }
 & "$PSScriptRoot\prepare-wine.ps1" -WineDirectory $WineDirectory -OutputDirectory "$OutputDirectory\generated"
+& uv.exe run --no-project python "$source\sdk\embed-nls.py" "$WineDirectory\nls" "$OutputDirectory\generated\wani-nls-data.h"
 $flags = @("--target=wasm$AddressBits-unknown-unknown", '-nostdlibinc',
     '-O2', '-ffreestanding', '-fno-builtin', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
-    "-I$OutputDirectory\generated\include\msvcrt", "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src")
+    "-I$OutputDirectory\generated\include\msvcrt", "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src", "-I$OutputDirectory\generated")
 if ($AddressBits -eq 64) {
     $flags += '-D_WIN64'
 }
@@ -41,7 +42,7 @@ $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
     "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
     "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\crt-format.c",
-    "$source\guest\nls.c", "$source\guest\token.c", "$source\guest\version.c",
+    "$source\guest\nls.c", "$source\guest\nt-nls.c", "$source\guest\token.c", "$source\guest\version.c",
     "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
     "$source\guest\parameters.c", "$source\guest\console.c",
     "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
