@@ -44,6 +44,7 @@ work. The interfaces use the existing `wani_v6` imports.
 | --- | --- |
 | `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Counting semaphores accept a relative family name or no name. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
 | `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Combine events, semaphores, timers and mutants with threads, child processes and files. WaitAny selects the first ready handle. WaitAll checks local targets before it consumes the shared objects under the broker lock. |
+| `NtSignalAndWaitForSingleObject`, `SignalObjectAndWait` | Validate both handles before setting an event, releasing a semaphore or releasing an owned mutant. The broker performs the signal and the initial check of a shared wait target under one lock. A local target uses the guest wait path after the signal. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
 | `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
 | `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. |
@@ -88,10 +89,13 @@ or pipe handle closes. Each worker consumes guest thread and fuel budgets.
 `guest/async.c` uses one guest worker for up to 128 outstanding requests.
 Open an ordinary file or named pipe with `FILE_FLAG_OVERLAPPED`. Keep the
 buffer and `OVERLAPPED` alive until completion. Use a distinct record for
-each operation. The worker transfers one chunk per request per pass.
-It releases the handle lock between passes. A pending pipe read can share
-the worker with a write. Disk transfers use the broker's synchronous calls
-at explicit offsets. A slow disk operation can delay other requests.
+each operation. The dispatcher advances one chunk per request per pass and releases
+the handle lock between passes. Each disk request can have one chunk in
+flight on the [native completion port](runtime-design.md#transport).
+A single wake can cover several packets. The dispatcher checks all active
+tickets before sleeping. It uses a one-millisecond timeout while pipe
+requests need service. A pending pipe read can share the worker with a write.
+The SDK wakes local waiters after it publishes each completion.
 
 `NtSetInformationFile(FileCompletionInformation)` binds an idle asynchronous
 open to one IOCP. Duplicates share the association. Each accepted request
@@ -104,9 +108,10 @@ wait. The guest allows 256 queued and reserved APCs.
 
 `NtCancelIoFile` selects requests from the calling thread.
 `NtCancelIoFileEx` selects all threads and can match one status block.
-The final close cancels outstanding requests. Cancellation preserves the
-byte count of completed chunks. `NtCancelSynchronousIoFile` applies only
-to blocking input and synchronous pipe operations.
+The final close cancels outstanding requests. If the last chunk completes
+before cancellation, the operation keeps its completion result. A canceled
+transfer reports the bytes already moved. `NtCancelSynchronousIoFile`
+applies only to blocking input and synchronous pipe operations.
 
 Use an SDK with the same address width as the PE image for pending I/O.
 The PE32 adapter in the 64-bit SDK uses temporary status records and rejects
@@ -148,13 +153,13 @@ engine-local transfers. Both SDK widths have the same counts.
 | `e4b192a` | 123 | 112 | 78 | 72 |
 | `a7a652d` | 155 | 147 | 99 | 95 |
 | `819c546` | 161 | 154 | 99 | 97 |
+| `741c1f1` | 162 | 160 | 99 | 102 |
 
-At revision `819c546`, five workload names lack direct PE bindings.
-They are `NtCreateThreadEx`,
-`NtDeviceIoControlFile`, `NtQueryDirectoryFile`, `NtQueryDirectoryFileEx`,
-and `NtQueryInformationByName`. The three names absent from the SDK archive
-are the engine transfers described below. These counts measure names.
-For example, PE32 port calls have layout restrictions on the 64-bit SDK.
+All 102 workload names have a PE binding at revision `741c1f1`.
+The SDK archive defines 99. The PE engine implements the three control
+transfers described below. These figures count distinct names. The file,
+device and thread tables describe the supported parameter modes.
+PE32 port calls still have layout restrictions on the 64-bit SDK.
 
 All 24 workload names absent from the original SDK also occur in the matched
 baselines. A native entry may come from Windows initialization. Check the PE
@@ -184,6 +189,7 @@ imports and guest tests separately before attributing a call to an application.
 | `NtOpenFile` | Open existing files and directories by guest path or relative to a directory listing handle with the same access and sharing rules |
 | `NtReadFile` | Synchronous or overlapped reads on files and named pipes. Standard input supports synchronous reads |
 | `NtWriteFile` | Overlapped writes on files and named pipes. Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
+| `NtDeviceIoControlFile` | For a mounted disk handle, support synchronous `IOCTL_STORAGE_QUERY_PROPERTY` for `StorageAccessAlignmentProperty`. Standard queries return a descriptor header or the 28-byte descriptor. Existence queries return the status. Other control codes return `STATUS_INVALID_DEVICE_REQUEST` |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
 | `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in normal or alertable mode |
 | `NtCancelIoFile` | Cancel pending requests from the calling thread for the specified open. Return success even if no request matches |
@@ -296,7 +302,7 @@ alertable wait. The request queue limits each guest to 128 pending operations
 and the completion port to 256 queued or reserved records. Keyed I/O remains
 unsupported.
 
-`NtCopyFileChunk` takes explicit source and destination offsets. A destination
+`NtCopyFileChunk` requires synchronous opens and explicit source and destination offsets. A destination
 offset of `-1` selects EOF. A nonempty copy at or beyond source EOF returns
 `STATUS_END_OF_FILE` and sets the source position to the requested offset.
 Pass null event and key pointers and set flags to zero.
@@ -623,6 +629,11 @@ arbitrary running-thread suspension, and other creation attributes are outside
 this contract. A suspended thread left at guest shutdown exits without running
 its entry.
 
+PE callers need a registered executor for the image width. The new thread
+starts through the executor with the PE entry address and the original
+argument. For a PE32 image on a 64-bit SDK, pass null for the object
+attributes and the thread attribute list.
+
 `NtYieldExecution` asks the host scheduler to yield the calling thread's
 remaining time slice. It returns `STATUS_SUCCESS` or
 `STATUS_NO_YIELD_PERFORMED` according to the scheduler's result.
@@ -926,7 +937,16 @@ original implementations through the guest NT layer.
 thread pool callbacks and ALPC request and reply messages. It also calls
 the PE adapters with a pending pipe read and write. The test checks the
 event, the original status block address in the IOCP packet and the
-arguments of the APC on the waiting thread.
+arguments of the APC on the waiting thread. A test executor runs a
+suspended PE thread after resume and verifies its exit code.
+`tests/file-operations.c` calls both directory queries, the relative stat
+query and the storage alignment query through the PE adapters. It checks
+that 16 simultaneous read requests each produce one IOCP record.
+
+`tests/files.cpp` collects disk writes in reverse order. It checks write
+budget reservations, output buffer retries, close during a pending read,
+cancellation, ticket reuse, queue limits and independent notifications for
+an inherited open.
 
 `tests/process-create.c` connects a child to its parent's ALPC listener.
 It checks the sender process ID, connection data, a datagram and a combined
@@ -970,7 +990,7 @@ Track coverage by operation family, including the public entry points, the
 guest NT parameter modes, and the PAL capability. A passing test for one mode
 establishes coverage for that mode. To assess general use, check complete
 workflows that combine the families, using independent programs as test cases.
-The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 87
+The [`wani_v6` contract](runtime-design.md#internal-guest-abi) lists 89
 function imports. One PAL operation can serve several NT entry points or
 parameter modes, so the remaining NT export count gives no estimate of the
 number of PAL operations needed.

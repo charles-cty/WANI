@@ -61,7 +61,14 @@ UTF-8 guest path when directory is zero. Otherwise it resolves a relative name
 from a live directory handle with lookup access. The 24-byte `wani_open_options`
 record has independent access, disposition, type, attributes, sharing and flags
 fields. The broker rejects unsupported combinations before host opening.
-Backend dispatch modes are internal implementation details.
+Use `WANI_OPTION_ASYNC` for an overlapped data file. The guest can submit
+`async_io(operation, handle, offset, buffer, length, result)` for an
+explicit-offset read or write. Supply the write payload on submission.
+Append takes a zero offset. On success, `result` receives a ticket.
+Use the ticket in place of the handle for collect or cancel, with zero
+offset and the read destination or an empty buffer for a write. The
+result then supplies the transfer count. See [transport](#transport)
+for ticket lifetime and limits.
 
 `io_read(handle, positioning, offset, buffer, capacity, count_out)` and
 `io_write(handle, positioning, offset, buffer, length, count_out)` use explicit
@@ -75,8 +82,8 @@ with a zero count. Reopened files retain independent positions.
 
 `io_duplicate` shares an open object's state and authority. `file_reopen`
 creates an independent file open with permitted read or metadata access.
-`close` releases one handle. Closing the last duplicate releases the object
-and its locks. Closed IDs remain invalid for the session.
+`close` releases one handle. The object and its locks remain live until all
+duplicates and pending transfers release the open. Closed IDs remain invalid for the session.
 
 `io_query(handle, domain, selector, result)` selects object kind, file facts,
 or volume facts. Every selector has a fixed result size. Failed queries leave
