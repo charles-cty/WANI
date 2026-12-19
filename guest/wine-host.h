@@ -60,7 +60,8 @@ typedef enum {
     WANI_OBJECT_PACKET,
     WANI_OBJECT_REGISTRY,
     WANI_OBJECT_TOKEN,
-    WANI_OBJECT_ALPC
+    WANI_OBJECT_ALPC,
+    WANI_OBJECT_DEVICE
 } WaniObjectType;
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,

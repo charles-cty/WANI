@@ -174,6 +174,7 @@ typedef struct wani_inherited_record {
 #define WANI_INHERITED_EVENT 6u
 #define WANI_INHERITED_PIPE 7u
 #define WANI_INHERITED_SEMAPHORE 8u
+#define WANI_INHERITED_DEVICE 9u
 #define WANI_INHERITED_STANDARD 0x80000000u
 #define WANI_INHERITED_STANDARD_HANDLES 1u
 typedef struct wani_inherited_handles {

@@ -82,3 +82,11 @@ interface performs no text conversion.
 
 See [the runtime contract](runtime-design.md) for ABI details and
 [execution modes](execution-modes.md) for memory differences.
+
+## Local devices
+
+The SDK resolves device names before mount lookup. A null device discards
+writes and reports EOF on reads. Console input and output aliases duplicate
+a live console stream. Local control handles share an object across duplicate
+handles. Child startup carries the local identity, type and access mask.
+The broker does not interpret these identities as file grants.

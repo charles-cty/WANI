@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "async.h"
+#include "device.h"
 #include "consoleapi.h"
 #include "realtimeapiset.h"
 #include "wincon.h"
@@ -1079,6 +1080,14 @@ static unsigned find_drive(WCHAR letter)
     return guest_drive_count;
 }
 
+ULONG wani_drive_mask(void)
+{
+    initialize_namespace();
+    ULONG mask = 0;
+    for (unsigned i = 0; i < guest_drive_count; ++i) mask |= 1u << (guest_drives[i].name[0] - 'A');
+    return mask;
+}
+
 static BOOL drive_exists(WCHAR letter)
 {
     const unsigned drive = find_drive(letter);
@@ -1167,7 +1176,17 @@ NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR* source, UNI
     WCHAR** part, CURDIR* relative)
 {
     (void)relative;
-    if (!source) return STATUS_OBJECT_NAME_INVALID;
+    if (!source || !result) return STATUS_OBJECT_NAME_INVALID;
+    const WCHAR* alias = source;
+    if (!wcsnicmp(source, L"\\\\.\\", 4) || !wcsnicmp(source, L"\\\\?\\", 4)) alias += 4;
+    if (!wcsicmp(alias, L"NUL") || !wcsicmp(alias, L"CONIN$") || !wcsicmp(alias, L"CONOUT$") ||
+        (alias != source && (!wcsicmp(alias, L"MountPointManager") || !wcsicmp(alias, L"KsecDD") ||
+         !wcsicmp(alias, L"ConDrv") || (alias[0] && alias[1] == ':' && !alias[2])))) {
+        WCHAR path[40] = L"\\??\\";
+        wcscpy(path + 4, alias);
+        if (part) *part = NULL;
+        return RtlCreateUnicodeString(result, path) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+    }
     if (!wcsnicmp(source, L"\\\\.\\pipe\\", 9) || !wcsnicmp(source, L"\\\\?\\pipe\\", 9)) {
         const SIZE_T units = wcslen(source);
         if (units >= DOS_PATH_CAPACITY || units * sizeof(WCHAR) > UINT16_MAX - sizeof(WCHAR))
@@ -1401,11 +1420,50 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS device_identity(const void* unused, uint32_t* id)
+{
+    (void)unused;
+    *id = next_local_handle;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS open_device(ULONG device, HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attr,
+    ULONG disposition, ULONG options)
+{
+    if (attr->Length != sizeof(*attr) || attr->SecurityDescriptor || attr->SecurityQualityOfService ||
+        attr->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT) ||
+        options & ~(FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT))
+        return STATUS_NOT_SUPPORTED;
+    if (disposition != FILE_OPEN && disposition != FILE_OPEN_IF &&
+        !(device == DevNull && disposition == FILE_OVERWRITE_IF)) return STATUS_INVALID_PARAMETER;
+    if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | FILE_GENERIC_READ;
+    if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | FILE_GENERIC_WRITE;
+    if (device == DevInput || device == DevOutput) {
+        HANDLE stream = device == DevInput ? WANI_STDIN_HANDLE : WANI_STDOUT_HANDLE;
+        DWORD mode;
+        if (!GetConsoleMode(stream, &mode)) return STATUS_INVALID_HANDLE;
+        if (access & (device == DevInput ? FILE_WRITE_DATA : FILE_READ_DATA)) return STATUS_ACCESS_DENIED;
+        return NtDuplicateObject(NtCurrentProcess(), stream, NtCurrentProcess(), result, 0,
+            attr->Attributes & OBJ_INHERIT, DUPLICATE_SAME_ACCESS);
+    }
+    if (!(options & FILE_SYNCHRONOUS_IO_NONALERT)) device |= DevAsync;
+    return wani_create_object(WANI_OBJECT_DEVICE, device, access, attr->Attributes, device_identity, NULL, NULL, result);
+}
+
 NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     IO_STATUS_BLOCK* io, LARGE_INTEGER* allocation, ULONG flags, ULONG sharing, ULONG disposition,
     ULONG options, void* ea, ULONG ea_length)
 {
-    if (attributes && wani_pipe_name(attributes->ObjectName)) {
+    if (!result || !attributes || !io) return STATUS_ACCESS_VIOLATION;
+    io->Information = 0;
+    ULONG device = attributes->RootDirectory ? 0 : wani_device_name(attributes->ObjectName);
+    if (device) {
+        if (allocation || ea || ea_length) return io->Status = STATUS_NOT_SUPPORTED;
+        io->Status = open_device(device, result, access, attributes, disposition, options);
+        if (!io->Status) io->Information = FILE_OPENED;
+        return io->Status;
+    }
+    if (wani_pipe_name(attributes->ObjectName)) {
         if (allocation || ea || ea_length) return io->Status = STATUS_NOT_SUPPORTED;
         return wani_pipe_open(result, access, attributes, io, sharing, disposition, options);
     }
@@ -1725,6 +1783,8 @@ static WaniAsync* async_state(const GuestHandle* entry)
 {
     if (entry->file && !entry->file->directory && !(entry->file->mode & FILE_SYNCHRONOUS_IO_NONALERT))
         return &entry->file->async;
+    if (entry->object && entry->object->type == WANI_OBJECT_DEVICE && (entry->object->subtype & DevAsync))
+        return &entry->object->async;
     if (entry->object && entry->object->type == WANI_OBJECT_PIPE && entry->object->subtype)
         return &entry->object->async;
     return NULL;
@@ -2391,15 +2451,16 @@ RTL_CRITICAL_SECTION* wani_inheritance_lock(void) { return lock_handles(); }
 
 static NTSTATUS pack_handle(const GuestHandle* handle, BOOL standard, unsigned char* output, ULONG* bytes)
 {
-    if (handle->object && (handle->object->type == WANI_OBJECT_MUTANT ||
+    if (handle->object && (handle->object->type == WANI_OBJECT_DEVICE || handle->object->type == WANI_OBJECT_MUTANT ||
         handle->object->type == WANI_OBJECT_SEMAPHORE || handle->object->type == WANI_OBJECT_EVENT ||
         handle->object->type == WANI_OBJECT_PIPE)) {
         if (*bytes > WANI_MAX_TRANSFER_BYTES - sizeof(wani_inherited_record)) return STATUS_NAME_TOO_LONG;
         if (output) {
             const wani_inherited_record record = {.id = handle->id, .object = handle->object->id,
-                .mode = handle->object->type == WANI_OBJECT_PIPE ? handle->object->subtype : 0,
+                .mode = handle->object->type == WANI_OBJECT_PIPE || handle->object->type == WANI_OBJECT_DEVICE ? handle->object->subtype : 0,
                 .access = handle->access, .flags = OBJ_INHERIT | (handle->flags.ProtectFromClose ? OBJ_PROTECT_CLOSE : 0),
-                .type = handle->object->type == WANI_OBJECT_SEMAPHORE ? WANI_INHERITED_SEMAPHORE :
+                .type = handle->object->type == WANI_OBJECT_DEVICE ? WANI_INHERITED_DEVICE :
+                    handle->object->type == WANI_OBJECT_SEMAPHORE ? WANI_INHERITED_SEMAPHORE :
                     handle->object->type == WANI_OBJECT_EVENT ? WANI_INHERITED_EVENT :
                     handle->object->type == WANI_OBJECT_PIPE ? WANI_INHERITED_PIPE : WANI_INHERITED_MUTANT};
             memcpy(output + *bytes, &record, sizeof(record));
@@ -2508,8 +2569,9 @@ static void initialize_inherited_handles(void)
         GuestHandle* handle = &handles[i];
         *handle = (GuestHandle){.id = record.id, .flags = {
             !!(record.flags & OBJ_INHERIT), !!(record.flags & OBJ_PROTECT_CLOSE)}};
-        if (record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
-            const WaniObjectType type = record.type == WANI_INHERITED_SEMAPHORE ? WANI_OBJECT_SEMAPHORE :
+        if (record.type == WANI_INHERITED_DEVICE || record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
+            const WaniObjectType type = record.type == WANI_INHERITED_DEVICE ? WANI_OBJECT_DEVICE :
+                record.type == WANI_INHERITED_SEMAPHORE ? WANI_OBJECT_SEMAPHORE :
                 record.type == WANI_INHERITED_EVENT ? WANI_OBJECT_EVENT :
                 record.type == WANI_INHERITED_PIPE ? WANI_OBJECT_PIPE : WANI_OBJECT_MUTANT;
             GuestObject* object = NULL;
@@ -2520,7 +2582,7 @@ static void initialize_inherited_handles(void)
                 object = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
                 if (!object) __builtin_trap();
                 object->id = record.object;
-                if (type == WANI_OBJECT_PIPE) object->subtype = record.mode;
+                if (type == WANI_OBJECT_PIPE || type == WANI_OBJECT_DEVICE) object->subtype = record.mode;
                 object->type = type;
             }
             ++object->references;
@@ -2685,6 +2747,7 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
     case WANI_OBJECT_FACTORY: wani_factory_close(object->id); status = STATUS_SUCCESS; break;
+    case WANI_OBJECT_DEVICE:
     case WANI_OBJECT_TOKEN: status = STATUS_SUCCESS; break;
     case WANI_OBJECT_PORT:
     case WANI_OBJECT_TIMER:
@@ -2726,9 +2789,9 @@ NTSTATUS WINAPI NtClose(HANDLE handle)
     if (!file) {
         if (handles[slot].object) {
             GuestObject* object = handles[slot].object;
-            if (!--object->handle_count && object->type == WANI_OBJECT_PIPE) {
+            if (!--object->handle_count && (object->type == WANI_OBJECT_PIPE || object->type == WANI_OBJECT_DEVICE)) {
                 wani_async_close(&object->async);
-                wani_pipe_cancel(object->id);
+                if (object->type == WANI_OBJECT_PIPE) wani_pipe_cancel(object->id);
             }
             release_object(object);
         }
@@ -3871,11 +3934,15 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
     const unsigned pipe_slot = find_handle(handle);
-    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
+    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && (handles[pipe_slot].object->type == WANI_OBJECT_PIPE || handles[pipe_slot].object->type == WANI_OBJECT_DEVICE)) {
         if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
         if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
-        const FILE_FS_DEVICE_INFORMATION device = {FILE_DEVICE_NAMED_PIPE, 0};
+        const GuestObject* object = handles[pipe_slot].object;
+        const ULONG type = object->type == WANI_OBJECT_PIPE ? DevPipe : object->subtype & ~DevAsync;
+        const FILE_FS_DEVICE_INFORMATION device = {type == DevPipe ? FILE_DEVICE_NAMED_PIPE :
+            type == DevNull ? FILE_DEVICE_NULL : type == DevConsole ? FILE_DEVICE_CONSOLE :
+            type >= 'A' ? FILE_DEVICE_DISK : FILE_DEVICE_UNKNOWN, 0};
         memcpy(buffer, &device, sizeof(device));
         io->Information = sizeof(device);
         return io->Status = STATUS_SUCCESS;
@@ -3958,6 +4025,14 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         const unsigned slot = find_handle(handle);
         WaniAsync* state = slot < ARRAYSIZE(handles) ? async_state(&handles[slot]) : NULL;
+        if (slot < ARRAYSIZE(handles) && handles[slot].object && handles[slot].object->type == WANI_OBJECT_DEVICE) {
+            const GuestHandle* entry = &handles[slot];
+            if ((entry->object->subtype & ~DevAsync) != DevNull) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+            if (!(entry->access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
+            if (key || event || apc || context || state) return io->Status = STATUS_NOT_SUPPORTED;
+            io->Information = writing ? length : 0;
+            return io->Status = writing || !length ? STATUS_SUCCESS : STATUS_END_OF_FILE;
+        }
         if (state) {
             const GuestHandle* entry = &handles[slot];
             const ACCESS_MASK access = entry->file ? entry->file->access : entry->access;
@@ -4174,7 +4249,7 @@ NTSTATUS wani_wait_target(HANDLE handle, uint32_t* id)
     const GuestHandle* entry = &handles[slot];
     if (!((entry->file ? entry->file->access : entry->access) & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
     *id = 0;
-    if (entry->file || async_state(entry)) return STATUS_SUCCESS;
+    if (entry->file || async_state(entry) || (entry->object && entry->object->type == WANI_OBJECT_DEVICE)) return STATUS_SUCCESS;
     if (!entry->object) return STATUS_OBJECT_TYPE_MISMATCH;
     switch (entry->object->type) {
     case WANI_OBJECT_EVENT: case WANI_OBJECT_MUTANT: case WANI_OBJECT_TIMER: case WANI_OBJECT_SEMAPHORE:
@@ -4222,7 +4297,7 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
         } else {
             const GuestOpenFile* file = entry->file;
             WaniAsync* state = async_state(entry);
-            if (!file && !state) return STATUS_NOT_SUPPORTED;
+            if (!file && !state && !(entry->object && entry->object->type == WANI_OBJECT_DEVICE)) return STATUS_NOT_SUPPORTED;
             if (!((file ? file->access : entry->access) & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             if (state && state->pending) {
                 LARGE_INTEGER deadline = wani_deadline(timeout);

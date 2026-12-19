@@ -50,11 +50,15 @@ bool inherited_ids(const unsigned char* data, std::uint32_t bytes, std::vector<s
         std::memcpy(&record, data + cursor, sizeof(record));
         cursor += sizeof(record);
         const auto name_bytes = (std::uint64_t{record.name_bytes} + 3) & ~std::uint64_t{3};
-        if (!record.id || record.id >= WANI_SECTION_HANDLE_BASE || record.type > WANI_INHERITED_SEMAPHORE ||
+        if (!record.id || record.id >= WANI_SECTION_HANDLE_BASE || record.type > WANI_INHERITED_DEVICE ||
             record.flags & ~(3u | WANI_INHERITED_STANDARD) || (record.name_bytes & 1) || record.name_bytes > WANI_MAX_FILE_NAME_BYTES ||
             name_bytes > bytes - cursor || std::find(ids.begin(), ids.end(), record.id) != ids.end()) return false;
         ids.push_back(record.id);
-        if (record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
+        if (record.type == WANI_INHERITED_DEVICE) {
+            // Local device identities carry no broker grant.
+            if (record.id < WANI_LOCAL_HANDLE_BASE || record.object < WANI_LOCAL_HANDLE_BASE ||
+                record.object >= WANI_SECTION_HANDLE_BASE || record.name_bytes || record.mode > 0x15a) return false;
+        } else if (record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
             if (record.id < WANI_LOCAL_HANDLE_BASE || !record.object || record.name_bytes) return false;
             if (record.type == WANI_INHERITED_PIPE) pipes.push_back(record.object);
             else objects.push_back(record.object);
