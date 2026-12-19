@@ -6,6 +6,7 @@
 #include <vector>
 #include <array>
 #include <random>
+#include <thread>
 #include <windows.h>
 
 static void require(bool value, const char* text)
@@ -95,6 +96,83 @@ static void semaphore_checks()
         "Event operation accepted a semaphore");
 }
 
+static void completion_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession owner(group, 1, 3), child(group, 2, 3);
+    wani_object_state state{};
+    require(!request(owner, WANI_PORT_CREATE, 0, 1, 0, {}, state).status, "Cannot create port");
+    const auto port = state.object;
+    require(!request(owner, WANI_PACKET_CREATE, 0, 1, 0, {}, state).status, "Cannot create packet");
+    const auto packet = state.object;
+    require(!request(owner, WANI_EVENT_CREATE, 0, 1, 0, {}, state).status, "Cannot create wait target");
+    const auto event = state.object;
+    require(child.inherit_from(owner, {event, port}).status && !child.size(), "Inherited a private port");
+    require(!child.inherit_from(owner, {event}).status, "Cannot inherit wait target");
+
+    // The completion follows a 20-byte header without alignment padding.
+    auto post = [&](unsigned id, unsigned target) {
+        wani_object_request header{target ? WANI_PACKET_ASSOCIATE : WANI_PORT_POST,
+            target ? packet : port, 1, target ? port : 0, sizeof(wani_completion)};
+        wani_completion entry{id, 0, 0, 0, target};
+        unsigned char wire[sizeof(header) + sizeof(entry)];
+        std::memcpy(wire, &header, sizeof(header));
+        std::memcpy(wire + sizeof(header), &entry, sizeof(entry));
+        return owner.request(wire, sizeof(wire), state).status;
+    };
+    require(!post(255, event) && !state.flags, "Cannot reserve queue space");
+    for (unsigned i = 0; i < 255; ++i) require(!post(i, 0), "Premature queue overflow");
+    require(post(256, 0) == WANI_STATUS_QUOTA_EXCEEDED, "Post took reserved queue space");
+    require(!request(child, WANI_EVENT_SET, event, 1, 0, {}, state).status, "Cannot signal wait target");
+    require(!request(owner, WANI_EVENT_QUERY, event, 1, 0, {}, state).status && !state.count,
+        "Wait packet did not consume the event");
+    require(!request(owner, WANI_PORT_QUERY, port, 1, 0, {}, state).status && state.count == 256,
+        "Missing queued packet");
+
+    std::array<std::array<unsigned, 256>, 2> seen{};
+    auto consume = [&](unsigned index) {
+        wani_object_request remove{WANI_PORT_REMOVE, port, index + 1, 0, 0};
+        wani_object_state ignored{};
+        wani_completion item{};
+        while (!owner.request(&remove, sizeof(remove), ignored, &item).status) {
+            if (item.key >= 256) return;
+            ++seen[index][item.key];
+        }
+    };
+    std::thread other(consume, 1);
+    consume(0);
+    other.join();
+    for (unsigned i = 0; i < 256; ++i) require(seen[0][i] + seen[1][i] == 1, "Lost or repeated completion");
+    require(!post(0, event), "Cannot reuse dequeued packet");
+    require(!request(owner, WANI_MUTANT_CLOSE, packet, 1, 0, {}, state).status, "Cannot close pending packet");
+    for (unsigned i = 0; i < 256; ++i) require(!post(i, 0), "Packet close leaked queue capacity");
+}
+
+static void section_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession parent(group, 1, 4), child(group, 2, 4);
+    wani::ObjectSession isolated(std::make_shared<wani::ObjectGroup>(), 3, 4);
+    struct { wani_object_request header; wani_named_section options; char16_t name[2]; } data{
+        {WANI_SECTION_NAMED, 0, 1, WANI_SECTION_NEW, sizeof(wani_named_section) + 4},
+        {17, SECTION_MAP_READ}, {u'a', u'b'}};
+    wani_object_state state{};
+    std::shared_ptr<wani::host::Object> first, reopened;
+    require(parent.named_section(&data, sizeof(data), 4095, state, first).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Section exceeded the page budget");
+    require(!parent.named_section(&data, sizeof(data), 4096, state, first).status && first,
+        "Cannot create read-only section");
+    data.header.flags = 0;
+    data.options = {0, SECTION_MAP_WRITE};
+    require(child.named_section(&data, sizeof(data), 4096, state, reopened).status == WANI_STATUS_ACCESS_DENIED,
+        "Section reopen added write access");
+    data.options.access = SECTION_MAP_READ;
+    require(!child.named_section(&data, sizeof(data), 4096, state, reopened).status && first == reopened,
+        "Family section lost its backing");
+    require(isolated.named_section(&data, sizeof(data), 4096, state, reopened).status == 0xc0000034u,
+        "Section name escaped the family");
+}
+
 static void pipe_checks()
 {
     auto group = std::make_shared<wani::ObjectGroup>();
@@ -149,6 +227,8 @@ int main()
 try {
     event_checks();
     semaphore_checks();
+    completion_checks();
+    section_checks();
     pipe_checks();
     auto group = std::make_shared<wani::ObjectGroup>();
     auto parent = std::make_unique<wani::ObjectSession>(group, 13, 1);
