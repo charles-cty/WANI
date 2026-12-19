@@ -6,6 +6,14 @@
     "unexpected": "cdecl"
   },
   "execution_exports": {
+    "NtCreateWnfStateName": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtDeleteWnfStateName": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "NtGetMUIRegistryInfo": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
@@ -15,6 +23,26 @@
       "libraries": ["ntdll.dll"]
     },
     "NtQuerySecurityAttributesToken": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtQueryWnfStateData": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtSetWnfProcessNotificationEvent": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtSubscribeWnfStateChange": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtUnsubscribeWnfStateChange": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtUpdateWnfStateData": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
     },
