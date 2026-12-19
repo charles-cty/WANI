@@ -470,6 +470,45 @@ static int mixed_wait(void)
     return 0;
 }
 
+static void CALLBACK work_callback(PTP_CALLBACK_INSTANCE instance, void* context, PTP_WORK work)
+{
+    if (instance && work) ++*(DWORD*)context;
+}
+
+static void CALLBACK wait_callback(PTP_CALLBACK_INSTANCE instance, void* context, PTP_WAIT wait, TP_WAIT_RESULT result)
+{
+    if (instance && wait && result == WAIT_OBJECT_0) SetEvent(context);
+}
+
+static void CALLBACK io_callback(PTP_CALLBACK_INSTANCE instance, void* context, void* operation,
+    ULONG error, ULONG_PTR bytes, PTP_IO io)
+{
+    if (instance && io && operation && !error && bytes == 1) SetEvent(context);
+}
+
+static int pool_objects(void)
+{
+    DWORD calls = 0;
+    PTP_WORK work = CreateThreadpoolWork(work_callback, &calls, NULL);
+    CHECK(work);
+    SubmitThreadpoolWork(work);
+    SubmitThreadpoolWork(work);
+    WaitForThreadpoolWorkCallbacks(work, FALSE);
+    CHECK(calls == 2);
+    CloseThreadpoolWork(work);
+    HANDLE ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    PTP_WAIT wait = CreateThreadpoolWait(wait_callback, done, NULL);
+    CHECK(ready && done && wait);
+    SetThreadpoolWait(wait, ready, NULL);
+    CHECK(SetEvent(ready) && WaitForSingleObject(done, 3000) == WAIT_OBJECT_0);
+    SetThreadpoolWait(wait, NULL, NULL);
+    WaitForThreadpoolWaitCallbacks(wait, TRUE);
+    CloseThreadpoolWait(wait);
+    CHECK(CloseHandle(done) && CloseHandle(ready));
+    return 0;
+}
+
 static int async_pipe(void)
 {
     const WCHAR* name = L"\\\\.\\pipe\\async";
@@ -493,8 +532,19 @@ static int async_pipe(void)
     OVERLAPPED* item;
     CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
     CHECK(GetLastError() == ERROR_OPERATION_ABORTED && item == &second && key == 77 && !bytes);
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    PTP_IO pool = CreateThreadpoolIo(client, io_callback, done, NULL);
+    CHECK(done && pool);
+    StartThreadpoolIo(pool);
+    CancelThreadpoolIo(pool);
+    WaitForThreadpoolIoCallbacks(pool, FALSE);
+    StartThreadpoolIo(pool);
     OVERLAPPED write = {0};
     CHECK(!WriteFile(client, "Q", 1, NULL, &write) && GetLastError() == ERROR_IO_PENDING);
+    CHECK(WaitForSingleObject(done, 3000) == WAIT_OBJECT_0);
+    WaitForThreadpoolIoCallbacks(pool, FALSE);
+    CloseThreadpoolIo(pool);
+    CHECK(CloseHandle(done));
     CHECK(GetOverlappedResultEx(client, &write, &bytes, 3000, FALSE) && bytes == 1);
     CHECK(GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
     CHECK(item == &first && bytes == 1 && key == 77 && data[0] == 'Q');
@@ -526,6 +576,7 @@ int main(void)
     int status = named_sections();
     if (!status) status = lock_tests();
     if (!status) status = mixed_wait();
+    if (!status) status = pool_objects();
     if (!status) status = async_pipe();
     if (!status) status = port_boundary();
     if (!status) status = registry_watch();

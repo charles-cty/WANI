@@ -174,3 +174,6 @@ WANI_PE_EXPORT(__stdio_common_vsprintf, u32, sdk, (u64, pointer, size, pointer, 
 WANI_PE_EXPORT(__stdio_common_vswprintf, u32, sdk, (u64, pointer, size, pointer, pointer, pointer), wani_pe_vsprintf(c, a, TRUE, FALSE))
 WANI_PE_EXPORT(GetOverlappedResult, u32, sdk, (handle, pointer, pointer, u32), pe_overlapped_result(c, a, FALSE))
 WANI_PE_EXPORT(GetOverlappedResultEx, u32, sdk, (handle, pointer, pointer, u32, u32), pe_overlapped_result(c, a, TRUE))
+WANI_PE_EXPORT(CreateThreadpoolWork, pointer, sdk, (pointer, pointer, pointer), pe_pool(c, a, 3))
+WANI_PE_EXPORT(CreateThreadpoolWait, pointer, sdk, (pointer, pointer, pointer), pe_pool(c, a, 4))
+WANI_PE_EXPORT(CreateThreadpoolIo, pointer, sdk, (handle, pointer, pointer, pointer), pe_pool(c, a, 6))

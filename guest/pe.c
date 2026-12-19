@@ -494,6 +494,23 @@ static HANDLE pe_handle(const wani_pe_context* context, uint64_t value)
     return (HANDLE)(uintptr_t)wani_pe_decode_handle(context->address_bits, value);
 }
 
+extern void* wani_pe_pool(unsigned, HANDLE, uint64_t, void*, const wani_pe_control_executor*);
+
+static uint64_t pe_pool(wani_pe_context* c, const uint64_t* a, unsigned argc)
+{
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    const BOOL io = argc == 6;
+    if (a[io + 2] || !executor.invoke || executor.address_bits != c->address_bits ||
+        (io && c->address_bits != sizeof(void*) * 8)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    return (uintptr_t)wani_pe_pool(argc, io ? pe_handle(c, a[0]) : NULL, a[io],
+        (void*)(uintptr_t)a[io + 1], &executor);
+}
+
 static uint64_t pe_open_osfhandle(const wani_pe_context* context, const uint64_t* arguments)
 {
     return (uint32_t)_open_osfhandle((intptr_t)pe_handle(context, arguments[0]), (int)arguments[1]);
