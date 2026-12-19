@@ -103,9 +103,9 @@ static void port_checks()
     wani::ObjectSession other(std::make_shared<wani::ObjectGroup>(), 3, 1);
     wani_pipe_result state{};
     wani_alpc_message message{};
-    auto call = [&](wani::ObjectSession& session, unsigned op, unsigned port = 0, unsigned id = 0) {
+    auto call = [&](wani::ObjectSession& session, unsigned op, unsigned port = 0, unsigned id = 0, unsigned type = 0) {
         struct { wani_alpc_request header; char16_t name[2]; } data{};
-        data.header = {op, port, 7, 0, port ? 0u : 4u, id};
+        data.header = {op, port, 7, type, port ? 0u : 4u, id};
         data.name[0] = u'\\';
         data.name[1] = u'p';
         return session.pipe_request(&data, static_cast<unsigned>(sizeof(data.header)) + data.header.name_bytes,
@@ -122,8 +122,28 @@ static void port_checks()
     require(!call(owner, WANI_ALPC_ACCEPT, listener, message.id), "Cannot accept connection");
     auto server = state.object;
     require(!call(client, WANI_ALPC_RECEIVE, child) && message.process == 1, "Missing connection reply");
+    require(!call(client, WANI_ALPC_SEND, child, 0, WANI_ALPC_REQUEST), "Cannot send request");
+    auto request_id = state.flags;
+    require(!call(owner, WANI_ALPC_RECEIVE, server) && message.id == request_id, "Missing request");
+    require(call(owner, WANI_ALPC_SEND, server, request_id + 1, WANI_ALPC_REPLY) == 0xc000021fu,
+        "Port accepted a reply with an unknown ID");
+    require(!call(owner, WANI_ALPC_SEND, server, request_id, WANI_ALPC_REPLY), "Cannot reply");
+    require(call(owner, WANI_ALPC_SEND, server, request_id, WANI_ALPC_REPLY) == 0xc000021fu,
+        "Port accepted a duplicate reply");
+    require(!call(client, WANI_ALPC_RECEIVE, child, request_id), "Cannot receive matching reply");
+    for (unsigned i = 0; i < 32; ++i)
+        require(!call(client, WANI_ALPC_SEND, child, 0, WANI_ALPC_DATAGRAM), "Premature port queue overflow");
+    require(call(client, WANI_ALPC_SEND, child, 0, WANI_ALPC_DATAGRAM) == WANI_STATUS_QUOTA_EXCEEDED,
+        "Port exceeded its message quota");
+    require(!call(owner, WANI_ALPC_RECEIVE, server) && !call(client, WANI_ALPC_SEND, child, 0, WANI_ALPC_DATAGRAM),
+        "Port did not reuse a message slot");
     require(!call(owner, WANI_ALPC_CLOSE, server), "Cannot close server");
     require(call(client, WANI_ALPC_RECEIVE, child) == 0xc0000037u, "Missing disconnect");
+    require(!call(client, WANI_ALPC_CLOSE, child) && !call(client, WANI_ALPC_CONNECT), "Cannot reconnect");
+    child = state.object;
+    require(!call(owner, WANI_ALPC_RECEIVE, listener) && !call(owner, WANI_ALPC_REJECT, listener, message.id),
+        "Cannot reject connection");
+    require(call(client, WANI_ALPC_RECEIVE, child) == 0xc0000041u, "Missing connection refusal");
 }
 
 static void completion_checks()

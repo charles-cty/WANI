@@ -121,9 +121,48 @@ static int event_checks(void)
     return 0;
 }
 
+static const WCHAR port_name[] = L"\\RPC Control\\WaniFamily";
+
+static int port_client(void)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, port_name);
+    SECURITY_QUALITY_OF_SERVICE qos = {.Length = sizeof(qos)};
+    HANDLE client;
+    BYTE data[3] = {1, 2, 3};
+    ULONG size = sizeof(data);
+    CHECK(!NtConnectPort(&client, &name, &qos, NULL, NULL, NULL, data, &size));
+    CHECK(size == 3 && !memcmp(data, "ack", 3));
+    struct { ALPC_PORT_MESSAGE header; BYTE data[3]; } packet = {
+        .header = {.TotalLength = sizeof(ALPC_PORT_MESSAGE) + 3, .DataLength = 3}, .data = {'a', 'b', 'c'}};
+    CHECK(!NtAlpcSendWaitReceivePort(client, 0, &packet.header, NULL, NULL, NULL, NULL, NULL));
+    CHECK(CloseHandle(client));
+    return 0;
+}
+
+static int port_host(HANDLE listener, DWORD child_id)
+{
+    struct { ALPC_PORT_MESSAGE header; BYTE data[3]; } packet;
+    SIZE_T size = sizeof(packet);
+    LARGE_INTEGER limit = {.QuadPart = -150000000};
+    CHECK(!NtAlpcSendWaitReceivePort(listener, 0, NULL, NULL, &packet.header, &size, NULL, &limit));
+    CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_CONNECTION_REQUEST && packet.header.DataLength == 3 &&
+        packet.header.ClientId.UniqueProcess == ULongToHandle(child_id) && !memcmp(packet.data, "\1\2\3", 3));
+    memcpy(packet.data, "ack", 3);
+    HANDLE peer;
+    CHECK(!NtAlpcAcceptConnectPort(&peer, listener, 0, NULL, NULL, NULL, &packet.header, NULL, TRUE));
+    size = sizeof(packet);
+    CHECK(!NtAlpcSendWaitReceivePort(peer, 0, NULL, NULL, &packet.header, &size, NULL, &limit));
+    CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_DATAGRAM && packet.header.DataLength == 3 &&
+        !memcmp(packet.data, "abc", 3));
+    CHECK(CloseHandle(peer) && CloseHandle(listener));
+    return 0;
+}
+
 static int pipe_child(int argc, char** argv)
 {
     CHECK(argc == 5);
+    CHECK(!port_client());
     HANDLE input = (HANDLE)(uintptr_t)strtoull(argv[2], NULL, 10);
     HANDLE output = (HANDLE)(uintptr_t)strtoull(argv[3], NULL, 10);
     HANDLE event = (HANDLE)(uintptr_t)strtoull(argv[4], NULL, 10);
@@ -144,6 +183,12 @@ static int pipe_child(int argc, char** argv)
 
 static int pipe_family(const WCHAR* image)
 {
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, port_name);
+    OBJECT_ATTRIBUTES attr;
+    InitializeObjectAttributes(&attr, &name, 0, NULL, NULL);
+    HANDLE listener;
+    CHECK(!NtAlpcCreatePort(&listener, &attr, NULL));
     SECURITY_ATTRIBUTES security = {sizeof(security), NULL, TRUE};
     HANDLE input, input_writer, output_reader, output;
     CHECK(CreatePipe(&input, &input_writer, &security, 97));
@@ -160,6 +205,7 @@ static int pipe_family(const WCHAR* image)
     PROCESS_INFORMATION child;
     CHECK(CreateProcessW(image, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child));
     HANDLE process = child.hProcess, thread = child.hThread;
+    CHECK(!port_host(listener, child.dwProcessId));
     CHECK(CloseHandle(input) && CloseHandle(output));
     CHECK(WaitForSingleObject(event, 15000) == WAIT_OBJECT_0);
     unsigned char data[17003];
@@ -167,7 +213,8 @@ static int pipe_family(const WCHAR* image)
     DWORD count;
     CHECK(WriteFile(input_writer, data, sizeof(data), &count, NULL) && count == sizeof(data));
     CHECK(ReadFile(output_reader, data, sizeof(data), &count, NULL) && count == 5 && !memcmp(data, "reply", 5));
-    CHECK(WaitForSingleObject(process, 15000) == WAIT_OBJECT_0);
+    HANDLE finished[] = {event, process};
+    CHECK(WaitForMultipleObjects(2, finished, TRUE, 15000) == WAIT_OBJECT_0);
     CHECK(GetExitCodeProcess(process, &count) && !count);
     CHECK(CloseHandle(event) && CloseHandle(input_writer) && CloseHandle(output_reader));
     CHECK(CloseHandle(process) && CloseHandle(thread));
