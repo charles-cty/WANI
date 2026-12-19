@@ -95,8 +95,11 @@ void wani_console_ready(void)
     RtlWakeAddressAll(&console_ready);
 }
 
+extern void wani_shutdown_timers(void);
+
 void wani_console_shutdown(void)
 {
+    wani_shutdown_timers();
     {
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_console();
         if (console_closing) return;

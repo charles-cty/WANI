@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "windows.h"
+#include "threadpoolapiset.h"
 #include "winnls.h"
 #include "ntstatus.h"
 #include "wani-nt.h"
@@ -172,6 +173,32 @@ static int compatibility(void)
     return 0;
 }
 
+static void CALLBACK on_timer(PTP_CALLBACK_INSTANCE instance, void* context, PTP_TIMER timer)
+{
+    if (instance && timer) SetEvent((HANDLE)context);
+}
+
+static int pool_timer(void)
+{
+    HANDLE signal = CreateEventW(NULL, FALSE, FALSE, NULL);
+    CHECK(signal);
+    PTP_TIMER timer = CreateThreadpoolTimer(on_timer, signal, NULL);
+    CHECK(timer && !IsThreadpoolTimerSet(timer));
+    LARGE_INTEGER delay = {.QuadPart = -3000000000LL};
+    SetThreadpoolTimer(timer, (FILETIME*)&delay, 0, 0);
+    CHECK(IsThreadpoolTimerSet(timer));
+    SetThreadpoolTimer(timer, NULL, 0, 0);
+    CHECK(!IsThreadpoolTimerSet(timer));
+    delay.QuadPart = -20000;
+    SetThreadpoolTimer(timer, (FILETIME*)&delay, 0, 0);
+    CHECK(WaitForSingleObject(signal, 2000) == WAIT_OBJECT_0);
+    WaitForThreadpoolTimerCallbacks(timer, TRUE);
+    CHECK(!IsThreadpoolTimerSet(timer));
+    CloseThreadpoolTimer(timer);
+    CHECK(CloseHandle(signal));
+    return 0;
+}
+
 static int synchronization(void)
 {
     HANDLE thread = OpenThread(THREAD_ALL_ACCESS, FALSE, GetCurrentThreadId());
@@ -210,7 +237,8 @@ static int synchronization(void)
 
 int main(void)
 {
-    int status = synchronization();
+    int status = pool_timer();
+    if (!status) status = synchronization();
     if (!status) status = tokens();
     if (!status) status = pe32_token();
     if (!status) status = nls();

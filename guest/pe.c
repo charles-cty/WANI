@@ -280,6 +280,20 @@ static DWORD WINAPI pe_thread_start(void* context)
     return start.executor.worker(start.executor.context, start.entry, start.argument);
 }
 
+extern PTP_TIMER wani_create_timer(PTP_TIMER_CALLBACK, void*, uint64_t, const wani_pe_control_executor*);
+
+static uint64_t pe_create_timer(wani_pe_context* context, const uint64_t* arguments)
+{
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (arguments[2] || !executor.invoke || executor.address_bits != context->address_bits) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    return (uintptr_t)wani_create_timer(NULL, (void*)(uintptr_t)arguments[1], arguments[0], &executor);
+}
+
 static uint64_t pe_create_thread(wani_pe_context* context, const uint64_t* arguments)
 {
     if (arguments[0]) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
