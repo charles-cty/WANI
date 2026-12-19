@@ -247,6 +247,14 @@ FileResult Files::seek(std::uint32_t id, std::uint64_t position)
     return {};
 }
 
+FileResult Files::cancel_input()
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!input_read_) return {0xc0000225u};
+    input_read_.reset();
+    return {};
+}
+
 FileResult Files::terminal_read(std::uint32_t id, std::uint32_t encoding, void* buffer, std::uint32_t length)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);

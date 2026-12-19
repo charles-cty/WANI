@@ -581,6 +581,20 @@ static DWORD CALLBACK pe_progress(LARGE_INTEGER total, LARGE_INTEGER transferred
     return context->callback_status ? PROGRESS_CANCEL : (DWORD)result;
 }
 
+static uint64_t pe_fs_control(wani_pe_context* c, const uint64_t* a)
+{
+    if (a[1] || a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    if (!a[4]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtFsControlFile(pe_handle(c, a[0]), NULL, NULL, NULL, &io, a[5],
+        (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
+    if (c->address_bits == 32) {
+        uint32_t result[2] = {(uint32_t)io.Status, (uint32_t)io.Information};
+        memcpy((void*)(uintptr_t)a[4], result, sizeof(result));
+    } else memcpy((void*)(uintptr_t)a[4], &io, sizeof(io));
+    return (uint32_t)status;
+}
+
 static uint64_t pe_copy(wani_pe_context* context, const uint64_t* a)
 {
     if (a[2] && !context->callback) { context->callback_status = 1; return FALSE; }

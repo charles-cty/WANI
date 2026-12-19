@@ -69,6 +69,83 @@ static RTL_CRITICAL_SECTION handles_lock = {.LockCount = -1};
 static RTL_CRITICAL_SECTION directory_lock = {.LockCount = -1};
 static WaniMutex standard_input_lock;
 static WaniMutex standard_read_lock;
+typedef struct SyncIo {
+    struct SyncIo* next;
+    IO_STATUS_BLOCK* io;
+    DWORD thread;
+    LONG cancelled;
+} SyncIo;
+
+static WaniMutex sync_io_lock;
+static SyncIo* pending_io;
+static _Thread_local SyncIo* active_io;
+
+static void begin_io(SyncIo* item, IO_STATUS_BLOCK* io)
+{
+    const DWORD id = GetCurrentThreadId();
+    wani_mutex_lock(&sync_io_lock);
+    *item = (SyncIo){pending_io, io, id, FALSE};
+    pending_io = active_io = item;
+    wani_mutex_unlock(&sync_io_lock);
+}
+
+static void end_io(SyncIo* item)
+{
+    wani_mutex_lock(&sync_io_lock);
+    SyncIo** link = &pending_io;
+    while (*link != item) link = &(*link)->next;
+    *link = item->next;
+    active_io = NULL;
+    wani_mutex_unlock(&sync_io_lock);
+}
+
+BOOL wani_io_cancelled(void)
+{
+    return active_io && __atomic_load_n(&active_io->cancelled, __ATOMIC_ACQUIRE);
+}
+
+NTSTATUS WINAPI NtCancelSynchronousIoFile(HANDLE thread, IO_STATUS_BLOCK* target, IO_STATUS_BLOCK* result)
+{
+    if (!result) return STATUS_ACCESS_VIOLATION;
+    uint32_t id;
+    if (thread == NtCurrentThread()) id = GetCurrentThreadId();
+    else {
+        NTSTATUS status = wani_object_id(thread, WANI_OBJECT_THREAD, THREAD_TERMINATE, &id);
+        if (status) return status;
+    }
+    NTSTATUS status = STATUS_NOT_FOUND;
+    wani_mutex_lock(&sync_io_lock);
+    for (SyncIo* item = pending_io; item; item = item->next) {
+        if (item->thread == id && (!target || item->io == target)) {
+            __atomic_store_n(&item->cancelled, TRUE, __ATOMIC_RELEASE);
+            status = STATUS_SUCCESS;
+        }
+    }
+    wani_mutex_unlock(&sync_io_lock);
+    result->Information = 0;
+    return result->Status = status;
+}
+
+static NTSTATUS read_input(uint32_t id, uint32_t encoding, void* buffer, uint32_t capacity,
+    uint32_t* count, IO_STATUS_BLOCK* io)
+{
+    __attribute__((cleanup(end_io))) SyncIo item;
+    begin_io(&item, io);
+    for (;;) {
+        NTSTATUS status = encoding ?
+            (NTSTATUS)wani_terminal_read(id, encoding | WANI_READ_POLL, buffer, capacity, count) :
+            (NTSTATUS)wani_io_read(id, WANI_IO_SEQUENTIAL | WANI_READ_POLL, 0, buffer, capacity, count);
+        if (status != STATUS_PENDING) return status;
+        const LARGE_INTEGER delay = {.QuadPart = -100000};
+        status = NtDelayExecution(FALSE, &delay);
+        if (status || wani_io_cancelled()) {
+            const wani_object_request cancel = {WANI_CANCEL_INPUT, 0, item.thread, 0, 0};
+            wani_object_state ignored;
+            NTSTATUS cancelled = (NTSTATUS)wani_object_service(&cancel, sizeof(cancel), &ignored);
+            return cancelled ? cancelled : status ? status : STATUS_CANCELLED;
+        }
+    }
+}
 static GuestStream standard_input, standard_output = {.slot = 1}, standard_error = {.slot = 2};
 static unsigned find_handle(HANDLE handle);
 static uint32_t standard_input_kind;
@@ -317,7 +394,7 @@ static BOOL read_console(HANDLE handle, void* buffer, DWORD capacity, DWORD* rea
     wani_mutex_lock(&standard_read_lock);
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* input_lock = &standard_read_lock;
     uint32_t transferred;
-    if (!set_ntstatus((NTSTATUS)wani_terminal_read(stream_id(handle), encoding, buffer, capacity * unit_bytes, &transferred)))
+    if (!set_ntstatus(read_input(stream_id(handle), encoding, buffer, capacity * unit_bytes, &transferred, NULL)))
         return FALSE;
     *read = transferred / unit_bytes;
     return TRUE;
@@ -2404,6 +2481,48 @@ static void initialize_inherited_handles(void)
     RtlFreeHeap(GetProcessHeap(), 0, data);
 }
 
+NTSTATUS WINAPI NtOpenThread(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
+    const CLIENT_ID* client)
+{
+    if (!result || !client) return STATUS_ACCESS_VIOLATION;
+    if (attributes && (attributes->Length != sizeof(*attributes) || attributes->ObjectName))
+        return STATUS_INVALID_PARAMETER;
+    if (attributes && (attributes->RootDirectory || attributes->SecurityDescriptor ||
+        attributes->SecurityQualityOfService || (attributes->Attributes & ~OBJ_INHERIT))) return STATUS_NOT_SUPPORTED;
+    if (client->UniqueProcess && client->UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
+        return STATUS_INVALID_CID;
+    if (access & GENERIC_ALL) access = (access & ~GENERIC_ALL) | THREAD_ALL_ACCESS;
+    if (access & ~THREAD_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+    if (access & THREAD_QUERY_INFORMATION) access |= THREAD_QUERY_LIMITED_INFORMATION;
+    const ULONG flags = attributes ? attributes->Attributes : 0;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    for (unsigned i = 0; i < ARRAYSIZE(handles); ++i) {
+        const GuestHandle* source = &handles[i];
+        if (!source->object || source->object->type != WANI_OBJECT_THREAD ||
+            ULongToHandle(source->object->id) != client->UniqueThread) continue;
+        GuestHandle opened = *source;
+        opened.access = THREAD_ALL_ACCESS;
+        return duplicate_handle(&opened, result, access, flags, 0);
+    }
+    if (client->UniqueThread != ULongToHandle(GetCurrentThreadId())) return STATUS_INVALID_CID;
+    return NtDuplicateObject(NtCurrentProcess(), NtCurrentThread(), NtCurrentProcess(), result, access, flags, 0);
+}
+
+HANDLE WINAPI OpenThread(DWORD access, BOOL inherit, DWORD id)
+{
+    const CLIENT_ID client = {0, ULongToHandle(id)};
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, NULL, inherit ? OBJ_INHERIT : 0, NULL, NULL);
+    HANDLE handle;
+    return set_ntstatus(NtOpenThread(&handle, access, &attributes, &client)) ? handle : NULL;
+}
+
+NTSTATUS WINAPI NtTestAlert(void)
+{
+    /* The guest has no pending user APCs or thread alerts. */
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS current_thread_object(const void* context, uint32_t* id)
 {
     *id = *(const uint32_t*)context;
@@ -3450,7 +3569,10 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
         ++object->references;
         RtlLeaveCriticalSection(lock);
         lock = NULL;
+        SyncIo item;
+        begin_io(&item, io);
         const NTSTATUS status = wani_pipe_control(object->id, code, output, output_length, &io->Information);
+        end_io(&item);
         RtlEnterCriticalSection(&handles_lock);
         release_object(object);
         RtlLeaveCriticalSection(&handles_lock);
@@ -3702,7 +3824,10 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         }
     }
     if (pipe) {
+        SyncIo item;
+        begin_io(&item, io);
         const NTSTATUS status = wani_pipe_transfer(pipe->id, writing, buffer, length, &io->Information);
+        end_io(&item);
         __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
         release_object(pipe);
         return io->Status = status;
@@ -3716,7 +3841,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             __attribute__((cleanup(wani_mutex_release))) WaniMutex* input_lock = &standard_read_lock;
             uint32_t count = 0;
             const uint32_t capacity = min(length, WANI_MAX_TRANSFER_BYTES);
-            const NTSTATUS status = (NTSTATUS)wani_io_read(stream_id(handle), WANI_IO_SEQUENTIAL, 0, buffer, capacity, &count);
+            const NTSTATUS status = read_input(stream_id(handle), 0, buffer, capacity, &count, io);
             io->Information = count;
             return io->Status = status;
         }

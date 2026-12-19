@@ -152,8 +152,13 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             result = config.processes->report_fuel(config.process->id, request.offset);
             break;
         case wani::Operation::object_service: {
-            wani_object_state state;
-            result = objects.request(payload.data(), request.length, state);
+            wani_object_state state{};
+            wani_object_request operation;
+            std::memcpy(&operation, payload.data(), sizeof(operation));
+            if (operation.operation == WANI_CANCEL_INPUT && request.length == sizeof(operation) &&
+                !operation.flags && !operation.object && operation.thread && !operation.name_bytes)
+                result = files.cancel_input();
+            else result = objects.request(payload.data(), request.length, state);
             if (!result.status) { payload_size = sizeof(state); std::memcpy(payload.data(), &state, sizeof(state)); }
             break;
         }

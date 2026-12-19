@@ -174,6 +174,12 @@ static int compatibility(void)
 
 static int synchronization(void)
 {
+    HANDLE thread = OpenThread(THREAD_ALL_ACCESS, FALSE, GetCurrentThreadId());
+    CHECK(thread && GetThreadId(thread) == GetCurrentThreadId());
+    IO_STATUS_BLOCK io;
+    CHECK(NtCancelSynchronousIoFile(thread, NULL, &io) == STATUS_NOT_FOUND);
+    CHECK(!NtClose(thread) && !NtTestAlert());
+    CHECK(NtCancelSynchronousIoFile(thread, NULL, &io) == STATUS_INVALID_HANDLE);
     LUID a, b;
     CHECK(!NtAllocateLocallyUniqueId(&a) && AllocateLocallyUniqueId(&b));
     CHECK(a.LowPart != b.LowPart || a.HighPart != b.HighPart);

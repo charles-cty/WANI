@@ -200,6 +200,9 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_SEMAPHORE_QUERY 16u
 #define WANI_SEMAPHORE_RELEASE 17u
 #define WANI_ALLOCATE_LUID 18u
+#define WANI_CANCEL_INPUT 19u
+/* Return STATUS_PENDING to the SDK so a synchronous read can be cancelled. */
+#define WANI_READ_POLL UINT32_C(0x80000000)
 /* The create request has this prefix before the UTF-16 name. */
 typedef struct wani_semaphore_counts { uint32_t initial, maximum; } wani_semaphore_counts;
 

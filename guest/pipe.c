@@ -118,6 +118,11 @@ NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes
             writing ? NULL : (unsigned char*)buffer + *actual, writing ? 0 : count, &result);
         *actual += result.bytes;
         if (status == STATUS_PENDING) {
+            if (wani_io_cancelled()) {
+                if (writing) wani_pipe_cancel(id);
+                status = STATUS_CANCELLED;
+                break;
+            }
             if (!writing && *actual == bytes) { status = STATUS_SUCCESS; break; }
             const LARGE_INTEGER delay = {.QuadPart = -10000};
             const NTSTATUS waited = NtDelayExecution(FALSE, &delay);
@@ -140,6 +145,7 @@ NTSTATUS wani_pipe_control(uint32_t id, ULONG code, void* output, ULONG bytes, U
     do {
         status = pipe_operation(id, operation, 0, output, bytes, &result);
         if (status == STATUS_PENDING) {
+            if (wani_io_cancelled()) return STATUS_CANCELLED;
             const LARGE_INTEGER delay = {.QuadPart = -10000};
             const NTSTATUS waited = NtDelayExecution(FALSE, &delay);
             if (waited) return waited;

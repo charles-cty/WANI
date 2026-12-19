@@ -26,6 +26,7 @@ public:
     FileResult io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, void* buffer, std::uint32_t length);
     FileResult io_write(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, const void* buffer, std::uint32_t length);
     FileResult seek(std::uint32_t id, std::uint64_t position);
+    FileResult cancel_input();
     FileResult terminal_read(std::uint32_t id, std::uint32_t encoding, void* buffer, std::uint32_t length);
     FileResult terminal_write(std::uint32_t id, std::uint32_t encoding, const void* buffer, std::uint32_t length);
     FileResult terminal_query(std::uint32_t id, std::uint32_t kind, void* buffer);

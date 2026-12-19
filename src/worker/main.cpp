@@ -832,9 +832,9 @@ const char* terminal_read(GuestVm& vm, const std::uint64_t* arguments, std::uint
     for (;;) {
         {
             const BrokerCall locked;
-            const auto error = read_stream(vm, static_cast<std::uint32_t>(arguments[0]), static_cast<std::uint32_t>(arguments[1]),
+            const auto error = read_stream(vm, static_cast<std::uint32_t>(arguments[0]), static_cast<std::uint32_t>(arguments[1]) & ~WANI_READ_POLL,
                 arguments[2], static_cast<std::uint32_t>(arguments[3]), arguments[4], status);
-            if (error || status != STATUS_PENDING) return error;
+            if (error || status != STATUS_PENDING || (arguments[1] & WANI_READ_POLL)) return error;
         }
         wani::host::wait_clock(WANI_CLOCK_WAIT_RELATIVE, 100000);
     }
@@ -922,7 +922,7 @@ const char* path_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t
 const char* file_io(const std::uint64_t* arguments, GuestVm& vm, std::uint32_t& result_status, bool writing)
 {
     const auto handle = static_cast<std::uint32_t>(arguments[0]);
-    const auto mode = static_cast<std::uint32_t>(arguments[1]);
+    const auto mode = static_cast<std::uint32_t>(arguments[1]) & (writing ? UINT32_MAX : ~WANI_READ_POLL);
     const auto offset = arguments[2];
     const auto buffer = arguments[3];
     const auto length = static_cast<std::uint32_t>(arguments[4]);
@@ -956,7 +956,7 @@ const char* read_file(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t
         {
             const BrokerCall locked;
             const auto error = file_io(arguments, vm, result_status, false);
-            if (error || result_status != STATUS_PENDING) return error;
+            if (error || result_status != STATUS_PENDING || (arguments[1] & WANI_READ_POLL)) return error;
         }
         wani::host::wait_clock(WANI_CLOCK_WAIT_RELATIVE, 100000);
     }
