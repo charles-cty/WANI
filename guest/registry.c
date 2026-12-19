@@ -213,9 +213,16 @@ NTSTATUS WINAPI NtSetInformationKey(HANDLE key, int kind, void* data, ULONG byte
 typedef struct {
     uint32_t key;
     HANDLE event;
-    IO_STATUS_BLOCK* io;
+    void* io;
+    unsigned width;
     LONG gate;
 } Watch;
+
+static void watch_status(Watch* watch, NTSTATUS status)
+{
+    const uint64_t words[2] = {(uint32_t)status, 0};
+    memcpy(watch->io, words, 2 * watch->width);
+}
 
 static DWORD WINAPI poll_watch(void* context)
 {
@@ -226,8 +233,7 @@ static DWORD WINAPI poll_watch(void* context)
         NTSTATUS status;
         while ((status = call_registry(WANI_REGISTRY_POLL, watch->key, 0, 0, NULL, NULL, 0, NULL, 0,
             &result)) == STATUS_PENDING) Sleep(2);
-        watch->io->Information = 0;
-        watch->io->Status = status == STATUS_INVALID_HANDLE ? STATUS_NOTIFY_CLEANUP : status;
+        watch_status(watch, status == STATUS_INVALID_HANDLE ? STATUS_NOTIFY_CLEANUP : status);
         NtSetEvent(watch->event, NULL);
     }
     NtClose(watch->event);
@@ -240,6 +246,12 @@ NTSTATUS WINAPI NtNotifyChangeKey(HANDLE key, HANDLE event, PIO_APC_ROUTINE apc,
 {
     if (!io) return STATUS_ACCESS_VIOLATION;
     if (!async || !event || apc || context || buffer || size) return STATUS_NOT_SUPPORTED;
+    return wani_watch_key(key, event, io, filter, subtree, sizeof(void*));
+}
+
+NTSTATUS wani_watch_key(HANDLE key, HANDLE event, void* io, ULONG filter, BOOLEAN subtree, unsigned width)
+{
+    if (!io) return STATUS_ACCESS_VIOLATION;
     uint32_t id, ignored;
     NTSTATUS status = key_id(key, KEY_NOTIFY, FALSE, &id);
     if (!status) status = wani_object_id(event, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &ignored);
@@ -248,6 +260,7 @@ NTSTATUS WINAPI NtNotifyChangeKey(HANDLE key, HANDLE event, PIO_APC_ROUTINE apc,
     if (!watch) return STATUS_NO_MEMORY;
     watch->key = id;
     watch->io = io;
+    watch->width = width;
     status = NtDuplicateObject(GetCurrentProcess(), event, GetCurrentProcess(), &watch->event, 0, 0, DUPLICATE_SAME_ACCESS);
     HANDLE worker = status ? NULL : CreateThread(NULL, 0, poll_watch, watch, 0, NULL);
     if (!worker) {
@@ -260,7 +273,7 @@ NTSTATUS WINAPI NtNotifyChangeKey(HANDLE key, HANDLE event, PIO_APC_ROUTINE apc,
     status = call_registry(WANI_REGISTRY_WATCH, id, filter & ~0x10000000u, !!subtree, NULL, NULL, 0, NULL, 0, &result);
     if (!status) {
         NtResetEvent(watch->event, NULL);
-        *io = (IO_STATUS_BLOCK){.Status = STATUS_PENDING};
+        watch_status(watch, STATUS_PENDING);
     }
     __atomic_store_n(&watch->gate, status ? -1 : 1, __ATOMIC_RELEASE);
     return status ? status : STATUS_PENDING;

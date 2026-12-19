@@ -83,6 +83,36 @@ static int pe32_token(void)
     return 0;
 }
 
+static int pe32_sync(void)
+{
+    wani_pe_context context = {.address_bits = 32};
+    const uint32_t open = wani_pe_find_export("ntdll.dll", "NtOpenThread", 32);
+    const uint32_t close = wani_pe_find_export("ntdll.dll", "NtClose", 32);
+    const uint32_t create = wani_pe_find_export("ntdll.dll", "NtCreateIoCompletion", 32);
+    const uint32_t post = wani_pe_find_export("ntdll.dll", "NtSetIoCompletion", 32);
+    const uint32_t remove = wani_pe_find_export("ntdll.dll", "NtRemoveIoCompletionEx", 32);
+    uint32_t client[] = {GetCurrentProcessId(), GetCurrentThreadId()};
+    uint32_t attributes[6] = {24}, handle[2] = {0, 0xbeef}, count;
+    uint64_t status;
+    const uint64_t open_args[] = {(uintptr_t)handle, THREAD_ALL_ACCESS, (uintptr_t)attributes, (uintptr_t)client};
+    CHECK(!wani_pe_invoke(&context, open, open_args, 4, &status) && !status && handle[0] && handle[1] == 0xbeef);
+    uint64_t close_args[] = {handle[0]};
+    CHECK(!wani_pe_invoke(&context, close, close_args, 1, &status) && !status);
+    const uint64_t create_args[] = {(uintptr_t)handle, IO_COMPLETION_ALL_ACCESS, (uintptr_t)attributes, 1};
+    CHECK(!wani_pe_invoke(&context, create, create_args, 4, &status) && !status);
+    const uint64_t post_args[] = {handle[0], 11, 22, (uint32_t)STATUS_CANCELLED, 33};
+    CHECK(!wani_pe_invoke(&context, post, post_args, 5, &status) && !status);
+    uint32_t packet[5] = {0, 0, 0, 0, 0xbeef};
+    LARGE_INTEGER poll = {0};
+    const uint64_t remove_args[] = {handle[0], (uintptr_t)packet, 1, (uintptr_t)&count, (uintptr_t)&poll, FALSE};
+    CHECK(!wani_pe_invoke(&context, remove, remove_args, 6, &status) && !status && count == 1);
+    CHECK(packet[0] == 11 && packet[1] == 22 && packet[2] == (uint32_t)STATUS_CANCELLED &&
+        packet[3] == 33 && packet[4] == 0xbeef);
+    close_args[0] = handle[0];
+    CHECK(!wani_pe_invoke(&context, close, close_args, 1, &status) && !status);
+    return 0;
+}
+
 static int nls(void)
 {
     LCID locale;
@@ -398,6 +428,7 @@ int main(void)
     if (!status) status = synchronization();
     if (!status) status = tokens();
     if (!status) status = pe32_token();
+    if (!status) status = pe32_sync();
     if (!status) status = nls();
     if (!status) status = notifications();
     if (!status) status = compatibility();

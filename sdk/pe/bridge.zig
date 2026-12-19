@@ -93,6 +93,7 @@ const Scratch = struct {
     security: c.SECURITY_ATTRIBUTES = undefined,
     registry_attributes: c.OBJECT_ATTRIBUTES = undefined,
     registry_unicode: c.UNICODE_STRING = undefined,
+    client_id: c.CLIENT_ID = undefined,
     registry_handle: usize = 0,
     overlapped: c.OVERLAPPED = undefined,
     words: ?[*]usize = null,
@@ -133,6 +134,14 @@ const Scratch = struct {
                     .SecurityQualityOfService = @ptrFromInt(read32(address, 20)),
                 };
                 return @intFromPtr(&self.registry_attributes);
+            },
+            'C' => {
+                if (@sizeOf(usize) == 4) return address;
+                self.client_id = .{
+                    .UniqueProcess = scalar(c.HANDLE, read32(address, 0), false, 32),
+                    .UniqueThread = scalar(c.HANDLE, read32(address, 4), false, 32),
+                };
+                return @intFromPtr(&self.client_id);
             },
             'U' => {
                 if (@sizeOf(usize) == 4) return address;

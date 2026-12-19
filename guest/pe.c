@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "wani-nt.h"
 #include "pe.h"
 #include "consoleapi.h"
 #include "wincon.h"
@@ -609,7 +610,75 @@ static uint64_t pe_create_factory(wani_pe_context* c, const uint64_t* a)
     HANDLE result;
     NTSTATUS status = wani_create_factory(&result, a[1], NULL, pe_handle(c, a[3]), pe_handle(c, a[4]),
         NULL, (void*)(uintptr_t)a[6], a[7], a[8], a[9], a[5], &executor);
-    if (!status) memcpy((void*)(uintptr_t)a[0], &result, c->address_bits / 8);
+    if (!status) {
+        uint64_t encoded;
+        if (wani_pe_encode_handle(c->address_bits, (uintptr_t)result, &encoded)) {
+            NtClose(result);
+            return (uint32_t)STATUS_NO_MEMORY;
+        }
+        memcpy((void*)(uintptr_t)a[0], &encoded, c->address_bits / 8);
+    }
+    return (uint32_t)status;
+}
+
+static uint64_t pe_notify_key(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[1] || a[2] || a[3] || a[7] || a[8] || !a[9]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    return (uint32_t)wani_watch_key(pe_handle(c, a[0]), pe_handle(c, a[1]), (void*)(uintptr_t)a[4],
+        a[5], a[6], c->address_bits / 8);
+}
+
+static void pe_io_status(wani_pe_context* c, uint64_t address, const IO_STATUS_BLOCK* io)
+{
+    if (c->address_bits == 32) {
+        const uint32_t words[] = {(uint32_t)io->Status, (uint32_t)io->Information};
+        memcpy((void*)(uintptr_t)address, words, sizeof(words));
+    } else memcpy((void*)(uintptr_t)address, io, sizeof(*io));
+}
+
+static uint64_t pe_cancel_sync(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[2]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtCancelSynchronousIoFile(pe_handle(c, a[0]), (void*)(uintptr_t)a[1], &io);
+    if (!status || status == STATUS_NOT_FOUND) pe_io_status(c, a[2], &io);
+    return (uint32_t)status;
+}
+
+static uint64_t pe_remove_completion(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[3]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    IO_STATUS_BLOCK io;
+    ULONG_PTR key, context;
+    NTSTATUS status = NtRemoveIoCompletion(pe_handle(c, a[0]), &key, &context, &io, (void*)(uintptr_t)a[4]);
+    if (!status) {
+        if (a[1]) memcpy((void*)(uintptr_t)a[1], &key, c->address_bits / 8);
+        if (a[2]) memcpy((void*)(uintptr_t)a[2], &context, c->address_bits / 8);
+        pe_io_status(c, a[3], &io);
+    }
+    return (uint32_t)status;
+}
+
+static uint64_t pe_wait_completion(wani_pe_context* c, const uint64_t* a, BOOL factory)
+{
+    if (!a[1] || !a[3]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    if (!a[2]) return (uint32_t)STATUS_INVALID_PARAMETER;
+    FILE_IO_COMPLETION_INFORMATION batch[16];
+    const BOOL narrow = c->address_bits == 32 && sizeof(void*) == 8;
+    FILE_IO_COMPLETION_INFORMATION* entries = narrow ? batch : (void*)(uintptr_t)a[1];
+    ULONG count = UINT32_MAX, capacity = narrow ? min(a[2], ARRAYSIZE(batch)) : a[2];
+    HANDLE handle = pe_handle(c, a[0]);
+    NTSTATUS status = factory ?
+        NtWaitForWorkViaWorkerFactory(handle, entries, capacity, &count, (void*)(uintptr_t)a[4]) :
+        NtRemoveIoCompletionEx(handle, entries, capacity, &count, (void*)(uintptr_t)a[4], a[5]);
+    if (count != UINT32_MAX) {
+        if (narrow) for (ULONG i = 0; i < count; ++i) {
+            const uint32_t item[] = {(uint32_t)batch[i].CompletionKey, (uint32_t)batch[i].CompletionValue,
+                (uint32_t)batch[i].IoStatusBlock.Status, (uint32_t)batch[i].IoStatusBlock.Information};
+            memcpy((BYTE*)(uintptr_t)a[1] + i * sizeof(item), item, sizeof(item));
+        }
+        memcpy((void*)(uintptr_t)a[3], &count, sizeof(count));
+    }
     return (uint32_t)status;
 }
 
@@ -620,10 +689,7 @@ static uint64_t pe_fs_control(wani_pe_context* c, const uint64_t* a)
     IO_STATUS_BLOCK io = {0};
     NTSTATUS status = NtFsControlFile(pe_handle(c, a[0]), NULL, NULL, NULL, &io, a[5],
         (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
-    if (c->address_bits == 32) {
-        uint32_t result[2] = {(uint32_t)io.Status, (uint32_t)io.Information};
-        memcpy((void*)(uintptr_t)a[4], result, sizeof(result));
-    } else memcpy((void*)(uintptr_t)a[4], &io, sizeof(io));
+    pe_io_status(c, a[4], &io);
     return (uint32_t)status;
 }
 

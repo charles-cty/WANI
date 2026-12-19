@@ -26,6 +26,7 @@ void wani_crt_finish(void);
 void wani_console_ready(void);
 void wani_console_shutdown(void);
 void wani_factory_close(uint32_t id);
+NTSTATUS wani_watch_key(HANDLE, HANDLE, void*, ULONG, BOOLEAN, unsigned);
 DWORD wani_message_module(HMODULE module);
 DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
 DWORD wani_system_message(DWORD module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);

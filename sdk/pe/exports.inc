@@ -69,6 +69,11 @@ WANI_PE_EXPORT(NtContinue, u32, local, (pointer, u32), 0)
 WANI_PE_EXPORT(NtContinueEx, u32, local, (pointer, pointer), 0)
 WANI_PE_EXPORT(NtCallbackReturn, u32, local, (pointer, u32, u32), 0)
 WANI_PE_EXPORT(NtCreateWorkerFactory, u32, sdk, (pointer, u32, pointer, handle, handle, pointer, pointer, u32, size, size), pe_create_factory(c, a))
+WANI_PE_EXPORT(NtNotifyChangeKey, u32, sdk, (handle, handle, pointer, pointer, pointer, u32, u32, pointer, u32, u32), pe_notify_key(c, a))
+WANI_PE_EXPORT(NtWaitForWorkViaWorkerFactory, u32, sdk, (handle, pointer, u32, pointer, pointer), pe_wait_completion(c, a, TRUE))
+WANI_PE_EXPORT(NtCancelSynchronousIoFile, u32, sdk, (handle, pointer, pointer), pe_cancel_sync(c, a))
+WANI_PE_EXPORT(NtRemoveIoCompletion, u32, sdk, (handle, pointer, pointer, pointer, pointer), pe_remove_completion(c, a))
+WANI_PE_EXPORT(NtRemoveIoCompletionEx, u32, sdk, (handle, pointer, u32, pointer, pointer, u32), pe_wait_completion(c, a, FALSE))
 WANI_PE_EXPORT(NtFsControlFile, u32, sdk, (handle, handle, pointer, pointer, pointer, u32, pointer, u32, pointer, u32), pe_fs_control(c, a))
 WANI_PE_EXPORT(NtQueryInformationToken, u32, sdk, (handle, u32, pointer, u32, pointer),
     (uint32_t)wani_query_information_token(pe_handle(c, a[0]), (TOKEN_INFORMATION_CLASS)a[1], (void*)(uintptr_t)a[2],
