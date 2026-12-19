@@ -106,6 +106,14 @@ static NTSTATUS disk_control(const DeviceControl* r, uint32_t id, void* out, ULO
     }
 }
 
+NTSTATUS wani_open_drive_root(ULONG drive, uint32_t* id)
+{
+    if (drive < 'A' || drive > 'Z') return STATUS_INVALID_DEVICE_REQUEST;
+    const char root[] = {(char)drive, ':', '/'};
+    return (NTSTATUS)wani_open_mode(0, root, sizeof(root), WANI_OPEN_DIRECTORY_METADATA |
+        WANI_OPEN_SHARE_FLAGS, id);
+}
+
 NTSTATUS wani_device_control(const DeviceControl* r, uint32_t id, void* out, ULONG size, ULONG_PTR* written)
 {
     *written = 0;
@@ -123,9 +131,7 @@ NTSTATUS wani_device_control(const DeviceControl* r, uint32_t id, void* out, ULO
     if (r->device == DevMount) return wani_mount_control(r, out, size, written);
     if (r->device < 'A' || r->device > 'Z') return STATUS_INVALID_DEVICE_REQUEST;
     if (id) return disk_control(r, id, out, size, written);
-    const char root[] = {(char)r->device, ':', '/'};
-    NTSTATUS status = wani_open_mode(0, root, sizeof(root), WANI_OPEN_DIRECTORY_METADATA |
-        WANI_OPEN_SHARE_FLAGS, &id);
+    NTSTATUS status = wani_open_drive_root(r->device, &id);
     if (status) return status;
     status = disk_control(r, id, out, size, written);
     wani_close(id);

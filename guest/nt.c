@@ -1497,8 +1497,9 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
 {
     if (!result || !attributes || !io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    ULONG device = attributes->RootDirectory ? 0 : wani_device_name(attributes->ObjectName);
-    if (device) {
+    const ULONG device = attributes->RootDirectory ? 0 : wani_device_name(attributes->ObjectName);
+    /* The NT volume name also identifies the root for directory opens. */
+    if (device && !(device >= 'A' && (options & FILE_DIRECTORY_FILE))) {
         if (allocation || ea || ea_length) return io->Status = STATUS_NOT_SUPPORTED;
         io->Status = open_device(device, result, access, attributes, disposition, options);
         if (!io->Status) io->Information = FILE_OPENED;
@@ -3846,12 +3847,37 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
         RtlLeaveCriticalSection(&handles_lock);
         return io->Status = status;
     }
+    if (code == FSCTL_IS_VOLUME_MOUNTED && target && target->type == WANI_OBJECT_DEVICE) {
+        const ULONG drive = target->subtype & ~DevAsync;
+        if (drive < 'A' || drive > 'Z') return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+        return io->Status = drive_exists(drive) ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
+    }
     if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION &&
-        code != FSCTL_QUERY_ALLOCATED_RANGES)
+        code != FSCTL_GET_OBJECT_ID && code != FSCTL_GET_REPARSE_POINT && code != FSCTL_QUERY_ALLOCATED_RANGES)
         return io->Status = STATUS_INVALID_DEVICE_REQUEST;
     const unsigned slot = find_file_handle(handle);
     if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
     const uint32_t id = handles[slot].id;
+    if (code == FSCTL_GET_REPARSE_POINT) {
+        /* The broker rejects reparse points when it opens a mounted path. */
+        return io->Status = output_length ? STATUS_NOT_A_REPARSE_POINT : STATUS_INVALID_USER_BUFFER;
+    }
+    if (code == FSCTL_GET_OBJECT_ID) {
+        if (input_length) return io->Status = STATUS_INVALID_PARAMETER;
+        if (output_length < sizeof(FILE_OBJECTID_BUFFER)) return io->Status = STATUS_BUFFER_TOO_SMALL;
+        if (!output) return io->Status = STATUS_ACCESS_VIOLATION;
+        wani_file_identity identity;
+        const NTSTATUS status = (NTSTATUS)wani_io_query(id, WANI_QUERY_FILE, WANI_FILE_IDENTITY, &identity);
+        if (status) return io->Status = status;
+        /* Wine compares ObjectId across volumes. Fold the volume into the high half. */
+        FILE_OBJECTID_BUFFER result = {0};
+        memcpy(result.ObjectId, identity.file, sizeof(result.ObjectId));
+        for (unsigned i = 0; i < sizeof(identity.volume); ++i)
+            result.ObjectId[8 + i] ^= (BYTE)(identity.volume >> (8 * i));
+        memcpy(output, &result, sizeof(result));
+        io->Information = sizeof(result);
+        return io->Status = STATUS_SUCCESS;
+    }
     if (code == FSCTL_GET_COMPRESSION) {
         if (input_length) return io->Status = STATUS_INVALID_PARAMETER;
         if (output_length < sizeof(USHORT)) return io->Status = STATUS_BUFFER_TOO_SMALL;
@@ -3953,6 +3979,28 @@ static NTSTATUS format_filesystem_info(const wani_filesystem_info* info, IO_STAT
     return io->Status = copied == name_bytes ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }
 
+static ULONG volume_drive(const GuestObject* object)
+{
+    if (!object || object->type != WANI_OBJECT_DEVICE) return 0;
+    const ULONG drive = object->subtype & ~DevAsync;
+    return drive >= 'A' && drive <= 'Z' ? drive : 0;
+}
+
+/* The handle lock keeps the selected file or local volume alive. */
+static NTSTATUS query_volume_record(HANDLE handle, ULONG kind, void* data)
+{
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &handles[slot];
+    if (entry->file) return (NTSTATUS)wani_io_query(entry->id, WANI_QUERY_VOLUME, kind, data);
+    uint32_t root;
+    NTSTATUS status = wani_open_drive_root(volume_drive(entry->object), &root);
+    if (status) return status;
+    status = (NTSTATUS)wani_io_query(root, WANI_QUERY_VOLUME, kind, data);
+    wani_close(root);
+    return status;
+}
+
 static NTSTATUS query_volume_capacity(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FS_INFORMATION_CLASS kind)
 {
@@ -3967,7 +4015,7 @@ static NTSTATUS query_volume_capacity(HANDLE handle, IO_STATUS_BLOCK* io, void* 
     if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
 
     wani_volume_space space;
-    const NTSTATUS status = (NTSTATUS)wani_io_query(HandleToULong(handle), WANI_QUERY_VOLUME, WANI_VOLUME_SPACE, &space);
+    const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_SPACE, &space);
     if (status) return io->Status = status;
     switch (kind) {
     case FileFsSizeInformation:
@@ -4010,29 +4058,30 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     io->Information = 0;
-    const unsigned pipe_slot = find_handle(handle);
-    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && (handles[pipe_slot].object->type == WANI_OBJECT_PIPE || handles[pipe_slot].object->type == WANI_OBJECT_DEVICE)) {
+    const unsigned slot = find_handle(handle);
+    const GuestObject* object = slot < ARRAYSIZE(handles) ? handles[slot].object : NULL;
+    const ULONG drive = volume_drive(object);
+    if (object && !drive && (object->type == WANI_OBJECT_PIPE || object->type == WANI_OBJECT_DEVICE)) {
         if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
         if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
-        const GuestObject* object = handles[pipe_slot].object;
         const ULONG type = object->type == WANI_OBJECT_PIPE ? DevPipe : object->subtype & ~DevAsync;
         const FILE_FS_DEVICE_INFORMATION device = {type == DevPipe ? FILE_DEVICE_NAMED_PIPE :
-            type == DevNull ? FILE_DEVICE_NULL : type == DevConsole ? FILE_DEVICE_CONSOLE :
-            type >= 'A' ? FILE_DEVICE_DISK : FILE_DEVICE_UNKNOWN, 0};
+            type == DevNull ? FILE_DEVICE_NULL : type == DevConsole ? FILE_DEVICE_CONSOLE : FILE_DEVICE_UNKNOWN, 0};
         memcpy(buffer, &device, sizeof(device));
         io->Information = sizeof(device);
         return io->Status = STATUS_SUCCESS;
     }
     int stream = stream_slot(handle);
-    if (stream < 0 && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (stream < 0 && !drive && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    if (length && !buffer) return io->Status = STATUS_ACCESS_VIOLATION;
     if (kind == FileFsSectorSizeInformation && stream < 0) {
         wani_volume_sectors sectors;
         _Static_assert(sizeof(sectors) == sizeof(FILE_STORAGE_INFO) &&
             offsetof(wani_volume_sectors, partition_offset) == offsetof(FILE_STORAGE_INFO, ByteOffsetForPartitionAlignment),
             "NT sector size layout");
         if (length < sizeof(sectors)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(HandleToULong(handle), WANI_QUERY_VOLUME, WANI_VOLUME_SECTORS, &sectors);
+        const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_SECTORS, &sectors);
         if (status) return io->Status = status;
         memcpy(buffer, &sectors, sizeof(sectors));
         io->Information = sizeof(sectors);
@@ -4044,14 +4093,14 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (kind == FileFsVolumeInformation && stream < 0) {
         if (length < sizeof(FILE_FS_VOLUME_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         uint32_t serial;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(HandleToULong(handle), WANI_QUERY_VOLUME, WANI_VOLUME_SERIAL, &serial);
+        const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_SERIAL, &serial);
         if (status) return io->Status = status;
         return format_volume_info(serial, io, buffer, length);
     }
     if (kind == FileFsAttributeInformation && stream < 0) {
         if (length < sizeof(FILE_FS_ATTRIBUTE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         wani_filesystem_info info;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(HandleToULong(handle), WANI_QUERY_VOLUME, WANI_VOLUME_FILESYSTEM, &info);
+        const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_FILESYSTEM, &info);
         if (status) return io->Status = status;
         return format_filesystem_info(&info, io, buffer, length);
     }
@@ -4078,11 +4127,12 @@ NTSTATUS wani_query_volume_attributes(HANDLE handle, void* volume, ULONG volume_
     if (volume_length < sizeof(FILE_FS_VOLUME_INFORMATION) ||
         filesystem_length < sizeof(FILE_FS_ATTRIBUTE_INFORMATION))
         return STATUS_INFO_LENGTH_MISMATCH;
-    if (find_file_handle(handle) == ARRAYSIZE(handles))
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles) || (!handles[slot].file && !volume_drive(handles[slot].object)))
         return NtQueryVolumeInformationFile(handle, &io, volume, volume_length, FileFsVolumeInformation);
 
     wani_volume_attributes attributes;
-    NTSTATUS status = (NTSTATUS)wani_io_query(HandleToULong(handle), WANI_QUERY_VOLUME, WANI_VOLUME_ATTRIBUTES, &attributes);
+    NTSTATUS status = query_volume_record(handle, WANI_VOLUME_ATTRIBUTES, &attributes);
     if (status) return status;
     status = format_volume_info(attributes.serial, &io, volume, volume_length);
     if (status) return status;

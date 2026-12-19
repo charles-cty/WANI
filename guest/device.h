@@ -13,6 +13,7 @@ typedef struct {
 } DeviceControl;
 ULONG wani_device_name(const UNICODE_STRING*);
 ULONG wani_drive_mask(void);
+NTSTATUS wani_open_drive_root(ULONG, uint32_t*);
 NTSTATUS wani_device_control(const DeviceControl*, uint32_t, void*, ULONG, ULONG_PTR*);
 void wani_volume_link(WCHAR drive, WCHAR link[49]);
 WCHAR wani_volume_letter(const WCHAR* name, SIZE_T units);
