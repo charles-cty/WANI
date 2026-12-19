@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
         if (!$process.WaitForExit(15000)) { $process.Kill($true); throw 'Build-output command-line application timed out' }
         $null = $copy.GetAwaiter().GetResult()
         if ($process.ExitCode -ne 37 -or [Convert]::ToHexString($captured.ToArray()) -ne '00FF4F0A' -or $errors.GetAwaiter().GetResult() -cne 'stderr') {
-            throw 'Build-output arguments, streams, or exit code differ'
+            throw "Guest exit $($process.ExitCode), stdout $([Convert]::ToHexString($captured.ToArray())), stderr $($errors.GetAwaiter().GetResult())"
         }
     } finally { $captured.Dispose(); $process.Dispose() }
     [IO.File]::WriteAllText("$root\application\unsupported.c", @'

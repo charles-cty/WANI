@@ -174,12 +174,11 @@ LPSTR WINAPI GetCommandLineA(void)
     }
     uint32_t written = 0;
     while (units) {
-        uint32_t chunk = min(units, UINT16_MAX / 4u);
+        uint32_t chunk = min(units, 8192u);
         if (chunk < units && (line[chunk - 1] & 0xfc00u) == 0xd800u) --chunk;
-        uint32_t bytes;
-        const NTSTATUS status = (NTSTATUS)wani_text_convert(WANI_UTF16_TO_ANSI, line, chunk * sizeof(WCHAR),
-            buffer + written, min(capacity - written, UINT16_MAX), &bytes);
-        if (!set_ntstatus(status)) {
+        const int bytes = WideCharToMultiByte(CP_ACP, 0, line, chunk, buffer + written,
+            4 * chunk, NULL, NULL);
+        if (!bytes) {
             RtlFreeHeap(heap, 0, buffer);
             return NULL;
         }
