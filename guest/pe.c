@@ -725,6 +725,91 @@ static void pe_io_status(wani_pe_context* c, uint64_t address, const IO_STATUS_B
     } else memcpy((void*)(uintptr_t)address, io, sizeof(*io));
 }
 
+static UNICODE_STRING* pe_string(wani_pe_context* c, uint64_t address, UNICODE_STRING* copy)
+{
+    if (!address || c->address_bits == 64) return (void*)(uintptr_t)address;
+    struct { USHORT length, capacity; uint32_t data; } narrow;
+    memcpy(&narrow, (void*)(uintptr_t)address, sizeof(narrow));
+    *copy = (UNICODE_STRING){narrow.length, narrow.capacity, (WCHAR*)(uintptr_t)narrow.data};
+    return copy;
+}
+
+static uint64_t pe_directory(wani_pe_context* c, const uint64_t* a, BOOL extended)
+{
+    if (a[1] || a[2] || a[3]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    if (!a[4]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    IO_STATUS_BLOCK io = {0};
+    UNICODE_STRING copy;
+    UNICODE_STRING* mask = pe_string(c, a[9], &copy);
+    HANDLE handle = pe_handle(c, a[0]);
+    void* data = (void*)(uintptr_t)a[5];
+    NTSTATUS status = extended ?
+        NtQueryDirectoryFileEx(handle, NULL, NULL, NULL, &io, data, a[6], a[7], a[8], mask) :
+        NtQueryDirectoryFile(handle, NULL, NULL, NULL, &io, data, a[6], a[7], a[8], mask, a[10]);
+    pe_io_status(c, a[4], &io);
+    return (uint32_t)status;
+}
+
+static uint64_t pe_by_name(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[0] || !a[1]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    OBJECT_ATTRIBUTES attributes;
+    UNICODE_STRING name;
+    if (c->address_bits == 32) {
+        uint32_t fields[6];
+        memcpy(fields, (void*)(uintptr_t)a[0], sizeof(fields));
+        if (fields[0] != sizeof(fields)) return (uint32_t)STATUS_INVALID_PARAMETER;
+        InitializeObjectAttributes(&attributes, pe_string(c, fields[2], &name), fields[3],
+            pe_handle(c, fields[1]), (void*)(uintptr_t)fields[4]);
+        attributes.SecurityQualityOfService = (void*)(uintptr_t)fields[5];
+    } else memcpy(&attributes, (void*)(uintptr_t)a[0], sizeof(attributes));
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtQueryInformationByName(&attributes, &io, (void*)(uintptr_t)a[2], a[3], a[4]);
+    pe_io_status(c, a[1], &io);
+    return (uint32_t)status;
+}
+
+static uint64_t pe_device_control(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[4]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    if (a[1] || a[2] || a[3]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    IO_STATUS_BLOCK io = {0};
+    NTSTATUS status = NtDeviceIoControlFile(pe_handle(c, a[0]), NULL, NULL, NULL, &io,
+        a[5], (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
+    pe_io_status(c, a[4], &io);
+    return (uint32_t)status;
+}
+
+static uint64_t pe_nt_thread(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[0]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    if (!a[4]) return (uint32_t)STATUS_INVALID_PARAMETER;
+    if (c->address_bits != 8 * sizeof(void*) && (a[2] || a[10])) return (uint32_t)STATUS_NOT_SUPPORTED;
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (!executor.worker || executor.address_bits != c->address_bits) return (uint32_t)STATUS_NOT_SUPPORTED;
+    PeThreadStart* start = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*start));
+    if (!start) return (uint32_t)STATUS_NO_MEMORY;
+    *start = (PeThreadStart){executor, a[4], a[5]};
+    InterlockedIncrement(&application_threads);
+    HANDLE thread;
+    NTSTATUS status = NtCreateThreadEx(&thread, a[1], (void*)(uintptr_t)a[2], pe_handle(c, a[3]),
+        (PRTL_THREAD_START_ROUTINE)pe_thread_start, start, a[6], a[7], a[8], a[9], (void*)(uintptr_t)a[10]);
+    if (status) {
+        wani_pe_complete_thread();
+        RtlFreeHeap(GetProcessHeap(), 0, start);
+        return (uint32_t)status;
+    }
+    uint64_t encoded;
+    if (wani_pe_encode_handle(c->address_bits, (uintptr_t)thread, &encoded)) {
+        NtClose(thread);
+        return (uint32_t)STATUS_NO_MEMORY;
+    }
+    memcpy((void*)(uintptr_t)a[0], &encoded, c->address_bits / 8);
+    return 0;
+}
+
 static uint64_t pe_cancel_sync(wani_pe_context* c, const uint64_t* a)
 {
     if (!a[2]) return (uint32_t)STATUS_ACCESS_VIOLATION;

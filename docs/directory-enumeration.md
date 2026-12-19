@@ -78,8 +78,8 @@ query reads successive PAL batches until the caller's buffer is full, the
 next entry does not fit, or the search ends. Ordinary
 queries share one cursor and captured mask across both NT entry points and
 across duplicate handles. Other flags return `STATUS_NOT_SUPPORTED` before
-querying the cursor. Direct SDK callers can declare `NtQueryDirectoryFileEx`
-with the Windows signature, since the pinned Wine header does not declare it.
+querying the cursor. Include `wani-nt.h` for the `NtQueryDirectoryFileEx`
+declaration. Both directory queries also have PE adapters.
 
 Requests support at most 65,536 output bytes and a 255-code-unit mask. Masks are
 single components: separators, colon, NUL, and control characters are rejected.

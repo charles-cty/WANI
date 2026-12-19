@@ -34,6 +34,14 @@
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
     },
+    "NtQueryDirectoryFileEx": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtQueryInformationByName": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "NtReleaseWorkerFactoryWorker": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]

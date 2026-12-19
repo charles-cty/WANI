@@ -3756,11 +3756,30 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
 NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, ULONG code, void* input, ULONG input_length, void* output, ULONG output_length)
 {
-    (void)handle; (void)event; (void)apc; (void)context; (void)code;
-    (void)input; (void)input_length; (void)output; (void)output_length;
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+    if (code != IOCTL_STORAGE_QUERY_PROPERTY) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+    if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    const unsigned slot = find_file_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return io->Status = find_handle(handle) == ARRAYSIZE(handles) ?
+        STATUS_INVALID_HANDLE : STATUS_INVALID_DEVICE_REQUEST;
+    ULONG query[2];
+    if (input_length < sizeof(query)) return io->Status = STATUS_INVALID_PARAMETER;
+    if (!input) return io->Status = STATUS_ACCESS_VIOLATION;
+    memcpy(query, input, sizeof(query));
+    /* StorageAccessAlignmentProperty, standard and existence queries. */
+    if (query[0] != 6 || query[1] > 1) return io->Status = STATUS_NOT_SUPPORTED;
+    wani_volume_sectors sectors;
+    NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_VOLUME, WANI_VOLUME_SECTORS, &sectors);
+    if (status || query[1]) return io->Status = status;
+    if (output_length < 2 * sizeof(ULONG)) return io->Status = STATUS_BUFFER_TOO_SMALL;
+    if (!output) return io->Status = STATUS_ACCESS_VIOLATION;
+    const ULONG descriptor[7] = {sizeof(descriptor), sizeof(descriptor), 0, 0,
+        sectors.logical_bytes, sectors.atomic_bytes, sectors.sector_offset};
+    io->Information = output_length < sizeof(descriptor) ? 2 * sizeof(ULONG) : sizeof(descriptor);
+    memcpy(output, descriptor, io->Information);
+    return io->Status = STATUS_SUCCESS;
 }
 
 static const WCHAR volume_name[] = L"WANI";

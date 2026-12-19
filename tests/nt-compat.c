@@ -731,6 +731,36 @@ static int port_boundary(void)
     return 0;
 }
 
+static uint32_t enter_thread(void* process, void** thread) { *thread = process; return 0; }
+static void leave_thread(void* thread) { (void)thread; }
+static uint32_t execute_thread(void* process, uint64_t entry, uint64_t arg)
+{
+    (void)process;
+    wani_pe_complete_thread();
+    return entry == 123 && arg == 456 ? 42 : 1;
+}
+
+static int pe_thread(void)
+{
+    const unsigned bits = 8 * sizeof(void*);
+    wani_pe_context c = {.address_bits = bits};
+    const wani_pe_control_executor executor = {.address_bits = bits, .thread_enter = enter_thread,
+        .thread_leave = leave_thread, .invoke = apc_probe, .worker = execute_thread};
+    CHECK(!wani_pe_register_control_executor(&executor));
+    const uint32_t create = wani_pe_find_export("ntdll.dll", "NtCreateThreadEx", bits);
+    uintptr_t encoded = 0;
+    const uint64_t args[] = {(uintptr_t)&encoded, THREAD_ALL_ACCESS, 0, (uintptr_t)GetCurrentProcess(),
+        123, 456, THREAD_CREATE_FLAGS_CREATE_SUSPENDED, 0, 0, 0, 0};
+    uint64_t result;
+    CHECK(!wani_pe_invoke(&c, create, args, 11, &result) && !result && encoded);
+    HANDLE thread = (HANDLE)(uintptr_t)wani_pe_decode_handle(bits, encoded);
+    CHECK(WaitForSingleObject(thread, 0) == WAIT_TIMEOUT && ResumeThread(thread) == 1);
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0);
+    DWORD code;
+    CHECK(GetExitCodeThread(thread, &code) && code == 42 && CloseHandle(thread));
+    return 0;
+}
+
 int main(void)
 {
     int status = named_sections();
@@ -754,5 +784,6 @@ int main(void)
     if (!status) status = nls();
     if (!status) status = notifications();
     if (!status) status = compatibility();
+    if (!status) status = pe_thread();
     return status;
 }

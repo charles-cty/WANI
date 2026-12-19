@@ -183,3 +183,8 @@ WANI_PE_EXPORT(ReadFileEx, u32, sdk, (handle, pointer, u32, pointer, pointer), p
 WANI_PE_EXPORT(WriteFileEx, u32, sdk, (handle, pointer, u32, pointer, pointer), pe_transfer_ex(c, a, TRUE))
 WANI_PE_EXPORT(NtReadFile, u32, sdk, (handle, handle, pointer, pointer, pointer, pointer, u32, pointer, pointer), pe_nt_transfer(c, a, FALSE))
 WANI_PE_EXPORT(NtWriteFile, u32, sdk, (handle, handle, pointer, pointer, pointer, pointer, u32, pointer, pointer), pe_nt_transfer(c, a, TRUE))
+WANI_PE_EXPORT(NtQueryDirectoryFile, u32, sdk, (handle, handle, pointer, pointer, pointer, pointer, u32, u32, u32, pointer, u32), pe_directory(c, a, FALSE))
+WANI_PE_EXPORT(NtQueryDirectoryFileEx, u32, sdk, (handle, handle, pointer, pointer, pointer, pointer, u32, u32, u32, pointer), pe_directory(c, a, TRUE))
+WANI_PE_EXPORT(NtQueryInformationByName, u32, sdk, (pointer, pointer, pointer, u32, u32), pe_by_name(c, a))
+WANI_PE_EXPORT(NtDeviceIoControlFile, u32, sdk, (handle, handle, pointer, pointer, pointer, u32, pointer, u32, pointer, u32), pe_device_control(c, a))
+WANI_PE_EXPORT(NtCreateThreadEx, u32, sdk, (pointer, u32, pointer, handle, pointer, pointer, u32, size, size, size, pointer), pe_nt_thread(c, a))
