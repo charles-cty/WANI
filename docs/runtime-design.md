@@ -184,6 +184,18 @@ A pending asynchronous transfer can reserve an IOCP slot through
 one-shot wait reservations. Explicit posts cannot use either reservation.
 The guest commits the slot when the transfer completes or is canceled.
 
+The guest handles [device controls](nt-coverage.md#device-protocols)
+on the same queue as overlapped transfers. Local controls use no native
+I/O ticket. The `WANI_VOLUME_WRITABLE` selector of `io_query` returns the
+mount policy as a 32-bit value. An inherited local device carries its type,
+access and identity. Opening the drive root still requires a mount grant.
+
+`WANI_PIPE_WAIT` checks for a listening instance within the process family.
+The broker returns the server timeout in milliseconds in the flags field.
+The guest waits between polls. `WANI_PIPE_PEERS` returns the original server
+process ID in the object field and the client ID in the flags field.
+A pipe transaction writes a complete message before it reads the reply.
+
 `pipe_service` also transports [family ALPC messages](nt-coverage.md#family-alpc-ports).
 Port operations use a 48-byte request header and the existing 16-byte result.
 A receive returns a 16-byte message header followed by up to 4096 bytes of

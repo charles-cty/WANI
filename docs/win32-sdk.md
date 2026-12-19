@@ -469,15 +469,15 @@ transfer moves the file position to the end of the transferred data. At EOF,
 `ReadFile` with `OVERLAPPED` returns `FALSE` and `ERROR_HANDLE_EOF`.
 Waiting on a live synchronous file or directory handle returns `WAIT_OBJECT_0`.
 
-For asynchronous file and named pipe transfers, use `FILE_FLAG_OVERLAPPED`
+For asynchronous file, device and named pipe I/O, use `FILE_FLAG_OVERLAPPED`
 and a separate `OVERLAPPED` for each request. Set the file offset before
 submission. An explicit offset leaves the current position unchanged.
-Keep the record and buffer valid until completion. `ReadFile` and `WriteFile`
-report `ERROR_IO_PENDING` for accepted asynchronous transfers. Disk requests
+Keep the record and all buffers valid until completion. `ReadFile`,
+`WriteFile`, `DeviceIoControl` for device requests and `TransactNamedPipe`
+report `ERROR_IO_PENDING` for accepted asynchronous requests. Disk transfers
 can run concurrently. Each request retains its own buffer and offset. The
 host uses a native IOCP even when the guest selects event or APC delivery.
-Use one
-of the following completion methods.
+Select one of these completion methods.
 
 - Supply an event and call `GetOverlappedResult` or `GetOverlappedResultEx`.
 - Bind the handle with `CreateIoCompletionPort` and dequeue packets with
@@ -496,6 +496,18 @@ and optional `LOCKFILE_EXCLUSIVE_LOCK`. Supply a null event for the `Ex`
 calls. Locks require an ordinary file handle with read or write authority.
 They affect other opens of the same backing file, including host opens.
 Duplicate handles share locks and final close releases them.
+
+Use `CreateFileW` to open `NUL`, `CONIN$` or `CONOUT$`. Console aliases
+require a live console stream. Open a drive as `\\.\C:` to query its disk
+geometry, length, write policy, device number and storage properties.
+A mounted file selects its backing mount for capacity and write policy.
+See [device protocols](nt-coverage.md#device-protocols) for control codes,
+console messages, random requests and file identity queries.
+
+Use `WaitNamedPipeW` to wait for a listening server. Use
+`GetNamedPipeClientProcessId` and `GetNamedPipeServerProcessId` to identify
+the peers. Set `PIPE_READMODE_MESSAGE` before a transaction on a duplex
+message pipe. Keep both buffers valid until the reply or cancellation.
 
 Use synchronous `DeviceIoControl` on a writable file created under `output/`
 for these filesystem controls:
@@ -637,7 +649,13 @@ reopen a granted file.
 Use an NT device path with `NtOpenFile` to reopen a granted file through
 the same access policy. `GetFileInformationByHandleEx(FileNormalizedNameInfo)`
 returns the normalized relative name in a counted `FILE_NAME_INFO` record.
-Each visible drive has a virtual volume GUID. Use GetVolumeNameForVolumeMountPointW at the drive root to obtain it. The GUID path resolves under the same mount rules.
+
+Each visible drive has a virtual volume GUID. Use
+`GetVolumeNameForVolumeMountPointW` at the drive root or request
+`VOLUME_NAME_GUID` from `GetFinalPathNameByHandleW`. Use
+`FindFirstVolumeW`, `FindNextVolumeW` and `FindVolumeClose` to enumerate
+volumes. `GetVolumePathNamesForVolumeNameW` returns the drive root.
+The GUID path resolves under the same mount rules.
 
 `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` accept directories under
 a configured mount. They report available space and capacity on the backing volume.
@@ -829,6 +847,11 @@ Use `QueryVirtualMemoryInformation(MemoryRegionInfo)` to get the base and
 size of the entire reservation, its original protection, and total committed
 bytes across all its pages. Pass a buffer at least as large as
 `WIN32_MEMORY_REGION_INFORMATION`. The Win32 result sets the `Private` flag.
+
+Use `NtQueryVirtualMemory` to query a registered PE image, a mapped
+filename, guest page attributes or an image extension. The record uses
+the PE caller's pointer width. See the [NT memory query classes](nt-coverage.md#guest-virtual-memory)
+for the guest interpretation of these fields.
 
 Use `VirtualLock` and `VirtualUnlock` on committed, readable guest memory.
 The operation covers every page touched by the supplied range and uses the

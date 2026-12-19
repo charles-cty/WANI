@@ -78,12 +78,15 @@ the SDK and tests and keep one supported ABI.
 ## Work in progress
 
 - Stages 4 through 7 now support mixed waits, guest APC dispatch,
-  [overlapped file and pipe operations](nt-coverage.md#asynchronous-io-subsystem)
+  [overlapped file, device and pipe operations](nt-coverage.md#asynchronous-io-subsystem)
   and automatic IOCP delivery. The broker checks the signal and the first
   wait on a shared object under one lock. Independent disk submissions
   use [transport version 22](runtime-design.md#transport). The Windows
   backend delivers native completion notifications. Directory notifications
   and event-driven pipe readiness remain open.
+- Stage 10 queries registered image ranges and names at the PE pointer
+  width. Guest file views retain their names until unmap. Native signing
+  levels and image extensions remain outside the translated image model.
 - The [family ALPC service](nt-coverage.md#family-alpc-ports) uses the
   existing pipe transport. The broker owns endpoint grants, validates
   message lengths and matches requests to replies.

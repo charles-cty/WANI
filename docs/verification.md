@@ -28,6 +28,46 @@ imported shared memory, concurrent host allocation and guest growth, and rejecti
 of native-only VM operations.
 `wasm64_guest_sdk` and `aot_worker` check native mappings and page faults.
 
+### Device controls and image queries
+
+On December 19, 2026, DTrace captured seven native command-line runs.
+The sample included x86 and x64 builds of `cmd`, `fc` and `where`, plus
+x64 `jq`. The syscall arguments below use the low 32 bits of the code
+and size fields. WOW64 had converted the console descriptors to the
+kernel caller width at the probe. The probes read message headers and
+lengths and omitted random output data.
+
+| Control code | Calls | Observation |
+| --- | ---: | --- |
+| `0x500016` | 63 | Console messages for code page, mode query and update, language, screen information and title. Mode requests on redirected handles could fail. |
+| `0x500023` | 7 | The server ID query used an eight-byte output buffer. Successful calls reported zero bytes in the status block. |
+| `0x390008` | 1 | The x64 `jq` request had no input and returned 48 bytes. |
+
+The class 14 memory query used a 24-byte record and a zero selector at
+the x64 probe. A separate native check found an empty extension on the
+main image. The SDK uses that result for registered translated images.
+The PE tests check classes 0, 2, 3, 4, 6 and 14 at both record widths.
+They also check short buffers, the final image byte and image removal.
+
+The [device tests](../tests/sdk-devices.c) also exercise controls outside
+the trace sample. These include volume enumeration and GUID lookup, storage
+descriptors, write policy on nested mounts, file identity after reopen,
+mapped names after handle closure, and synchronous and overlapped pipe
+transactions. The completion checks cover APC delivery, an event with
+packet suppression, cancellation and final close. The broker object tests
+check isolated pipe names, wait without connection and original peer IDs
+after inheritance. At `0dbb938`, the device test passed ten consecutive
+runs on each of the wasm32 and wasm64 SDKs. The test used a read-only
+drive root and a writable output mount.
+
+All 39 Windows CTest cases passed across the regression run and retest.
+At `0dbb938`, 38 cases passed and the compiler deadline check in
+`aot_cache` was intermittent. The small zero module could finish before
+the deadline thread ran. Revision `754d4f1` uses the existing ABI test
+module for this check. The one-millisecond deadline and required compiler
+diagnostic are unchanged. The cache test then passed ten consecutive
+runs and a parallel run with three other cases.
+
 ### NT bindings and disk I/O
 
 On December 19, 2026, the Windows build at `13effb2` passed all 39 CTest

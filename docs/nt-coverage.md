@@ -49,7 +49,7 @@ work. The interfaces use the existing `wani_v6` imports.
 | `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
 | `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. |
 | `NtCancelSynchronousIoFile` | Match a pending standard input read or pipe transfer by thread and optional I/O status block. No match returns `STATUS_NOT_FOUND`. |
-| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. File handles and overlapped pipes can reserve this queue and post one completion record when the request finishes. |
+| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. Overlapped files, devices and pipes can reserve this queue and post one completion record when the request finishes. |
 | `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The broker checks deadlines during object requests. The clock has millisecond resolution. |
 | `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a one-shot wait on an event, semaphore or timer under the broker lock. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
 | `NtCreateWorkerFactory`, `NtSetInformationWorkerFactory`, `NtReleaseWorkerFactoryWorker`, `NtWorkerFactoryWorkerReady`, `NtWaitForWorkViaWorkerFactory` | Each factory retains a completion port and starts guest threads. A worker reports readiness before each batch. Close interrupts pending waits. The guest permits eight factories with up to eight workers each, subject to thread and fuel limits. |
@@ -81,14 +81,15 @@ An I/O registration binds the asynchronous handle to a private completion
 port. Call `StartThreadpoolIo` once before each submission. If submission
 fails without an outstanding request, call `CancelThreadpoolIo` to balance
 the start. Use `CancelIoEx` to cancel the underlying I/O. Drain callbacks
-before closing the registration. The association lasts until the final file
-or pipe handle closes. Each worker consumes guest thread and fuel budgets.
+before closing the registration. The association lasts until the final file,
+device or pipe handle closes. Each worker consumes guest thread and fuel budgets.
 
 ### Asynchronous I/O subsystem
 
 `guest/async.c` uses one guest worker for up to 128 outstanding requests.
-Open an ordinary file or named pipe with `FILE_FLAG_OVERLAPPED`. Keep the
-buffer and `OVERLAPPED` alive until completion. Use a distinct record for
+Open a file, device or named pipe with `FILE_FLAG_OVERLAPPED`. Keep all
+input and output buffers, nested descriptors and the `OVERLAPPED` alive
+until completion. Use a distinct record for
 each operation. The dispatcher advances one chunk per request per pass and releases
 the handle lock between passes. Each disk request can have one chunk in
 flight on the [native completion port](runtime-design.md#transport).
@@ -114,9 +115,10 @@ transfer reports the bytes already moved. `NtCancelSynchronousIoFile`
 applies only to blocking input and synchronous pipe operations.
 
 Use an SDK with the same address width as the PE image for pending I/O.
-The PE32 adapter in the 64-bit SDK uses temporary status records and rejects
-asynchronous submission. Direct PE `NtReadFile` and `NtWriteFile` support
-event and completion port delivery. Use `ReadFileEx` and `WriteFileEx` for
+The adapters for a different width use temporary status records and reject
+asynchronous submission. Direct PE `NtReadFile`, `NtWriteFile`,
+`NtDeviceIoControlFile` and `NtFsControlFile` support event and completion
+port delivery for pending requests. Use `ReadFileEx` and `WriteFileEx` for
 PE completion routines.
 
 ## Family ALPC ports
@@ -154,8 +156,10 @@ engine-local transfers. Both SDK widths have the same counts.
 | `a7a652d` | 155 | 147 | 99 | 95 |
 | `819c546` | 161 | 154 | 99 | 97 |
 | `741c1f1` | 162 | 160 | 99 | 102 |
+| `0dbb938` | 162 | 160 | 99 | 102 |
 
-All 102 workload names have a PE binding at revision `741c1f1`.
+The device and memory changes at `0dbb938` extend the supported parameter
+modes. All 102 workload names have a PE binding.
 The SDK archive defines 99. The PE engine implements the three control
 transfers described below. These figures count distinct names. The file,
 device and thread tables describe the supported parameter modes.
@@ -190,13 +194,13 @@ imports and guest tests separately before attributing a call to an application.
 
 | API | Implemented contract |
 | --- | --- |
-| `NtCreateFile` | Open a file or directory under a mount, including output creation, writable opens, truncation, and opens with delete access |
-| `NtOpenFile` | Open existing files and directories by guest path or relative to a directory listing handle with the same access and sharing rules |
-| `NtReadFile` | Synchronous or overlapped reads on files and named pipes. Standard input supports synchronous reads |
-| `NtWriteFile` | Overlapped writes on files and named pipes. Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
-| `NtDeviceIoControlFile` | For a mounted disk handle, support synchronous `IOCTL_STORAGE_QUERY_PROPERTY` for `StorageAccessAlignmentProperty`. Standard queries return a descriptor header or the 28-byte descriptor. Existence queries return the status. Other control codes return `STATUS_INVALID_DEVICE_REQUEST` |
+| `NtCreateFile` | Open a [local device](namespace.md#local-devices) or a mounted file or directory, including output creation, writable opens, truncation, and opens with delete access |
+| `NtOpenFile` | Open devices and existing files and directories by guest path or relative to a directory listing handle with the same access and sharing rules |
+| `NtReadFile` | Synchronous or overlapped reads on files, NUL and named pipes. Standard input supports synchronous reads |
+| `NtWriteFile` | Overlapped writes on files, NUL and named pipes. Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
+| `NtDeviceIoControlFile` | Dispatch synchronous or overlapped requests to the [device protocols](#device-protocols) for the handle. Check the control code access bits before dispatch |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in normal or alertable mode |
+| `NtWaitForSingleObject` | With `SYNCHRONIZE`, wait for an overlapped open to have no pending requests. A synchronous file, device or directory handle is ready immediately. Wait on a guest thread or synchronization object in normal or alertable mode |
 | `NtCancelIoFile` | Cancel pending requests from the calling thread for the specified open. Return success even if no request matches |
 | `NtCancelIoFileEx` | Cancel pending requests from any thread for the specified open and optional status block. Return `STATUS_NOT_FOUND` if no request matches |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
@@ -207,13 +211,13 @@ imports and guest tests separately before attributing a call to an application.
 | `NtSetInformationFile` | Position, EOF, storage allocation, basic attributes, and I/O priority hint, plus deletion and no-replace rename classes on files in writable mounts created with delete access |
 | `NtFlushBuffersFile` | Flush a writable ordinary file through the broker |
 | `NtFlushBuffersFileEx` | Full, data-only, or data-and-metadata flush on a writable ordinary file, with an empty parameter list |
-| `NtFsControlFile` | Query compression or allocated ranges, set or clear sparse allocation, or zero a range in a writable output |
+| `NtFsControlFile` | Query file identity, reparse status, volume presence, compression or allocated ranges. Change sparse allocation or zero data on writable files. Listen, wait, transact and query attributes on named pipes |
 | `NtQueryAttributesFile` | Basic metadata for a file or directory by guest path or relative to a directory listing handle |
 | `NtQueryFullAttributesFile` | Basic metadata, allocation size, and EOF by guest path or relative to a directory listing handle |
 | `NtQueryInformationByName` | `FileStatInformation`, `FileStatBasicInformation`, and `FileCaseSensitiveInformation` by guest path or relative to a directory listing handle |
 | `NtQueryDirectoryFile` | Synchronous enumeration with twelve record classes, including records with both 64-bit and 128-bit file IDs |
 | `NtQueryDirectoryFileEx` | Synchronous queries with the same twelve record classes and optional restart, single-entry, and no-cursor-update flags |
-| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, both full-size information classes, and `FileFsSectorSizeInformation` for file and directory handles |
+| `NtQueryVolumeInformationFile` | `FileFsDeviceInformation` for files, pipes, local devices and available standard streams, plus `FileFsVolumeInformation`, `FileFsAttributeInformation`, `FileFsSizeInformation`, both full-size information classes, and `FileFsSectorSizeInformation` for files, directories and volume handles |
 
 Open calls accept case-insensitive guest drive paths and the corresponding NT
 aliases derived from the [mount table](namespace.md). Win32 relative paths use
@@ -300,7 +304,7 @@ Negative offsets are rejected except for the documented position and append
 sentinels. The guest serializes the end-of-file lookup and write for an append.
 Writable opens preserve the requested read, write and delete sharing. For synchronous
 file transfers, the guest writes the completion status and byte count before
-returning. An overlapped file or pipe request returns `STATUS_PENDING`,
+returning. An accepted overlapped file, device or pipe request returns `STATUS_PENDING`,
 completes on a supplied event, and can post one record to an associated I/O
 completion port. A supplied I/O APC runs when the initiating thread enters an
 alertable wait. The request queue limits each guest to 128 pending operations
@@ -406,7 +410,7 @@ close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
 cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. Child creation supports inheritance of selected files, directories, streams,
-events, semaphores, mutants and pipes. See [child processes](broker-processes.md).
+events, semaphores, mutants, local devices and pipes. See [child processes](broker-processes.md).
 
 Each process argument to `NtDuplicateObject` can be the current process
 pseudohandle or an open handle with `PROCESS_DUP_HANDLE`. With
@@ -553,7 +557,7 @@ reservation. Guest process IDs are assigned by the broker; initial thread ID
 is one, independently of native Windows worker IDs.
 Child sessions inherit the parent's explicit mounts and standard-stream permissions.
 `PROCESS_CREATE_FLAGS_INHERIT_HANDLES` copies inheritable file, directory,
-stream, mutant, event, semaphore and pipe handles. `PS_ATTRIBUTE_HANDLE_LIST` restricts the selected set. The child
+stream, mutant, event, semaphore, device and pipe handles. `PS_ATTRIBUTE_HANDLE_LIST` restricts the selected set. The child
 retains handle values, access, close protection and shared open-file identity.
 Shared positions, locks and directory cursors remain broker-owned. Standard
 bindings use `STARTF_USESTDHANDLES`. Parent closure before child resume leaves
@@ -610,8 +614,10 @@ retain their message boundaries, including messages larger than the buffer.
 Peek reports the first message length and the queued message count.
 Pending transfers retain their connection generation. Disconnect cancels old
 operations before a later connection can use their buffered state.
-Overlapped pipe reads, writes and listen requests use the shared asynchronous
-I/O subsystem. Connections can cross workers within one process family.
+Overlapped pipe reads, writes, listens and transactions use the shared
+asynchronous I/O subsystem. A transaction uses both queues of the endpoint
+until the reply arrives. Its byte count covers the reply. Cancellation
+cannot recall a message that the peer has already received. Connections can cross workers within one process family.
 Pipe buffers reside in the broker.
 Blocking writes complete the requested byte count as readers free buffer space.
 Nonblocking buffered writes complete the request when it fits and report zero
@@ -858,14 +864,14 @@ original implementations through the guest NT layer.
 | Query an object's identity | `GetFileInformationByHandleEx` with `FileIdInfo` | `NtQueryInformationFile` with `FileIdInformation` | `io_query` with the file domain with the identity selector |
 | Query combined handle metadata | `GetFileInformationByHandle` and `GetFileInformationByHandleEx(FileNameInfo)` | Batched guest file and volume summary, or guest-local `FileNameInformation` | `io_query` with the file domain with the summary and volume serial |
 | Query volume and filesystem attributes | `GetVolumeInformationByHandleW` | Guest volume and filesystem queries, batched when both outputs are requested | `io_query` with the volume domain with volume, filesystem, or combined attributes |
-| Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Metadata-only `NtOpenFile`, then the same volume queries | `open` in directory metadata mode and `io_query` with the volume domain |
+| Query volume attributes by root path | `GetVolumeInformationW` and `GetVolumeInformationA` | Open the volume with `NtOpenFile`, then query its volume and filesystem attributes | `open` for root metadata and `io_query` for the selected mount |
 | Query volume capacity | `GetDiskFreeSpaceW/A` and `GetDiskFreeSpaceExW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile` with `FileFsSizeInformation` or `FileFsFullSizeInformation`, respectively | `open` in directory metadata mode and `io_query` with the volume domain with the shared capacity selector |
 | Query detailed volume usage | `GetDiskSpaceInformationW/A` | Metadata-only `NtOpenFile`, then `NtQueryVolumeInformationFile(FileFsFullSizeInformationEx)` | `open` in directory metadata mode and `io_query` with the volume domain with the capacity selector |
 | Discover granted drives | `GetLogicalDrives` and `GetLogicalDriveStringsW/A` | `NtOpenDirectoryObject` and `NtQueryDirectoryObject` | Guest drive aliases |
 | Query a granted DOS device | `QueryDosDeviceW` with a drive alias or null for the list | `NtOpenSymbolicLinkObject` and `NtQuerySymbolicLinkObject`, or the DOS directory query | Guest drive aliases |
 | Classify a granted drive | `GetDriveTypeW/A` | Open the guest directory and return `DRIVE_FIXED` on success | `open` and `close` |
 | Find the guest drive for a path | `GetVolumePathNameW/A` | Resolve the DOS path and select its guest drive | Guest drive aliases |
-| Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
+| Query a handle's path | `GetFinalPathNameByHandleW/A` with `VOLUME_NAME_DOS`, `VOLUME_NAME_NT`, `VOLUME_NAME_GUID` or `VOLUME_NAME_NONE`, and `GetFileInformationByHandleEx(FileNormalizedNameInfo)` | `ObjectNameInformation` for the opened spelling, the normalized name query for filesystem spelling, and DOS device links for the NT prefix | Guest handle state and `file_name` |
 | Open a file for metadata under a configured mount | `CreateFileW` with zero access and `OPEN_EXISTING` | `NtCreateFile` with synchronous attribute-read access | `open` in metadata mode |
 | Read and write a new output file | `CreateFileW` or `CreateFile2` with both generic access bits and `CREATE_NEW` | `NtCreateFile` with `FILE_CREATE`, then synchronous read and write | `open` in read-write creation mode, `read`, and `write` |
 | Transfer data at an explicit offset on a synchronous file | `ReadFile` and `WriteFile` with `OVERLAPPED` and a null event, `GetOverlappedResult`, and `GetOverlappedResultEx` | `NtReadFile` and `NtWriteFile` complete the status block inline. `NtWaitForSingleObject` reports the idle handle as signaled | `read` and `write` for data and guest handle state for the wait |
@@ -918,6 +924,8 @@ original implementations through the guest NT layer.
 | Set metadata by handle | `SetFileInformationByHandle` with `FileEndOfFileInfo` or `FileBasicInfo` | `NtSetInformationFile` with `FileEndOfFileInformation` or `FileBasicInformation` | `resize` and `file_set_basic` |
 | Set an I/O priority hint | `SetFileInformationByHandle(FileIoPriorityHintInfo)` | `NtSetInformationFile(FileIoPriorityHintInformation)` | Guest open state |
 | Reserve or release file allocation | `SetFileInformationByHandle(FileAllocationInfo)` | `NtSetInformationFile(FileAllocationInformation)` | `file_allocate` |
+| Query a virtual disk or mount | `DeviceIoControl`, `FindFirstVolumeW` and volume path lookups | `NtDeviceIoControlFile` selects the device handler | Guest drive table and `io_query` volume facts |
+| Compare guest file identities | `DeviceIoControl(FSCTL_GET_OBJECT_ID)` | `NtFsControlFile` | `io_query` with the file identity selector |
 | Change sparse allocation or zero a byte range | `DeviceIoControl(FSCTL_SET_SPARSE)` and `DeviceIoControl(FSCTL_SET_ZERO_DATA)` | Synchronous `NtFsControlFile` on a writable output handle | `file_set_sparse` and `file_zero_range` |
 | Query compression format | `DeviceIoControl(FSCTL_GET_COMPRESSION)` with a two-byte result buffer | Synchronous `NtFsControlFile` on a granted handle | Existing `io_query` with the file domain with the compression selector |
 | Query allocated byte ranges | `DeviceIoControl(FSCTL_QUERY_ALLOCATED_RANGES)` with an offset and length | Synchronous `NtFsControlFile` on an ordinary file with data read access | `file_allocated_ranges` |
@@ -957,6 +965,11 @@ the PE adapters with a pending pipe read and write. The test checks the
 event, the original status block address in the IOCP packet and the
 arguments of the APC on the waiting thread. A test executor runs a
 suspended PE thread after resume and verifies its exit code.
+`tests/sdk-devices.c` checks local device handles, mount queries, file
+identity, mapped view names, pipe transactions and device completions.
+`tests/pe-messages.c` checks memory query records at both PE widths before
+and after image removal. See the [native device observations](verification.md#device-controls-and-image-queries).
+
 `tests/nt-files.c` calls both directory queries, the relative stat
 query and the storage alignment query through the PE adapters.
 `tests/file-operations.c` checks that 16 simultaneous read requests each
@@ -1019,7 +1032,7 @@ number of PAL operations needed.
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
 | File and directory access | Native and WASM tests cover synchronous I/O, output creation and truncation, rename with optional replacement, deletion of files and empty directories by path, and synchronous copy with progress and cancellation. Guest tests cover overlapped file transfers, cancellation, I/O APCs and automatic IOCP posts. The broker suite also checks grant boundaries and rejects writable opens of existing hard-linked files | Directory change notification, `ReplaceFile` backup and metadata merge semantics |
-| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
+| File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path. SDK tests reopen a file by its volume GUID path | Other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
@@ -1029,6 +1042,21 @@ number of PAL operations needed.
 
 ## Device protocols
 
+The SDK selects a handler from the open [device](namespace.md#local-devices).
+Unknown control codes return `STATUS_INVALID_DEVICE_REQUEST`. The broker
+receives bounded file and volume queries. The SDK keeps raw control codes
+and guest pointers local.
+
+| Target | Supported requests |
+| --- | --- |
+| Mounted file, directory or volume | `IOCTL_STORAGE_QUERY_PROPERTY` for device, adapter and access alignment (0, 1, 6). Use the standard or existence query. An eight-byte header gives the full descriptor size. |
+| Mounted file, directory or volume | `IOCTL_STORAGE_GET_DEVICE_NUMBER`, disk geometry and extended geometry, length and write policy. The device number starts at zero for A. |
+| Mount manager | `IOCTL_MOUNTMGR_QUERY_POINTS` and the single and multiple DOS volume path queries. The filter can specify a symbolic link, a unique ID or an NT device name. |
+| Mount device | Name and unique ID queries return the guest NT device name. |
+| Volume | `FSCTL_IS_VOLUME_MOUNTED` checks the guest drive. A directory open on the NT volume name selects the root directory. |
+| Mounted file or directory | `FSCTL_GET_OBJECT_ID` returns a 64-byte record for Wine identity comparisons. The SDK combines the volume and file identities in the first 16 bytes and clears the extended fields. It does not create an NTFS object ID. |
+| Mounted file or directory | `FSCTL_GET_REPARSE_POINT` with a nonempty output buffer returns `STATUS_NOT_A_REPARSE_POINT`. The broker rejects reparse traversal. |
+
 The console device accepts a server ID query and bounded user messages
 for the console code page, language, mode, screen information and title.
 The virtual console uses ID 4 and the application path as its initial title.
@@ -1036,8 +1064,14 @@ A redirected stream has no console mode. A KsecDD handle accepts RNG and
 no-input RNG_REKEY requests up to 64 KiB. Both draw fresh system random
 bytes. The guest has no private key state to reset.
 
-The pipe namespace supports WaitNamedPipe with a server default or an
+ConDrv messages use the SDK pointer width. The adapter accepts one input
+buffer and up to two output buffers. Use a live console handle for mode
+and screen information. Network devices, serial ports and arbitrary host
+driver requests are outside this profile.
+
+The pipe namespace supports `WaitNamedPipe` with a server default or an
 explicit timeout. Waiting does not claim an instance. A transaction requires
-a duplex message endpoint in blocking message-read mode. The broker records
+a duplex message endpoint in blocking message-read mode. Use
+`TransactNamedPipe` with nonempty input and output buffers. The broker records
 the original client and server process IDs. Process and session attribute
 queries use guest IDs. Custom pipe attributes have no backing store.
