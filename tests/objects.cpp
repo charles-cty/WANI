@@ -256,11 +256,18 @@ static void pipe_checks()
         FILE_GENERIC_READ | FILE_GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 1, 7, 11, 0, 0};
     require(!call(owner, create, name.data(), static_cast<unsigned>(name.size() * 2)), "Cannot create pipe");
     const auto server = state.object;
+    const wani_pipe_request wait{WANI_PIPE_WAIT, 0, 1};
+    const auto name_bytes = static_cast<unsigned>(name.size() * 2);
+    require(call(isolated, wait, name.data(), name_bytes) == 0xc0000034u, "Pipe wait crossed families");
+    require(!call(reader, wait, name.data(), name_bytes) && !reader.size(), "Waiting claimed a pipe grant");
     wani_pipe_request open{WANI_PIPE_OPEN, 0, 1, 0, FILE_GENERIC_READ | FILE_GENERIC_WRITE};
     require(call(isolated, open, name.data(), static_cast<unsigned>(name.size() * 2)) == 0xc0000034u,
         "Pipe name escaped its family");
     require(!call(reader, open, name.data(), static_cast<unsigned>(name.size() * 2)), "Cannot connect family pipe");
     const auto client = state.object;
+    require(call(reader, wait, name.data(), name_bytes) == 0x103u && state.flags, "Busy pipe lost its timeout");
+    require(!call(reader, {WANI_PIPE_PEERS, client, 1}) && state.object == 1 && state.flags == 2,
+        "Pipe endpoint process IDs differ");
     require(!heir.inherit_pipes_from(owner, {server, server}).status && heir.size() == 1,
         "Duplicate inherited pipe IDs consumed extra quota");
     wani_pipe_request write{WANI_PIPE_WRITE, server, 1, 0, 0, 0, 0, 0, 0, 13, 0};
@@ -278,6 +285,8 @@ static void pipe_checks()
     write.cursor = 0; write.length = 13;
     require(call(owner, write, data, sizeof(data)) == 0x103u, "Cannot start cancelled writer");
     require(!call(owner, {WANI_PIPE_CLOSE, server, 1}), "Cannot close writer grant");
+    require(!call(heir, {WANI_PIPE_PEERS, server, 1}) && state.object == 1 && state.flags == 2,
+        "Inheritance changed the original pipe server ID");
     read.length = 13;
     require(!call(reader, read) && state.bytes == 11, "Closing a writer lost its partial data");
     write.length = 2;

@@ -13,6 +13,71 @@ static void put_pointer(void* destination, unsigned bits, uint64_t value)
     memcpy(destination, &value, bits / 8);
 }
 
+static uint64_t get_pointer(const void* data, unsigned width)
+{
+    uint64_t value = 0;
+    memcpy(&value, data, width);
+    return value;
+}
+
+static int query_image(wani_pe_context* context, uint64_t base, BOOL registered)
+{
+    const unsigned bits = context->address_bits, width = bits / 8;
+    const uint32_t query = wani_pe_find_export("ntdll.dll", "NtQueryVirtualMemory", bits);
+    const uint64_t process = bits == 32 ? UINT32_MAX : UINT64_MAX;
+    uint64_t args[] = {process, base + 65535, 6, base + 16384, width * 3, base + 16768};
+    uint64_t result;
+    BYTE* data = (void*)(uintptr_t)args[3];
+    BYTE* returned = (void*)(uintptr_t)args[5];
+    memset(data, 0xaa, 400);
+    --args[4];
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && result == 0xc0000004u);
+    CHECK(data[0] == 0xaa && *returned == 0xaa);
+    ++args[4];
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && !result);
+    CHECK(get_pointer(data, width) == (registered ? base : 0));
+    CHECK(get_pointer(data + width, width) == (registered ? 65536 : 0));
+    CHECK(!get_pointer(data + 2 * width, width) && get_pointer(returned, width) == 3 * width);
+    CHECK(returned[width] == 0xaa && data[3 * width] == 0xaa);
+    args[2] = 0;
+    args[4] = bits == 32 ? 28 : 48;
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && !result);
+    CHECK(get_pointer(returned, width) == args[4] && get_pointer(data + width, width) == base);
+    /* The native query can start the run at the last page of the allocation. */
+    const uint64_t run = get_pointer(data, width);
+    CHECK(run >= base && run <= args[1] && run + get_pointer(data + 3 * width, width) == base + 65536);
+    CHECK(get_pointer(data + 4 * width, 4) == MEM_COMMIT);
+    args[2] = 3;
+    args[4] = 3 * width + 8;
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && !result);
+    CHECK(get_pointer(returned, width) == args[4] && get_pointer(data, width) == base);
+    CHECK(get_pointer(data + width + 8, width) == 65536 && get_pointer(data + 2 * width + 8, width) == 65536);
+    args[2] = 2;
+    args[4] = 256;
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result));
+    if (!registered) {
+        CHECK(result == 0xc0000141u);
+        return 0;
+    }
+    CHECK(!result && get_pointer(data + width, width) == args[3] + width * 2);
+    CHECK(!wcscmp((WCHAR*)(data + width * 2), L"C:\\resource-test.exe"));
+    args[2] = 14;
+    args[4] = 8 + 2 * width;
+    memset(data, 0, 8);
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && !result);
+    CHECK(get_pointer(returned, width) == args[4] && !get_pointer(data + 8, width) &&
+        !get_pointer(data + 8 + width, width));
+    args[2] = 4;
+    args[1] = 0;
+    args[4] = width * 4;
+    put_pointer(data, bits, base + 1);
+    put_pointer(data + 2 * width, bits, process);
+    CHECK(!wani_pe_invoke(context, query, args, 6, &result) && !result);
+    CHECK(get_pointer(returned, width) == args[4] && (get_pointer(data + width, width) & 1));
+    CHECK(!get_pointer(data + 3 * width, width));
+    return 0;
+}
+
 static int check_width(unsigned bits)
 {
     wani_pe_context context = {.address_bits = bits};
@@ -110,6 +175,7 @@ static int check_width(unsigned bits)
     memcpy(memory + 8192, manifest, sizeof(manifest));
     data->Size = sizeof(manifest) - 1;
     CHECK(!wani_pe_register_image(base, 65536, (const uint16_t*)L"C:\\resource-test.exe"));
+    CHECK(!query_image(&context, base, TRUE));
     ACTCTXW description = {.cbSize = sizeof(description),
         .dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID,
         .lpResourceName = MAKEINTRESOURCEW(1), .hModule = (HMODULE)(uintptr_t)base};
@@ -125,6 +191,7 @@ static int check_width(unsigned bits)
     CHECK(DeactivateActCtx(0, cookie));
     ReleaseActCtx(activation);
     CHECK(!wani_pe_unregister_image(base));
+    CHECK(!query_image(&context, base, FALSE));
     const uint64_t release[] = {base, 0, MEM_RELEASE};
     CHECK(!wani_pe_invoke(&context, PE_ID(VirtualFree), release, 3, &result) && result);
     return 0;

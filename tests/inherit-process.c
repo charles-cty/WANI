@@ -42,7 +42,13 @@ static int child(int argc, char** argv)
     HANDLE log = (HANDLE)(uintptr_t)strtoull(argv[6], NULL, 10);
     const BOOL listed = !strcmp(argv[7], "list");
     HANDLE directory = (HANDLE)(uintptr_t)strtoull(argv[8], NULL, 10);
+    HANDLE sink = (HANDLE)(uintptr_t)strtoull(argv[9], NULL, 10);
     DWORD flags, count;
+    if (listed) CHECK(!excluded(sink, file));
+    else {
+        CHECK(GetFileType(sink) == FILE_TYPE_CHAR);
+        CHECK(WriteFile(sink, "null", 4, &count, NULL) && count == 4 && CloseHandle(sink));
+    }
     CHECK(GetHandleInformation(file, &flags) && (flags & HANDLE_FLAG_INHERIT));
     CHECK(GetHandleInformation(duplicate, &flags) && (flags & HANDLE_FLAG_PROTECT_FROM_CLOSE));
     CHECK(!CloseHandle(duplicate) && GetLastError() == ERROR_INVALID_HANDLE);
@@ -188,16 +194,19 @@ int main(int argc, char** argv)
     LARGE_INTEGER offset = {.QuadPart = 3};
     CHECK(SetFilePointerEx(file, offset, NULL, FILE_BEGIN));
     CHECK(SetHandleInformation(GetStdHandle(STD_ERROR_HANDLE), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
+    HANDLE sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+        OPEN_EXISTING, 0, NULL);
+    CHECK(sink != INVALID_HANDLE_VALUE);
     WCHAR image[512], command[1024];
     CHECK(MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, image, ARRAYSIZE(image)));
-    CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --child %llu %llu %llu %llu %llu %ls %llu end %ls",
+    CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" --child %llu %llu %llu %llu %llu %ls %llu %llu %ls",
         image, (unsigned long long)(uintptr_t)file, (unsigned long long)(uintptr_t)duplicate,
         (unsigned long long)(uintptr_t)hidden, (unsigned long long)(uintptr_t)decoy,
         (unsigned long long)(uintptr_t)log, listed ? L"list" : L"all", (unsigned long long)(uintptr_t)directory,
-        input ? L"stdin" : L"none") > 0);
+        (unsigned long long)(uintptr_t)sink, input ? L"stdin" : L"none") > 0);
     HANDLE process, thread, inherited[] = {file, duplicate, log, directory, GetStdHandle(STD_ERROR_HANDLE), GetStdHandle(STD_INPUT_HANDLE)};
     CHECK(!start(image, command, listed, input, inherited, log, &process, &thread));
-    CHECK(CloseHandle(file) && CloseHandle(log) && CloseHandle(directory));
+    CHECK(CloseHandle(file) && CloseHandle(log) && CloseHandle(directory) && CloseHandle(sink));
     CHECK(ResumeThread(thread) == 1 && WaitForSingleObject(process, 15000) == WAIT_OBJECT_0);
     DWORD code;
     CHECK(GetExitCodeProcess(process, &code));
