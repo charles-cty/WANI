@@ -1,17 +1,39 @@
 # Guest NT API coverage
 
-The guest implements 77 NT APIs and provides guest-local implementations of
-`NtFlushInstructionCache` and `NtIsProcessInJob`. The count includes the 23
-file and directory APIs below and `NtCreateNamedPipeFile`. File and directory calls operate under
-the configured directory mounts. NT handles are guest-local IDs. Native file handles stay
-in the broker. The API count
-includes `NtGetTickCount`. It excludes `NtCurrentTeb` and unsupported-operation
-stubs such as `NtDeviceIoControlFile`.
+File and directory calls operate under the configured mounts. NT handles
+are guest-local IDs. Native file handles stay in the broker. The following
+sections describe the implemented modes and workflows.
 
-The Windows x64 test host's `ntdll.dll` (10.0.26100.33438) exports 494 distinct
-`Nt*` names. The guest supports 79 of those names (16.0%), including the
-two guest-local entries. The other 415 names are outside the
-supported set. The tables describe the supported modes and workflows.
+## Guest device profile
+
+The following entry points provide compatibility for initialization and
+environment queries. The Win32 SDK provides declarations in `wani-nt.h` for
+the entries that Wine's `winternl.h` omits.
+
+| Entry points | Guest contract |
+| --- | --- |
+| `NtOpenProcessToken`, `NtOpenProcessTokenEx`, `NtDuplicateToken` | Open the synthetic Administrator token or create a primary or impersonation token with the same identity. Close and duplicate the handles through the guest handle table. |
+| `NtOpenThreadToken`, `NtOpenThreadTokenEx`, `NtQuerySecurityAttributesToken` | Return `STATUS_NO_TOKEN` for an existing guest thread and `STATUS_NOT_FOUND` for a security attribute query on a guest token. |
+| `NtQueryInformationToken` | Report Administrator, Administrators membership, high integrity, elevation with `TokenElevationTypeDefault`, and the guest PEB session. The profile has no AppContainer or BNO isolation. The query also supports token type and statistics. Variable-size records use pointers into the caller's buffer and report the required byte count. |
+| `NtQueryDefaultLocale`, `NtQueryInstallUILanguage`, `NtIsUILanguageComitted`, `NtGetMUIRegistryInfo` | Report a committed `en-US` profile with locale and language ID `0x0409`. The MUI query returns a registry image with one installed language and supports a size query. |
+| `NtInitializeNlsFiles`, `NtGetNlsSectionPtr` | Map Wine locale, code page, case, or normalization data into a read-only guest view. Code page sections include 1252, 437, and 936. Call `NtUnmapViewOfSection` to release a view. Win32 default locale and code page queries use the same profile, with ANSI 1252 and OEM 437. |
+| `NtApphelpCacheControl`, `NtManageHotPatch`, `NtManagePartition`, `NtTraceControl` | Accept AppHelp database lookup and refresh, report disabled hotpatching, report the current guest memory partition, and provide local results for the observed trace registration and discovery calls. |
+| `NtCreateWnfStateName`, `NtDeleteWnfStateName`, `NtQueryWnfStateData`, `NtSetWnfProcessNotificationEvent`, `NtSubscribeWnfStateChange` | Keep WNF names, payloads, stamps, and one notification event in the current guest process. Provide fixed contents for the observed Windows feature configuration, WIL, and ETW names. A process can publish with `NtUpdateWnfStateData` and remove a subscription with `NtUnsubscribeWnfStateChange`. |
+
+WNF accepts up to 64 created names and 4096 bytes per name. Use the implicit
+scope and query the latest payload after a notification. The synthetic names
+and subscriptions expire at process exit. WNF delivery descriptors and
+cross-process notifications are outside this subset.
+
+PE callers can use the matching SDK address width for NLS mappings,
+`NtManageHotPatch`, and `NtManagePartition`.
+
+The profile runs in the guest SDK. The broker and worker continue to enforce
+their existing resource grants and isolation rules. The `nt_compat_wasm32`
+and `nt_compat_wasm64` tests cover handle lifetime, size queries, read-only NLS
+mappings, and WNF publication and notification.
+
+## File and directory APIs
 
 | API | Implemented contract |
 | --- | --- |
