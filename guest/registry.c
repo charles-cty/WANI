@@ -192,8 +192,78 @@ static NTSTATUS query_registry(HANDLE key, BOOL win32, ACCESS_MASK access, uint3
 
 NTSTATUS WINAPI NtQueryKey(HANDLE key, KEY_INFORMATION_CLASS kind, void* data, DWORD capacity, DWORD* required)
 {
-    return query_registry(key, FALSE, kind == KeyNameInformation ? 0 : KEY_QUERY_VALUE,
+    return query_registry(key, FALSE, (kind == KeyNameInformation || kind == KeyHandleTagsInformation) ? 0 : KEY_QUERY_VALUE,
         WANI_REGISTRY_QUERY_KEY, kind, 0, NULL, data, capacity, required);
+}
+
+NTSTATUS WINAPI NtSetInformationKey(HANDLE key, int kind, void* data, ULONG bytes)
+{
+    if (kind != 5) return STATUS_INVALID_INFO_CLASS;
+    if (bytes != sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!data) return STATUS_ACCESS_VIOLATION;
+    uint32_t id;
+    NTSTATUS status = key_id(key, 0, FALSE, &id);
+    if (status) return status;
+    ULONG tags;
+    memcpy(&tags, data, sizeof(tags));
+    wani_registry_result result;
+    return call_registry(WANI_REGISTRY_SET_TAGS, id, tags, 0, NULL, NULL, 0, NULL, 0, &result);
+}
+
+typedef struct {
+    uint32_t key;
+    HANDLE event;
+    IO_STATUS_BLOCK* io;
+    LONG gate;
+} Watch;
+
+static DWORD WINAPI poll_watch(void* context)
+{
+    Watch* watch = context;
+    while (!__atomic_load_n(&watch->gate, __ATOMIC_ACQUIRE)) Sleep(1);
+    if (watch->gate > 0) {
+        wani_registry_result result;
+        NTSTATUS status;
+        while ((status = call_registry(WANI_REGISTRY_POLL, watch->key, 0, 0, NULL, NULL, 0, NULL, 0,
+            &result)) == STATUS_PENDING) Sleep(2);
+        watch->io->Information = 0;
+        watch->io->Status = status == STATUS_INVALID_HANDLE ? STATUS_NOTIFY_CLEANUP : status;
+        NtSetEvent(watch->event, NULL);
+    }
+    NtClose(watch->event);
+    RtlFreeHeap(GetProcessHeap(), 0, watch);
+    return 0;
+}
+
+NTSTATUS WINAPI NtNotifyChangeKey(HANDLE key, HANDLE event, PIO_APC_ROUTINE apc, void* context,
+    IO_STATUS_BLOCK* io, ULONG filter, BOOLEAN subtree, void* buffer, ULONG size, BOOLEAN async)
+{
+    if (!io) return STATUS_ACCESS_VIOLATION;
+    if (!async || !event || apc || context || buffer || size) return STATUS_NOT_SUPPORTED;
+    uint32_t id, ignored;
+    NTSTATUS status = key_id(key, KEY_NOTIFY, FALSE, &id);
+    if (!status) status = wani_object_id(event, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &ignored);
+    if (status) return status;
+    Watch* watch = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*watch));
+    if (!watch) return STATUS_NO_MEMORY;
+    watch->key = id;
+    watch->io = io;
+    status = NtDuplicateObject(GetCurrentProcess(), event, GetCurrentProcess(), &watch->event, 0, 0, DUPLICATE_SAME_ACCESS);
+    HANDLE worker = status ? NULL : CreateThread(NULL, 0, poll_watch, watch, 0, NULL);
+    if (!worker) {
+        if (!status) NtClose(watch->event);
+        RtlFreeHeap(GetProcessHeap(), 0, watch);
+        return status ? status : STATUS_INSUFFICIENT_RESOURCES;
+    }
+    NtClose(worker);
+    wani_registry_result result;
+    status = call_registry(WANI_REGISTRY_WATCH, id, filter & ~0x10000000u, !!subtree, NULL, NULL, 0, NULL, 0, &result);
+    if (!status) {
+        NtResetEvent(watch->event, NULL);
+        *io = (IO_STATUS_BLOCK){.Status = STATUS_PENDING};
+    }
+    __atomic_store_n(&watch->gate, status ? -1 : 1, __ATOMIC_RELEASE);
+    return status ? status : STATUS_PENDING;
 }
 
 NTSTATUS WINAPI NtEnumerateKey(HANDLE key, ULONG index, KEY_INFORMATION_CLASS kind, void* data,

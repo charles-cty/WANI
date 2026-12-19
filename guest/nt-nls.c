@@ -127,3 +127,30 @@ NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG flags, ULONG* size, void* data)
     memcpy(data, &info, sizeof(info));
     return STATUS_SUCCESS;
 }
+
+/* Expose the language profile of the guest. Keep host policy private. */
+NTSTATUS WINAPI NtQueryLicenseValue(const UNICODE_STRING* name, ULONG* type, void* data, ULONG size, ULONG* required)
+{
+    static const ULONG languages = 1, server = 0;
+    static const WCHAR language[] = L"en-US", none[] = L"";
+    static const struct { const WCHAR* name; const void* data; ULONG size, type; } values[] = {
+        {L"Kernel-MUI-Number-Allowed", &languages, sizeof(languages), REG_DWORD},
+        {L"Kernel-MUI-Language-SKU", language, sizeof(language), REG_SZ},
+        {L"Kernel-MUI-Language-Allowed", language, sizeof(language), REG_SZ},
+        {L"Kernel-MUI-Language-Disallowed", none, sizeof(none), REG_SZ},
+        {L"TerminalServices-RemoteConnectionManager-AllowAppServerMode", &server, sizeof(server), REG_DWORD},
+    };
+    if (!name || !required || !name->Buffer || !name->Length || (name->Length & 1) ||
+        name->Length > name->MaximumLength || (!data && size)) return STATUS_INVALID_PARAMETER;
+    for (unsigned i = 0; i < ARRAYSIZE(values); ++i) {
+        UNICODE_STRING candidate;
+        RtlInitUnicodeString(&candidate, values[i].name);
+        if (!RtlEqualUnicodeString(name, &candidate, TRUE)) continue;
+        *required = values[i].size;
+        if (size < *required) return STATUS_BUFFER_TOO_SMALL;
+        if (type) *type = values[i].type;
+        memcpy(data, values[i].data, values[i].size);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}

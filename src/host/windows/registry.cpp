@@ -123,6 +123,8 @@ struct RegistrySession::State {
     struct Key {
         UniqueHandle handle;
         ACCESS_MASK access;
+        ULONG tags = 0;
+        UniqueHandle watch, changed;
     };
     struct Override {
         std::shared_ptr<Key> key;
@@ -303,7 +305,41 @@ FileResult RegistrySession::request(const void* input, std::uint32_t bytes, void
         ULONG required = 0;
         NTSTATUS status = STATUS_INVALID_PARAMETER;
         switch (operation) {
+        case WANI_REGISTRY_SET_TAGS:
+            if (request.key < WANI_REGISTRY_FIRST_KEY || request.extra) break;
+            grant->tags = request.argument;
+            return finish(STATUS_SUCCESS);
+        case WANI_REGISTRY_WATCH: {
+            constexpr ULONG filters = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+            if (request.key < WANI_REGISTRY_FIRST_KEY || request.extra > 1 || !request.argument ||
+                request.argument & ~filters) break;
+            if (!(access & KEY_NOTIFY)) return finish(STATUS_ACCESS_DENIED);
+            if (grant->watch) return finish(STATUS_DEVICE_BUSY);
+            ULONG disposition = 0;
+            auto watch = open_path(handle, {}, KEY_NOTIFY, false, 0, disposition);
+            UniqueHandle changed(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            if (!changed) return finish(STATUS_INSUFFICIENT_RESOURCES);
+            const auto error = RegNotifyChangeKeyValue(static_cast<HKEY>(watch.get()), request.extra != 0,
+                request.argument | REG_NOTIFY_THREAD_AGNOSTIC, changed.get(), TRUE);
+            if (error != ERROR_SUCCESS) return finish(error == ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_NOT_SUPPORTED);
+            grant->watch = std::move(watch);
+            grant->changed = std::move(changed);
+            return finish(STATUS_SUCCESS);
+        }
+        case WANI_REGISTRY_POLL: {
+            if (request.key < WANI_REGISTRY_FIRST_KEY || !grant->watch || request.argument || request.extra) break;
+            const auto wait = WaitForSingleObject(grant->changed.get(), 0);
+            if (wait == WAIT_TIMEOUT) return finish(STATUS_PENDING);
+            grant->watch.reset();
+            grant->changed.reset();
+            return finish(wait == WAIT_OBJECT_0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
+        }
         case WANI_REGISTRY_QUERY_KEY:
+            if (request.argument == 7 && request.key >= WANI_REGISTRY_FIRST_KEY) {
+                if (capacity < sizeof(ULONG)) return finish(STATUS_BUFFER_TOO_SMALL, sizeof(ULONG));
+                std::memcpy(data, &grant->tags, sizeof(ULONG));
+                return finish(STATUS_SUCCESS, sizeof(ULONG), sizeof(ULONG));
+            }
             if (request.argument > 3) break;
             if (request.argument == 3) {
                 // Replace the name of the private hive with the guest root.
