@@ -10,6 +10,46 @@
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
     },
+    "NtAssociateWaitCompletionPacket": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtCancelTimer2": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtCancelWaitCompletionPacket": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtCreateTimer2": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtCreateWaitCompletionPacket": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtCreateWorkerFactory": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtReleaseWorkerFactoryWorker": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtSetInformationWorkerFactory": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtSetTimer2": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtWaitForWorkViaWorkerFactory": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "NtCreateWnfStateName": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]

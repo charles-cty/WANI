@@ -2648,6 +2648,7 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_DEBUG: status = wani_debug_close(object->id); break;
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
+    case WANI_OBJECT_FACTORY: wani_factory_close(object->id); status = STATUS_SUCCESS; break;
     case WANI_OBJECT_TOKEN: status = STATUS_SUCCESS; break;
     case WANI_OBJECT_PORT:
     case WANI_OBJECT_TIMER:

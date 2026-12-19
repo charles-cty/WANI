@@ -25,6 +25,7 @@ void wani_crt_thread_detach(void);
 void wani_crt_finish(void);
 void wani_console_ready(void);
 void wani_console_shutdown(void);
+void wani_factory_close(uint32_t id);
 DWORD wani_message_module(HMODULE module);
 DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
 DWORD wani_system_message(DWORD module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
@@ -52,6 +53,7 @@ typedef enum {
     WANI_OBJECT_CHILD_THREAD,
     WANI_OBJECT_EVENT,
     WANI_OBJECT_SEMAPHORE,
+    WANI_OBJECT_FACTORY,
     WANI_OBJECT_PORT,
     WANI_OBJECT_TIMER,
     WANI_OBJECT_PACKET,

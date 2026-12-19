@@ -248,6 +248,38 @@ static int completion(void)
     return 0;
 }
 
+typedef struct { HANDLE factory, done; NTSTATUS status; } Work;
+
+static void WINAPI work(void* context)
+{
+    Work* w = context;
+    FILE_IO_COMPLETION_INFORMATION item;
+    ULONG count;
+    w->status = NtWorkerFactoryWorkerReady(w->factory);
+    if (!w->status) w->status = NtWaitForWorkViaWorkerFactory(w->factory, &item, 1, &count, NULL);
+    if (!w->status && (count != 1 || item.CompletionKey != 42)) w->status = STATUS_UNSUCCESSFUL;
+    SetEvent(w->done);
+}
+
+static int worker_factory(void)
+{
+    Work w = {.done = CreateEventW(NULL, TRUE, FALSE, NULL), .status = STATUS_PENDING};
+    HANDLE port;
+    CHECK(w.done && !NtCreateIoCompletion(&port, IO_COMPLETION_ALL_ACCESS, NULL, 1));
+    CHECK(!NtCreateWorkerFactory(&w.factory, 0xf00ff, NULL, port, GetCurrentProcess(), work, &w, 1, 0, 0));
+    CHECK(NtWorkerFactoryWorkerReady(w.factory) == STATUS_INVALID_PARAMETER);
+    ULONG paused = 1;
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 5, &paused, sizeof(paused)));
+    CHECK(NtReleaseWorkerFactoryWorker(w.factory) == STATUS_DEVICE_NOT_READY);
+    paused = 0;
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 5, &paused, sizeof(paused)));
+    CHECK(!NtReleaseWorkerFactoryWorker(w.factory));
+    CHECK(!NtSetIoCompletion(port, 42, 0, 0, 0) && !NtClose(port));
+    CHECK(WaitForSingleObject(w.done, 3000) == WAIT_OBJECT_0 && w.status == STATUS_SUCCESS);
+    CHECK(!NtClose(w.factory) && !NtClose(w.done));
+    return 0;
+}
+
 static int synchronization(void)
 {
     HANDLE thread = OpenThread(THREAD_ALL_ACCESS, FALSE, GetCurrentThreadId());
@@ -288,6 +320,7 @@ int main(void)
 {
     int status = named_sections();
     if (!status) status = completion();
+    if (!status) status = worker_factory();
     if (!status) status = pool_timer();
     if (!status) status = synchronization();
     if (!status) status = tokens();

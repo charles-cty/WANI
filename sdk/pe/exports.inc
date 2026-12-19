@@ -68,6 +68,7 @@ WANI_PE_EXPORT(RtlRestoreContext, void, local, (pointer, pointer), 0)
 WANI_PE_EXPORT(NtContinue, u32, local, (pointer, u32), 0)
 WANI_PE_EXPORT(NtContinueEx, u32, local, (pointer, pointer), 0)
 WANI_PE_EXPORT(NtCallbackReturn, u32, local, (pointer, u32, u32), 0)
+WANI_PE_EXPORT(NtCreateWorkerFactory, u32, sdk, (pointer, u32, pointer, handle, handle, pointer, pointer, u32, size, size), pe_create_factory(c, a))
 WANI_PE_EXPORT(NtFsControlFile, u32, sdk, (handle, handle, pointer, pointer, pointer, u32, pointer, u32, pointer, u32), pe_fs_control(c, a))
 WANI_PE_EXPORT(NtQueryInformationToken, u32, sdk, (handle, u32, pointer, u32, pointer),
     (uint32_t)wani_query_information_token(pe_handle(c, a[0]), (TOKEN_INFORMATION_CLASS)a[1], (void*)(uintptr_t)a[2],

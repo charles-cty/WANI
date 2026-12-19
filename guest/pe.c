@@ -595,6 +595,24 @@ static DWORD CALLBACK pe_progress(LARGE_INTEGER total, LARGE_INTEGER transferred
     return context->callback_status ? PROGRESS_CANCEL : (DWORD)result;
 }
 
+extern NTSTATUS wani_create_factory(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*, HANDLE, HANDLE,
+    PRTL_THREAD_START_ROUTINE, void*, ULONG, SIZE_T, SIZE_T, uint64_t, const wani_pe_control_executor*);
+
+static uint64_t pe_create_factory(wani_pe_context* c, const uint64_t* a)
+{
+    if (!a[0]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    if (a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    RtlEnterCriticalSection(&pe_control_lock);
+    const wani_pe_control_executor executor = control_executor;
+    RtlLeaveCriticalSection(&pe_control_lock);
+    if (!executor.worker || executor.address_bits != c->address_bits) return (uint32_t)STATUS_NOT_SUPPORTED;
+    HANDLE result;
+    NTSTATUS status = wani_create_factory(&result, a[1], NULL, pe_handle(c, a[3]), pe_handle(c, a[4]),
+        NULL, (void*)(uintptr_t)a[6], a[7], a[8], a[9], a[5], &executor);
+    if (!status) memcpy((void*)(uintptr_t)a[0], &result, c->address_bits / 8);
+    return (uint32_t)status;
+}
+
 static uint64_t pe_fs_control(wani_pe_context* c, const uint64_t* a)
 {
     if (a[1] || a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
