@@ -11,6 +11,19 @@ $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $source = Split-Path $PSScriptRoot -Parent
 $compile = "$source\scripts\compile-win32.ps1"
 $guestBuild = "$build\win$AddressBits"
+$catalog = Get-Content -LiteralPath "$guestBuild\sdk\pe-exports.json" -Raw | ConvertFrom-Json -AsHashtable
+$active = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($entry in $catalog.exports) {
+    if ($entry.behavior -notin 'local', 'sdk') { continue }
+    foreach ($binding in $entry.bindings) {
+        if ($binding.library -eq 'ntdll.dll' -and $AddressBits -in $binding.architectures) {
+            $null = $active.Add($binding.name)
+        }
+    }
+}
+$traced = Get-Content -LiteralPath "$PSScriptRoot\nt-workload-20261217.txt"
+$missing = @($traced | Where-Object { !$active.Contains($_) })
+if ($missing.Count) { throw "Missing NT bindings for PE$AddressBits ($($missing -join ', '))" }
 $compileOptions = @{ WasiSdkDirectory = $WasiSdkDirectory; SdkDirectory = "$guestBuild\sdk"; AddressBits = $AddressBits }
 if ($ZigExecutable) { $compileOptions.ZigExecutable = $ZigExecutable }
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-sdk-' + [guid]::NewGuid().ToString('N'))
@@ -99,6 +112,8 @@ int main(void) { return wani_test_missing_symbol(); }
         }
     }
     & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
+    & $compile -SourceFiles "$source\tests\sdk-async.c" -OutputFile "$root\async.wasm" @compileOptions
+    & "$build\wani.exe" run "$root\async.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\api-coverage.c" -OutputFile "$root\coverage.wasm" @compileOptions
     & "$build\wani.exe" run "$root\coverage.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\pe-messages.c" -OutputFile "$root\pe-messages.wasm" @compileOptions

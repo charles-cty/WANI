@@ -77,7 +77,7 @@ private:
         std::uint32_t lock_limit;
     };
     // Session locks protect grants. Open locks protect shared positions and
-    // native operations. The family lock protects only range-lock accounting.
+    // native operations. The family lock protects port creation and range-lock accounting.
     std::shared_ptr<SharedState> shared_;
     mutable std::recursive_mutex mutex_;
     FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);

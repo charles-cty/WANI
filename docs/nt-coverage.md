@@ -159,7 +159,12 @@ All 102 workload names have a PE binding at revision `741c1f1`.
 The SDK archive defines 99. The PE engine implements the three control
 transfers described below. These figures count distinct names. The file,
 device and thread tables describe the supported parameter modes.
-PE32 port calls still have layout restrictions on the 64-bit SDK.
+The `guest_sdk` and `wasm64_guest_sdk` tests compare each generated export
+catalog with the [recorded names](../tests/nt-workload-20261217.txt).
+Only SDK and engine-local bindings for the selected width count.
+For PE32 on the 64-bit SDK, the catalog flags 29 of these names with
+`supported32: false`. Check `restriction32` for the affected layouts or
+address requirements. Use matching widths for the full set of bindings.
 
 All 24 workload names absent from the original SDK also occur in the matched
 baselines. A native entry may come from Windows initialization. Check the PE
@@ -941,7 +946,10 @@ arguments of the APC on the waiting thread. A test executor runs a
 suspended PE thread after resume and verifies its exit code.
 `tests/nt-files.c` calls both directory queries, the relative stat
 query and the storage alignment query through the PE adapters.
-`tests/file-operations.c` checks that 16 simultaneous read requests each produce one IOCP record.
+`tests/file-operations.c` checks that 16 simultaneous read requests each
+produce one IOCP record. `tests/sdk-async.c` checks a transfer across two
+64 KiB chunks, EOF, duplicate handles, cancellation and final close. Each
+request must produce exactly one packet with the final byte count.
 
 `tests/files.cpp` collects disk writes in reverse order. It checks write
 budget reservations, output buffer retries, close during a pending read,
