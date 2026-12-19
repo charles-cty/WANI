@@ -3805,9 +3805,10 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     if (code == FSCTL_PIPE_LISTEN && target && target->type == WANI_OBJECT_PIPE &&
         async_state(&handles[pipe_slot]) && !input_length) {
         GuestObject* pipe = handles[pipe_slot].object;
-        return wani_submit(&pipe->async, pipe->id, TRUE, AsyncListen, event, apc, context, io, NULL, 0, 0, FALSE);
+        return wani_submit(&pipe->async, pipe->id, TRUE, AsyncListen, event, apc, context, io, NULL, 0, 0, FALSE, NULL);
     }
-    if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
+    if ((event || apc) && (code != FSCTL_PIPE_TRANSCEIVE || !target || target->type != WANI_OBJECT_PIPE ||
+        !async_state(&handles[pipe_slot]))) return io->Status = STATUS_NOT_SUPPORTED;
     if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
         GuestObject* object = handles[pipe_slot].object;
         if (code == FSCTL_PIPE_TRANSCEIVE) {
@@ -3819,6 +3820,11 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             io->Information = 0;
             if (status || !mode.ReadMode || mode.CompletionMode)
                 return io->Status = status ? status : STATUS_INVALID_PIPE_STATE;
+            if (async_state(&handles[pipe_slot])) {
+                const DeviceControl request = {DevPipe, code, input, input_length};
+                return wani_submit(&object->async, object->id, TRUE, AsyncTransact, event, apc, context,
+                    io, output, output_length, 0, FALSE, &request);
+            }
             ++object->references;
             RtlLeaveCriticalSection(lock);
             lock = NULL;
@@ -3932,7 +3938,6 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
 {
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles))
@@ -3945,6 +3950,11 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
     if ((required & access) != required) return io->Status = STATUS_ACCESS_DENIED;
     const DeviceControl request = {entry->file ? wani_drive_letter(entry->file->drive) :
         entry->object->subtype & ~DevAsync, code, input, input_length};
+    WaniAsync* state = async_state(entry);
+    if (input_length && !input) return io->Status = STATUS_ACCESS_VIOLATION;
+    if (state) return wani_submit(state, entry->file ? entry->id : 0, FALSE, AsyncControl,
+        event, apc, context, io, output, output_length, 0, FALSE, &request);
+    if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
     return io->Status = wani_device_control(&request, entry->file ? entry->id : 0,
         output, output_length, &io->Information);
 }
@@ -4156,7 +4166,9 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             const GuestHandle* entry = &handles[slot];
             if ((entry->object->subtype & ~DevAsync) != DevNull) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
             if (!(entry->access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
-            if (key || event || apc || context || state) return io->Status = STATUS_NOT_SUPPORTED;
+            if (state && !key) return wani_submit(state, 0, FALSE, writing ? AsyncNullWrite : AsyncNullRead,
+                event, apc, context, io, buffer, length, 0, FALSE, NULL);
+            if (key || event || apc) return io->Status = STATUS_NOT_SUPPORTED;
             io->Information = writing ? length : 0;
             return io->Status = writing || !length ? STATUS_SUCCESS : STATUS_END_OF_FILE;
         }
@@ -4174,7 +4186,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
                 at = offset->QuadPart;
             }
             return wani_submit(state, entry->file ? entry->id : entry->object->id, !entry->file,
-                writing ? AsyncWrite : AsyncRead, event, apc, context, io, buffer, length, at, append);
+                writing ? AsyncWrite : AsyncRead, event, apc, context, io, buffer, length, at, append, NULL);
         }
         if (slot < ARRAYSIZE(handles) && handles[slot].object && handles[slot].object->type == WANI_OBJECT_PIPE) {
             if (event || apc || offset || key) return io->Status = STATUS_NOT_SUPPORTED;

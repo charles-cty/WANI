@@ -722,7 +722,10 @@ static void pe_io_status(wani_pe_context* c, uint64_t address, const IO_STATUS_B
     if (c->address_bits == 32) {
         const uint32_t words[] = {(uint32_t)io->Status, (uint32_t)io->Information};
         memcpy((void*)(uintptr_t)address, words, sizeof(words));
-    } else memcpy((void*)(uintptr_t)address, io, sizeof(*io));
+    } else {
+        const uint64_t words[] = {(uint32_t)io->Status, io->Information};
+        memcpy((void*)(uintptr_t)address, words, sizeof(words));
+    }
 }
 
 static UNICODE_STRING* pe_string(wani_pe_context* c, uint64_t address, UNICODE_STRING* copy)
@@ -772,7 +775,12 @@ static uint64_t pe_by_name(wani_pe_context* c, const uint64_t* a)
 static uint64_t pe_device_control(wani_pe_context* c, const uint64_t* a)
 {
     if (!a[4]) return (uint32_t)STATUS_ACCESS_VIOLATION;
-    if (a[1] || a[2] || a[3]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    if (a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    if (c->address_bits == sizeof(void*) * 8)
+        return (uint32_t)NtDeviceIoControlFile(pe_handle(c, a[0]), (HANDLE)(uintptr_t)a[1], NULL,
+            (void*)(uintptr_t)a[3], (void*)(uintptr_t)a[4], a[5], (void*)(uintptr_t)a[6], a[7],
+            (void*)(uintptr_t)a[8], a[9]);
+    if (a[1] || a[3] || a[5] == 0x500016 || a[5] == 0x500023) return (uint32_t)STATUS_NOT_SUPPORTED;
     IO_STATUS_BLOCK io = {0};
     NTSTATUS status = NtDeviceIoControlFile(pe_handle(c, a[0]), NULL, NULL, NULL, &io,
         a[5], (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
@@ -936,9 +944,9 @@ static void pe_restore_heap_width(BOOL* previous)
     wani_heap_address32(*previous);
 }
 
-static void restore_io_width(BOOL* previous)
+static void restore_io_width(unsigned* previous)
 {
-    wani_pe32_io = *previous;
+    wani_pe_io_bits = *previous;
 }
 
 uint64_t wani_pe_abi(void)
@@ -951,8 +959,8 @@ uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* a
     if (context->address_bits != 32 && context->address_bits != 64) return 1;
     __attribute__((cleanup(pe_restore_heap_width))) BOOL previous_heap_width = wani_heap_address32(context->address_bits == 32);
     /* A width adapter can place an IOSB on the bridge stack. */
-    __attribute__((cleanup(restore_io_width))) BOOL previous_io = wani_pe32_io;
-    wani_pe32_io = context->address_bits == 32;
+    __attribute__((cleanup(restore_io_width))) unsigned previous_io = wani_pe_io_bits;
+    wani_pe_io_bits = context->address_bits;
     const uint32_t domain = wani_pe_export_domain(id);
     if (domain >= WANI_CRT_DOMAIN_COUNT) return 1;
     const uint32_t previous = active_crt_domain;

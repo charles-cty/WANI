@@ -102,7 +102,7 @@ NTSTATUS wani_registry_close(uint32_t id);
 NTSTATUS wani_alpc_close(uint32_t);
 NTSTATUS wani_pipe_close(uint32_t id);
 void wani_pipe_cancel(uint32_t id);
-extern _Thread_local BOOL wani_pe32_io;
+extern _Thread_local unsigned wani_pe_io_bits;
 BOOL wani_io_cancelled(void);
 NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual);
 NTSTATUS wani_pipe_wait_name(void*, ULONG);

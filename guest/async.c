@@ -7,6 +7,8 @@ typedef struct Request {
     WaniAsync* owner;
     WaniReference event;
     WaniOperation operation;
+    DeviceControl control;
+    ULONG_PTR sent;
     BOOL pipe, append, post, started;
     uint32_t id, ticket;
     DWORD issuer;
@@ -19,7 +21,7 @@ typedef struct Request {
     struct WaniApc* apc;
 } Request;
 
-_Thread_local BOOL wani_pe32_io;
+_Thread_local unsigned wani_pe_io_bits;
 static Request* requests;
 static DWORD worker;
 static BOOL stopping;
@@ -57,10 +59,11 @@ static void finish(Request** link, NTSTATUS status)
     *link = item->next;
     WaniAsync* owner = item->owner;
     --owner->pending;
-    if (item->pipe && item->operation == AsyncWrite && item->started && status)
+    if (item->pipe && item->started && status && (item->operation == AsyncWrite ||
+        (item->operation == AsyncTransact && item->sent < item->control.input_bytes)))
         wani_pipe_abort(item->id, worker);
-    if (item->length && (!status || item->done || status == STATUS_END_OF_FILE))
-        wani_count_io(item->operation == AsyncWrite, item->done);
+    if (item->operation != AsyncControl && item->length && (!status || item->done || status == STATUS_END_OF_FILE))
+        wani_count_io(item->operation == AsyncWrite || item->operation == AsyncNullWrite, item->done);
     item->io->Information = item->done;
     __atomic_store_n(&item->io->Status, status, __ATOMIC_RELEASE);
     if (signal_event(item->event, WANI_EVENT_SET)) __builtin_trap();
@@ -76,6 +79,23 @@ static void finish(Request** link, NTSTATUS status)
 
 static NTSTATUS step(Request* item)
 {
+    if (item->operation == AsyncControl)
+        return wani_device_control(&item->control, item->id, item->buffer, item->length, &item->done);
+    if (item->operation == AsyncNullRead) return item->length ? STATUS_END_OF_FILE : STATUS_SUCCESS;
+    if (item->operation == AsyncNullWrite) {
+        item->done = item->length;
+        return STATUS_SUCCESS;
+    }
+    if (item->operation == AsyncTransact) {
+        if (item->sent < item->control.input_bytes) {
+            item->started = TRUE;
+            NTSTATUS status = wani_pipe_step(item->id, TRUE, item->control.input, item->control.input_bytes,
+                &item->sent, worker);
+            if (status) return status;
+            if (item->sent != item->control.input_bytes) return STATUS_PIPE_BUSY;
+        }
+        return wani_pipe_step(item->id, FALSE, item->buffer, item->length, &item->done, worker);
+    }
     if (item->operation == AsyncListen) {
         NTSTATUS status = wani_pipe_listen(item->id);
         return status == STATUS_PIPE_CONNECTED ? STATUS_SUCCESS : status;
@@ -112,14 +132,16 @@ static DWORD WINAPI dispatch(void* unused)
             if (item->pipe || item->append) {
                 pipes |= item->pipe;
                 Request* prior = requests;
-                while (prior != item && (prior->owner != item->owner || prior->operation != item->operation))
+                while (prior != item && (prior->owner != item->owner ||
+                    (prior->operation != item->operation && item->operation != AsyncTransact &&
+                     prior->operation != AsyncTransact)))
                     prior = prior->next;
                 if (prior != item) { link = &item->next; continue; }
             }
-            const ULONG_PTR before = item->done;
+            const ULONG_PTR before = item->done, sent = item->sent;
             const NTSTATUS status = step(item);
             if (status == STATUS_PENDING) {
-                progress |= item->done != before;
+                progress |= item->done != before || item->sent != sent;
                 link = &item->next;
             } else {
                 finish(link, status);
@@ -139,9 +161,9 @@ static void wake_worker(void)
 
 NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation operation, HANDLE event,
     PIO_APC_ROUTINE callback, void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
-    uint64_t offset, BOOL append)
+    uint64_t offset, BOOL append, const DeviceControl* control)
 {
-    if (wani_pe32_io && sizeof(void*) == 8) return STATUS_NOT_SUPPORTED;
+    if (wani_pe_io_bits && wani_pe_io_bits != sizeof(void*) * 8) return STATUS_NOT_SUPPORTED;
     if (stopping) return STATUS_CANCELLED;
     if (length && !buffer) return STATUS_ACCESS_VIOLATION;
     if (owner->port.object && callback) return STATUS_INVALID_PARAMETER;
@@ -161,6 +183,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
     Request* item = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*item));
     if (!item) return STATUS_NO_MEMORY;
     item->owner = owner;
+    if (control) item->control = *control;
     item->id = id;
     item->issuer = GetCurrentThreadId();
     item->pipe = pipe;
@@ -174,7 +197,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
     item->post = owner->port.object && context && !((uintptr_t)event & 1);
     NTSTATUS status = STATUS_SUCCESS;
     event = (HANDLE)((uintptr_t)event & ~(uintptr_t)1);
-    if (event && wani_pe32_io) event = (HANDLE)(uintptr_t)wani_pe_decode_handle(32, (uintptr_t)event);
+    if (event && wani_pe_io_bits == 32) event = (HANDLE)(uintptr_t)wani_pe_decode_handle(32, (uintptr_t)event);
     if (event) status = wani_reference(event, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &item->event);
     if (!status && callback) {
         item->apc = wani_io_apc(callback, context, io);
