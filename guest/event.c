@@ -85,6 +85,7 @@ NTSTATUS WINAPI NtSetEvent(HANDLE handle, LONG* previous)
 {
     wani_object_state state;
     const NTSTATUS status = event_operation(handle, WANI_EVENT_SET, EVENT_MODIFY_STATE, &state);
+    if (!status) wani_notify_waiters();
     if (!status && previous) *previous = state.count;
     return status;
 }
@@ -197,6 +198,7 @@ NTSTATUS WINAPI NtReleaseSemaphore(HANDLE handle, LONG count, ULONG* previous)
     const wani_object_request request = {WANI_SEMAPHORE_RELEASE, id, GetCurrentThreadId(), count, 0};
     wani_object_state state;
     status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
+    if (!status) wani_notify_waiters();
     if (!status && previous) *previous = state.count;
     return status;
 }

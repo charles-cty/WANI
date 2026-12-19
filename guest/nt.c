@@ -2841,6 +2841,7 @@ NTSTATUS WINAPI NtReleaseMutant(HANDLE handle, LONG* previous)
     const wani_object_request request = {WANI_MUTANT_RELEASE, id, GetCurrentThreadId(), 0, 0};
     wani_object_state state;
     status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
+    if (!status) wani_notify_waiters();
     if (!status && previous) *previous = (LONG)state.count;
     return status;
 }

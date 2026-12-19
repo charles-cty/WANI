@@ -51,7 +51,9 @@ NTSTATUS WINAPI NtSetIoCompletion(HANDLE handle, ULONG_PTR key, ULONG_PTR contex
     if (error) return error;
     const wani_completion item = {key, context, info, status, 0};
     wani_object_state state;
-    return call_object(WANI_PORT_POST, port, 0, &item, sizeof(item), &state);
+    error = call_object(WANI_PORT_POST, port, 0, &item, sizeof(item), &state);
+    if (!error) wani_notify_waiters();
+    return error;
 }
 
 NTSTATUS WINAPI NtQueryIoCompletion(HANDLE handle, IO_COMPLETION_INFORMATION_CLASS kind,

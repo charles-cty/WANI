@@ -60,7 +60,7 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
     std::memcpy(&request, data, sizeof(request));
     if (!request.thread || request.name_bytes != bytes - sizeof(request) || (request.name_bytes & 1) ||
         request.name_bytes > WANI_MAX_PATH_BYTES || request.operation < WANI_MUTANT_CREATE ||
-        request.operation > WANI_SIGNAL_WAIT) return {WANI_STATUS_INVALID_PARAMETER};
+        (request.operation > WANI_TIMER_CANCEL && request.operation != WANI_SIGNAL_WAIT)) return {WANI_STATUS_INVALID_PARAMETER};
     std::lock_guard<std::mutex> lock(group_->mutex_);
     collect();
     using Kind = ObjectGroup::Kind;
