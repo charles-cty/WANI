@@ -65,6 +65,9 @@ WANI_PE_EXPORT(RtlRaiseStatus, void, local, (u32), 0)
 WANI_PE_EXPORT(RtlCaptureContext, void, local, (pointer), 0)
 WANI_PE_EXPORT(RtlRestoreContext, void, local, (pointer, pointer), 0)
 WANI_PE_EXPORT(NtContinue, u32, local, (pointer, u32), 0)
+WANI_PE_EXPORT(NtQueryInformationToken, u32, sdk, (handle, u32, pointer, u32, pointer),
+    (uint32_t)wani_query_information_token(pe_handle(c, a[0]), (TOKEN_INFORMATION_CLASS)a[1], (void*)(uintptr_t)a[2],
+        (ULONG)a[3], (ULONG*)(uintptr_t)a[4], c->address_bits / 8))
 WANI_PE_EXPORT(AddVectoredExceptionHandler, pointer, local, (u32, pointer), 0)
 WANI_PE_EXPORT(RemoveVectoredExceptionHandler, u32, local, (pointer), 0)
 WANI_PE_EXPORT(AddVectoredContinueHandler, pointer, local, (u32, pointer), 0)

@@ -457,7 +457,7 @@ def main():
             plans = ["registry_handle_out" if parameter in {"PHKEY", "HKEY *"}
                      else plan for parameter, plan in zip(parameters, plans)]
         if name in {"NtOpenKey", "NtOpenKeyEx", "NtCreateKey", "NtQueryValueKey",
-                    "NtSetValueKey", "NtDeleteValueKey"}:
+                    "NtSetValueKey", "NtDeleteValueKey", "NtDuplicateToken"}:
             layouts = {"struct _OBJECT_ATTRIBUTES": "registry_attributes",
                        "struct _UNICODE_STRING": "registry_unicode"}
             declarations64 = declarations[64]
@@ -466,6 +466,9 @@ def main():
                 if spelling.endswith("*"):
                     pointee = declarations64.resolve(spelling[:-1].strip())
                     plans[index] = layouts.get(pointee, plans[index])
+        if name == "NtQuerySecurityAttributesToken":
+            # The guest reports no matching attributes without reading names.
+            plans[1] = "direct"
         reason = None
         if name in policy["execution"]:
             reason = policy["execution"][name]

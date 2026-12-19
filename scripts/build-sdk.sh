@@ -49,7 +49,7 @@ object="$output_dir/objects/wine-actctx.o"
 zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
     -c "$generated_dir/dlls/ntdll/actctx.c" -o "$object"
 objects+=("$object")
-for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals crt-float crt-format nls version rtl-path rtl-strings image parameters console modules format activation debug child pipe event registry; do
+for name in nt start entry error memory process thread file-policy pe crt crt-thread crt-signals crt-float crt-format nls token version rtl-path rtl-strings image parameters console modules format activation debug child pipe event registry; do
     object="$output_dir/objects/$name.o"
     internal=()
     if [[ $name == nt || $name == process ]]; then internal+=(-D__WINESRC__); fi
@@ -86,6 +86,7 @@ printf 'wasm\n' > "$output_dir/c-abi.txt"
 mkdir -p -- "$output_dir/include"
 cp -a -- "$generated_dir/include/." "$output_dir/include/"
 cp -- "$source_dir/guest/wani-sdk.h" "$output_dir/include/"
+cp -- "$source_dir/guest/wani-nt.h" "$output_dir/include/"
 cp -- "$source_dir/guest/pe.h" "$output_dir/include/wani-pe.h"
 cp -- "$source_dir/guest/crt-domain.h" "$output_dir/include/"
 mkdir -p -- "$output_dir/licenses"

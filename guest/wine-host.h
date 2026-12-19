@@ -31,6 +31,8 @@ DWORD wani_system_message(DWORD module, DWORD id, DWORD language, WCHAR* output,
 DWORD wani_format_message_pe(DWORD flags, const void* source, DWORD id, DWORD language,
     void* output, DWORD capacity, uintptr_t arguments, unsigned bits, BOOL wide);
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
+NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind,
+    void* data, ULONG size, ULONG* returned, unsigned pointer_bytes);
 NTSTATUS wani_section_file_id(HANDLE file, uint32_t* id);
 NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,
     ULONG length, LARGE_INTEGER* source_offset, LARGE_INTEGER* destination_offset,
@@ -48,7 +50,8 @@ typedef enum {
     WANI_OBJECT_CHILD_PROCESS,
     WANI_OBJECT_CHILD_THREAD,
     WANI_OBJECT_EVENT,
-    WANI_OBJECT_REGISTRY
+    WANI_OBJECT_REGISTRY,
+    WANI_OBJECT_TOKEN
 } WaniObjectType;
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,

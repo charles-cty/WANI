@@ -6,6 +6,7 @@
 #define _Static_assert(expression, message)
 #endif
 #include "wine-host.h"
+#include "wani-nt.h"
 #include "pe.h"
 #include "windows.h"
 #include "winnls.h"

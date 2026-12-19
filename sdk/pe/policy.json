@@ -6,6 +6,10 @@
     "unexpected": "cdecl"
   },
   "execution_exports": {
+    "NtQuerySecurityAttributesToken": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "FlsGetValue2": {
       "convention": "stdcall",
       "libraries": ["kernel32.dll", "kernelbase.dll"]
@@ -44,7 +48,6 @@
     "NtQueryObject": "OBJECT_INFORMATION_CLASS selects the output layout.",
     "NtSetInformationObject": "OBJECT_INFORMATION_CLASS selects the input layout.",
     "NtQueryVolumeInformationFile": "FS_INFORMATION_CLASS selects the output layout.",
-    "NtQueryInformationToken": "TOKEN_INFORMATION_CLASS selects the output layout.",
     "GetTokenInformation": "TOKEN_INFORMATION_CLASS selects the output layout."
   }
 }

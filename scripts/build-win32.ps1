@@ -40,7 +40,8 @@ $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume
 $guestUnits = @("$source\guest\nt.c",
     "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
     "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
-    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\crt-format.c", "$source\guest\nls.c", "$source\guest\version.c",
+    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\crt-format.c",
+    "$source\guest\nls.c", "$source\guest\token.c", "$source\guest\version.c",
     "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
     "$source\guest\parameters.c", "$source\guest\console.c",
     "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
@@ -88,6 +89,7 @@ New-Item -ItemType Directory -Force "$sdk\lib" | Out-Null
 Set-Content -LiteralPath "$sdk\c-abi.txt" -Value $cAbi -Encoding ascii
 Copy-Item -LiteralPath "$OutputDirectory\generated\include" -Destination $sdk -Recurse -Force
 Copy-Item -LiteralPath "$source\guest\wani-sdk.h" -Destination "$sdk\include\wani-sdk.h" -Force
+Copy-Item -LiteralPath "$source\guest\wani-nt.h" -Destination "$sdk\include\wani-nt.h" -Force
 Copy-Item -LiteralPath "$source\guest\pe.h" -Destination "$sdk\include\wani-pe.h" -Force
 Copy-Item -LiteralPath "$source\guest\crt-domain.h" -Destination "$sdk\include\crt-domain.h" -Force
 & cl.exe /nologo /W4 /WX "$source\sdk\pe\catalog.c" "/Fe:$OutputDirectory\pe-catalog.exe" "/Fo:$OutputDirectory\pe-catalog.obj"
