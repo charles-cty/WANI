@@ -589,7 +589,7 @@ NTSTATUS GuestVm::create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK
     return STATUS_SUCCESS;
 }
 
-NTSTATUS GuestVm::adopt_file_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id)
+NTSTATUS GuestVm::adopt_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id, bool file_backed)
 {
     if (!bytes || bytes > WANI_MAX_MEMORY_BYTES) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
@@ -598,7 +598,7 @@ NTSTATUS GuestVm::adopt_file_section(HANDLE handle, std::uint64_t bytes, ACCESS_
     if (!can_add_section(charge)) return STATUS_QUOTA_EXCEEDED;
     auto* storage = static_cast<Section*>(calloc(1, sizeof(Section)));
     if (!storage) return STATUS_NO_MEMORY;
-    add_section(storage, handle, bytes, access, true, id);
+    add_section(storage, handle, bytes, access, file_backed, id);
     return STATUS_SUCCESS;
 }
 

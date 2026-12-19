@@ -42,8 +42,8 @@ public:
         bool linear = false, std::uintptr_t highest_address = UINTPTR_MAX);
     NTSTATUS map(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset, ULONG protection);
     NTSTATUS create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id);
-    // On success the VM owns the incoming file section handle.
-    NTSTATUS adopt_file_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id);
+    // On success the VM owns the incoming section handle.
+    NTSTATUS adopt_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id, bool file_backed);
     NTSTATUS map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes, std::uint64_t offset, ULONG protect);
     NTSTATUS close_section(std::uint32_t id);
     NTSTATUS query_section(std::uint32_t id, wani_section_info& info);

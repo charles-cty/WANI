@@ -118,6 +118,11 @@ NTSTATUS WINAPI NtCreateSection(HANDLE* section, ACCESS_MASK access, const OBJEC
     *section = NULL;
     if ((size && size->QuadPart < 0) || (!file && (!size || !size->QuadPart))) return STATUS_INVALID_PARAMETER;
     if (type != SEC_COMMIT) return STATUS_NOT_SUPPORTED;
+    if (attributes && attributes->ObjectName) {
+        if (file || (protect != PAGE_READONLY && protect != PAGE_READWRITE)) return STATUS_NOT_SUPPORTED;
+        if (size->QuadPart > WANI_MAX_MEMORY_BYTES) return STATUS_QUOTA_EXCEEDED;
+        return wani_open_named_section(section, access, attributes, size->QuadPart, protect == PAGE_READWRITE, TRUE);
+    }
     if (attributes && (attributes->Length != sizeof(*attributes) || attributes->ObjectName ||
         attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;

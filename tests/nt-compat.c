@@ -199,6 +199,23 @@ static int pool_timer(void)
     return 0;
 }
 
+static int named_sections(void)
+{
+    HANDLE first = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, L"shared");
+    CHECK(first);
+    HANDLE second = OpenFileMappingW(FILE_MAP_READ, FALSE, L"shared");
+    CHECK(second && !NtCompareObjects(first, second));
+    DWORD* writer = MapViewOfFile(first, FILE_MAP_WRITE, 0, 0, 4096);
+    const DWORD* reader = MapViewOfFile(second, FILE_MAP_READ, 0, 0, 4096);
+    CHECK(writer && reader && !MapViewOfFile(second, FILE_MAP_WRITE, 0, 0, 4096));
+    CHECK(!NtClose(first) && !NtClose(second));
+    *writer = 42;
+    CHECK(*reader == 42);
+    CHECK(UnmapViewOfFile(reader) && UnmapViewOfFile(writer));
+    CHECK(!OpenFileMappingW(FILE_MAP_READ, FALSE, L"shared"));
+    return 0;
+}
+
 static int completion(void)
 {
     HANDLE port, event, packet, timer;
@@ -269,7 +286,8 @@ static int synchronization(void)
 
 int main(void)
 {
-    int status = completion();
+    int status = named_sections();
+    if (!status) status = completion();
     if (!status) status = pool_timer();
     if (!status) status = synchronization();
     if (!status) status = tokens();

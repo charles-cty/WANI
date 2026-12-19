@@ -106,7 +106,8 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::object_service) {
         std::uint32_t operation;
         memcpy(&operation, channel.payload, sizeof(operation));
-        const auto bytes = operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
+        const auto bytes = operation == WANI_SECTION_NAMED ? sizeof(wani::NamedSectionGrant) :
+            operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
         if (response.payload_bytes != (response.status ? 0u : bytes)) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset))))
@@ -437,7 +438,7 @@ const char* file_section(GuestVm& vm, std::uint32_t file, std::uint64_t bytes, U
     if (!grant.worker_handle || !grant.bytes || grant.bytes > WANI_MAX_MEMORY_BYTES ||
         (bytes && grant.bytes != bytes)) return failed_channel;
     const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
-    status = vm.adopt_file_section(handle, grant.bytes, access, id);
+    status = vm.adopt_section(handle, grant.bytes, access, id, true);
     if (status < 0 && NtClose(handle) < 0) return failed_channel;
     return nullptr;
 }
@@ -1297,6 +1298,22 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
     request.length = static_cast<std::uint32_t>(bytes);
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
+    if (!response.status && operation == WANI_SECTION_NAMED) {
+        wani::NamedSectionGrant grant;
+        memcpy(&grant, channel.payload, sizeof(grant));
+        const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
+        wani_object_state state{0, grant.existed, grant.object, 0};
+        const auto adopted = vm.adopt_section(handle, grant.bytes, grant.access, state.object, false);
+        if (adopted < 0) {
+            NtClose(handle);
+            const wani_object_request close{WANI_MUTANT_CLOSE, grant.object, 1, 0, 0};
+            memcpy(channel.payload, &close, sizeof(close));
+            request.length = sizeof(close);
+            if (!exchange(request, response) || response.status) return failed_channel;
+            return complete(status, adopted);
+        }
+        memcpy(channel.payload, &state, sizeof(state));
+    }
     if (!response.status && vm.write(arguments[2], channel.payload, size) < 0) return invalid_memory;
     return complete(status, response.status);
 }

@@ -156,6 +156,24 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             wani_completion completion{};
             wani_object_request operation;
             std::memcpy(&operation, payload.data(), sizeof(operation));
+            if (operation.operation == WANI_SECTION_NAMED) {
+                if (!remaining_sections) { result.status = WANI_STATUS_QUOTA_EXCEEDED; break; }
+                std::shared_ptr<host::Object> backing;
+                result = objects.named_section(payload.data(), request.length, remaining_section_bytes, state, backing);
+                if (result.status) break;
+                NamedSectionGrant grant{0, state.count, state.object, state.flags, state.abandoned};
+                result.status = worker.grant_section(*backing, (grant.access & 2) != 0, grant.worker_handle);
+                if (result.status) {
+                    wani_object_request close{WANI_MUTANT_CLOSE, grant.object, operation.thread, 0, 0};
+                    objects.request(&close, sizeof(close), state);
+                    break;
+                }
+                remaining_section_bytes -= grant.bytes;
+                --remaining_sections;
+                payload_size = sizeof(grant);
+                std::memcpy(payload.data(), &grant, sizeof(grant));
+                break;
+            }
             if (operation.operation == WANI_CANCEL_INPUT && request.length == sizeof(operation) &&
                 !operation.flags && !operation.object && operation.thread && !operation.name_bytes)
                 result = files.cancel_input();

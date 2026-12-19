@@ -1637,6 +1637,48 @@ NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK a
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS named_section_id(const void* data, uint32_t* id)
+{
+    *id = *(const uint32_t*)data;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wani_open_named_section(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attr,
+    ULONG bytes, BOOL writable, BOOL create)
+{
+    if (!result || !attr || !attr->ObjectName) return STATUS_ACCESS_VIOLATION;
+    if (attr->Length != sizeof(*attr) || !attr->ObjectName->Length || (attr->ObjectName->Length & 1))
+        return STATUS_INVALID_PARAMETER;
+    if (attr->RootDirectory || attr->SecurityDescriptor || attr->SecurityQualityOfService ||
+        (attr->Attributes & ~(OBJ_OPENIF | OBJ_CASE_INSENSITIVE))) return STATUS_NOT_SUPPORTED;
+    if (!attr->ObjectName->Buffer) return STATUS_ACCESS_VIOLATION;
+    if (access == SECTION_ALL_ACCESS) access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
+    struct { wani_object_request header; wani_named_section options; WCHAR name[WANI_MAX_PATH_BYTES / 2]; } request;
+    const ULONG length = attr->ObjectName->Length;
+    if (length > WANI_MAX_PATH_BYTES - sizeof(request.options)) return STATUS_NAME_TOO_LONG;
+    ULONG flags = (create ? WANI_SECTION_NEW : 0) | (writable ? WANI_SECTION_WRITABLE : 0) |
+        (create && (attr->Attributes & OBJ_OPENIF) ? WANI_SECTION_OPENIF : 0) |
+        (attr->Attributes & OBJ_CASE_INSENSITIVE ? WANI_SECTION_INSENSITIVE : 0);
+    request.header = (wani_object_request){WANI_SECTION_NAMED, 0, GetCurrentThreadId(), flags, sizeof(request.options) + length};
+    request.options = (wani_named_section){bytes, access};
+    memcpy(request.name, attr->ObjectName->Buffer, length);
+    wani_object_state state;
+    NTSTATUS status = (NTSTATUS)wani_object_service(&request, sizeof(request.header) + request.header.name_bytes, &state);
+    if (status) return status;
+    status = wani_create_object(WANI_OBJECT_SECTION, state.count, access, 0, named_section_id, &state.object, NULL, result);
+    if (status) {
+        wani_section_close(state.object);
+        const wani_object_request close = {WANI_MUTANT_CLOSE, state.count, GetCurrentThreadId(), 0, 0};
+        wani_object_service(&close, sizeof(close), &state);
+    }
+    return !status && create && state.flags ? STATUS_OBJECT_NAME_EXISTS : status;
+}
+
+NTSTATUS WINAPI NtOpenSection(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attr)
+{
+    return wani_open_named_section(result, access, attr, 0, FALSE, FALSE);
+}
+
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id)
 {
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
@@ -2248,6 +2290,8 @@ NTSTATUS WINAPI NtCompareObjects(HANDLE first, HANDLE second)
     if (first_slot < ARRAYSIZE(handles) && second_slot < ARRAYSIZE(handles)) {
         const GuestObject* left = handles[first_slot].object;
         const GuestObject* right = handles[second_slot].object;
+        if (left && right && left->type == WANI_OBJECT_SECTION && right->type == WANI_OBJECT_SECTION &&
+            left->subtype && left->subtype == right->subtype) return STATUS_SUCCESS;
         if (left && right && left->type == right->type && left->id == right->id) return STATUS_SUCCESS;
     }
     return STATUS_NOT_SAME_OBJECT;
@@ -2590,7 +2634,14 @@ static void release_object(GuestObject* object)
     if (--object->references) return;
     uint32_t status;
     switch (object->type) {
-    case WANI_OBJECT_SECTION: status = wani_section_close(object->id); break;
+    case WANI_OBJECT_SECTION:
+        status = wani_section_close(object->id);
+        if (!status && object->subtype) {
+            const wani_object_request request = {WANI_MUTANT_CLOSE, object->subtype, GetCurrentThreadId(), 0, 0};
+            wani_object_state state;
+            status = wani_object_service(&request, sizeof(request), &state);
+        }
+        break;
     case WANI_OBJECT_THREAD: status = wani_thread_close(object->id); break;
     case WANI_OBJECT_REGISTRY: status = wani_registry_close(object->id); break;
     case WANI_OBJECT_PIPE: status = wani_pipe_close(object->id); break;

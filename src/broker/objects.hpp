@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "host/result.hpp"
+#include "host/object.hpp"
 #include "common/guest_abi.h"
 #include <memory>
 #include <mutex>
@@ -13,7 +14,7 @@ namespace wani {
 class ObjectSession;
 class ObjectGroup {
     friend class ObjectSession;
-    enum class Kind { mutant, event, semaphore, port, packet, timer };
+    enum class Kind { mutant, event, semaphore, port, packet, timer, section };
     struct Queue {
         std::deque<wani_completion> items;
         unsigned reserved = 0;
@@ -21,6 +22,9 @@ class ObjectGroup {
     struct Object {
         Kind kind = Kind::mutant;
         std::unique_ptr<Queue> queue;
+        std::shared_ptr<host::Object> section;
+        std::uint32_t section_bytes = 0;
+        bool writable = false;
         std::shared_ptr<Object> target;
         std::weak_ptr<Object> port;
         wani_completion completion{};
@@ -65,6 +69,8 @@ public:
         : group_(std::move(group)), process_(process), limit_(limit) {}
     ~ObjectSession();
     FileResult request(const void* data, std::uint32_t bytes, wani_object_state& output, wani_completion* completion = nullptr);
+    FileResult named_section(const void* data, std::uint32_t bytes, std::uint32_t budget,
+        wani_object_state& output, std::shared_ptr<host::Object>& backing);
     FileResult inherit_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
     FileResult inherit_pipes_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
     FileResult pipe_request(const void* data, std::uint32_t bytes, void* output, std::uint32_t capacity,

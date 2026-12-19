@@ -41,8 +41,13 @@ FileResult ObjectSession::inherit_from(const ObjectSession& parent, const std::v
 {
     std::lock_guard<std::mutex> lock(group_->mutex_);
     if (ids.size() > limit_) return {WANI_STATUS_QUOTA_EXCEEDED};
-    for (const auto id : ids)
-        if (parent.grants_.find(id) == parent.grants_.end()) return {WANI_STATUS_INVALID_HANDLE};
+    for (const auto id : ids) {
+        const auto found = parent.grants_.find(id);
+        if (found == parent.grants_.end()) return {WANI_STATUS_INVALID_HANDLE};
+        const auto kind = found->second.object->kind;
+        if (kind != ObjectGroup::Kind::event && kind != ObjectGroup::Kind::mutant &&
+            kind != ObjectGroup::Kind::semaphore) return {0xc0000024u};
+    }
     for (const auto id : ids) grants_.try_emplace(id, Grant{parent.grants_.at(id).object, 1});
     return {};
 }
@@ -77,7 +82,8 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
             std::memcpy(&id, static_cast<const unsigned char*>(data) + sizeof(request) + offset, 4);
             const auto found = grants_.find(id);
             if (found == grants_.end()) return {WANI_STATUS_INVALID_HANDLE};
-            if (found->second.object->kind == Kind::packet || found->second.object->kind == Kind::port)
+            if (found->second.object->kind == Kind::section || found->second.object->kind == Kind::packet ||
+                found->second.object->kind == Kind::port)
                 return {0xc0000024u};
             if (std::find(objects.begin(), objects.end(), found->second.object) != objects.end())
                 return {WANI_STATUS_INVALID_PARAMETER};
@@ -371,5 +377,66 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
     }
     default: return invalid;
     }
+}
+}
+
+namespace wani {
+FileResult ObjectSession::named_section(const void* data, std::uint32_t bytes, std::uint32_t budget,
+    wani_object_state& output, std::shared_ptr<host::Object>& backing)
+{
+    struct Header { wani_object_request request; wani_named_section options; } header;
+    constexpr FileResult invalid{WANI_STATUS_INVALID_PARAMETER};
+    if (bytes <= sizeof(header) || bytes > sizeof(header.request) + WANI_MAX_PATH_BYTES || bytes % 2) return invalid;
+    std::memcpy(&header, data, sizeof(header));
+    const auto& request = header.request;
+    const auto& options = header.options;
+    const bool create = (request.flags & WANI_SECTION_NEW) != 0;
+    const bool writable = (request.flags & WANI_SECTION_WRITABLE) != 0;
+    if (request.operation != WANI_SECTION_NAMED || request.object || !request.thread ||
+        request.name_bytes != bytes - sizeof(request) || request.flags & ~15u ||
+        options.access & ~(STANDARD_RIGHTS_REQUIRED | SECTION_MAP_READ | SECTION_MAP_WRITE | SECTION_QUERY) ||
+        (create ? !options.bytes || options.bytes > WANI_MAX_MEMORY_BYTES :
+            options.bytes || writable || (request.flags & WANI_SECTION_OPENIF))) return invalid;
+    std::u16string name((bytes - sizeof(header)) / 2, 0);
+    std::memcpy(name.data(), static_cast<const unsigned char*>(data) + sizeof(header), bytes - sizeof(header));
+    if (name.find(u'\0') != name.npos) return {0xc0000033u};
+    std::lock_guard<std::mutex> lock(group_->mutex_);
+    collect();
+    std::shared_ptr<ObjectGroup::Object> object;
+    for (const auto& candidate : group_->objects_) {
+        if (candidate->name.size() == name.size() &&
+            CompareStringOrdinal(reinterpret_cast<const wchar_t*>(name.data()), static_cast<int>(name.size()),
+                reinterpret_cast<const wchar_t*>(candidate->name.data()), static_cast<int>(name.size()),
+                !!(request.flags & WANI_SECTION_INSENSITIVE)) == CSTR_EQUAL) {
+            object = candidate;
+            break;
+        }
+    }
+    const bool existed = bool(object);
+    if (object && object->kind != ObjectGroup::Kind::section) return {0xc0000024u};
+    if (existed && create && !(request.flags & WANI_SECTION_OPENIF)) return {0xc0000035u};
+    if (!object && !create) return {0xc0000034u};
+    if ((!object || !grants_.count(object->id)) && size() >= limit_) return {WANI_STATUS_QUOTA_EXCEEDED};
+    if ((options.access & SECTION_MAP_WRITE) && !(object ? object->writable : writable)) return {WANI_STATUS_ACCESS_DENIED};
+    const auto length = object ? object->section_bytes : (options.bytes + 4095u) & ~4095u;
+    if (length > budget) return {WANI_STATUS_QUOTA_EXCEEDED};
+    if (!object) {
+        if (group_->next_id_ == UINT32_MAX) return {WANI_STATUS_QUOTA_EXCEEDED};
+        object = std::make_shared<ObjectGroup::Object>();
+        object->kind = ObjectGroup::Kind::section;
+        object->id = group_->next_id_++;
+        object->name = std::move(name);
+        object->section_bytes = length;
+        object->writable = writable;
+        object->section = std::make_shared<host::Object>();
+        const auto status = host::create_shared_section(length, writable, *object->section);
+        if (status) return {status};
+        group_->objects_.push_back(object);
+    }
+    auto& grant = grants_.try_emplace(object->id, Grant{object, 0}).first->second;
+    ++grant.references;
+    backing = object->section;
+    output = {object->id, existed, length, options.access};
+    return {};
 }
 }

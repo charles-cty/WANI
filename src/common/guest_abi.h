@@ -211,6 +211,12 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_PACKET_CANCEL 27u
 #define WANI_TIMER_SET 28u
 #define WANI_TIMER_CANCEL 29u
+#define WANI_SECTION_NAMED 30u
+#define WANI_SECTION_NEW 1u
+#define WANI_SECTION_OPENIF 2u
+#define WANI_SECTION_INSENSITIVE 4u
+#define WANI_SECTION_WRITABLE 8u
+typedef struct wani_named_section { uint32_t bytes, access; } wani_named_section;
 typedef struct wani_completion {
     uint64_t key, context, information;
     uint32_t status, packet;

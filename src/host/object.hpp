@@ -19,4 +19,5 @@ private:
     friend struct NativeAccess;
     std::uintptr_t value_ = 0;
 };
+std::uint32_t create_shared_section(std::uint32_t bytes, bool writable, Object& section);
 }

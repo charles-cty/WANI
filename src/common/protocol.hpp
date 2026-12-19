@@ -53,6 +53,10 @@ static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_u
 // Fixed-width, little-endian records. Requests carry only guest object IDs.
 // A file_section response transfers a handle already installed in the worker.
 constexpr std::uint32_t file_section_write = 1;
+struct NamedSectionGrant {
+    std::uint64_t worker_handle;
+    std::uint32_t bytes, object, existed, access;
+};
 struct FileSectionGrant {
     std::uint64_t bytes;
     std::uint64_t worker_handle;
