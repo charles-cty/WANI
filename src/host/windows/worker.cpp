@@ -84,6 +84,17 @@ std::uint32_t initialize_console_events(const std::uint64_t (&events)[2])
     console_events[2] = reinterpret_cast<HANDLE>(events[1]);
     return 0;
 }
+std::uint32_t async_notify(std::uint64_t value, std::uint32_t action)
+{
+    HANDLE event = reinterpret_cast<HANDLE>(value);
+    if (!event || action > WANI_ASYNC_WAIT_PIPE) return WANI_STATUS_INVALID_PARAMETER;
+    if (action == WANI_ASYNC_WAKE) return static_cast<std::uint32_t>(NtSetEvent(event, nullptr));
+    LARGE_INTEGER timeout{};
+    timeout.QuadPart = -10000;
+    return static_cast<std::uint32_t>(NtWaitForMultipleObjects(1, &event, 1, FALSE,
+        action == WANI_ASYNC_WAIT_PIPE ? &timeout : nullptr));
+}
+
 std::uint32_t wait_console_event(std::uint32_t& event)
 {
     if (!console_events[0]) return 0xc00000bbu;

@@ -4,6 +4,7 @@
 #include "common/guest_abi.h"
 
 namespace wani::host {
+std::uint32_t async_notify(std::uint64_t event, std::uint32_t action);
 bool initialize_worker(Channel& channel);
 bool worker_modules_valid();
 std::uint32_t initialize_console_events(const std::uint64_t (&events)[2]);

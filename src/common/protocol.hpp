@@ -10,7 +10,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 21;
+constexpr std::uint32_t transport_version = 22;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -20,7 +20,7 @@ enum class Operation : std::uint32_t {
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read, text_service, terminal_set_attributes,
     process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service,
-    terminal_set_mode, registry_service
+    terminal_set_mode, registry_service, async_read, async_write, async_collect, async_cancel
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
@@ -112,10 +112,11 @@ struct Startup {
     wani_standard_handles standard{};
     std::uint32_t process_id = 0;
     std::uint64_t console_events[2]{};
+    std::uint64_t async_event = 0;
 };
 inline bool request_has_payload(Operation operation)
 {
-    return operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
+    return operation == Operation::async_write || operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::terminal_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
@@ -160,7 +161,7 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 88 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 96 && offsetof(Startup, sdk_abi) == 40);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)
@@ -172,6 +173,8 @@ inline bool valid_open_mode(std::uint32_t open_mode)
     const auto mode = open_mode & ~WANI_OPEN_FLAGS;
     const auto flags = open_mode & WANI_OPEN_FLAGS;
     const auto disposition = flags & WANI_DISPOSITION_MASK;
+    if ((flags & WANI_OPEN_ASYNC) && mode != WANI_OPEN_READ && mode != WANI_CREATE_NEW &&
+        mode != WANI_CREATE_READ_WRITE) return false;
     switch (mode) {
     case WANI_OPEN_READ:
     case WANI_OPEN_METADATA:
@@ -307,6 +310,14 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     if (request.magic != protocol_magic || request.version != transport_version ||
         request.sequence != expected_sequence || request.reserved != 0) return false;
     switch (request.operation) {
+    case Operation::async_read:
+    case Operation::async_write:
+        return request.length && request.length <= WANI_MAX_TRANSFER_BYTES &&
+            request.offset <= static_cast<std::uint64_t>(INT64_MAX) - request.length && (!request.flags ||
+                (request.operation == Operation::async_write && request.flags == 1 && !request.offset));
+    case Operation::async_collect:
+    case Operation::async_cancel:
+        return !request.offset && !request.flags && request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::process_fuel:
         return request.handle == 0 && request.flags == 0 && request.length == 0;
     case Operation::registry_service:

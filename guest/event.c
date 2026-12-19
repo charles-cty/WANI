@@ -131,6 +131,7 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
     }
     const LARGE_INTEGER deadline = wani_deadline(timeout), poll = {0};
     for (;;) {
+        LONG epoch = wani_wait_epoch();
         if (alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
         /* Poll non-consuming targets first. For WaitAny, only an earlier
          * broker object can take precedence over a ready local target. */
@@ -162,7 +163,11 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
                 if (selected < count) return STATUS_WAIT_0 + selected;
             }
         }
-        status = wani_wait_slice(deadline);
+        LARGE_INTEGER now, interval;
+        NtQuerySystemTime(&now);
+        if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
+        interval.QuadPart = -min(deadline.QuadPart - now.QuadPart, 10000);
+        status = wani_wait_change(epoch, &interval);
         if (status) return status;
     }
 }
@@ -241,4 +246,25 @@ NTSTATUS WINAPI NtAllocateLocallyUniqueId(LUID* luid)
 BOOL WINAPI AllocateLocallyUniqueId(LUID* luid)
 {
     return set_ntstatus(NtAllocateLocallyUniqueId(luid));
+}
+
+NTSTATUS WINAPI NtSignalAndWaitForSingleObject(HANDLE signal, HANDLE wait, BOOLEAN alertable,
+    const LARGE_INTEGER* timeout)
+{
+    struct { wani_object_request header; uint32_t target; } call = {
+        .header = {WANI_SIGNAL_WAIT, 0, GetCurrentThreadId(), 0, sizeof(uint32_t)}};
+    NTSTATUS status = wani_wait_target(wait, &call.target);
+    if (status) return status;
+    status = wani_object_id(signal, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &call.header.object);
+    if (status == STATUS_OBJECT_TYPE_MISMATCH)
+        status = wani_object_id(signal, WANI_OBJECT_SEMAPHORE, SEMAPHORE_MODIFY_STATE, &call.header.object);
+    if (status == STATUS_OBJECT_TYPE_MISMATCH)
+        status = wani_object_id(signal, WANI_OBJECT_MUTANT, 0, &call.header.object);
+    if (status) return status;
+    LARGE_INTEGER deadline = wani_deadline(timeout);
+    wani_object_state state;
+    status = (NTSTATUS)wani_object_service(&call, sizeof(call), &state);
+    if (!status || status == STATUS_TIMEOUT) wani_notify_waiters();
+    if (status == STATUS_TIMEOUT) return NtWaitForSingleObject(wait, alertable, timeout ? &deadline : NULL);
+    return !status && state.flags ? STATUS_ABANDONED_WAIT_0 : status;
 }

@@ -16,6 +16,7 @@ std::string directory_name(const std::uint16_t* name, std::uint32_t units);
 class File {
 public:
     File() = default;
+    bool asynchronous() const { return asynchronous_; }
     // Close the native object before releasing the directory anchors.
     ~File() { object_.reset(); }
     File(const File&) = delete;
@@ -64,6 +65,9 @@ public:
 private:
     std::uint32_t open_path(std::string_view path, std::uint32_t mode, File& result, bool path_query,
         bool* created = nullptr) const;
+    friend class AsyncPort;
+    friend class AsyncTransfer;
+    bool asynchronous_ = false;
     Object object_;
     std::shared_ptr<const std::vector<Object>> ancestors_;
     std::shared_ptr<const File> root_;

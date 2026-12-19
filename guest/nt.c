@@ -1385,7 +1385,8 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     if (!opened) return STATUS_NO_MEMORY;
 
     uint32_t id;
-    const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing) | io_flags;
+    const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing) | io_flags |
+        (read && !(file_mode & FILE_SYNCHRONOUS_IO_NONALERT) ? WANI_OPEN_ASYNC : 0);
     const NTSTATUS status = (NTSTATUS)wani_reopen_mode(handles[source].id, mode, &id);
     if (status) {
         RtlFreeHeap(GetProcessHeap(), 0, opened);
@@ -1564,6 +1565,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         opened->name[index] = path_separator(unit) ? '\\' : unit;
     }
 
+    if (!(file_mode & FILE_SYNCHRONOUS_IO_NONALERT) && (read_file || write_file || read_write_file ||
+        append_file || read_append_file) && !directory && !delete_open) mode |= WANI_OPEN_ASYNC;
     status = (NTSTATUS)wani_open_mode(root_id, path, length, mode | io_flags, &id);
     if (status == STATUS_NOT_A_DIRECTORY && backup_open && !trailing_separator && (read_file || directory_metadata)) {
         const uint32_t fallback = metadata_write ? WANI_OPEN_WRITE_METADATA :
@@ -4204,9 +4207,13 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             if (state && state->pending) {
                 LARGE_INTEGER deadline = wani_deadline(timeout);
                 do {
+                    LONG epoch = wani_wait_epoch();
                     RtlLeaveCriticalSection(lock);
                     lock = NULL;
-                    NTSTATUS status = wani_wait_slice(deadline);
+                    LARGE_INTEGER now;
+                    NtQuerySystemTime(&now);
+                    if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
+                    NTSTATUS status = wani_wait_change(epoch, timeout ? &deadline : NULL);
                     if (status) return status;
                     lock = lock_handles();
                     if (slot != find_handle(handle)) return STATUS_INVALID_HANDLE;

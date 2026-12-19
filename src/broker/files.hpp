@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "host/files.hpp"
+#include "host/async.hpp"
 #include "host/channel.hpp"
 #include "host/cancellation.hpp"
 #include "namespace.hpp"
@@ -21,6 +22,10 @@ public:
         std::uint32_t max_handles, std::uint64_t write_budget, bool redirected = false, bool console = false,
         std::shared_ptr<host::Cancellation> cancellation = nullptr);
     ~Files();
+    FileResult submit(std::uint32_t id, bool writing, bool append, std::uint64_t offset,
+        const void* input, std::uint32_t length, const host::Object& event);
+    FileResult collect(std::uint32_t ticket, bool cancel, void* output, std::uint32_t capacity, std::uint32_t& bytes);
+    void drain();
     FileResult inherit_from(const Files& parent, const std::vector<std::uint32_t>& handles);
     wani_standard_handles standard_handles() const { return standard_; }
     FileResult io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t offset, void* buffer, std::uint32_t length);
@@ -67,6 +72,7 @@ private:
     struct SharedState {
         explicit SharedState(std::uint32_t maximum) : lock_limit(maximum) {}
         std::recursive_mutex mutex;
+        std::unique_ptr<host::AsyncPort> port;
         std::uint32_t locks = 0;
         std::uint32_t lock_limit;
     };
@@ -88,11 +94,20 @@ private:
         std::recursive_timed_mutex mutex;
         std::shared_ptr<SharedState> state;
         host::File file;
+        bool attached = false;
         std::string path;
         std::uint32_t locks = 0;
         int stream = -1;
         std::uint64_t position = 0;
     };
+    struct Pending {
+        std::shared_ptr<OpenFile> open;
+        std::unique_ptr<host::AsyncTransfer> transfer;
+        std::uint32_t length;
+        bool writing;
+    };
+    std::unordered_map<std::uint32_t, Pending> pending_;
+    std::uint32_t next_ticket_ = 1;
     std::unique_lock<std::recursive_timed_mutex> lock_open(const std::shared_ptr<OpenFile>& file) const;
     std::shared_ptr<host::Cancellation> cancellation_;
     struct File {

@@ -40,7 +40,8 @@
 #define WANI_OPEN_WRITE_THROUGH 0x01000000u
 #define WANI_OPEN_SEQUENTIAL 0x02000000u
 #define WANI_OPEN_RANDOM 0x04000000u
-#define WANI_OPEN_IO_FLAGS (WANI_OPEN_WRITE_THROUGH | WANI_OPEN_SEQUENTIAL | WANI_OPEN_RANDOM)
+#define WANI_OPEN_ASYNC 0x80u
+#define WANI_OPEN_IO_FLAGS (WANI_OPEN_ASYNC | WANI_OPEN_WRITE_THROUGH | WANI_OPEN_SEQUENTIAL | WANI_OPEN_RANDOM)
 #define WANI_OPEN_FLAGS (WANI_CREATE_FLAGS | WANI_OPEN_SHARE_FLAGS | WANI_OPEN_IO_FLAGS | WANI_DISPOSITION_MASK)
 
 static inline wani_open_options wani_options_from_mode(uint32_t mode)
@@ -78,6 +79,7 @@ static inline wani_open_options wani_options_from_mode(uint32_t mode)
     if (mode & WANI_CREATE_APPEND_ONLY) options.flags |= WANI_OPTION_APPEND;
     if (mode & WANI_OPEN_WRITE_THROUGH) options.flags |= WANI_OPTION_WRITE_THROUGH;
     if (mode & WANI_OPEN_SEQUENTIAL) options.flags |= WANI_OPTION_SEQUENTIAL;
+    if (mode & WANI_OPEN_ASYNC) options.flags |= WANI_OPTION_ASYNC;
     if (mode & WANI_OPEN_RANDOM) options.flags |= WANI_OPTION_RANDOM;
     return options;
 }
@@ -85,7 +87,7 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
 {
     if (options->type > WANI_OBJECT_ANY || options->disposition > WANI_DISPOSITION_OVERWRITE ||
         (options->access & ~63u) || !options->access || (options->sharing & ~7u) ||
-        (options->flags & ~31u) || (options->attributes & ~WANI_FILE_ATTRIBUTES)) return UINT32_MAX;
+        (options->flags & ~63u) || (options->attributes & ~WANI_FILE_ATTRIBUTES)) return UINT32_MAX;
     if ((options->flags & WANI_OPTION_DELETE_ON_CLOSE) && !(options->access & WANI_ACCESS_DELETE)) return UINT32_MAX;
     if ((options->flags & WANI_OPTION_APPEND) && !(options->access & WANI_ACCESS_WRITE)) return UINT32_MAX;
     if (options->attributes && options->disposition == WANI_DISPOSITION_OPEN && options->attributes != WANI_FILE_ATTR_NORMAL) return UINT32_MAX;
@@ -128,6 +130,7 @@ static inline uint32_t wani_mode_from_options(const wani_open_options* options)
     if (options->flags & WANI_OPTION_APPEND) mode |= WANI_CREATE_APPEND_ONLY;
     if (options->flags & WANI_OPTION_WRITE_THROUGH) mode |= WANI_OPEN_WRITE_THROUGH;
     if (options->flags & WANI_OPTION_SEQUENTIAL) mode |= WANI_OPEN_SEQUENTIAL;
+    if (options->flags & WANI_OPTION_ASYNC) mode |= WANI_OPEN_ASYNC;
     if (options->flags & WANI_OPTION_RANDOM) mode |= WANI_OPEN_RANDOM;
     if ((mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_READ || (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_METADATA ||
         (mode & ~WANI_OPEN_FLAGS) == WANI_OPEN_DIRECTORY_METADATA ||

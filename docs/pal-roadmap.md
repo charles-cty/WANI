@@ -79,9 +79,11 @@ the SDK and tests and keep one supported ABI.
 
 - Stages 4 through 7 now support mixed waits, guest APC dispatch,
   [overlapped file and pipe operations](nt-coverage.md#asynchronous-io-subsystem)
-  and automatic IOCP delivery. The SDK worker advances pending transfers
-  through the serialized broker channel. Independent transport submissions,
-  signal-and-wait and directory notifications remain open.
+  and automatic IOCP delivery. The broker checks the signal and the first
+  wait on a shared object under one lock. Independent disk submissions
+  use [transport version 22](runtime-design.md#transport). The Windows
+  backend delivers native completion notifications. Directory notifications
+  and event-driven pipe readiness remain open.
 - The [family ALPC service](nt-coverage.md#family-alpc-ports) uses the
   existing pipe transport. The broker owns endpoint grants, validates
   message lengths and matches requests to replies.

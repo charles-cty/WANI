@@ -56,6 +56,9 @@ bool exchange(wani::Request request, wani::Response& response)
             (response.status != 0 && response.value != 0)) return false;
         if (request.operation == wani::Operation::terminal_read &&
             response.value % wani::stream_read_unit(request.flags)) return false;
+    } else if (request.operation == wani::Operation::async_collect || request.operation == wani::Operation::async_cancel) {
+        if (response.value > WANI_MAX_TRANSFER_BYTES || response.payload_bytes > request.length ||
+            (response.payload_bytes && response.payload_bytes != response.value)) return false;
     } else if (request.operation == wani::Operation::directory_query) {
         if (response.value > request.offset || response.payload_bytes != response.value ||
             (response.status && response.value)) return false;
@@ -1340,6 +1343,43 @@ const char* registry_service(GuestVm& vm, const std::uint64_t* arguments, std::u
     return complete(status, response.status);
 }
 
+static std::uint64_t async_event;
+
+const char* async_notify(GuestVm&, const std::uint64_t* args, std::uint32_t& status)
+{
+    return complete(status, wani::host::async_notify(async_event, static_cast<std::uint32_t>(args[0])));
+}
+
+const char* async_io(GuestVm& vm, const std::uint64_t* args, std::uint32_t& status)
+{
+    using wani::Operation;
+    wani::Request request{};
+    switch (args[0]) {
+    case WANI_ASYNC_READ: request.operation = Operation::async_read; break;
+    case WANI_ASYNC_APPEND: request.flags = 1; [[fallthrough]];
+    case WANI_ASYNC_WRITE: request.operation = Operation::async_write; break;
+    case WANI_ASYNC_COLLECT: request.operation = Operation::async_collect; break;
+    case WANI_ASYNC_CANCEL: request.operation = Operation::async_cancel; break;
+    default: return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    }
+    request.handle = static_cast<std::uint32_t>(args[1]);
+    request.offset = args[2];
+    request.length = static_cast<std::uint32_t>(args[4]);
+    if (request.length > WANI_MAX_TRANSFER_BYTES ||
+        (args[0] <= WANI_ASYNC_APPEND ? (!request.length || request.offset > static_cast<std::uint64_t>(INT64_MAX) - request.length ||
+            (request.flags && request.offset)) : request.offset != 0))
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(args[5], sizeof(std::uint32_t), true) ||
+        (request.operation == Operation::async_write && vm.read(args[3], channel.payload, request.length) < 0) ||
+        (args[0] >= WANI_ASYNC_COLLECT && request.length && !vm.can_access(args[3], request.length, true)))
+        return invalid_memory;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if ((response.payload_bytes && vm.write(args[3], channel.payload, response.payload_bytes) < 0) ||
+        vm.write(args[5], &response.value, sizeof(response.value)) < 0) return invalid_memory;
+    return complete(status, response.status);
+}
+
 const char* pipe_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto bytes = arguments[1], capacity = arguments[3];
@@ -1392,6 +1432,8 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
     };
     static constexpr Entry imports[]{
         {"open", {"iipipp", broker_import<open_file>}},
+        {"async_io", {"iiiIpip", broker_import<async_io>}},
+        {"async_notify", {"ii", async_notify}},
         {"io_read", {"iiiIpip", read_file}},
         {"io_write", {"iiiIpip", broker_import<write_file>}},
         {"file_copy_range", {"iiiIIip", broker_import<file_copy_range>}},
@@ -1495,6 +1537,7 @@ std::uint32_t execute()
     namespace_bytes = startup.namespace_bytes;
     inherited_bytes = startup.inherited_bytes;
     standard_handles = startup.standard;
+    async_event = startup.async_event;
     if (wani::host::initialize_console_events(startup.console_events)) { free(bytes); return 10; }
     argument_bytes = startup.argument_bytes;
     for (std::uint32_t index = 0; index < argument_bytes; ++index)

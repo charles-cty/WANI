@@ -453,6 +453,25 @@ static int lock_tests(void)
     return 0;
 }
 
+static int signal_wait(void)
+{
+    HANDLE signal = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HANDLE target = CreateSemaphoreW(NULL, 1, 1, NULL);
+    CHECK(signal && target);
+    CHECK(SignalObjectAndWait(signal, target, 0, FALSE) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(target, 0) == WAIT_TIMEOUT);
+    CHECK(SignalObjectAndWait(target, signal, 0, FALSE) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(signal, 0) == WAIT_TIMEOUT);
+    CHECK(SignalObjectAndWait(target, signal, 0, FALSE) == WAIT_FAILED);
+    CHECK(WaitForSingleObject(target, 0) == WAIT_OBJECT_0);
+    CHECK(SignalObjectAndWait(signal, target, 0, FALSE) == WAIT_TIMEOUT);
+    CHECK(WaitForSingleObject(signal, 0) == WAIT_OBJECT_0);
+    CHECK(SignalObjectAndWait(signal, NULL, 0, FALSE) == WAIT_FAILED);
+    CHECK(WaitForSingleObject(signal, 0) == WAIT_TIMEOUT);
+    CHECK(CloseHandle(signal) && CloseHandle(target));
+    return 0;
+}
+
 static int mixed_wait(void)
 {
     HANDLE pair[] = {CreateThread(NULL, 0, empty_thread, NULL, CREATE_SUSPENDED, NULL),
@@ -716,6 +735,7 @@ int main(void)
 {
     int status = named_sections();
     if (!status) status = lock_tests();
+    if (!status) status = signal_wait();
     if (!status) status = mixed_wait();
     if (!status) status = pe_apc();
     if (!status) status = pool_objects();

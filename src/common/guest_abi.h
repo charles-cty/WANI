@@ -53,6 +53,7 @@
 #define WANI_OPTION_WRITE_THROUGH 4u
 #define WANI_OPTION_SEQUENTIAL 8u
 #define WANI_OPTION_RANDOM 16u
+#define WANI_OPTION_ASYNC 32u
 typedef struct wani_open_options {
     uint32_t access, disposition, type, attributes, sharing, flags;
 } wani_open_options;
@@ -215,6 +216,7 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_PACKET_CANCEL 27u
 #define WANI_TIMER_SET 28u
 #define WANI_TIMER_CANCEL 29u
+#define WANI_SIGNAL_WAIT 30u
 #define WANI_SECTION_NAMED 30u
 #define WANI_SECTION_NEW 1u
 #define WANI_SECTION_OPENIF 2u
@@ -298,6 +300,18 @@ typedef struct wani_standard_handles { uint32_t input, output, error; } wani_sta
 /* Open an absolute guest path from root 0, or a path relative to a directory handle. */
 WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
     uint32_t path_bytes, const wani_open_options* options, uint32_t* handle);
+#define WANI_ASYNC_READ 1u
+#define WANI_ASYNC_WRITE 2u
+#define WANI_ASYNC_APPEND 3u
+#define WANI_ASYNC_COLLECT 4u
+#define WANI_ASYNC_CANCEL 5u
+#define WANI_ASYNC_LIMIT 128u
+#define WANI_ASYNC_WAKE 0u
+#define WANI_ASYNC_WAIT 1u
+#define WANI_ASYNC_WAIT_PIPE 2u
+WANI_IMPORT("async_io") uint32_t wani_async_io(uint32_t operation, uint32_t handle,
+    uint64_t offset, void* buffer, uint32_t length, uint32_t* result);
+WANI_IMPORT("async_notify") uint32_t wani_async_notify(uint32_t operation);
 WANI_IMPORT("io_read") uint32_t wani_io_read(uint32_t handle, uint32_t mode, uint64_t offset,
     void* buffer, uint32_t capacity, uint32_t* transferred);
 WANI_IMPORT("io_write") uint32_t wani_io_write(uint32_t handle, uint32_t mode, uint64_t offset,

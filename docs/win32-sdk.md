@@ -183,6 +183,8 @@ with the lock held. `WaitForMultipleObjectsEx` supports mixed waits on
 threads, child processes, events, semaphores, timers and mutexes. Use the
 [thread pool APIs](nt-coverage.md#locks-and-thread-pool-callbacks) to
 schedule work or callbacks on waits, timers and asynchronous I/O.
+Use `SignalObjectAndWait` to signal an event, semaphore or owned mutex
+and immediately check a second object. A timeout leaves the signal in effect.
 
 ## Shared mappings
 
@@ -471,7 +473,10 @@ For asynchronous file and named pipe transfers, use `FILE_FLAG_OVERLAPPED`
 and a separate `OVERLAPPED` for each request. Set the file offset before
 submission. An explicit offset leaves the current position unchanged.
 Keep the record and buffer valid until completion. `ReadFile` and `WriteFile`
-report `ERROR_IO_PENDING` for accepted asynchronous transfers. Use one
+report `ERROR_IO_PENDING` for accepted asynchronous transfers. Disk requests
+can run concurrently. Each request retains its own buffer and offset. The
+host uses a native IOCP even when the guest selects event or APC delivery.
+Use one
 of the following completion methods.
 
 - Supply an event and call `GetOverlappedResult` or `GetOverlappedResultEx`.

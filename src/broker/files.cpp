@@ -131,6 +131,7 @@ Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t
 
 Files::~Files()
 {
+    drain();
     while (!files_.empty()) close(files_.begin()->first);
 }
 

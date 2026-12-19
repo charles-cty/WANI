@@ -81,6 +81,7 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMA
     ULONG count = 0;
     *returned = 0;
     while (count < capacity) {
+        LONG epoch = wani_wait_epoch();
         if (!count && alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
         wani_completion item;
         status = call_object(WANI_PORT_REMOVE, port, 0, NULL, 0, &item);
@@ -106,7 +107,7 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMA
             }
             if (remaining < 10000) delay.QuadPart = -(LONGLONG)remaining;
         }
-        if ((status = NtDelayExecution(FALSE, &delay))) break;
+        if ((status = wani_wait_change(epoch, &delay))) break;
     }
     *returned = count;
     return count ? STATUS_SUCCESS : status;

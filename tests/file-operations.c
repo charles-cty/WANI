@@ -821,6 +821,21 @@ static int async_file(void)
     CHECK(GetOverlappedResultEx(file, &op, &bytes, 3000, FALSE) && bytes == 3);
     op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent & ~(ULONG_PTR)1);
     CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 0) && !item);
+    OVERLAPPED reads[16] = {0};
+    char buffers[16][3];
+    unsigned seen = 0;
+    for (int i = 0; i < 16; ++i) {
+        reads[i].Offset = 2;
+        CHECK(!ReadFile(file, buffers[i], 3, NULL, &reads[i]) && GetLastError() == ERROR_IO_PENDING);
+    }
+    for (int i = 0; i < 16; ++i) {
+        CHECK(GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
+        CHECK(item >= reads && item < reads + 16 && bytes == 3 && key == 123);
+        unsigned slot = item - reads;
+        CHECK(!(seen & (1u << slot)) && !memcmp(buffers[slot], "ABC", 3));
+        seen |= 1u << slot;
+    }
+    CHECK(seen == 65535);
     CHECK(CloseHandle(file) && CloseHandle(op.hEvent) && CloseHandle(port));
     return 0;
 }

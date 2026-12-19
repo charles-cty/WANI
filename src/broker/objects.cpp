@@ -60,12 +60,12 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
     std::memcpy(&request, data, sizeof(request));
     if (!request.thread || request.name_bytes != bytes - sizeof(request) || (request.name_bytes & 1) ||
         request.name_bytes > WANI_MAX_PATH_BYTES || request.operation < WANI_MUTANT_CREATE ||
-        request.operation > WANI_TIMER_CANCEL) return {WANI_STATUS_INVALID_PARAMETER};
+        request.operation > WANI_SIGNAL_WAIT) return {WANI_STATUS_INVALID_PARAMETER};
     std::lock_guard<std::mutex> lock(group_->mutex_);
     collect();
     using Kind = ObjectGroup::Kind;
     dispatch();
-    if (request.operation >= WANI_PORT_CREATE)
+    if (request.operation >= WANI_PORT_CREATE && request.operation != WANI_SIGNAL_WAIT)
         return completion_request(request, static_cast<const unsigned char*>(data) + sizeof(request), output, completion);
     if (request.operation == WANI_ALLOCATE_LUID) {
         if (request.flags || request.object || request.name_bytes) return {WANI_STATUS_INVALID_PARAMETER};
@@ -74,13 +74,16 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
         output = {static_cast<std::uint32_t>(id), static_cast<std::uint32_t>(id >> 32), 0, 0};
         return {};
     }
-    if (request.operation == WANI_OBJECT_WAIT) {
-        if (request.object || request.flags > 1 || !request.name_bytes || request.name_bytes % 4 ||
+    if (request.operation == WANI_OBJECT_WAIT || request.operation == WANI_SIGNAL_WAIT) {
+        const bool signal = request.operation == WANI_SIGNAL_WAIT;
+        if ((signal ? (!request.object || request.flags || request.name_bytes != 4) : request.object != 0) ||
+            request.flags > 1 || !request.name_bytes || request.name_bytes % 4 ||
             request.name_bytes > 64 * 4) return {WANI_STATUS_INVALID_PARAMETER};
         std::vector<std::shared_ptr<ObjectGroup::Object>> objects;
         for (unsigned offset = 0; offset < request.name_bytes; offset += 4) {
             std::uint32_t id;
             std::memcpy(&id, static_cast<const unsigned char*>(data) + sizeof(request) + offset, 4);
+            if (signal && !id) break; // The SDK waits on a local target.
             const auto found = grants_.find(id);
             if (found == grants_.end()) return {WANI_STATUS_INVALID_HANDLE};
             if (found->second.object->kind == Kind::section || found->second.object->kind == Kind::packet ||
@@ -102,6 +105,20 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
             else { object->process = process_; object->thread = request.thread; ++object->recursion; object->abandoned = false; }
         };
         output = {};
+        if (signal) {
+            const auto entry = grants_.find(request.object);
+            if (entry == grants_.end()) return {WANI_STATUS_INVALID_HANDLE};
+            auto& object = *entry->second.object;
+            if (object.kind == Kind::event) object.signaled = true;
+            else if (object.kind == Kind::semaphore) {
+                if (object.count == object.maximum) return {0xc0000047u};
+                ++object.count;
+            } else if (object.kind == Kind::mutant) {
+                if (object.process != process_ || object.thread != request.thread) return {0xc0000046u};
+                if (!--object.recursion) object.process = object.thread = 0;
+            } else return {0xc0000024u};
+            dispatch();
+        }
         if (request.flags) {
             if (!std::all_of(objects.begin(), objects.end(), ready)) return {0x102u};
             for (unsigned i = 0; i < objects.size(); ++i) {

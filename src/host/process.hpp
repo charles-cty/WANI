@@ -74,6 +74,7 @@ public:
     Worker& operator=(const Worker&) = delete;
     bool receive(void* buffer, std::uint32_t length) const;
     bool send(const void* buffer, std::uint32_t length) const;
+    const Object& async_event(std::uint64_t& handle) const;
     void console_events(std::uint64_t (&events)[2]) const;
     std::uint32_t grant_section(const Object& section, bool writable, std::uint64_t& worker_handle) const;
     bool expired() const noexcept;

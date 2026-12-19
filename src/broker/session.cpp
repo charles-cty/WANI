@@ -97,6 +97,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         static_cast<std::uint32_t>(environment.size()), compiled.address_bits, config.sdk_abi, static_cast<std::uint32_t>(namespace_data.size()),
         static_cast<std::uint32_t>(inherited_handles.size()), files.standard_handles()};
     worker.console_events(startup.console_events);
+    const auto& completion_event = worker.async_event(startup.async_event);
     startup.process_id = config.process->id;
     if (!(worker.send(&startup, sizeof(startup)) &&
         worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
@@ -128,6 +129,16 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         files.handle_limit(config.handles - registry.size() - static_cast<std::uint32_t>(objects.size()));
         objects.handle_limit(config.handles - registry.size() - static_cast<std::uint32_t>(files.size()));
         switch (request.operation) {
+        case wani::Operation::async_read:
+        case wani::Operation::async_write:
+            result = files.submit(request.handle, request.operation == Operation::async_write, request.flags != 0,
+                request.offset, payload.data(), request.length, completion_event);
+            break;
+        case wani::Operation::async_collect:
+        case wani::Operation::async_cancel:
+            result = files.collect(request.handle, request.operation == Operation::async_cancel,
+                payload.data(), request.length, payload_size);
+            break;
         case wani::Operation::registry_service: {
             alignas(std::uint64_t) unsigned char output[WANI_MAX_TRANSFER_BYTES]{};
             result = registry.request(payload.data(), request.length, output,
@@ -399,7 +410,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             payload_size = sizeof(nls) + nls.bytes;
             break;
         }
-        case wani::Operation::finish: break;
+        case wani::Operation::finish: files.drain(); break;
         }
         check(!worker.expired(), "Session deadline exceeded");
         wani::Response response{wani::protocol_magic, wani::transport_version, sequence, result.status, result.value, payload_size};

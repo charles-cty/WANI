@@ -15,6 +15,21 @@ static WaniMutex lock;
 static WaniApc* ready;
 static WaniApc* reserved;
 static unsigned count;
+static LONG epoch;
+
+LONG wani_wait_epoch(void) { return __atomic_load_n(&epoch, __ATOMIC_ACQUIRE); }
+
+void wani_notify_waiters(void)
+{
+    __atomic_add_fetch(&epoch, 1, __ATOMIC_RELEASE);
+    RtlWakeAddressAll(&epoch);
+}
+
+NTSTATUS wani_wait_change(LONG previous, const LARGE_INTEGER* interval)
+{
+    NTSTATUS status = RtlWaitOnAddress(&epoch, &previous, sizeof(previous), interval);
+    return status == STATUS_TIMEOUT ? STATUS_SUCCESS : status;
+}
 
 static WaniApc* allocate(DWORD id)
 {
@@ -33,6 +48,7 @@ static void enqueue(WaniApc* item)
     while (*tail) tail = &(*tail)->next;
     *tail = item;
     item->next = NULL;
+    wani_notify_waiters();
 }
 
 WaniApc* wani_io_apc(PIO_APC_ROUTINE callback, void* context, IO_STATUS_BLOCK* io)

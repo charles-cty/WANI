@@ -43,6 +43,16 @@ static void event_checks()
         "Existing event was not reported");
     require(!request(owner, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count && !state.flags,
         "Opening an event changed its type or state");
+    struct { wani_object_request header; std::uint32_t target; } pair{
+        {WANI_SIGNAL_WAIT, automatic, 1, 0, 4}, UINT32_MAX};
+    require(owner.request(&pair, sizeof(pair), state).status == WANI_STATUS_INVALID_HANDLE,
+        "Signal-and-wait accepted a stale target");
+    require(!request(child, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count,
+        "Failed signal-and-wait set the event");
+    pair.target = automatic;
+    require(!owner.request(&pair, sizeof(pair), state).status &&
+        !request(child, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count,
+        "Signal-and-wait did not consume the auto-reset signal");
     struct WaitRequest { wani_object_request header; std::array<std::uint32_t, 2> ids; } wait = {
         {WANI_OBJECT_WAIT, 0, 1, 0, 8}, {automatic, manual}};
     std::mt19937 random(0x195e7);

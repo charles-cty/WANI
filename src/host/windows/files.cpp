@@ -36,6 +36,29 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_
 
 namespace wani::host {
 namespace {
+// Synchronous operations on an overlapped open need their own event. A
+// null APC context keeps these stack records off the completion port.
+class InlineIo {
+public:
+    explicit InlineIo(bool asynchronous)
+    {
+        if (asynchronous) {
+            event_.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            if (!event_) throw std::runtime_error("Cannot create file operation event");
+        }
+    }
+    HANDLE event() const { return event_.get(); }
+    NTSTATUS finish(NTSTATUS status, const IO_STATUS_BLOCK& io) const
+    {
+        if (status != 0x103) return status;
+        if (WaitForSingleObject(event(), INFINITE) != WAIT_OBJECT_0)
+            throw std::runtime_error("Cannot wait for file operation");
+        return io.Status;
+    }
+private:
+    UniqueHandle event_;
+};
+
 std::wstring wide_path(std::string_view value)
 {
     if (value.empty()) return {};
@@ -135,7 +158,8 @@ NTSTATUS relative_open(HANDLE parent, const std::wstring& name, std::uint32_t mo
         access |= FILE_WRITE_ATTRIBUTES;
     if (writable) access |= (open_flags & WANI_CREATE_APPEND_ONLY) ? FILE_APPEND_DATA : FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES;
     if (mode == WANI_OPEN_READ || mode == WANI_CREATE_READ_WRITE) access |= FILE_READ_DATA;
-    ULONG options = synchronous_nonalert | open_reparse_point | type_options;
+    ULONG options = open_reparse_point | type_options;
+    if (!(open_flags & WANI_OPEN_ASYNC)) options |= synchronous_nonalert;
     if (native_disposition == 2 && (open_flags & WANI_CREATE_DELETE_ON_CLOSE)) options |= delete_on_close;
     if (open_flags & WANI_OPEN_WRITE_THROUGH) options |= FILE_WRITE_THROUGH;
     if (open_flags & WANI_OPEN_SEQUENTIAL) options |= FILE_SEQUENTIAL_ONLY;
@@ -254,6 +278,7 @@ std::uint32_t File::open_path(std::string_view path, std::uint32_t open_mode, Fi
         open_mode & WANI_OPEN_FLAGS, 0, created);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
+    result.asynchronous_ = (open_mode & WANI_OPEN_ASYNC) != 0;
     result.ancestors_ = ancestors.empty() ? nullptr : std::make_shared<const std::vector<Object>>(std::move(ancestors));
     result.root_.reset();
     return WANI_STATUS_SUCCESS;
@@ -267,6 +292,7 @@ std::uint32_t File::reopen(std::uint32_t open_mode, File& result) const
         non_directory_file, file, open_mode & WANI_OPEN_FLAGS);
     if (status < 0) return static_cast<std::uint32_t>(status);
     result.object_ = NativeAccess::adopt(file.release());
+    result.asynchronous_ = (open_mode & WANI_OPEN_ASYNC) != 0;
     result.ancestors_ = ancestors_;
     result.root_ = root_;
     return WANI_STATUS_SUCCESS;
@@ -314,8 +340,9 @@ FileResult File::read(std::uint64_t offset, void* buffer, std::uint32_t length) 
     LARGE_INTEGER position{};
     position.QuadPart = static_cast<LONGLONG>(offset);
     IO_STATUS_BLOCK io{};
-    const auto status = NtReadFile(NativeAccess::get(object_), nullptr, nullptr, nullptr,
-        &io, buffer, length, &position, nullptr);
+    InlineIo call(asynchronous_);
+    const auto status = call.finish(NtReadFile(NativeAccess::get(object_), call.event(), nullptr, nullptr,
+        &io, buffer, length, &position, nullptr), io);
     return {static_cast<std::uint32_t>(status), status >= 0 ? static_cast<std::uint32_t>(io.Information) : 0};
 }
 
@@ -324,8 +351,9 @@ FileResult File::write(std::uint64_t offset, const void* buffer, std::uint32_t l
     LARGE_INTEGER position{};
     position.QuadPart = static_cast<LONGLONG>(offset);
     IO_STATUS_BLOCK io{};
-    const auto status = NtWriteFile(NativeAccess::get(object_), nullptr, nullptr, nullptr,
-        &io, const_cast<void*>(buffer), length, &position, nullptr);
+    InlineIo call(asynchronous_);
+    const auto status = call.finish(NtWriteFile(NativeAccess::get(object_), call.event(), nullptr, nullptr,
+        &io, const_cast<void*>(buffer), length, &position, nullptr), io);
     const auto transferred = status >= 0 ? static_cast<std::uint32_t>(io.Information) : 0;
     return {static_cast<std::uint32_t>(status), transferred};
 }
@@ -333,6 +361,7 @@ FileResult File::write(std::uint64_t offset, const void* buffer, std::uint32_t l
 FileResult File::copy_range(const File& destination, std::uint64_t source_offset,
     std::uint64_t destination_offset, std::uint32_t length) const
 {
+    if (asynchronous_ || destination.asynchronous_) return {0xc00000bbu};
     LARGE_INTEGER source_position{}, destination_position{};
     source_position.QuadPart = static_cast<LONGLONG>(source_offset);
     destination_position.QuadPart = static_cast<LONGLONG>(destination_offset);
@@ -595,8 +624,9 @@ FileResult File::set_sparse(bool enabled) const
 {
     FILE_SET_SPARSE_BUFFER sparse{static_cast<BOOLEAN>(enabled)};
     IO_STATUS_BLOCK io{};
-    const auto status = NtFsControlFile(NativeAccess::get(object_), nullptr, nullptr, nullptr, &io,
-        FSCTL_SET_SPARSE, &sparse, sizeof(sparse), nullptr, 0);
+    InlineIo call(asynchronous_);
+    const auto status = call.finish(NtFsControlFile(NativeAccess::get(object_), call.event(), nullptr, nullptr, &io,
+        FSCTL_SET_SPARSE, &sparse, sizeof(sparse), nullptr, 0), io);
     return {static_cast<std::uint32_t>(status)};
 }
 
@@ -606,8 +636,9 @@ FileResult File::zero_range(std::uint64_t begin, std::uint64_t end) const
     range.FileOffset.QuadPart = static_cast<LONGLONG>(begin);
     range.BeyondFinalZero.QuadPart = static_cast<LONGLONG>(end);
     IO_STATUS_BLOCK io{};
-    const auto status = NtFsControlFile(NativeAccess::get(object_), nullptr, nullptr, nullptr, &io,
-        FSCTL_SET_ZERO_DATA, &range, sizeof(range), nullptr, 0);
+    InlineIo call(asynchronous_);
+    const auto status = call.finish(NtFsControlFile(NativeAccess::get(object_), call.event(), nullptr, nullptr, &io,
+        FSCTL_SET_ZERO_DATA, &range, sizeof(range), nullptr, 0), io);
     return {static_cast<std::uint32_t>(status)};
 }
 
@@ -619,8 +650,9 @@ FileResult File::allocated_ranges(std::uint64_t offset, std::uint64_t length, vo
     query.FileOffset.QuadPart = static_cast<LONGLONG>(offset);
     query.Length.QuadPart = static_cast<LONGLONG>(length);
     IO_STATUS_BLOCK io{};
-    const auto status = static_cast<std::uint32_t>(NtFsControlFile(NativeAccess::get(object_),
-        nullptr, nullptr, nullptr, &io, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), buffer, capacity));
+    InlineIo call(asynchronous_);
+    const auto status = static_cast<std::uint32_t>(call.finish(NtFsControlFile(NativeAccess::get(object_),
+        call.event(), nullptr, nullptr, &io, FSCTL_QUERY_ALLOCATED_RANGES, &query, sizeof(query), buffer, capacity), io));
     if (status && status != WANI_STATUS_BUFFER_OVERFLOW) return {status};
     if (io.Information > capacity || io.Information % sizeof(wani_file_range) ||
         (status == WANI_STATUS_BUFFER_OVERFLOW && !io.Information))
@@ -649,9 +681,10 @@ FileResult File::lock_range(std::uint64_t offset, std::uint64_t length, std::uin
     count.QuadPart = static_cast<LONGLONG>(length);
     IO_STATUS_BLOCK io{};
     const auto handle = NativeAccess::get(object_);
+    InlineIo call(asynchronous_);
     const auto status = mode == WANI_UNLOCK ? NtUnlockFile(handle, &io, &start, &count, nullptr) :
-        NtLockFile(handle, nullptr, nullptr, nullptr, &io, &start, &count, nullptr, TRUE,
-            mode == WANI_LOCK_EXCLUSIVE);
+        call.finish(NtLockFile(handle, call.event(), nullptr, nullptr, &io, &start, &count, nullptr, TRUE,
+            mode == WANI_LOCK_EXCLUSIVE), io);
     return {static_cast<std::uint32_t>(status)};
 }
 

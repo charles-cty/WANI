@@ -674,6 +674,7 @@ struct Worker::State {
     // Destroy cancellation before the child and its job, including on errors.
     std::optional<Deadline> deadline;
     ConsoleEvents console;
+    Object completion;
     std::uint64_t console_handles[2]{};
     std::shared_ptr<Cancellation> cancellation;
     ULONGLONG deadline_at;
@@ -724,6 +725,18 @@ bool Worker::send(const void* buffer, std::uint32_t length) const
 {
     return wani::send(state_->response_write.get(), buffer, length);
 }
+const Object& Worker::async_event(std::uint64_t& handle) const
+{
+    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    check(event != nullptr, "Cannot create the asynchronous I/O event");
+    state_->completion = NativeAccess::adopt(event);
+    HANDLE remote = nullptr;
+    check(DuplicateHandle(GetCurrentProcess(), event, state_->child->process.get(), &remote,
+        SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, 0) != 0, "Cannot grant the asynchronous I/O event");
+    handle = reinterpret_cast<std::uint64_t>(remote);
+    return state_->completion;
+}
+
 void Worker::console_events(std::uint64_t (&events)[2]) const
 {
     std::copy(std::begin(state_->console_handles), std::end(state_->console_handles), events);

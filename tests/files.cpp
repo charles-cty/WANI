@@ -453,6 +453,76 @@ static void allocated_range_authority_tests(const fs::path& root)
         range.offset + range.length >= 3, "Allocated range query failed on authorized input data");
 }
 
+static void async_tests(const fs::path& root)
+{
+    auto event = wani::host::NativeAccess::adopt(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    const auto native = wani::host::NativeAccess::get(event);
+    require(native != nullptr, "Cannot create disk event");
+    wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 4, 8);
+    const auto input = files.open(0, "I:/nested/data", WANI_OPEN_READ | WANI_OPEN_ASYNC);
+    const auto output = files.open(0, "O:/async", WANI_CREATE_READ_WRITE | WANI_OPEN_ASYNC);
+    require(!input.status && !output.status, "Cannot open async fixtures");
+    require(files.submit(input.value, true, false, 0, "x", 1, event).status == WANI_STATUS_ACCESS_DENIED,
+        "Read-only grant accepted a write");
+    require(files.submit(input.value, false, false, INT64_MAX, nullptr, 1, event).status == WANI_STATUS_INVALID_PARAMETER,
+        "Read offset wrapped");
+    auto collect = [&](unsigned ticket, char* data, unsigned capacity, bool cancel = false) {
+        std::uint32_t bytes;
+        for (;;) {
+            const auto result = files.collect(ticket, cancel, data, capacity, bytes);
+            if (result.status != 0x103u) {
+                require(bytes == (capacity ? result.value : 0), "Wrong completion payload size");
+                return result;
+            }
+            require(WaitForSingleObject(native, 3000) == WAIT_OBJECT_0, "Missing disk wake");
+        }
+    };
+    const auto first = files.submit(output.value, true, false, 0, "abcd", 4, event);
+    const auto second = files.submit(output.value, true, false, 4, "efgh", 4, event);
+    require(!first.status && !second.status && first.value != second.value && !files.remaining_write_budget(),
+        "Concurrent writes did not reserve quota");
+    require(files.submit(output.value, true, false, 0, "X", 1, event).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Write reservation reused");
+    require(WaitForSingleObject(native, 3000) == WAIT_OBJECT_0, "No native disk completion");
+    require(collect(second.value, nullptr, 0).value == 4 && collect(first.value, nullptr, 0).value == 4,
+        "Cannot collect writes in reverse order");
+    char buffer[8]{};
+    const auto read = files.submit(output.value, false, false, 0, nullptr, 8, event);
+    require(!read.status && collect(read.value, buffer, 7).status == WANI_STATUS_BUFFER_TOO_SMALL,
+        "Short read buffer consumed ticket");
+    require(!files.close(output.value).status && collect(read.value, buffer, 8).value == 8 &&
+        !std::memcmp(buffer, "abcdefgh", 8), "Pending transfer lost its grant");
+    require(collect(read.value, buffer, 8).status == WANI_STATUS_INVALID_HANDLE, "Ticket collected twice");
+    // An inherited open uses the family port and the submitting worker's own event.
+    {
+        auto child_event = wani::host::NativeAccess::adopt(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        wani::Files child({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 4, 8);
+        require(!child.inherit_from(files, {input.value}).status, "Cannot inherit async handle");
+        const auto parent_read = files.submit(input.value, false, false, 1, nullptr, 1, event);
+        const auto child_read = child.submit(input.value, false, false, 2, nullptr, 1, child_event);
+        require(!parent_read.status && !child_read.status &&
+            WaitForSingleObject(wani::host::NativeAccess::get(child_event), 3000) == WAIT_OBJECT_0,
+            "Child did not get its own completion wake");
+        std::uint32_t received;
+        require(!child.collect(child_read.value, false, buffer, 1, received).status && received == 1 &&
+            buffer[0] == 'c', "Child collected the wrong read");
+        require(!collect(parent_read.value, buffer, 1).status && buffer[0] == 'B', "Parent lost its read");
+    }
+    std::uint32_t tickets[WANI_ASYNC_LIMIT];
+    for (auto& ticket : tickets) {
+        const auto submitted = files.submit(input.value, false, false, 1, nullptr, 1, event);
+        require(!submitted.status, "Premature disk queue overflow");
+        ticket = submitted.value;
+    }
+    require(files.submit(input.value, false, false, 1, nullptr, 1, event).status == WANI_STATUS_QUOTA_EXCEEDED,
+        "Disk queue exceeded its limit");
+    const auto cancelled = collect(tickets[0], buffer, 1, true);
+    require(cancelled.status == 0xc0000120u || (!cancelled.status && cancelled.value == 1 && buffer[0] == 'B'),
+        "Cancel race lost terminal status");
+    files.drain();
+    require(collect(tickets[1], buffer, 1).status == WANI_STATUS_INVALID_HANDLE, "Drain retained a ticket");
+}
+
 static void append_tests(const fs::path& root)
 {
     wani::Files files({{"I:/", root / "input", false}, {"O:/", root / "output", true}}, 2, 3);
@@ -563,6 +633,7 @@ int main()
         sparse_clear_quota_tests(root);
         allocated_range_authority_tests(root);
         append_tests(root);
+        async_tests(root);
         copy_range_tests(root);
         rename_tests(root);
         {

@@ -15,11 +15,11 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 85 `wani_v6` function imports.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 87 `wani_v6` function imports.
 [`registry_service.h`](../src/common/registry_service.h) declares one more.
-The C++ worker binds 73 and the Rust thread module binds thirteen. The runtime
+The C++ worker binds 75 and the Rust thread module binds thirteen. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
-of 87 function imports. A module can import shared memory as `wani_v6.memory`
+of 89 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.
 SDK modules use shared memory, atomics and bulk memory for thread support.
 Rebuild applications and SDK archives together when changing this internal ABI.
@@ -28,6 +28,7 @@ Only `wani_v6` is supported.
 | Family | Imports |
 | --- | --- |
 | I/O objects | `open`, `io_read`, `io_write`, `io_seek`, `close`, `io_duplicate`, `file_reopen`, `io_query`, `path_info`, `file_name` |
+| Asynchronous disk I/O | `async_io`, `async_notify` |
 | File mutation | `file_copy_range`, `file_set_basic`, `file_delete_pending`, `file_rename`, `resize`, `file_allocate`, `file_set_sparse`, `file_zero_range`, `file_allocated_ranges`, `file_flush`, `file_lock` |
 | Directories | `directory_query` |
 | Startup and process | `startup_read`, `sdk_abi`, `process_id`, `process_exit_prepare`, `process_exit`, `process_times`, `process_cycles` |
@@ -201,22 +202,42 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 20 uses fixed-width little-endian records. `Request` is
-40 bytes, `Response` is 24 bytes, and `Startup` is 88 bytes. Startup carries
+Transport version 22 uses fixed-width little-endian records. `Request` is
+40 bytes, `Response` is 24 bytes, and `Startup` is 96 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest
-process ID, and two wait-only console event grants.
+process ID, two wait-only console event grants and one auto-reset event
+for disk completions. The worker can signal and wait on the disk event.
+The SDK uses `async_notify` to access it without taking the channel lock.
 Data follows in artifact, argument,
 environment, namespace and inherited-handle order. Inheritance uses a 24-byte
 header and 36-byte handle records followed by padded UTF-16 names. Child-create
 requests use a 28-byte header and include that bounded inheritance block.
 
-One broker exchange per worker is active at a time. Independent service threads
-permit different workers to progress concurrently. The
+Each worker serializes short request and response exchanges. The broker
+returns a session-local ticket for a disk submission. Multiple requests can
+remain in flight while the worker uses the channel for other calls. The
+Windows backend attaches overlapped file handles to a family completion
+port on first use. A dedicated consumer takes the native completion packet
+and signals the submitting worker. The data stays in the broker until the
+worker collects the ticket. The worker checks the guest output range
+before collection.
+
+`async_io` accepts a read, write or append on a granted asynchronous file.
+Collect and cancel take a ticket. Collection returns `STATUS_PENDING` until
+the packet arrives. A short output buffer preserves the ticket. Cancellation
+calls `CancelIoEx` and drains the packet before releasing its buffer.
+A transfer that wins the race keeps its actual status and byte count.
+The broker reserves write quota on submission and refunds unused bytes on
+collection or shutdown. Each worker can hold 128 transfers of at most
+65,536 bytes each. Duplicates share a native open. An outstanding transfer
+retains the open and its path anchors until collection.
+
+Independent service threads permit different workers to progress concurrently. The
 [process manager](broker-processes.md) owns family admission and lifecycle.
 Sequence numbers, reserved fields,
 operation selectors and payload sizes are validated. Payloads are bounded to
-65,536 bytes; paths are bounded to 4,096 UTF-8 bytes. The worker validates guest
+65,536 bytes. Paths are bounded to 4,096 UTF-8 bytes. The worker validates guest
 memory before dispatch and checks response sizes before copying. Broker IDs
 remain separate from guest-local NT object IDs. Limited section handles are
 installed in the worker through the host implementation.

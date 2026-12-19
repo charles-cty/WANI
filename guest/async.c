@@ -8,7 +8,7 @@ typedef struct Request {
     WaniReference event;
     WaniOperation operation;
     BOOL pipe, append, post, started;
-    uint32_t id;
+    uint32_t id, ticket;
     DWORD issuer;
     IO_STATUS_BLOCK* io;
     void* context;
@@ -22,7 +22,6 @@ typedef struct Request {
 _Thread_local BOOL wani_pe32_io;
 static Request* requests;
 static DWORD worker;
-static LONG sequence;
 static BOOL stopping;
 
 static NTSTATUS signal_event(WaniReference event, ULONG operation)
@@ -33,9 +32,28 @@ static NTSTATUS signal_event(WaniReference event, ULONG operation)
     return (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
 }
 
+/* The broker owns a chunk until collection. A cancellation can lose
+ * the race with the final native completion. */
+static NTSTATUS collect(Request* item, BOOL cancel)
+{
+    const BOOL writing = item->operation == AsyncWrite;
+    const ULONG chunk = min(item->length - item->done, WANI_MAX_TRANSFER_BYTES);
+    uint32_t bytes = 0;
+    NTSTATUS status = (NTSTATUS)wani_async_io(cancel ? WANI_ASYNC_CANCEL : WANI_ASYNC_COLLECT,
+        item->ticket, 0, writing ? NULL : (BYTE*)item->buffer + item->done, writing ? 0 : chunk, &bytes);
+    if (status == STATUS_PENDING) return status;
+    item->ticket = 0;
+    if (status == STATUS_END_OF_FILE && item->done) return STATUS_SUCCESS;
+    item->done += bytes;
+    if (!status && bytes == chunk && item->done < item->length)
+        return cancel ? STATUS_CANCELLED : STATUS_PENDING;
+    return status;
+}
+
 static void finish(Request** link, NTSTATUS status)
 {
     Request* item = *link;
+    if (item->ticket) status = collect(item, TRUE);
     *link = item->next;
     WaniAsync* owner = item->owner;
     --owner->pending;
@@ -51,6 +69,7 @@ static void finish(Request** link, NTSTATUS status)
         if (wani_io_post(owner->port.id, WANI_POST_COMMIT, &packet)) __builtin_trap();
     }
     if (item->apc) wani_apc_ready(item->apc);
+    wani_notify_waiters();
     wani_dereference(item->event);
     RtlFreeHeap(GetProcessHeap(), 0, item);
 }
@@ -66,16 +85,14 @@ static NTSTATUS step(Request* item)
         item->started = TRUE;
         return wani_pipe_step(item->id, writing, item->buffer, item->length, &item->done, worker);
     }
+    if (item->ticket) return collect(item, FALSE);
+    if (!item->length) return STATUS_SUCCESS;
     const ULONG chunk = min(item->length - item->done, WANI_MAX_TRANSFER_BYTES);
-    BYTE* data = (BYTE*)item->buffer + item->done;
-    uint32_t bytes = 0;
-    const uint64_t at = item->offset + item->done;
-    NTSTATUS status = writing ? (NTSTATUS)wani_io_write(item->id, item->append ? WANI_IO_APPEND : WANI_IO_AT,
-        item->append ? 0 : at, data, chunk, &bytes) :
-        (NTSTATUS)wani_io_read(item->id, WANI_IO_AT, at, data, chunk, &bytes);
+    const uint32_t op = !writing ? WANI_ASYNC_READ : item->append ? WANI_ASYNC_APPEND : WANI_ASYNC_WRITE;
+    NTSTATUS status = (NTSTATUS)wani_async_io(op, item->id, item->append ? 0 : item->offset + item->done,
+        writing ? (BYTE*)item->buffer + item->done : NULL, chunk, &item->ticket);
     if (status == STATUS_END_OF_FILE && item->done) return STATUS_SUCCESS;
-    item->done += bytes;
-    return !status && bytes == chunk && item->done < item->length ? STATUS_PENDING : status;
+    return status ? status : STATUS_PENDING;
 }
 
 static DWORD WINAPI dispatch(void* unused)
@@ -88,11 +105,12 @@ static DWORD WINAPI dispatch(void* unused)
             RtlLeaveCriticalSection(lock);
             return 0;
         }
-        BOOL progress = FALSE;
+        BOOL progress = FALSE, pipes = FALSE;
         for (Request** link = &requests; *link;) {
             Request* item = *link;
             /* Preserve message boundaries and FIFO order on each pipe direction. */
-            if (item->pipe) {
+            if (item->pipe || item->append) {
+                pipes |= item->pipe;
                 Request* prior = requests;
                 while (prior != item && (prior->owner != item->owner || prior->operation != item->operation))
                     prior = prior->next;
@@ -108,19 +126,15 @@ static DWORD WINAPI dispatch(void* unused)
                 progress = TRUE;
             }
         }
-        const BOOL idle = !requests;
-        LONG expected = __atomic_load_n(&sequence, __ATOMIC_ACQUIRE);
         RtlLeaveCriticalSection(lock);
-        LARGE_INTEGER delay = {.QuadPart = -10000};
-        if (idle || !progress) RtlWaitOnAddress(&sequence, &expected, sizeof(expected), idle ? NULL : &delay);
+        if (!progress) wani_async_notify(pipes ? WANI_ASYNC_WAIT_PIPE : WANI_ASYNC_WAIT);
         else SwitchToThread();
     }
 }
 
 static void wake_worker(void)
 {
-    __atomic_add_fetch(&sequence, 1, __ATOMIC_RELEASE);
-    RtlWakeAddressSingle(&sequence);
+    wani_async_notify(WANI_ASYNC_WAKE);
 }
 
 NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation operation, HANDLE event,
@@ -138,7 +152,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
         ++count;
         tail = &(*tail)->next;
     }
-    if (count >= 128) return STATUS_QUOTA_EXCEEDED;
+    if (count >= WANI_ASYNC_LIMIT) return STATUS_QUOTA_EXCEEDED;
     if (!worker) {
         HANDLE thread = CreateThread(NULL, 0, dispatch, NULL, 0, &worker);
         if (!thread) return STATUS_INSUFFICIENT_RESOURCES;
