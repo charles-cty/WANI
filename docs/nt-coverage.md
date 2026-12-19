@@ -64,6 +64,21 @@ a running callback. Close requests shutdown.
 ## Native trace boundaries
 
 The December 17 sample contains nine workloads and seven short baselines.
+The following counts use unique names. Each SDK archive includes
+`NtCurrentTeb`. The PE column counts direct `ntdll.dll` bindings including
+engine-local transfers. Both SDK widths have the same counts.
+
+| Revision | Defined SDK names | PE names | SDK names in 102 workload names | PE names in 102 workload names |
+| --- | ---: | ---: | ---: | ---: |
+| `e4b192a` | 123 | 112 | 78 | 72 |
+| `a7a652d` | 155 | 147 | 99 | 95 |
+
+The seven workload names without direct PE bindings are `NtCreateThreadEx`,
+`NtDeviceIoControlFile`, `NtQueryDirectoryFile`, `NtQueryDirectoryFileEx`,
+`NtQueryInformationByName`, `NtReadFile` and `NtWriteFile`. A binding
+can reject a parameter mode. For example, the two port APIs also have
+PE32 layout restrictions on the 64-bit SDK.
+
 All 24 workload names absent from the original SDK also occur in the matched
 baselines. A native entry may come from Windows initialization. Check the PE
 imports and guest tests separately before attributing a call to an application.
