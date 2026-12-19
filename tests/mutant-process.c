@@ -69,7 +69,11 @@ static int wait_ready(void)
         CHECK(GetTickCount64() < deadline);
         Sleep(1);
     }
-    CHECK(DeleteFileW(L"C:\\output\\mutant-ready"));
+    /* The directory entry can become visible before the writer closes it. */
+    while (!DeleteFileW(L"C:\\output\\mutant-ready")) {
+        CHECK(GetLastError() == ERROR_SHARING_VIOLATION && GetTickCount64() < deadline);
+        Sleep(1);
+    }
     return 0;
 }
 
