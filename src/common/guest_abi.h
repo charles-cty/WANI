@@ -252,6 +252,8 @@ typedef struct wani_pipe_result { uint32_t object, flags, bytes, reserved; } wan
 #define WANI_PIPE_CANCEL 10u
 #define WANI_PIPE_CLOSE 11u
 #define WANI_PIPE_ABORT_WRITE 12u
+#define WANI_PIPE_WAIT 13u
+#define WANI_PIPE_PEERS 14u
 /* Family-local ports share the bounded pipe transport. Send only data bytes.
  * The broker supplies sender IDs and the receiver constructs its native header. */
 #define WANI_ALPC_CREATE 32u

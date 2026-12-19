@@ -1013,3 +1013,18 @@ number of PAL operations needed.
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
 | Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests also cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, concurrent allocation, shared locks, condition variables, mixed waits, APCs, thread pool callbacks and ALPC request and reply messages | Running-thread suspension, thread times and descriptions |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry APCs, access to other processes, networking, and GUI require review of their resource and authority models |
+
+## Device protocols
+
+The console device accepts a server ID query and bounded user messages
+for the console code page, language, mode, screen information and title.
+The virtual console uses ID 4 and the application path as its initial title.
+A redirected stream has no console mode. A KsecDD handle accepts RNG and
+no-input RNG_REKEY requests up to 64 KiB. Both draw fresh system random
+bytes. The guest has no private key state to reset.
+
+The pipe namespace supports WaitNamedPipe with a server default or an
+explicit timeout. Waiting does not claim an instance. A transaction requires
+a duplex message endpoint in blocking message-read mode. The broker records
+the original client and server process IDs. Process and session attribute
+queries use guest IDs. Custom pipe attributes have no backing store.

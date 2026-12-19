@@ -51,16 +51,17 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
         return port_request(data, bytes, output, capacity, result);
     const auto payload = static_cast<const unsigned char*>(data) + sizeof(request);
     const auto payload_bytes = bytes - sizeof(request);
-    if (!request.thread || request.operation < WANI_PIPE_CREATE || request.operation > WANI_PIPE_ABORT_WRITE ||
+    if (!request.thread || request.operation < WANI_PIPE_CREATE || request.operation > WANI_PIPE_PEERS ||
         request.length > WANI_MAX_TRANSFER_BYTES || capacity > WANI_MAX_TRANSFER_BYTES - sizeof(result))
         return {WANI_STATUS_INVALID_PARAMETER};
     std::lock_guard<std::mutex> lock(group_->mutex_);
-    if (request.operation == WANI_PIPE_CREATE || request.operation == WANI_PIPE_OPEN) {
-        if (request.object || request.cursor || !payload_bytes || payload_bytes % 2 ||
+    if (request.operation == WANI_PIPE_CREATE || request.operation == WANI_PIPE_OPEN || request.operation == WANI_PIPE_WAIT) {
+        const bool wait = request.operation == WANI_PIPE_WAIT;
+        if (request.object || (request.cursor && (request.operation != WANI_PIPE_CREATE || request.cursor > UINT32_MAX)) || !payload_bytes || payload_bytes % 2 ||
             payload_bytes > WANI_MAX_PATH_BYTES || request.flags & ~7u ||
             (request.access & ~(FILE_GENERIC_READ | FILE_GENERIC_WRITE)) ||
-            !(request.access & (FILE_READ_DATA | FILE_WRITE_DATA))) return {WANI_STATUS_INVALID_PARAMETER};
-        if (size() >= limit_ || group_->next_id_ == UINT32_MAX) return {WANI_STATUS_QUOTA_EXCEEDED};
+            (!wait && !(request.access & (FILE_READ_DATA | FILE_WRITE_DATA)))) return {WANI_STATUS_INVALID_PARAMETER};
+        if (!wait && (size() >= limit_ || group_->next_id_ == UINT32_MAX)) return {WANI_STATUS_QUOTA_EXCEEDED};
         std::u16string name(payload_bytes / 2, 0);
         std::memcpy(name.data(), payload, payload_bytes);
         if (name.find(u'\0') != name.npos) return {WANI_STATUS_INVALID_PARAMETER};
@@ -76,9 +77,11 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
                     reinterpret_cast<const wchar_t*>(candidate->name.data()), static_cast<int>(name.size()), TRUE) != CSTR_EQUAL)
                 continue;
             ++instances;
+            if (wait) result.flags = candidate->timeout_ms;
             const auto client = candidate->client.lock();
             if (candidate->listening && (!client || !client->grants) && !candidate->client_closed) pipe = candidate;
         }
+        if (wait) return {pipe ? 0u : instances ? pending : 0xc0000034u};
         const bool create = request.operation == WANI_PIPE_CREATE;
         if (create) {
             if (!request.maximum || !request.sharing || request.sharing & ~3u ||
@@ -90,6 +93,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
             pipe->name = std::move(name);
             pipe->sharing = request.sharing;
             pipe->maximum = request.maximum;
+            if (request.cursor) pipe->timeout_ms = static_cast<std::uint32_t>(request.cursor);
             pipe->message = (request.flags & WANI_PIPE_MESSAGE) != 0;
             pipe->inbound.capacity = request.inbound ? request.inbound : 4096;
             pipe->outbound.capacity = request.outbound ? request.outbound : 4096;
@@ -105,6 +109,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
         endpoint->id = group_->next_id_++;
         endpoint->generation = pipe->generation;
         endpoint->access = request.access;
+        endpoint->process = process_;
         endpoint->server = create;
         endpoint->message_mode = (request.flags & WANI_PIPE_READ_MESSAGE) != 0;
         endpoint->nonblocking = (request.flags & WANI_PIPE_NOWAIT) != 0;
@@ -144,6 +149,12 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     const auto server = pipe.server.lock(), client = pipe.client.lock();
     const bool server_open = server && server->grants;
     const bool connected = server_open && client && client->grants && client->generation == pipe.generation;
+    if (request.operation == WANI_PIPE_PEERS) {
+        if (!connected) return {broken};
+        result.object = server->process;
+        result.flags = client->process;
+        return {};
+    }
     if (request.operation == WANI_PIPE_LISTEN) {
         if (!endpoint->server) return {0xc00000afu};
         if (connected) return {0xc00000b2u};

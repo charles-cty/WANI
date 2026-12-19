@@ -3760,15 +3760,50 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     const unsigned pipe_slot = find_handle(handle);
-    if (code == FSCTL_PIPE_LISTEN && pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object &&
+    GuestObject* target = pipe_slot < ARRAYSIZE(handles) ? handles[pipe_slot].object : NULL;
+    if (target && target->type == WANI_OBJECT_DEVICE && (target->subtype & ~DevAsync) == DevPipe &&
+        code == FSCTL_PIPE_WAIT) {
+        if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+        RtlLeaveCriticalSection(lock);
+        lock = NULL;
+        SyncIo wait;
+        begin_io(&wait, io);
+        NTSTATUS status = wani_pipe_wait_name(input, input_length);
+        end_io(&wait);
+        return io->Status = status;
+    }
+    if (code == FSCTL_PIPE_LISTEN && target && target->type == WANI_OBJECT_PIPE &&
         async_state(&handles[pipe_slot]) && !input_length) {
         GuestObject* pipe = handles[pipe_slot].object;
         return wani_submit(&pipe->async, pipe->id, TRUE, AsyncListen, event, apc, context, io, NULL, 0, 0, FALSE);
     }
     if (event || apc) return io->Status = STATUS_NOT_SUPPORTED;
     if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
-        if (input_length) return io->Status = STATUS_NOT_SUPPORTED;
         GuestObject* object = handles[pipe_slot].object;
+        if (code == FSCTL_PIPE_TRANSCEIVE) {
+            if ((handles[pipe_slot].access & 3) != 3) return io->Status = STATUS_ACCESS_DENIED;
+            if (!input_length || !output_length) return io->Status = STATUS_INVALID_PARAMETER;
+            if (!input || !output) return io->Status = STATUS_ACCESS_VIOLATION;
+            FILE_PIPE_INFORMATION mode;
+            NTSTATUS status = wani_pipe_query(object->id, FilePipeInformation, &mode, sizeof(mode), &io->Information);
+            io->Information = 0;
+            if (status || !mode.ReadMode || mode.CompletionMode)
+                return io->Status = status ? status : STATUS_INVALID_PIPE_STATE;
+            ++object->references;
+            RtlLeaveCriticalSection(lock);
+            lock = NULL;
+            SyncIo operation;
+            begin_io(&operation, io);
+            ULONG_PTR sent;
+            status = wani_pipe_transfer(object->id, TRUE, input, input_length, &sent);
+            if (!status) status = wani_pipe_transfer(object->id, FALSE, output, output_length, &io->Information);
+            end_io(&operation);
+            lock = lock_handles();
+            release_object(object);
+            return io->Status = status;
+        }
+        if (input_length) return io->Status = wani_pipe_attribute(object->id, code, input,
+            input_length, output, output_length, &io->Information);
         if (code == FSCTL_PIPE_DISCONNECT && object->async.pending) wani_cancel(&object->async, NULL, 0);
         ++object->references;
         RtlLeaveCriticalSection(lock);

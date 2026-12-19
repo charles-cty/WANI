@@ -101,6 +101,8 @@ void wani_pipe_cancel(uint32_t id);
 extern _Thread_local BOOL wani_pe32_io;
 BOOL wani_io_cancelled(void);
 NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual);
+NTSTATUS wani_pipe_wait_name(void*, ULONG);
+NTSTATUS wani_pipe_attribute(uint32_t, ULONG, void*, ULONG, void*, ULONG, ULONG_PTR*);
 NTSTATUS wani_pipe_control(uint32_t id, ULONG code, void* output, ULONG bytes, ULONG_PTR* actual);
 NTSTATUS wani_pipe_query(uint32_t id, FILE_INFORMATION_CLASS kind, void* output, ULONG bytes, ULONG_PTR* actual);
 NTSTATUS wani_pipe_set(uint32_t id, FILE_INFORMATION_CLASS kind, const void* input, ULONG bytes);

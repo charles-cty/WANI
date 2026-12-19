@@ -22,3 +22,4 @@ static inline WCHAR wani_drive_letter(WCHAR c)
     if (c >= 'a' && c <= 'z') return c - 'a' + 'A';
     return c >= 'A' && c <= 'Z' ? c : 0;
 }
+NTSTATUS wani_console_control(const DeviceControl*, void*, ULONG, ULONG_PTR*);

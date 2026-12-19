@@ -110,6 +110,16 @@ NTSTATUS wani_device_control(const DeviceControl* r, uint32_t id, void* out, ULO
 {
     *written = 0;
     if ((size && !out) || (r->input_bytes && !r->input)) return STATUS_ACCESS_VIOLATION;
+    if (r->device == DevConsole) return wani_console_control(r, out, size, written);
+    if (r->device == DevKsec) {
+        /* RNG and the no-input RNG_REKEY request use fresh system entropy. */
+        if (r->code != 0x390004 && r->code != 0x390008) return STATUS_INVALID_DEVICE_REQUEST;
+        if (r->input_bytes) return STATUS_NOT_SUPPORTED;
+        if (!size || size > WANI_MAX_TRANSFER_BYTES) return STATUS_INVALID_PARAMETER;
+        NTSTATUS status = wani_random_bytes(out, size);
+        if (!status) *written = size;
+        return status;
+    }
     if (r->device == DevMount) return wani_mount_control(r, out, size, written);
     if (r->device < 'A' || r->device > 'Z') return STATUS_INVALID_DEVICE_REQUEST;
     if (id) return disk_control(r, id, out, size, written);

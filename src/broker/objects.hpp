@@ -65,12 +65,12 @@ class ObjectGroup {
         std::u16string name;
         PipeQueue inbound, outbound;
         std::weak_ptr<PipeEndpoint> server, client;
-        std::uint32_t sharing, maximum, generation = 0;
+        std::uint32_t sharing, maximum, generation = 0, timeout_ms = 50;
         bool message, listening = true, client_closed = false;
     };
     struct PipeEndpoint {
         std::shared_ptr<Pipe> pipe;
-        std::uint32_t id, generation, access, grants = 1;
+        std::uint32_t id, generation, access, process, grants = 1;
         bool server, message_mode, nonblocking;
     };
     std::mutex mutex_;
