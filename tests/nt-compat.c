@@ -1,0 +1,183 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "windows.h"
+#include "winnls.h"
+#include "ntstatus.h"
+#include "wani-nt.h"
+#include "wani-pe.h"
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(expression) do { if (!(expression)) { puts(#expression); return __LINE__; } } while (0)
+
+static int tokens(void)
+{
+    HANDLE token, alias, duplicate;
+    CHECK(NtOpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &token) == STATUS_NO_TOKEN);
+    CHECK(NtOpenThreadTokenEx(GetCurrentThread(), TOKEN_QUERY, TRUE, 0, &token) == STATUS_NO_TOKEN);
+    CHECK(!NtOpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
+    CHECK(!NtOpenProcessTokenEx(GetCurrentProcess(), TOKEN_ALL_ACCESS, 0, &alias));
+    CHECK(!NtCompareObjects(token, alias));
+    CHECK(!NtClose(alias));
+    CHECK(!NtDuplicateToken(token, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate));
+    CHECK(!NtDuplicateObject(GetCurrentProcess(), token, GetCurrentProcess(), &alias, 0, 0, DUPLICATE_SAME_ACCESS));
+    CHECK(!NtClose(token));
+
+    ULONG bytes = 0;
+    union { TOKEN_USER user; TOKEN_MANDATORY_LABEL label; BYTE data[128]; } info;
+    CHECK(NtQueryInformationToken(alias, TokenUser, NULL, 0, &bytes) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(bytes == sizeof(TOKEN_USER) + 28);
+    CHECK(!NtQueryInformationToken(alias, TokenUser, &info, sizeof(info), &bytes));
+    const SID* user = info.user.User.Sid;
+    const DWORD* subauthorities = (const DWORD*)((const BYTE*)user + offsetof(SID, SubAuthority));
+    CHECK((BYTE*)user == info.data + sizeof(TOKEN_USER) && user->SubAuthorityCount == 5 && subauthorities[4] == 500);
+    CHECK(!NtQueryInformationToken(alias, TokenIntegrityLevel, &info, sizeof(info), &bytes));
+    const SID* sid = info.label.Label.Sid;
+    CHECK(sid->IdentifierAuthority.Value[5] == 16 && sid->SubAuthority[0] == SECURITY_MANDATORY_HIGH_RID);
+
+    ULONG value;
+    CHECK(!NtQueryInformationToken(GetCurrentThreadEffectiveToken(), TokenType, &value, sizeof(value), &bytes) &&
+        value == TokenPrimary);
+    CHECK(!NtQueryInformationToken(alias, TokenElevation, &value, sizeof(value), &bytes) && value == 1);
+    CHECK(!NtQueryInformationToken(alias, TokenElevationType, &value, sizeof(value), &bytes) &&
+        value == TokenElevationTypeDefault);
+    CHECK(!NtQueryInformationToken(alias, TokenIsAppContainer, &value, sizeof(value), &bytes) && !value);
+    CHECK(!NtQueryInformationToken(alias, TokenPrivateNameSpace, &value, sizeof(value), &bytes) && !value);
+    CHECK(!NtQueryInformationToken(alias, TokenBnoIsolation, &info, sizeof(info), &bytes) &&
+        bytes == 2 * sizeof(void*) && !memcmp(info.data, &(const ULONGLONG[2]){0}, bytes));
+    CHECK(!NtQueryInformationToken(alias, TokenSessionId, &value, sizeof(value), &bytes) &&
+        value == NtCurrentTeb()->Peb->SessionId);
+    CHECK(!NtQueryInformationToken(duplicate, TokenType, &value, sizeof(value), &bytes) && value == TokenImpersonation);
+    CHECK(NtQuerySecurityAttributesToken(alias, NULL, 0, NULL, 0, &bytes) == STATUS_NOT_FOUND);
+    CHECK(!NtClose(duplicate) && !NtClose(alias));
+    CHECK(NtQueryInformationToken(alias, TokenType, &value, sizeof(value), &bytes) == STATUS_INVALID_HANDLE);
+    return 0;
+}
+
+static int pe32_token(void)
+{
+    struct { uint32_t sid, attributes; BYTE data[28]; ULONG guard; } local, *info = &local;
+#ifdef _WIN64
+    info = VirtualAlloc((void*)0x3000000, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(info);
+#endif
+    info->guard = 0xbad12345;
+    wani_pe_context context = {.address_bits = 32};
+    const uint32_t open = wani_pe_find_export("ntdll.dll", "NtOpenProcessToken", 32);
+    const uint32_t query = wani_pe_find_export("ntdll.dll", "NtQueryInformationToken", 32);
+    const uint32_t close = wani_pe_find_export("ntdll.dll", "NtClose", 32);
+    CHECK(open != UINT32_MAX && query != UINT32_MAX && close != UINT32_MAX);
+    uint32_t token = 0;
+    ULONG bytes;
+    uint64_t status;
+    const uint64_t open_args[] = {UINT32_MAX, TOKEN_QUERY, (uintptr_t)&token};
+    CHECK(!wani_pe_invoke(&context, open, open_args, ARRAYSIZE(open_args), &status) && !status && token);
+    const uint64_t query_args[] = {token, TokenUser, (uintptr_t)info, sizeof(*info), (uintptr_t)&bytes};
+    CHECK(!wani_pe_invoke(&context, query, query_args, ARRAYSIZE(query_args), &status) && !status);
+    CHECK(bytes == 36 && info->sid == (uintptr_t)info->data && info->guard == 0xbad12345);
+    const uint64_t close_args[] = {token};
+    CHECK(!wani_pe_invoke(&context, close, close_args, ARRAYSIZE(close_args), &status) && !status);
+#ifdef _WIN64
+    CHECK(VirtualFree(info, 0, MEM_RELEASE));
+#endif
+    return 0;
+}
+
+static int nls(void)
+{
+    LCID locale;
+    LANGID language;
+    CHECK(!NtQueryDefaultLocale(TRUE, &locale) && locale == GetUserDefaultLCID());
+    CHECK(!NtQueryInstallUILanguage(&language) && language == LANGIDFROMLCID(locale));
+    CHECK(locale == 0x0409 && !NtIsUILanguageComitted());
+    WCHAR decoded;
+    CHECK(MultiByteToWideChar(CP_ACP, 0, "\x80", 1, &decoded, 1) == 1 && decoded == 0x20ac);
+    CHECK(MultiByteToWideChar(CP_OEMCP, 0, "\x82", 1, &decoded, 1) == 1 && decoded == 0x00e9);
+    ULONG bytes = 0;
+    CHECK(!NtGetMUIRegistryInfo(0, &bytes, NULL) && bytes > 8);
+    ULONG info[256];
+    ULONG short_size = 4;
+    CHECK(NtGetMUIRegistryInfo(0, &short_size, info) == STATUS_BUFFER_TOO_SMALL && short_size == bytes);
+    CHECK(!NtGetMUIRegistryInfo(0, &bytes, info) && info[1] == language);
+
+    void* address;
+    SIZE_T size;
+    CHECK(!NtGetNlsSectionPtr(11, GetACP(), NULL, &address, &size));
+    CHECK(size >= 65536 && ((USHORT*)address)[1] == 1252 && GetOEMCP() == 437);
+    MEMORY_BASIC_INFORMATION region;
+    CHECK(VirtualQuery(address, &region, sizeof(region)) && region.Protect == PAGE_READONLY);
+    CHECK(!NtUnmapViewOfSection(GetCurrentProcess(), address));
+    CHECK(!NtGetNlsSectionPtr(11, 936, NULL, &address, &size) && ((USHORT*)address)[1] == 936);
+    CHECK(!NtUnmapViewOfSection(GetCurrentProcess(), address));
+    CHECK(!NtGetNlsSectionPtr(14, 0, NULL, &address, &size) && size > 0 && ((USHORT*)address)[0] == 1);
+    CHECK(!NtUnmapViewOfSection(GetCurrentProcess(), address));
+    CHECK(NtGetNlsSectionPtr(11, 99999, NULL, &address, &size) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(!NtInitializeNlsFiles(&address, &locale, NULL) && ((ULONG*)address)[0] == 0x20);
+    CHECK(!NtUnmapViewOfSection(GetCurrentProcess(), address));
+    return 0;
+}
+
+static int notifications(void)
+{
+    const WANI_WNF_STATE_NAME feature = {{0xa3bc0875, 0x0280032e}};
+    const GUID feature_type = {0x48f96463, 0x52d6, 0x4e85, {0x9c, 0x02, 0xf2, 0xc1, 0x4e, 0x17, 0x26, 0x4e}};
+    ULONG stamp, size = sizeof(ULONGLONG);
+    ULONGLONG data;
+    CHECK(!NtQueryWnfStateData(&feature, &feature_type, NULL, &stamp, &data, &size) && data == 8 && stamp == 8);
+    const WANI_WNF_STATE_NAME wil = {{0xa3bc1c75, 0x418a073a}};
+    const GUID empty_type = {0};
+    CHECK(!NtQueryWnfStateData(&wil, &empty_type, NULL, &stamp, &data, &size) && !size && !stamp);
+
+    WANI_WNF_STATE_NAME name;
+    CHECK(!NtCreateWnfStateName(&name, 3, 3, FALSE, NULL, 8, NULL));
+    CHECK(!NtQueryWnfStateData(&name, NULL, NULL, &stamp, NULL, &size) && !stamp && !size);
+    HANDLE event;
+    CHECK(!NtCreateEvent(&event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE));
+    CHECK(!NtSetWnfProcessNotificationEvent(event));
+    ULONGLONG id;
+    CHECK(!NtSubscribeWnfStateChange(&name, stamp, 1, &id) && id);
+    const LARGE_INTEGER poll = {0};
+    CHECK(NtWaitForSingleObject(event, FALSE, &poll) == STATUS_TIMEOUT);
+    const ULONG value = 42;
+    CHECK(!NtUpdateWnfStateData(&name, &value, sizeof(value), NULL, NULL, stamp, TRUE));
+    CHECK(!NtWaitForSingleObject(event, FALSE, &poll));
+    CHECK(NtQueryWnfStateData(&name, NULL, NULL, &stamp, NULL, &size) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(stamp == 1 && size == sizeof(value));
+    ULONG output;
+    CHECK(!NtQueryWnfStateData(&name, NULL, NULL, &stamp, &output, &size) && output == value);
+    CHECK(NtUpdateWnfStateData(&name, &value, sizeof(value), NULL, NULL, 0, TRUE) == STATUS_UNSUCCESSFUL);
+    CHECK(!NtUnsubscribeWnfStateChange(&name));
+    CHECK(!NtUpdateWnfStateData(&name, NULL, 0, NULL, NULL, stamp, TRUE));
+    CHECK(NtWaitForSingleObject(event, FALSE, &poll) == STATUS_TIMEOUT);
+    CHECK(!NtClose(event));
+    CHECK(!NtDeleteWnfStateName(&name));
+    CHECK(NtQueryWnfStateData(&name, NULL, NULL, &stamp, NULL, &size) == STATUS_OBJECT_NAME_NOT_FOUND);
+    return 0;
+}
+
+static int compatibility(void)
+{
+    CHECK(!NtApphelpCacheControl(6, NULL));
+    CHECK(NtApphelpCacheControl(12, NULL) == STATUS_INVALID_PARAMETER);
+    ULONG hotpatch[] = {1, 1}, returned;
+    CHECK(!NtManageHotPatch(9, hotpatch, sizeof(hotpatch), &returned) && !hotpatch[1] && !returned);
+    const ULONG input = 123;
+    ULONG output;
+    CHECK(NtTraceControl(15, (void*)&input, sizeof(input), &output, 0, &returned) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(returned == sizeof(input));
+    CHECK(!NtTraceControl(15, (void*)&input, sizeof(input), &output, sizeof(output), &returned) && output == input);
+    CHECK(!NtTraceControl(30, NULL, 0, &output, sizeof(output), &returned) && !output && !returned);
+    ULONG_PTR partition[sizeof(void*) == 8 ? 30 : 32];
+    CHECK(!NtManagePartition(GetCurrentProcess(), NULL, 0, partition, sizeof(partition)));
+    CHECK(partition[16 / sizeof(void*) + 4] > 0);
+    return 0;
+}
+
+int main(void)
+{
+    int status = tokens();
+    if (!status) status = pe32_token();
+    if (!status) status = nls();
+    if (!status) status = notifications();
+    if (!status) status = compatibility();
+    return status;
+}
