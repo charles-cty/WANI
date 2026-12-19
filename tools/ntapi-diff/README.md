@@ -128,7 +128,7 @@ whether an application callback made the nested call. Use the parent
 chains in `calls.json` to examine these events. An outer match with evidence
 of a nested difference yields `nested_difference`.
 
-Native `NtContinue` and `NtContinueEx` events are kept outside the pairing
+Native `NtContinue`, `NtContinueEx`, and `NtCallbackReturn` events are kept outside the pairing
 stack because a context transfer can reach user code without returning
 through the probe. In-flight calls and mismatched returns remain visible
 as unpaired evidence. Unexpected unpaired events set `trace_incomplete`.

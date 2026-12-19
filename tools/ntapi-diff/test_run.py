@@ -37,6 +37,7 @@ class DifferentialTraceTests(unittest.TestCase):
 11 entry 6 NtReadFile
 12 entry 6 NtQueryInformationToken
 13 entry 7 NtContinue
+14 entry 7 NtCallbackReturn
 14 entry 7 NtClose
 15 return 6 NtQueryInformationToken C0000008
 16 return 7 NtClose 00000000
@@ -49,7 +50,7 @@ class DifferentialTraceTests(unittest.TestCase):
             Call(7, "NtClose", "00000000"),
             Call(6, "NtReadFile", "00000000"),
         ])
-        self.assertEqual([event.name for event in trace.unpaired], ["NtContinue", "NtTerminateThread"])
+        self.assertEqual([event.name for event in trace.unpaired], ["NtContinue", "NtCallbackReturn", "NtTerminateThread"])
         self.assertFalse(trace.incomplete)
 
     def test_mismatched_return_is_inconclusive_and_later_call_is_retained(self):

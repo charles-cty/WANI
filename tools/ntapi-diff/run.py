@@ -22,7 +22,7 @@ CASE_KEYS = {
 }
 GUEST_RECORD = re.compile(rb"\x1eWANI-NT ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8})!([MER])\n")
 NATIVE_RECORD = re.compile(r"(\d+) (begin|end|entry|return) (\d+)(?: (Nt\w+)(?: ([0-9a-fA-F]{8}))?)?")
-CONTEXT_TRANSFERS = {"NtContinue", "NtContinueEx"}
+CONTEXT_TRANSFERS = {"NtContinue", "NtContinueEx", "NtCallbackReturn"}
 THREAD_TERMINATORS = {"NtTerminateThread", "NtTerminateProcess"}
 
 
