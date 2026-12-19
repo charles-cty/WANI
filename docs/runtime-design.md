@@ -171,6 +171,17 @@ Independent root sessions have separate object groups. Inheritance copies only
 granted object references and retains the parent's ownership until release or
 exit. A zero handle count does not release an owned mutant.
 
+A pending asynchronous transfer can reserve an IOCP slot through
+`WANI_PORT_POST`. The broker tracks I/O reservations separately from
+one-shot wait reservations. Explicit posts cannot use either reservation.
+The guest commits the slot when the transfer completes or is canceled.
+
+`pipe_service` also transports [family ALPC messages](nt-coverage.md#family-alpc-ports).
+Port operations use a 48-byte request header and the existing 16-byte result.
+A receive returns a 16-byte message header followed by up to 4096 bytes of
+data. The broker resolves the port ID in the caller's session and routes
+messages only between endpoints in one family.
+
 `WANI_READ_POLL` lets the SDK regain control when standard input is pending.
 The SDK can then detect cancellation by thread and ask the broker to cancel
 the input operation. The poll flag is local to the worker. Pipe cancellation

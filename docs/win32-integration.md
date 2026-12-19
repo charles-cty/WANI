@@ -24,7 +24,7 @@ The first application transforms binary data through `CreateFileW`, `ReadFile`, 
 - Win32 handles carry a current position; the broker API uses explicit offsets. Check repeated reads, short final reads, zero-length I/O, and independent handles to the same file.
 - Win32 `ReadFile` clears the returned count on failure; the low-level WANI ABI preserves it. Check denied operations with a nonzero sentinel count.
 - UTF-16 paths require surrogate-pair handling. Check BMP and supplementary characters, unpaired surrogates, and both sides of the path-byte limit.
-- Check that overwrite, delete-on-close on an existing input, asynchronous opens, event-backed requests, and paths outside I:/O: fail under the grant policy.
+- Check that an overlapped open cannot bypass read-only mounts. Test event completion, IOCP posting, cancellation and APC delivery on permitted transfers.
 - Guest handle-table reuse must not revive stale Win32 handles. Check close/reopen and subsequent use of the old value.
 - WINE status translation must match Windows for common file errors. Compare missing files, existing output, denied access, invalid handles, and invalid parameters against the native reference.
 

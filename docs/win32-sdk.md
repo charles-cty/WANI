@@ -177,6 +177,13 @@ in that group. `SetThreadAffinityMask` accepts mask 1. `SetThreadGroupAffinity`
 accepts mask 1 or the default mask 0 in group 0. Both report the previous
 guest affinity on success.
 
+The guest supports SRW locks and condition variables. Use a shared lock for
+readers and an exclusive lock for a writer. A condition wait always returns
+with the lock held. `WaitForMultipleObjectsEx` supports mixed waits on
+threads, child processes, events, semaphores, timers and mutexes. Use the
+[thread pool APIs](nt-coverage.md#locks-and-thread-pool-callbacks) to
+schedule work or callbacks on waits, timers and asynchronous I/O.
+
 ## Shared mappings
 
 Both widths support read-only, copy-on-write, and shared read-write anonymous
@@ -428,9 +435,10 @@ directories support this mode. The same open can query an ordinary file
 when the path has no trailing separator. Directory enumeration requires
 `FILE_LIST_DIRECTORY`.
 
-`CancelIo` succeeds on a valid file or stream handle. `CancelIoEx` returns
-`ERROR_NOT_FOUND` because guest I/O completes synchronously. Both calls
-validate the handle and leave the file position unchanged.
+`CancelIo` cancels pending requests from the calling thread. `CancelIoEx`
+can match one `OVERLAPPED` or all requests on the open object. It returns
+`ERROR_NOT_FOUND` if no request matches. A canceled operation reports
+`ERROR_OPERATION_ABORTED`. Check the byte count for partial transfers.
 
 `GetCurrentDirectoryW` returns the current guest directory. It starts at
 `C:\`, or the directory selected by `--cwd`. Use `SetCurrentDirectoryW` to select an existing directory under a configured
@@ -459,10 +467,23 @@ transfer moves the file position to the end of the transferred data. At EOF,
 `ReadFile` with `OVERLAPPED` returns `FALSE` and `ERROR_HANDLE_EOF`.
 Waiting on a live synchronous file or directory handle returns `WAIT_OBJECT_0`.
 
-`FILE_FLAG_OVERLAPPED`, event and APC completion, completion ports, deletion
-by path, overwriting existing output paths, and device paths are outside the
-supported contract. The broker enforces grants and resource limits even if
-guest code bypasses WINE. The guest engine and native adapters remain trusted.
+For asynchronous file and named pipe transfers, use `FILE_FLAG_OVERLAPPED`
+and a separate `OVERLAPPED` for each request. Set the file offset before
+submission. An explicit offset leaves the current position unchanged.
+Keep the record and buffer valid until completion. `ReadFile` and `WriteFile`
+report `ERROR_IO_PENDING` for accepted asynchronous transfers. Use one
+of the following completion methods.
+
+- Supply an event and call `GetOverlappedResult` or `GetOverlappedResultEx`.
+- Bind the handle with `CreateIoCompletionPort` and dequeue packets with
+  `GetQueuedCompletionStatus` or `GetQueuedCompletionStatusEx`. Bit zero
+  of `hEvent` suppresses the packet for that operation.
+- Use `ReadFileEx` or `WriteFileEx` on an unassociated handle. Enter an
+  alertable wait on the issuing thread to run the completion routine.
+
+See [asynchronous I/O](nt-coverage.md#asynchronous-io-subsystem) for queue
+limits, thread pool registration and PE address widths. The broker enforces
+mount grants, transfer limits and write budgets for both I/O modes.
 
 Use `LockFile` to try an exclusive byte-range lock and `UnlockFile` to release
 its exact offset and length. `LockFileEx` accepts `LOCKFILE_FAIL_IMMEDIATELY`
@@ -690,7 +711,7 @@ Pass null to select the current zone. Use
 last years with recorded dynamic rules. Catalog queries preserve output
 buffers on failure.
 `Sleep` and `SleepEx` suspend guest execution for the requested time.
-`INFINITE` waits until the session deadline. The guest has no APC queue.
+`INFINITE` waits until the session deadline. An alertable `SleepEx` dispatches queued user APCs and returns `WAIT_IO_COMPLETION`.
 
 ## Process and private heaps
 

@@ -77,8 +77,17 @@ the SDK and tests and keep one supported ABI.
 
 ## Work in progress
 
+- Stages 4 through 7 now support mixed waits, guest APC dispatch,
+  [overlapped file and pipe operations](nt-coverage.md#asynchronous-io-subsystem)
+  and automatic IOCP delivery. The SDK worker advances pending transfers
+  through the serialized broker channel. Independent transport submissions,
+  signal-and-wait and directory notifications remain open.
+- The [family ALPC service](nt-coverage.md#family-alpc-ports) uses the
+  existing pipe transport. The broker owns endpoint grants, validates
+  message lengths and matches requests to replies.
+
 - Stages 1 and 2 began with the baseline and the local disk description.
-  `wani_v6` has 67 function imports. The guest handles device type, remote
+  `wani_v6` had 67 function imports at that stage. The guest handles device type, remote
   protocol and extended attribute size. The PAL has one sparse control and
   one flush import. Physical capacity, sector details, and the other file
   facts still come from the backend.

@@ -43,7 +43,7 @@ work. The interfaces use the existing `wani_v6` imports.
 | Entry points | Supported behavior |
 | --- | --- |
 | `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Counting semaphores accept a relative family name or no name. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
-| `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Events, semaphores, timers and mutants share the wait path. WaitAny consumes only the selected object. WaitAll checks the complete set before it consumes any object. |
+| `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Combine events, semaphores, timers and mutants with threads, child processes and files. WaitAny selects the first ready handle. WaitAll checks local targets before it consumes the shared objects under the broker lock. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
 | `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
 | `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. |
@@ -61,6 +61,27 @@ pool timer APIs use a separate limit of eight timers. Each timer serializes
 callbacks on one guest thread. Disarm stops future dispatch. Wait drains
 a running callback. Close requests shutdown.
 
+### Locks and thread pool callbacks
+
+SRW locks support shared and exclusive acquisition, try-acquire and release.
+Condition variables support critical sections and both SRW modes. The
+guest samples a sequence counter before it releases the lock. An address
+wait checks the counter again. The guest reacquires the lock on wake or
+timeout. The locks have no fairness guarantee. Ordinary unnamed waitable
+timers support deadlines, periods and cancellation without timer APCs.
+
+`CreateThreadpoolWork`, `CreateThreadpoolWait` and `CreateThreadpoolIo`
+share a limit of eight registrations per guest. Pass a null callback
+environment. A registration has one worker and serializes its callbacks.
+A wait fires once. Call `SetThreadpoolWait` again to rearm it. Disarm
+the wait and drain callbacks before closing the target.
+
+An I/O registration binds the asynchronous handle to a private completion
+port. Call `StartThreadpoolIo` once before each submission. If submission
+fails without an outstanding request, call `CancelThreadpoolIo` to balance
+the start. Use `CancelIoEx` to cancel the underlying I/O. Drain callbacks
+before closing the registration. The association lasts until the final file
+or pipe handle closes. Each worker consumes guest thread and fuel budgets.
 
 ### Asynchronous I/O subsystem
 
@@ -87,6 +108,34 @@ The final close cancels outstanding requests. Cancellation preserves the
 byte count of completed chunks. `NtCancelSynchronousIoFile` applies only
 to blocking input and synchronous pipe operations.
 
+Use an SDK with the same address width as the PE image for pending I/O.
+The PE32 adapter in the 64-bit SDK uses temporary status records and rejects
+asynchronous submission. Direct PE `NtReadFile` and `NtWriteFile` support
+event and completion port delivery. Use `ReadFileEx` and `WriteFileEx` for
+PE completion routines.
+
+## Family ALPC ports
+
+`NtAlpcCreatePort` creates a listener with an absolute, case-sensitive
+name. `NtAlpcConnectPort` and `NtConnectPort` wait for a server to receive
+the connection message and call `NtAlpcAcceptConnectPort`. Use the accepted
+communication handle for subsequent server calls. `NtAlpcDisconnectPort`
+disconnects the endpoint. Closing the last handle removes the grant.
+
+`NtAlpcSendWaitReceivePort` supports datagrams, synchronous requests and
+replies. Pass `ALPC_MSGFLG_SYNC_REQUEST` with send and receive buffers.
+Reply with `ALPC_MSGFLG_REPLY_MESSAGE` and the request ID. A short buffer
+returns `STATUS_BUFFER_TOO_SMALL` with the required length and preserves
+the queued message. A receive timeout leaves already sent data in transit.
+
+Each endpoint accepts up to 4096 data bytes per message, 32 queued messages
+and 32 outstanding reply IDs. Each process family owns its namespace.
+The broker supplies the sender process ID and passes the guest thread ID.
+The receiving SDK builds a local header. The service excludes security
+contexts, message attributes, handle transfer, section views and host
+port forwarding. The session `Windows\ApiPort` remains unavailable because
+the recorded CSR messages do not establish a valid response protocol.
+
 ## Native trace boundaries
 
 The December 17 sample contains nine workloads and seven short baselines.
@@ -98,12 +147,14 @@ engine-local transfers. Both SDK widths have the same counts.
 | --- | ---: | ---: | ---: | ---: |
 | `e4b192a` | 123 | 112 | 78 | 72 |
 | `a7a652d` | 155 | 147 | 99 | 95 |
+| `819c546` | 161 | 154 | 99 | 97 |
 
-The seven workload names without direct PE bindings are `NtCreateThreadEx`,
+At revision `819c546`, five workload names lack direct PE bindings.
+They are `NtCreateThreadEx`,
 `NtDeviceIoControlFile`, `NtQueryDirectoryFile`, `NtQueryDirectoryFileEx`,
-`NtQueryInformationByName`, `NtReadFile` and `NtWriteFile`. A binding
-can reject a parameter mode. For example, the two port APIs also have
-PE32 layout restrictions on the 64-bit SDK.
+and `NtQueryInformationByName`. The three names absent from the SDK archive
+are the engine transfers described below. These counts measure names.
+For example, PE32 port calls have layout restrictions on the 64-bit SDK.
 
 All 24 workload names absent from the original SDK also occur in the matched
 baselines. A native entry may come from Windows initialization. Check the PE
@@ -131,12 +182,12 @@ imports and guest tests separately before attributing a call to an application.
 | --- | --- |
 | `NtCreateFile` | Open a file or directory under a mount, including output creation, writable opens, truncation, and opens with delete access |
 | `NtOpenFile` | Open existing files and directories by guest path or relative to a directory listing handle with the same access and sharing rules |
-| `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
-| `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
+| `NtReadFile` | Synchronous or overlapped reads on files and named pipes. Standard input supports synchronous reads |
+| `NtWriteFile` | Overlapped writes on files and named pipes. Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
 | `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in normal or alertable mode |
-| `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
-| `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
+| `NtCancelIoFile` | Cancel pending requests from the calling thread for the specified open. Return success even if no request matches |
+| `NtCancelIoFileEx` | Cancel pending requests from any thread for the specified open and optional status block. Return `STATUS_NOT_FOUND` if no request matches |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
 | `NtUnlockFile` | Release one exact byte range on the same open object |
 | `NtClose` | Release a guest file, directory, standard stream, DOS device, process, thread, section, mutant, or pipe handle |
@@ -157,8 +208,7 @@ Open calls accept case-insensitive guest drive paths and the corresponding NT
 aliases derived from the [mount table](namespace.md). Win32 relative paths use
 the configured current directory. No drive letters or input/output prefixes
 are reserved. Mount selection and access checks happen in the broker.
-The synchronous file option and supported NT sharing and disposition modes
-remain as described below. Reparse traversal is rejected.
+Ordinary files accept synchronous and asynchronous opens. Directory operations remain synchronous. Reparse traversal is rejected.
 
 The `RootDirectory` field of `OBJECT_ATTRIBUTES` accepts a directory listing
 handle with a nonempty relative name. The original mount controls the child's
@@ -333,8 +383,7 @@ Directory handles, masks, cursor state, and supported record classes are detaile
 in [directory enumeration](directory-enumeration.md). Other information classes
 are rejected. Shared writable file mappings require a read-write file
 handle and a writable mount. See the [guest registry](registry.md) for key and value operations.
-Asynchronous file I/O is outside this implementation. Guest
-named mutexes and byte and message pipes follow the bounded contracts below.
+Guest named mutexes and byte and message pipes follow the bounded contracts below.
 
 ## Handle attributes
 
@@ -550,8 +599,9 @@ retain their message boundaries, including messages larger than the buffer.
 Peek reports the first message length and the queued message count.
 Pending transfers retain their connection generation. Disconnect cancels old
 operations before a later connection can use their buffered state.
-Overlapped pipe requests use the shared asynchronous I/O subsystem. Connections can
-cross workers within one process family. Pipe buffers reside in the broker.
+Overlapped pipe reads, writes and listen requests use the shared asynchronous
+I/O subsystem. Connections can cross workers within one process family.
+Pipe buffers reside in the broker.
 Blocking writes complete the requested byte count as readers free buffer space.
 Nonblocking buffered writes complete the request when it fits and report zero
 when buffer space is insufficient. Direct handoff from a nonblocking writer to
@@ -872,6 +922,19 @@ original implementations through the guest NT layer.
 
 ## Verification
 
+`tests/nt-compat.c` checks mixed waits, condition variables, timers,
+thread pool callbacks and ALPC request and reply messages. It also calls
+the PE adapters with a pending pipe read and write. The test checks the
+event, the original status block address in the IOCP packet and the
+arguments of the APC on the waiting thread.
+
+`tests/process-create.c` connects a child to its parent's ALPC listener.
+It checks the sender process ID, connection data, a datagram and a combined
+wait on an event and the child process. The test runs with all four
+combinations of 32-bit and 64-bit guests. `tests/objects.cpp` checks port
+isolation between families, connection refusal, reply IDs, queue limits
+and separate queue reservations for I/O and wait packets.
+
 `tests/file-operations.c` builds unchanged for native Windows and WASM. It checks
 wide and narrow file paths, size and metadata, seeks relative to the beginning/current position/EOF,
 negative seeks, explicit-offset transfers with completion records, short reads,
@@ -914,11 +977,11 @@ number of PAL operations needed.
 
 | Family | Current evidence | Gaps to check |
 | --- | --- | --- |
-| File and directory access | Native and WASM tests cover synchronous I/O, output creation and truncation, rename with optional replacement, deletion of files and empty directories by path, and synchronous copy with progress and cancellation. The broker suite also checks grant boundaries and rejects writable opens of existing hard-linked files | Asynchronous I/O, `ReplaceFile` backup and metadata merge semantics |
+| File and directory access | Native and WASM tests cover synchronous I/O, output creation and truncation, rename with optional replacement, deletion of files and empty directories by path, and synchronous copy with progress and cancellation. Guest tests cover overlapped file transfers, cancellation, I/O APCs and automatic IOCP posts. The broker suite also checks grant boundaries and rejects writable opens of existing hard-linked files | Directory change notification, `ReplaceFile` backup and metadata merge semantics |
 | File and volume metadata | Native and WASM tests cover sizes, file identity, combined handle information, stat and case sensitivity by handle and path, guest-visible names, alignment, compression details and stored size by path, filesystem attributes by handle and volume root, volume device information, drive type, volume capacity, and output attribute and timestamp updates. The directory suite checks DOS device queries and reopening a file by its NT path | Volume GUID paths and other metadata updates |
 | Startup and streams | Native and WASM tests cover wide, ANSI, and NT command-line queries, changing standard-handle bindings and redirecting through an ordinary file, explicit startup environment values, wide and ANSI environment variables, snapshots, expansion, exit status, and file access relative to the current directory. The WASM stream suite checks console modes, text I/O, input grants, event queue behavior, deadlines for blocked reads, and screen state queries through ConPTY | Console mode changes and screen-buffer updates |
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests also cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, concurrent allocation, shared locks, condition variables, mixed waits, APCs, thread pool callbacks and ALPC request and reply messages | Running-thread suspension, thread times and descriptions |
 | Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry APCs, access to other processes, networking, and GUI require review of their resource and authority models |
