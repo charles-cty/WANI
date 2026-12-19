@@ -503,7 +503,7 @@ static uint64_t pe_transfer(wani_pe_context* context, const uint64_t* a, BOOL wr
 {
     OVERLAPPED temporary, *overlapped = (void*)(uintptr_t)a[4];
     uint32_t* source = (void*)(uintptr_t)a[4];
-    if (overlapped && context->address_bits == 32) {
+    if (overlapped && sizeof(void*) == 8 && context->address_bits == 32) {
         temporary.Internal = source[0];
         temporary.InternalHigh = source[1];
         temporary.Offset = source[2];
@@ -514,11 +514,36 @@ static uint64_t pe_transfer(wani_pe_context* context, const uint64_t* a, BOOL wr
     const BOOL result = write
         ? WriteFile(pe_handle(context, a[0]), (const void*)(uintptr_t)a[1], (DWORD)a[2], (DWORD*)(uintptr_t)a[3], overlapped)
         : ReadFile(pe_handle(context, a[0]), (void*)(uintptr_t)a[1], (DWORD)a[2], (DWORD*)(uintptr_t)a[3], overlapped);
-    if (overlapped && context->address_bits == 32) {
+    if (overlapped && sizeof(void*) == 8 && context->address_bits == 32) {
         source[0] = (uint32_t)temporary.Internal;
         source[1] = (uint32_t)temporary.InternalHigh;
     }
     return result;
+}
+
+static uint64_t pe_overlapped_result(wani_pe_context* context, const uint64_t* args, BOOL extended)
+{
+    HANDLE file = pe_handle(context, args[0]);
+    OVERLAPPED* op = (void*)(uintptr_t)args[1];
+    DWORD* bytes = (void*)(uintptr_t)args[2];
+    if (context->address_bits == 64)
+        return extended ? GetOverlappedResultEx(file, op, bytes, args[3], args[4]) :
+            GetOverlappedResult(file, op, bytes, args[3]);
+
+    uint32_t* words = (void*)op;
+    DWORD timeout = extended ? args[3] : args[3] ? INFINITE : 0;
+    if (__atomic_load_n(words, __ATOMIC_ACQUIRE) == STATUS_PENDING && timeout) {
+        HANDLE event = words[4] ? pe_handle(context, words[4] & ~1u) : file;
+        DWORD wait = WaitForSingleObjectEx(event, timeout, extended && args[4]);
+        if (wait) {
+            if (wait != WAIT_FAILED) SetLastError(wait);
+            return FALSE;
+        }
+    }
+    NTSTATUS status = __atomic_load_n(words, __ATOMIC_ACQUIRE);
+    if (status == STATUS_PENDING) { SetLastError(ERROR_IO_INCOMPLETE); return FALSE; }
+    *bytes = words[1];
+    return set_ntstatus(status);
 }
 
 static uint64_t pe_create_file(wani_pe_context* context, const uint64_t* a, BOOL wide)
@@ -684,8 +709,12 @@ static uint64_t pe_wait_completion(wani_pe_context* c, const uint64_t* a, BOOL f
 
 static uint64_t pe_fs_control(wani_pe_context* c, const uint64_t* a)
 {
-    if (a[1] || a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
+    if (a[2]) return (uint32_t)STATUS_NOT_SUPPORTED;
     if (!a[4]) return (uint32_t)STATUS_ACCESS_VIOLATION;
+    if (c->address_bits == sizeof(void*) * 8)
+        return (uint32_t)NtFsControlFile(pe_handle(c, a[0]), (HANDLE)(uintptr_t)a[1], NULL, (void*)(uintptr_t)a[3],
+            (void*)(uintptr_t)a[4], a[5], (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
+    if (a[1]) return (uint32_t)STATUS_NOT_SUPPORTED;
     IO_STATUS_BLOCK io = {0};
     NTSTATUS status = NtFsControlFile(pe_handle(c, a[0]), NULL, NULL, NULL, &io, a[5],
         (void*)(uintptr_t)a[6], a[7], (void*)(uintptr_t)a[8], a[9]);
@@ -758,6 +787,11 @@ static void pe_restore_heap_width(BOOL* previous)
     wani_heap_address32(*previous);
 }
 
+static void restore_io_width(BOOL* previous)
+{
+    wani_pe32_io = *previous;
+}
+
 uint64_t wani_pe_abi(void)
 {
     return wani_pe_auto_abi();
@@ -767,6 +801,9 @@ uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* a
 {
     if (context->address_bits != 32 && context->address_bits != 64) return 1;
     __attribute__((cleanup(pe_restore_heap_width))) BOOL previous_heap_width = wani_heap_address32(context->address_bits == 32);
+    /* A width adapter can place an IOSB on the bridge stack. */
+    __attribute__((cleanup(restore_io_width))) BOOL previous_io = wani_pe32_io;
+    wani_pe32_io = context->address_bits == 32;
     const uint32_t domain = wani_pe_export_domain(id);
     if (domain >= WANI_CRT_DOMAIN_COUNT) return 1;
     const uint32_t previous = active_crt_domain;

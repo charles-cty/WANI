@@ -109,6 +109,8 @@ const Scratch = struct {
                 return @intFromPtr(&self.security);
             },
             'o' => {
+                if (@sizeOf(usize) == 4) return address;
+                if (comptime std.mem.eql(u8, entry.name, "PostQueuedCompletionStatus")) return address;
                 self.overlapped = std.mem.zeroes(c.OVERLAPPED);
                 self.overlapped.Internal = read32(address, 0);
                 self.overlapped.InternalHigh = read32(address, 4);
@@ -176,7 +178,7 @@ const Scratch = struct {
 
     fn commit(self: *Scratch, comptime plan: u8, address: u64) void {
         if (address == 0) return;
-        if (plan == 'o') {
+        if (plan == 'o' and @sizeOf(usize) == 8) {
             write32(address, 0, self.overlapped.Internal);
             write32(address, 4, self.overlapped.InternalHigh);
         }
@@ -273,6 +275,7 @@ fn invoke(comptime entry: Entry, bits: u32, arguments: [*]const u64, count: u32,
         }
     };
     if (convert) inline for (info.params, 0..) |_, index| {
+        if (comptime std.mem.eql(u8, entry.name, "PostQueuedCompletionStatus")) continue;
         if (succeeded or (entry.plans[index] != 'a' and entry.plans[index] != 'k')) scratch[index].commit(entry.plans[index], arguments[index]);
     };
     if (bits == 32 and comptime std.mem.eql(u8, entry.result, "pointer")) {

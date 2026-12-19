@@ -90,6 +90,7 @@ NTSTATUS wani_registry_handle(HANDLE handle, uint32_t* id, ACCESS_MASK* access);
 NTSTATUS wani_registry_close(uint32_t id);
 NTSTATUS wani_pipe_close(uint32_t id);
 void wani_pipe_cancel(uint32_t id);
+extern _Thread_local BOOL wani_pe32_io;
 BOOL wani_io_cancelled(void);
 NTSTATUS wani_pipe_transfer(uint32_t id, BOOL writing, void* buffer, ULONG bytes, ULONG_PTR* actual);
 NTSTATUS wani_pipe_control(uint32_t id, ULONG code, void* output, ULONG bytes, ULONG_PTR* actual);

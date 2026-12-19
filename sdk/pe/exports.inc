@@ -172,3 +172,5 @@ WANI_PE_EXPORT(__stdio_common_vsprintf_s, u32, sdk, (u64, pointer, size, pointer
 WANI_PE_EXPORT(__stdio_common_vswprintf_s, u32, sdk, (u64, pointer, size, pointer, pointer, pointer), wani_pe_vsprintf(c, a, TRUE, TRUE))
 WANI_PE_EXPORT(__stdio_common_vsprintf, u32, sdk, (u64, pointer, size, pointer, pointer, pointer), wani_pe_vsprintf(c, a, FALSE, FALSE))
 WANI_PE_EXPORT(__stdio_common_vswprintf, u32, sdk, (u64, pointer, size, pointer, pointer, pointer), wani_pe_vsprintf(c, a, TRUE, FALSE))
+WANI_PE_EXPORT(GetOverlappedResult, u32, sdk, (handle, pointer, pointer, u32), pe_overlapped_result(c, a, FALSE))
+WANI_PE_EXPORT(GetOverlappedResultEx, u32, sdk, (handle, pointer, pointer, u32, u32), pe_overlapped_result(c, a, TRUE))
