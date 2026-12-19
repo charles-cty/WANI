@@ -12,6 +12,9 @@ extern "C" {
 NTSTATUS WINAPI NtQuerySecurityAttributesToken(HANDLE, const UNICODE_STRING*, ULONG, void*, ULONG, ULONG*);
 NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG, ULONG*, void*);
 NTSTATUS WINAPI NtIsUILanguageComitted(void);
+NTSTATUS WINAPI NtApphelpCacheControl(ULONG, void*);
+NTSTATUS WINAPI NtManageHotPatch(ULONG, void*, ULONG, ULONG*);
+NTSTATUS WINAPI NtManagePartition(HANDLE, HANDLE, ULONG, void*, ULONG);
 
 typedef struct _WANI_WNF_STATE_NAME {
     ULONG Data[2];

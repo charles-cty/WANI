@@ -6,6 +6,10 @@
     "unexpected": "cdecl"
   },
   "execution_exports": {
+    "NtApphelpCacheControl": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
     "NtCreateWnfStateName": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
@@ -19,6 +23,14 @@
       "libraries": ["ntdll.dll"]
     },
     "NtIsUILanguageComitted": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtManageHotPatch": {
+      "convention": "stdcall",
+      "libraries": ["ntdll.dll"]
+    },
+    "NtManagePartition": {
       "convention": "stdcall",
       "libraries": ["ntdll.dll"]
     },
@@ -86,6 +98,8 @@
     "NtGetNlsSectionPtr": "The mapped view must fit the caller's address width.",
     "NtInitializeNlsFiles": "The mapped view must fit the caller's address width.",
     "NtQueryVolumeInformationFile": "FS_INFORMATION_CLASS selects the output layout.",
+    "NtManageHotPatch": "The operation selects the hotpatch record layout.",
+    "NtManagePartition": "The operation selects the partition record layout.",
     "GetTokenInformation": "TOKEN_INFORMATION_CLASS selects the output layout."
   }
 }
