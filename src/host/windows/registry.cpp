@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: Apache-2.0
+#define WIN32_NO_STATUS
+#include "host/registry.hpp"
+#include "handle.hpp"
+#include <winternl.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <cstring>
+#include <objbase.h>
+#include <algorithm>
+#include <array>
+#include <mutex>
+#include <unordered_map>
+#include <stdexcept>
+#include <string_view>
+
+extern "C" {
+__declspec(dllimport) NTSTATUS NTAPI NtLoadKeyEx(POBJECT_ATTRIBUTES, POBJECT_ATTRIBUTES,
+    ULONG, HANDLE, HANDLE, ACCESS_MASK, PHANDLE, PIO_STATUS_BLOCK);
+__declspec(dllimport) NTSTATUS NTAPI NtOpenKeyEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtCreateKey(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
+    ULONG, PUNICODE_STRING, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtQueryKey(HANDLE, ULONG, PVOID, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtEnumerateKey(HANDLE, ULONG, ULONG, PVOID, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtQueryValueKey(HANDLE, PUNICODE_STRING, ULONG, PVOID, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtEnumerateValueKey(HANDLE, ULONG, ULONG, PVOID, ULONG, PULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtSetValueKey(HANDLE, PUNICODE_STRING, ULONG, ULONG, const void*, ULONG);
+__declspec(dllimport) NTSTATUS NTAPI NtDeleteKey(HANDLE);
+__declspec(dllimport) NTSTATUS NTAPI NtDeleteValueKey(HANDLE, PUNICODE_STRING);
+__declspec(dllimport) NTSTATUS NTAPI NtFlushKey(HANDLE);
+__declspec(dllimport) BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR, PUNICODE_STRING, PWSTR*, void*);
+}
+
+namespace {
+using wani::UniqueHandle;
+constexpr ACCESS_MASK native_access = KEY_READ | KEY_WRITE | DELETE;
+constexpr ACCESS_MASK allowed_access = KEY_ALL_ACCESS;
+constexpr ULONG dont_reparse = 0x1000;
+constexpr wchar_t user_key[] = L"User\\" WANI_REGISTRY_USER_SID;
+constexpr const wchar_t* root_paths[] = {
+    L"Machine", L"User", user_key, L"Machine\\Software\\Classes",
+    L"Machine\\System\\CurrentControlSet\\Hardware Profiles\\Current"
+};
+
+struct NativeError { NTSTATUS status; };
+void require(NTSTATUS status)
+{
+    if (status < 0) throw NativeError{status};
+}
+
+UNICODE_STRING counted(std::wstring_view name)
+{
+    const auto bytes = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+    return {bytes, bytes, const_cast<wchar_t*>(name.data())};
+}
+
+UniqueHandle open_path(HANDLE root, std::wstring_view path, ACCESS_MASK access, bool create,
+    ULONG options, ULONG& disposition)
+{
+    UniqueHandle current;
+    for (;;) {
+        const auto separator = path.find(L'\\');
+        const auto component = path.substr(0, separator);
+        const bool last = separator == path.npos;
+        auto name = counted(component);
+        OBJECT_ATTRIBUTES attributes{};
+        InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE | dont_reparse, root, nullptr);
+        HANDLE opened = nullptr;
+        const auto rights = last ? access : KEY_ENUMERATE_SUB_KEYS | (create ? KEY_CREATE_SUB_KEY : 0);
+        if (create && !component.empty()) {
+            require(NtCreateKey(&opened, rights, &attributes, 0, nullptr, last ? options : 0, &disposition));
+        } else {
+            require(NtOpenKeyEx(&opened, rights, &attributes, 0));
+            disposition = REG_OPENED_EXISTING_KEY;
+        }
+        current.reset(opened);
+        if (last) return current;
+        root = current.get();
+        path.remove_prefix(separator + 1);
+    }
+}
+
+bool valid_path(std::wstring_view name)
+{
+    if (name.empty()) return true;
+    if (name.front() == L'\\' || name.back() == L'\\' || name.find(L"\\\\") != name.npos) return false;
+    return true;
+}
+
+ACCESS_MASK map_access(ACCESS_MASK access)
+{
+    GENERIC_MAPPING mapping{KEY_READ, KEY_WRITE, KEY_EXECUTE, allowed_access};
+    MapGenericMask(&access, &mapping);
+    return access;
+}
+
+std::wstring unique_name()
+{
+    GUID id{};
+    if (CoCreateGuid(&id) != S_OK) throw std::runtime_error("Cannot create registry hive name");
+    wchar_t name[40];
+    if (!StringFromGUID2(id, name, 40)) throw std::runtime_error("Cannot format registry hive name");
+    return name;
+}
+}
+
+namespace wani::host {
+struct RegistryHive::State {
+    explicit State(std::filesystem::path path, std::uint64_t write_budget)
+        : path(std::move(path)), write_budget(write_budget) {}
+    ~State();
+    void initialize();
+    bool charge(std::uint32_t bytes);
+    std::filesystem::path path, temporary;
+    std::wstring native_name;
+    UniqueHandle hive;
+    std::array<UniqueHandle, WANI_REGISTRY_ROOTS> roots;
+    std::mutex mutex;
+    std::uint64_t write_budget;
+};
+
+struct RegistrySession::State {
+    struct Key {
+        UniqueHandle handle;
+        ACCESS_MASK access;
+    };
+    struct Override {
+        std::shared_ptr<Key> key;
+        ACCESS_MASK access = 0;
+    };
+    explicit State(RegistryHive::State& hive) : hive(hive) {}
+    RegistryHive::State& hive;
+    std::unordered_map<std::uint32_t, std::shared_ptr<Key>> keys;
+    std::array<Override, WANI_REGISTRY_ROOTS> overrides;
+    std::uint32_t override_count = 0;
+    std::uint32_t next_key = WANI_REGISTRY_FIRST_KEY;
+};
+
+RegistryHive::RegistryHive(std::filesystem::path path, std::uint64_t write_budget)
+    : state_(std::make_unique<State>(std::move(path), write_budget)) {}
+RegistryHive::~RegistryHive() = default;
+
+RegistrySession::RegistrySession(RegistryHive& hive) : state_(std::make_unique<State>(*hive.state_)) {}
+RegistrySession::~RegistrySession() = default;
+
+std::uint32_t RegistrySession::size() const noexcept
+{
+    return static_cast<std::uint32_t>(state_->keys.size()) + state_->override_count;
+}
+
+RegistryHive::State::~State()
+{
+    for (auto& root : roots) root.reset();
+    hive.reset();
+    if (!temporary.empty()) {
+        std::error_code ignored;
+        std::filesystem::remove_all(temporary, ignored);
+    }
+}
+
+void RegistryHive::State::initialize()
+{
+    if (hive) return;
+    const auto unique = unique_name();
+    if (path.empty()) {
+        auto directory = std::filesystem::temp_directory_path() / (L"wani-registry-" + unique);
+        if (!std::filesystem::create_directory(directory)) throw std::runtime_error("Cannot create registry directory");
+        temporary = std::move(directory);
+        path = temporary / L"registry.hiv";
+    }
+    native_name = L"\\Registry\\A\\" + unique;
+    UNICODE_STRING source{};
+    if (!RtlDosPathNameToNtPathName_U(path.c_str(), &source, nullptr, nullptr))
+        throw NativeError{STATUS_OBJECT_PATH_SYNTAX_BAD};
+    auto target = counted(native_name);
+    OBJECT_ATTRIBUTES from{}, to{};
+    InitializeObjectAttributes(&from, &source, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
+    InitializeObjectAttributes(&to, &target, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
+    HANDLE raw = nullptr;
+    IO_STATUS_BLOCK io{};
+    const auto status = NtLoadKeyEx(&to, &from, REG_APP_HIVE | REG_PROCESS_PRIVATE, nullptr,
+        nullptr, KEY_READ | KEY_WRITE, &raw, &io);
+    RtlFreeUnicodeString(&source);
+    require(status);
+    UniqueHandle loaded(raw);
+    decltype(roots) opened;
+    for (std::size_t index = 0; index < opened.size(); ++index) {
+        ULONG disposition = 0;
+        opened[index] = open_path(loaded.get(), root_paths[index], KEY_READ | KEY_WRITE, true, 0, disposition);
+    }
+    roots = std::move(opened);
+    hive = std::move(loaded);
+}
+
+bool RegistryHive::State::charge(std::uint32_t bytes)
+{
+    if (bytes > write_budget) return false;
+    write_budget -= bytes;
+    return true;
+}
+
+FileResult RegistrySession::request(const void* input, std::uint32_t bytes, void* output,
+    std::uint32_t capacity, std::uint32_t limit, std::uint32_t& transmitted)
+{
+    auto& [hive, keys, overrides, override_count, next_key] = *state_;
+    transmitted = sizeof(wani_registry_result);
+    wani_registry_result result{};
+    auto finish = [&](NTSTATUS status, ULONG required = 0, ULONG used = 0) {
+        if (required) result.value = required;
+        std::memcpy(output, &result, sizeof(result));
+        transmitted += used;
+        return FileResult{static_cast<std::uint32_t>(status)};
+    };
+    if (bytes < sizeof(wani_registry_request) || capacity > WANI_MAX_TRANSFER_BYTES - sizeof(result))
+        return finish(STATUS_INVALID_PARAMETER);
+    wani_registry_request request;
+    std::memcpy(&request, input, sizeof(request));
+    if ((request.name_bytes & 1) || request.name_bytes > WANI_REGISTRY_MAX_NAME_BYTES ||
+        request.name_bytes > bytes - sizeof(request) || request.data_bytes != bytes - sizeof(request) - request.name_bytes)
+        return finish(STATUS_INVALID_PARAMETER);
+    const auto name_data = static_cast<const unsigned char*>(input) + sizeof(request);
+    std::wstring name(request.name_bytes / sizeof(wchar_t), L'\0');
+    std::memcpy(name.data(), name_data, request.name_bytes);
+    if (name.find(L'\0') != name.npos) return finish(STATUS_INVALID_PARAMETER);
+    const auto operation = request.operation;
+    const bool open = operation == WANI_REGISTRY_OPEN || operation == WANI_REGISTRY_CREATE;
+    const bool create = operation == WANI_REGISTRY_CREATE;
+    const bool has_name = open || operation == WANI_REGISTRY_QUERY_VALUE ||
+        operation == WANI_REGISTRY_SET_VALUE || operation == WANI_REGISTRY_DELETE_VALUE;
+    if ((!has_name && request.name_bytes) || (operation != WANI_REGISTRY_SET_VALUE && request.data_bytes))
+        return finish(STATUS_INVALID_PARAMETER);
+    if (operation == WANI_REGISTRY_CLOSE)
+        return finish(keys.erase(request.key) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE);
+    if (operation == WANI_REGISTRY_OVERRIDE) {
+        if (request.key <= WANI_REGISTRY_WIN_ROOT || request.key > WANI_REGISTRY_WIN_ROOT + WANI_REGISTRY_ROOTS)
+            return finish(STATUS_INVALID_HANDLE);
+        auto& slot = overrides[request.key - WANI_REGISTRY_WIN_ROOT - 1];
+        if (!request.argument) {
+            if (slot.key) --override_count;
+            slot = {};
+            return finish(STATUS_SUCCESS);
+        }
+        const auto key = keys.find(request.argument);
+        if (key == keys.end()) return finish(STATUS_INVALID_HANDLE);
+        if (!slot.key && size() >= limit) return finish(STATUS_QUOTA_EXCEEDED);
+        if (request.extra & ~key->second->access) return finish(STATUS_ACCESS_DENIED);
+        if (!slot.key) ++override_count;
+        slot = {key->second, request.extra};
+        return finish(STATUS_SUCCESS);
+    }
+
+    try {
+        std::lock_guard lock(hive.mutex);
+        hive.initialize();
+        auto id = request.key;
+        std::shared_ptr<State::Key> grant;
+        ACCESS_MASK override_access = allowed_access;
+        if (id > WANI_REGISTRY_WIN_ROOT && id <= WANI_REGISTRY_WIN_ROOT + WANI_REGISTRY_ROOTS) {
+            id -= WANI_REGISTRY_WIN_ROOT;
+            const auto& override = overrides[id - 1];
+            grant = override.key;
+            if (grant) override_access = override.access;
+        }
+        const bool logical_root = id && id <= WANI_REGISTRY_ROOTS && !grant;
+        if (!logical_root && !grant) {
+            const auto key = keys.find(id);
+            if (key == keys.end()) return finish(STATUS_INVALID_HANDLE);
+            grant = key->second;
+        }
+        HANDLE handle = logical_root ? hive.roots[id - 1].get() : grant->handle.get();
+        const auto access = logical_root ? allowed_access : grant->access & override_access;
+        if (open) {
+            const auto desired = map_access(request.argument);
+            if (!valid_path(name) || (request.extra & ~REG_OPTION_VOLATILE) || (!create && request.extra))
+                return finish(STATUS_INVALID_PARAMETER);
+            if (desired & ~(allowed_access | KEY_WOW64_32KEY | KEY_WOW64_64KEY))
+                return finish(STATUS_ACCESS_DENIED);
+            if ((desired & (KEY_WOW64_32KEY | KEY_WOW64_64KEY)) == (KEY_WOW64_32KEY | KEY_WOW64_64KEY))
+                return finish(STATUS_INVALID_PARAMETER);
+            const auto rights = desired & allowed_access;
+            const auto child_access = !name.empty() && (access & KEY_CREATE_SUB_KEY) ? access | DELETE : access;
+            if ((rights & ~child_access) || (create && !(access & KEY_CREATE_SUB_KEY)))
+                return finish(STATUS_ACCESS_DENIED);
+            if (size() >= limit || next_key == UINT32_MAX) return finish(STATUS_QUOTA_EXCEEDED);
+            if (create && !hive.charge(bytes)) return finish(STATUS_QUOTA_EXCEEDED);
+            auto key = std::make_shared<State::Key>();
+            auto entry = keys.emplace(next_key, key);
+            try {
+                ULONG disposition = 0;
+                key->handle = open_path(handle, name, rights & native_access, create, request.extra, disposition);
+                result.disposition = disposition;
+            } catch (...) {
+                keys.erase(entry.first);
+                throw;
+            }
+            key->access = rights;
+            result.value = next_key++;
+            return finish(STATUS_SUCCESS);
+        }
+
+        auto value_name = counted(name);
+        auto* data = static_cast<unsigned char*>(output) + sizeof(result);
+        ULONG required = 0;
+        NTSTATUS status = STATUS_INVALID_PARAMETER;
+        switch (operation) {
+        case WANI_REGISTRY_QUERY_KEY:
+            if (request.argument > 3) break;
+            if (request.argument == 3) {
+                // Replace the name of the private hive with the guest root.
+                alignas(std::uint64_t) unsigned char native[WANI_MAX_TRANSFER_BYTES];
+                status = NtQueryKey(handle, 3, native, sizeof(native), &required);
+                if (status) break;
+                std::wstring_view path(reinterpret_cast<const wchar_t*>(native + sizeof(ULONG)),
+                    (required - sizeof(ULONG)) / sizeof(wchar_t));
+                const auto prefix_units = static_cast<int>(hive.native_name.size());
+                if (path.size() <= hive.native_name.size() || path[hive.native_name.size()] != L'\\' ||
+                    CompareStringOrdinal(path.data(), prefix_units, hive.native_name.data(), prefix_units, TRUE) != CSTR_EQUAL)
+                    return finish(STATUS_ACCESS_DENIED);
+                path.remove_prefix(hive.native_name.size());
+                constexpr std::wstring_view prefix = L"\\Registry";
+                const auto name_bytes = static_cast<ULONG>((prefix.size() + path.size()) * sizeof(wchar_t));
+                required = sizeof(ULONG) + name_bytes;
+                if (capacity < sizeof(ULONG)) return finish(STATUS_BUFFER_TOO_SMALL, required);
+                const auto used = (std::min<ULONG>)(capacity, required);
+                const auto prefix_bytes = (std::min<std::size_t>)(used - sizeof(ULONG), prefix.size() * sizeof(wchar_t));
+                std::memcpy(data, &name_bytes, sizeof(name_bytes));
+                std::memcpy(data + sizeof(ULONG), prefix.data(), prefix_bytes);
+                std::memcpy(data + sizeof(ULONG) + prefix_bytes, path.data(), used - sizeof(ULONG) - prefix_bytes);
+                return finish(used == required ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW, required, used);
+            }
+            if (!(access & KEY_QUERY_VALUE)) return finish(STATUS_ACCESS_DENIED);
+            status = NtQueryKey(handle, request.argument, data, capacity, &required);
+            break;
+        case WANI_REGISTRY_ENUM_KEY:
+            if (!(access & KEY_ENUMERATE_SUB_KEYS)) return finish(STATUS_ACCESS_DENIED);
+            if (request.argument <= 2)
+                status = NtEnumerateKey(handle, request.extra, request.argument, data, capacity, &required);
+            break;
+        case WANI_REGISTRY_QUERY_VALUE:
+        case WANI_REGISTRY_ENUM_VALUE:
+            if (!(access & KEY_QUERY_VALUE)) return finish(STATUS_ACCESS_DENIED);
+            if (request.argument > 4) break;
+            status = operation == WANI_REGISTRY_QUERY_VALUE
+                ? NtQueryValueKey(handle, &value_name, request.argument, data, capacity, &required)
+                : NtEnumerateValueKey(handle, request.extra, request.argument, data, capacity, &required);
+            break;
+        case WANI_REGISTRY_SET_VALUE:
+            if (!(access & KEY_SET_VALUE)) return finish(STATUS_ACCESS_DENIED);
+            if (request.argument == REG_LINK) return finish(STATUS_NOT_SUPPORTED);
+            if (!hive.charge(bytes)) return finish(STATUS_QUOTA_EXCEEDED);
+            return finish(NtSetValueKey(handle, &value_name, 0, request.argument,
+                name_data + request.name_bytes, request.data_bytes));
+        case WANI_REGISTRY_DELETE_KEY: {
+            if (logical_root || !(access & DELETE)) return finish(STATUS_ACCESS_DENIED);
+            // Protect system roots even when opened through another root.
+            alignas(std::uint64_t) unsigned char native[WANI_MAX_TRANSFER_BYTES];
+            require(NtQueryKey(handle, 3, native, sizeof(native), &required));
+            const auto* text = reinterpret_cast<const wchar_t*>(native + sizeof(ULONG));
+            const auto units = static_cast<int>((required - sizeof(ULONG)) / sizeof(wchar_t));
+            for (const auto* root_path : root_paths) {
+                const auto full = hive.native_name + L"\\" + root_path;
+                if (CompareStringOrdinal(text, units, full.data(), static_cast<int>(full.size()), TRUE) == CSTR_EQUAL)
+                    return finish(STATUS_ACCESS_DENIED);
+            }
+            return finish(NtDeleteKey(handle));
+        }
+        case WANI_REGISTRY_DELETE_VALUE:
+            if (!(access & KEY_SET_VALUE)) return finish(STATUS_ACCESS_DENIED);
+            return finish(NtDeleteValueKey(handle, &value_name));
+        case WANI_REGISTRY_FLUSH:
+            return finish(NtFlushKey(handle));
+        default:
+            break;
+        }
+        if (status == STATUS_BUFFER_TOO_SMALL) return finish(status, required);
+        if (status == STATUS_BUFFER_OVERFLOW) return finish(status, required, capacity);
+        if (!status && required <= capacity) return finish(status, required, required);
+        return finish(status ? status : STATUS_UNSUCCESSFUL);
+    } catch (const NativeError& error) {
+        return finish(error.status);
+    } catch (const std::bad_alloc&) {
+        return finish(STATUS_NO_MEMORY);
+    } catch (const std::filesystem::filesystem_error&) {
+        return finish(STATUS_ACCESS_DENIED);
+    }
+}
+}

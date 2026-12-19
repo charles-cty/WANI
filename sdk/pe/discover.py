@@ -212,6 +212,7 @@ def exports(wine, symbols, execution_conventions=None, implementation_targets=No
     modules = [
         "kernel32",
         "kernelbase",
+        "advapi32",
         "ntdll",
         "ucrtbase",
         "msvcrt",
@@ -452,6 +453,19 @@ def main():
         ]
         kinds = [declarations[64].parameter(p)[0] for p in parameters]
         plans = [declarations[64].parameter(p)[1] for p in parameters]
+        if name.startswith("Reg"):
+            plans = ["registry_handle_out" if parameter in {"PHKEY", "HKEY *"}
+                     else plan for parameter, plan in zip(parameters, plans)]
+        if name in {"NtOpenKey", "NtOpenKeyEx", "NtCreateKey", "NtQueryValueKey",
+                    "NtSetValueKey", "NtDeleteValueKey"}:
+            layouts = {"struct _OBJECT_ATTRIBUTES": "registry_attributes",
+                       "struct _UNICODE_STRING": "registry_unicode"}
+            declarations64 = declarations[64]
+            for index, parameter in enumerate(parameters):
+                spelling = declarations64.resolve(parameter)
+                if spelling.endswith("*"):
+                    pointee = declarations64.resolve(spelling[:-1].strip())
+                    plans[index] = layouts.get(pointee, plans[index])
         reason = None
         if name in policy["execution"]:
             reason = policy["execution"][name]
@@ -495,6 +509,8 @@ def main():
             if return_spelling in {"BOOL", "BOOLEAN"}
             else "n"
             if return_spelling == "NTSTATUS"
+            else "e"
+            if name.startswith("Reg") and return_spelling == "LSTATUS"
             else "v"
         )
         if result == "pointer":
@@ -678,6 +694,9 @@ def main():
                 "word_input": "v",
                 "handle_word": "a",
                 "handle_word_input": "A",
+                "registry_handle_out": "k",
+                "registry_attributes": "O",
+                "registry_unicode": "U",
             }[p]
             for p in entry["plans"]
         )

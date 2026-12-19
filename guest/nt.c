@@ -63,7 +63,8 @@ struct GuestStream {
     uint32_t slot;
 };
 static GuestHandle handles[4096];
-static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE;
+/* Reserve the Win32 predefined HKEY values. */
+static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE + 0x100;
 static RTL_CRITICAL_SECTION handles_lock = {.LockCount = -1};
 static RTL_CRITICAL_SECTION directory_lock = {.LockCount = -1};
 static WaniMutex standard_input_lock;
@@ -1571,6 +1572,18 @@ NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required
     return STATUS_SUCCESS;
 }
 
+NTSTATUS wani_registry_handle(HANDLE handle, uint32_t* id, ACCESS_MASK* access)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    const unsigned slot = find_handle(handle);
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &handles[slot];
+    if (!entry->object || entry->object->type != WANI_OBJECT_REGISTRY) return STATUS_OBJECT_TYPE_MISMATCH;
+    *id = entry->object->id;
+    *access = entry->access;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
     initialize_namespace();
@@ -2123,6 +2136,9 @@ NTSTATUS WINAPI NtSetInformationObject(HANDLE handle, OBJECT_INFORMATION_CLASS k
     if (!data) return STATUS_ACCESS_VIOLATION;
     OBJECT_HANDLE_FLAG_INFORMATION value;
     memcpy(&value, data, sizeof(value));
+    const unsigned slot = find_handle(handle);
+    if (value.Inherit && slot < ARRAYSIZE(handles) && handles[slot].object &&
+        handles[slot].object->type == WANI_OBJECT_REGISTRY) return STATUS_NOT_SUPPORTED;
     flags->Inherit = value.Inherit != 0;
     flags->ProtectFromClose = value.ProtectFromClose != 0;
     return STATUS_SUCCESS;
@@ -2178,6 +2194,8 @@ static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCE
     OBJECT_HANDLE_FLAG_INFORMATION flags = {
         (attributes & OBJ_INHERIT) != 0, (attributes & OBJ_PROTECT_CLOSE) != 0};
     if (options & DUPLICATE_SAME_ATTRIBUTES) flags = source->flags;
+    if (flags.Inherit && source->object && source->object->type == WANI_OBJECT_REGISTRY)
+        return STATUS_NOT_SUPPORTED;
     if (source->stream) {
         uint32_t id;
         const NTSTATUS status = (NTSTATUS)wani_io_duplicate(source->id, &id);
@@ -2452,6 +2470,7 @@ static void release_object(GuestObject* object)
     switch (object->type) {
     case WANI_OBJECT_SECTION: status = wani_section_close(object->id); break;
     case WANI_OBJECT_THREAD: status = wani_thread_close(object->id); break;
+    case WANI_OBJECT_REGISTRY: status = wani_registry_close(object->id); break;
     case WANI_OBJECT_PIPE: status = wani_pipe_close(object->id); break;
     case WANI_OBJECT_DEBUG: status = wani_debug_close(object->id); break;
     case WANI_OBJECT_CHILD_PROCESS:

@@ -537,8 +537,8 @@ FileResult File::volume_sectors(wani_volume_sectors& result) const
 FileResult File::normalized_name(const File& grant, std::string_view prefix, void* buffer, std::uint32_t capacity) const
 {
     struct Name { ULONG bytes; WCHAR text[32767]; };
-    constexpr auto normalized = static_cast<FILE_INFORMATION_CLASS>(48);
     const auto query_name = [](HANDLE handle, Name& target, std::wstring_view& name) -> std::uint32_t {
+        constexpr auto normalized = static_cast<FILE_INFORMATION_CLASS>(48);
         IO_STATUS_BLOCK io{};
         const auto status = NtQueryInformationFile(handle, &io, &target, sizeof(target), normalized);
         if (static_cast<std::uint32_t>(status) == WANI_STATUS_BUFFER_OVERFLOW) return WANI_STATUS_NAME_TOO_LONG;

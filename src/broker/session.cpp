@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "session.hpp"
+#include "host/registry.hpp"
 #include "files.hpp"
 #include "children.hpp"
 #include "host/process.hpp"
@@ -42,6 +43,7 @@ int run(const std::filesystem::path& module,
     host::RunMetrics metrics;
     const auto compiled = prepare_module(module, config.aot, metrics, config.timeout_ms);
     Limits family = config;
+    family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
         config.write_bytes, config.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);
     family.process = family.processes->root();
@@ -81,6 +83,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     auto& files = *inherited_files;
     if (!inherited_objects) inherited_objects = std::make_unique<ObjectSession>(config.processes->objects(), config.process->id, config.handles);
     auto& objects = *inherited_objects;
+    host::RegistrySession registry(*config.registry);
     Children children(config, compiled.creates_processes, files, objects);
     const auto cwd = guest_path(config.current_directory);
     std::string namespace_data = cwd;
@@ -121,9 +124,17 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
         wani::FileResult result{};
         std::uint32_t payload_size = 0;
-        files.handle_limit(config.handles - static_cast<std::uint32_t>(objects.size()));
-        objects.handle_limit(config.handles - static_cast<std::uint32_t>(files.size()));
+        const auto registry_limit = config.handles - static_cast<std::uint32_t>(files.size() + objects.size());
+        files.handle_limit(config.handles - registry.size() - static_cast<std::uint32_t>(objects.size()));
+        objects.handle_limit(config.handles - registry.size() - static_cast<std::uint32_t>(files.size()));
         switch (request.operation) {
+        case wani::Operation::registry_service: {
+            alignas(std::uint64_t) unsigned char output[WANI_MAX_TRANSFER_BYTES]{};
+            result = registry.request(payload.data(), request.length, output,
+                static_cast<std::uint32_t>(request.offset), registry_limit, payload_size);
+            memcpy(payload.data(), output, payload_size);
+            break;
+        }
         case wani::Operation::pipe_service: {
             unsigned char output[WANI_MAX_TRANSFER_BYTES]{};
             wani_pipe_result state;

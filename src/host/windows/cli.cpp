@@ -105,7 +105,7 @@ int wmain(int argc, wchar_t** argv)
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH\n"
-            "         --translator PATH --translation-model PATH --translation-cache PATH\n";
+            "         --translator PATH --translation-model PATH --translation-cache PATH --registry-hive PATH\n";
         return 2;
     }
     try {
@@ -160,6 +160,7 @@ int wmain(int argc, wchar_t** argv)
             else if (name == L"--handles") limits.handles = static_cast<std::uint32_t>(positive_integer(value, 4096));
             else if (name == L"--workers") limits.workers = static_cast<std::uint32_t>(positive_integer(value, 64));
             else if (name == L"--host-memory-mib") limits.host_memory_bytes = positive_integer(value, 65536) * 1024 * 1024;
+            else if (name == L"--registry-hive") limits.registry_path = std::filesystem::absolute(value);
             else if (name == L"--process-report") limits.process_report = std::filesystem::absolute(value);
             else if (name == L"--write-mib") limits.write_bytes = positive_integer(value, 4096) * 1024 * 1024;
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));

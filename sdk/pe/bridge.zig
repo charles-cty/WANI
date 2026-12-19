@@ -91,6 +91,9 @@ fn write32(address: u64, offset: usize, value: u64) void {
 
 const Scratch = struct {
     security: c.SECURITY_ATTRIBUTES = undefined,
+    registry_attributes: c.OBJECT_ATTRIBUTES = undefined,
+    registry_unicode: c.UNICODE_STRING = undefined,
+    registry_handle: usize = 0,
     overlapped: c.OVERLAPPED = undefined,
     words: ?[*]usize = null,
     length: usize = 0,
@@ -115,6 +118,27 @@ const Scratch = struct {
                 self.overlapped.hEvent = scalar(c.HANDLE, read32(address, 16), true, 32);
                 return @intFromPtr(&self.overlapped);
             },
+            'k' => return @intFromPtr(&self.registry_handle),
+            'O' => {
+                if (@sizeOf(usize) == 4) return address;
+                if (read32(address, 0) != 24) return error.InvalidRegistryAttributes;
+                const name = read32(address, 8);
+                if (name != 0) self.registry_unicode = read_unicode(name);
+                self.registry_attributes = .{
+                    .Length = @sizeOf(c.OBJECT_ATTRIBUTES),
+                    .RootDirectory = scalar(c.HANDLE, read32(address, 4), true, 32),
+                    .ObjectName = if (name != 0) &self.registry_unicode else null,
+                    .Attributes = read32(address, 12),
+                    .SecurityDescriptor = @ptrFromInt(read32(address, 16)),
+                    .SecurityQualityOfService = @ptrFromInt(read32(address, 20)),
+                };
+                return @intFromPtr(&self.registry_attributes);
+            },
+            'U' => {
+                if (@sizeOf(usize) == 4) return address;
+                self.registry_unicode = read_unicode(address);
+                return @intFromPtr(&self.registry_unicode);
+            },
             'w', 'v', 'a', 'A' => {
                 const array = comptime std.mem.eql(u8, entry.name, "WaitForMultipleObjects") or
                     std.mem.eql(u8, entry.name, "WaitForMultipleObjectsEx") or
@@ -135,18 +159,35 @@ const Scratch = struct {
         }
     }
 
+    fn read_unicode(address: u64) c.UNICODE_STRING {
+        const lengths = read32(address, 0);
+        return .{ .Length = @truncate(lengths), .MaximumLength = @truncate(lengths >> 16),
+            .Buffer = @ptrFromInt(read32(address, 4)) };
+    }
+
     fn commit(self: *Scratch, comptime plan: u8, address: u64) void {
         if (address == 0) return;
         if (plan == 'o') {
             write32(address, 0, self.overlapped.Internal);
             write32(address, 4, self.overlapped.InternalHigh);
         }
+        if (plan == 'k') write32(address, 0, self.registry_handle);
         if (plan == 'w' or plan == 'a') {
             for (self.words.?[0..self.length], 0..) |word, offset| write32(address, offset * 4, word);
         }
     }
 
     fn finish(self: *Scratch, comptime plan: u8) u32 {
+        if (plan == 'k') {
+            var encoded: u64 = 0;
+            const status = c.wani_pe_encode_handle(32, self.registry_handle, &encoded);
+            if (status != 0) {
+                _ = c.RegCloseKey(@ptrFromInt(self.registry_handle));
+                return status;
+            }
+            self.registry_handle = @intCast(encoded);
+            return 0;
+        }
         if (plan != 'w' and plan != 'a') return 0;
         if (self.words) |words| for (words[0..self.length]) |word| {
             if (plan == 'w' and word > std.math.maxInt(u32)) return 2;
@@ -190,7 +231,11 @@ fn invoke(comptime entry: Entry, bits: u32, arguments: [*]const u64, count: u32,
         const argument = if (convert) scratch[index].prepare(entry, index, arguments) catch |failure| {
             if (failure == error.InvalidSecurityAttributes) {
                 c.SetLastError(87);
-                output.* = 0;
+                output.* = if (entry.return_status == 'e') 87 else 0;
+                return 0;
+            }
+            if (failure == error.InvalidRegistryAttributes) {
+                output.* = 0xc000000d;
                 return 0;
             }
             return if (failure == error.OutOfMemory) 8 else 3;
@@ -201,6 +246,7 @@ fn invoke(comptime entry: Entry, bits: u32, arguments: [*]const u64, count: u32,
     output.* = result(@call(.auto, function, tuple));
     const succeeded = switch (entry.return_status) {
         'b' => output.* != 0,
+        'e' => output.* == 0,
         'n' => @as(i32, @bitCast(@as(u32, @truncate(output.*)))) >= 0,
         else => true,
     };
@@ -209,7 +255,7 @@ fn invoke(comptime entry: Entry, bits: u32, arguments: [*]const u64, count: u32,
         if (status != 0) return status;
     }
     if (convert) inline for (info.params, 0..) |_, index| {
-        if (succeeded or entry.plans[index] != 'a') {
+        if (succeeded or (entry.plans[index] != 'a' and entry.plans[index] != 'k')) {
             if (comptime std.mem.eql(u8, entry.name, "GetProcessHeaps") or std.mem.eql(u8, entry.name, "RtlGetProcessHeaps")) {
                 scratch[index].length = @intCast(@min(scratch[index].length, output.*));
             }
@@ -218,7 +264,7 @@ fn invoke(comptime entry: Entry, bits: u32, arguments: [*]const u64, count: u32,
         }
     };
     if (convert) inline for (info.params, 0..) |_, index| {
-        if (succeeded or entry.plans[index] != 'a') scratch[index].commit(entry.plans[index], arguments[index]);
+        if (succeeded or (entry.plans[index] != 'a' and entry.plans[index] != 'k')) scratch[index].commit(entry.plans[index], arguments[index]);
     };
     if (bits == 32 and comptime std.mem.eql(u8, entry.result, "pointer")) {
         if (output.* > std.math.maxInt(u32)) return 2;

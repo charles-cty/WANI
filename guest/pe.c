@@ -342,7 +342,8 @@ uint64_t wani_pe_decode_handle(uint32_t bits, uint64_t value)
 {
     if (bits != 32) return value;
     value = (uint32_t)value;
-    if (value >= UINT32_MAX - 5) return (uint64_t)(int64_t)(int32_t)value;
+    if (value >= UINT32_MAX - 5 || (value >= 0x80000000 && value <= 0x800000ff))
+        return (uint64_t)(int64_t)(int32_t)value;
     RtlEnterCriticalSection(&handle_lock);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &handle_lock;
     if (value >= PE_HANDLE_BASE && !(value & 3)) {
@@ -356,7 +357,10 @@ uint32_t wani_pe_encode_handle(uint32_t bits, uint64_t value, uint64_t* result)
 {
     *result = value;
     if (bits != 32 || !value) return 0;
-    if (value >= UINT64_MAX - 5 || (sizeof(uintptr_t) == 4 && value >= UINT32_MAX - 5 && value <= UINT32_MAX)) {
+    const uint32_t low = (uint32_t)value;
+    if ((low >= 0x80000000 && low <= 0x800000ff &&
+        (value == low || value == (uint64_t)(int64_t)(int32_t)low)) ||
+        value >= UINT64_MAX - 5 || (sizeof(uintptr_t) == 4 && value >= UINT32_MAX - 5 && value <= UINT32_MAX)) {
         *result = (uint32_t)value;
         return 0;
     }

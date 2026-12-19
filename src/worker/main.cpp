@@ -97,6 +97,9 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::text_service) {
         if (response.status || response.payload_bytes < sizeof(wani_text_result) ||
             response.payload_bytes > sizeof(wani_text_result) + request.offset) return false;
+    } else if (request.operation == wani::Operation::registry_service) {
+        if (response.value || response.payload_bytes < sizeof(wani_registry_result) ||
+            response.payload_bytes > sizeof(wani_registry_result) + request.offset) return false;
     } else if (request.operation == wani::Operation::pipe_service) {
         if (response.payload_bytes < sizeof(wani_pipe_result) ||
             response.payload_bytes > sizeof(wani_pipe_result) + request.offset) return false;
@@ -1293,6 +1296,28 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
     return complete(status, response.status);
 }
 
+const char* registry_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto bytes = arguments[1], capacity = arguments[3];
+    if (bytes < sizeof(wani_registry_request) || bytes > WANI_MAX_TRANSFER_BYTES ||
+        capacity > WANI_MAX_TRANSFER_BYTES - sizeof(wani_registry_result))
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    if (!vm.can_access(arguments[4], sizeof(wani_registry_result), true) ||
+        (capacity && !vm.can_access(arguments[2], capacity, true)) ||
+        vm.read(arguments[0], channel.payload, bytes) < 0) return invalid_memory;
+    wani::Request request{};
+    request.operation = wani::Operation::registry_service;
+    request.length = static_cast<std::uint32_t>(bytes);
+    request.offset = capacity;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    const auto transferred = response.payload_bytes - sizeof(wani_registry_result);
+    if (vm.write(arguments[4], channel.payload, sizeof(wani_registry_result)) < 0 ||
+        (transferred && vm.write(arguments[2], channel.payload + sizeof(wani_registry_result), transferred) < 0))
+        return invalid_memory;
+    return complete(status, response.status);
+}
+
 const char* pipe_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
 {
     const auto bytes = arguments[1], capacity = arguments[3];
@@ -1360,6 +1385,7 @@ const WaniImport* find_import(const unsigned char* name, std::size_t bytes)
         {"event_wait", {"ip", event_wait}},
         {"event_stop", {"i", event_stop}},
         {"process_spawn", {"ipip", broker_import<process_spawn>}},
+        {"registry_service", {"ipipip", broker_import<registry_service>}},
         {"pipe_service", {"ipipip", broker_import<pipe_service>}},
         {"process_query", {"iip", broker_import<process_control<wani::Operation::process_query>>}},
         {"process_resume", {"iip", broker_import<process_control<wani::Operation::process_resume>>}},

@@ -10,6 +10,7 @@
 #include "processes.hpp"
 
 namespace wani {
+namespace host { class RegistryHive; }
 struct Limits {
     host::AotOptions aot;
     std::vector<Mount> mounts;
@@ -28,6 +29,8 @@ struct Limits {
     std::filesystem::path translation_cache;
     std::uint64_t sdk_abi = 0;
     std::filesystem::path process_report;
+    std::filesystem::path registry_path;
+    std::shared_ptr<host::RegistryHive> registry;
     std::shared_ptr<Processes> processes;
     std::shared_ptr<GuestProcess> process;
 };

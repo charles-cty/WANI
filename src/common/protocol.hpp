@@ -5,11 +5,12 @@
 #include <type_traits>
 #include "common/guest_abi.h"
 #include "common/text_service.h"
+#include "common/registry_service.h"
 #include "common/file_modes.h"
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 20;
+constexpr std::uint32_t transport_version = 21;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -19,11 +20,12 @@ enum class Operation : std::uint32_t {
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read, text_service, terminal_set_attributes,
     process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service,
-    terminal_set_mode
+    terminal_set_mode, registry_service
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
 static_assert(sizeof(wani_inherited_record) == 36 && sizeof(wani_inherited_handles) == 24);
+static_assert(sizeof(wani_registry_request) == 24 && sizeof(wani_registry_result) == 8);
 static_assert(sizeof(wani_object_request) == 20 && sizeof(wani_object_state) == 16);
 static_assert(sizeof(wani_text_request) == 32 && sizeof(wani_text_result) == 16 && sizeof(wani_locale_entry) == 8);
 static_assert(sizeof(wani_zone_years) == 8);
@@ -117,7 +119,7 @@ inline bool request_has_payload(Operation operation)
         operation == Operation::file_rename || operation == Operation::clock_calendar ||
         operation == Operation::clock_zone_lookup || operation == Operation::text_code_page ||
         operation == Operation::text_service || operation == Operation::process_spawn || operation == Operation::object_service ||
-        operation == Operation::pipe_service || operation == Operation::finish;
+        operation == Operation::pipe_service || operation == Operation::registry_service || operation == Operation::finish;
 }
 inline std::uint32_t zone_lookup_input_bytes(std::uint32_t kind)
 {
@@ -303,6 +305,9 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     switch (request.operation) {
     case Operation::process_fuel:
         return request.handle == 0 && request.flags == 0 && request.length == 0;
+    case Operation::registry_service:
+        return !request.handle && !request.flags && request.length >= sizeof(wani_registry_request) &&
+            request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= WANI_MAX_TRANSFER_BYTES - sizeof(wani_registry_result);
     case Operation::pipe_service:
         return request.handle == 0 && request.flags == 0 && request.length >= sizeof(wani_pipe_request) &&
             request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_result);

@@ -22,7 +22,7 @@ static GuestModule modules[] = {
     {L"kernelbase.dll", "kernelbase.dll", 1, win32_module}, {L"ntdll.dll", "ntdll.dll", 1, nt_module},
     {L"ucrtbase.dll", "ucrtbase.dll", 1, crt_module}, {L"msvcrt.dll", "msvcrt.dll", 1, crt_module},
     {L"bcryptprimitives.dll", "bcryptprimitives.dll", 1, random_module},
-    {L"shlwapi.dll", "shlwapi.dll", 1, utility_module}
+    {L"shlwapi.dll", "shlwapi.dll", 1, utility_module}, {L"advapi32.dll", "advapi32.dll", 1, win32_module}
 };
 
 static GuestModule* module_record(HMODULE module)

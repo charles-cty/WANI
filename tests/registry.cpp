@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+#define WIN32_NO_STATUS
+#include "host/registry.hpp"
+#include "host/windows/handle.hpp"
+#include <winternl.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+void check(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct Reply {
+    wani::FileResult result;
+    wani_registry_result registry;
+};
+
+Reply call(wani::host::RegistrySession& session, std::uint32_t operation, std::uint32_t key,
+    std::wstring_view name = {}, std::uint32_t argument = 0, std::uint32_t limit = 16)
+{
+    wani_registry_request request{operation, key, argument, 0,
+        static_cast<std::uint32_t>(name.size() * sizeof(wchar_t)), 0};
+    alignas(std::uint64_t) unsigned char input[WANI_MAX_TRANSFER_BYTES]{}, output[256]{};
+    std::memcpy(input, &request, sizeof(request));
+    if (!name.empty()) std::memcpy(input + sizeof(request), name.data(), request.name_bytes);
+    std::uint32_t transmitted = 0;
+    Reply reply{session.request(input, sizeof(request) + request.name_bytes, output,
+        sizeof(output) - sizeof(wani_registry_result), limit, transmitted), {}};
+    std::memcpy(&reply.registry, output, sizeof(reply.registry));
+    return reply;
+}
+
+void run(const std::filesystem::path& hive_path)
+{
+    {
+        HKEY raw = nullptr, user = nullptr, link = nullptr;
+        check(!RegLoadAppKeyW(hive_path.c_str(), &raw, KEY_READ | KEY_WRITE, REG_PROCESS_APPKEY, 0),
+            "Cannot create test hive");
+        wani::UniqueHandle hive(raw);
+        check(!RegCreateKeyExW(raw, L"User\\" WANI_REGISTRY_USER_SID, 0, nullptr, 0,
+            KEY_READ | KEY_WRITE, nullptr, &user, nullptr), "Cannot create test HKCU");
+        wani::UniqueHandle user_key(user);
+        check(!RegCreateKeyExW(user, L"Outside", 0, nullptr, REG_OPTION_CREATE_LINK,
+            KEY_SET_VALUE, nullptr, &link, nullptr), "Cannot create test registry link");
+        wani::UniqueHandle link_key(link);
+        const wchar_t target[] = L"\\Registry\\Machine\\Software";
+        check(!RegSetValueExW(link, L"SymbolicLinkValue", 0, REG_LINK,
+            reinterpret_cast<const BYTE*>(target), sizeof(target) - sizeof(wchar_t)), "Cannot set test link");
+    }
+    wani::host::RegistryHive hive(hive_path, 4096);
+    wani::host::RegistrySession first(hive), second(hive);
+    constexpr auto cu = WANI_REGISTRY_CURRENT_USER;
+    const auto created = call(first, WANI_REGISTRY_CREATE, cu, L"Shared", KEY_READ);
+    check(!created.result.status && created.registry.disposition == REG_CREATED_NEW_KEY, "Cannot create shared key");
+    check(!call(second, WANI_REGISTRY_OPEN, cu, L"Shared", KEY_READ).result.status, "Second session cannot see key");
+    check(call(second, WANI_REGISTRY_CLOSE, 77).result.status == STATUS_INVALID_HANDLE, "Unknown key closed");
+    check(call(first, WANI_REGISTRY_SET_VALUE, created.registry.value).result.status == STATUS_ACCESS_DENIED,
+        "Read-only key changed");
+    check(call(first, WANI_REGISTRY_OPEN, cu, L"Shared", KEY_READ, 1).result.status == STATUS_QUOTA_EXCEEDED,
+        "Handle limit was bypassed");
+    check(call(first, WANI_REGISTRY_OPEN, cu, L"Outside", KEY_READ).result.status != STATUS_SUCCESS &&
+        call(first, WANI_REGISTRY_OPEN, cu, L"Outside\\Microsoft", KEY_READ).result.status != STATUS_SUCCESS &&
+        call(first, WANI_REGISTRY_CREATE, cu, L"Outside\\Microsoft", KEY_READ).result.status != STATUS_SUCCESS,
+        "A registry link escaped the private hive");
+    check(call(first, WANI_REGISTRY_OPEN, cu, L"\\Registry\\Machine", KEY_READ).result.status == STATUS_INVALID_PARAMETER,
+        "Broker accepted absolute registry path");
+}
+
+void remove_hive(const wchar_t* file)
+{
+    DeleteFileW(file);
+    DeleteFileW((std::wstring(file) + L".LOG1").c_str());
+    DeleteFileW((std::wstring(file) + L".LOG2").c_str());
+}
+}
+
+int main()
+{
+    wchar_t file[MAX_PATH]{};
+    try {
+        wchar_t temp[MAX_PATH]{};
+        check(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"wnr", 0, file) && DeleteFileW(file),
+            "Cannot prepare registry test path");
+        run(file);
+        remove_hive(file);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        remove_hive(file);
+        return 1;
+    }
+}

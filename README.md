@@ -77,6 +77,9 @@ wani --version
 
 The command preserves the application's 32-bit exit value. Runtime failures return nonzero and include engine trap details when available. Application arguments follow `--`; stdout and stderr remain separate and support byte-preserving redirection. See the [command-line contract](docs/commandline.md).
 
+The [guest registry](docs/registry.md) is shared by the workers in one run.
+Use `--registry-hive PATH` to keep its data across runs.
+
 ## Guest interface
 
 Applications use a standard C `main` and the [Win32 SDK](docs/win32-sdk.md).

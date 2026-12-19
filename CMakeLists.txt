@@ -73,7 +73,7 @@ target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_libraries(wani_files PUBLIC ntdll)
 add_executable(wani src/broker/session.cpp src/broker/children.cpp src/broker/objects.cpp src/broker/pipes.cpp src/broker/processes.cpp src/host/windows/cli.cpp
-    src/host/windows/process.cpp src/host/windows/aot_cache.cpp src/host/windows/text.cpp)
+    src/host/windows/process.cpp src/host/windows/aot_cache.cpp src/host/windows/text.cpp src/host/windows/registry.cpp)
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv crypt32 shell32 ole32)
 target_compile_options(wani PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
 target_link_options(wani PRIVATE /LTCG)
@@ -120,6 +120,12 @@ if(BUILD_TESTING)
     target_link_libraries(wani_file_tests PRIVATE wani_files)
     target_compile_options(wani_file_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
     add_test(NAME file_authority COMMAND wani_file_tests)
+    add_executable(wani_registry_tests tests/registry.cpp src/host/windows/registry.cpp)
+    target_include_directories(wani_registry_tests PRIVATE src)
+    target_compile_definitions(wani_registry_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(wani_registry_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    target_link_libraries(wani_registry_tests PRIVATE ntdll advapi32 ole32)
+    add_test(NAME registry_broker COMMAND wani_registry_tests)
     add_executable(wani_object_tests tests/objects.cpp src/broker/objects.cpp src/broker/pipes.cpp)
     target_include_directories(wani_object_tests PRIVATE src)
     target_compile_options(wani_object_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
@@ -223,7 +229,7 @@ if(WASI_SDK_DIR)
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
                 sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/crt-sources.txt
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-                src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h tests/win32-check.h
+                src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
@@ -275,6 +281,10 @@ if(WASI_SDK_DIR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/mutant-process.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
         set_tests_properties(process_mutants PROPERTIES TIMEOUT 90)
+        add_test(NAME registry_guest COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/registry.ps1"
+            -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
+        set_tests_properties(registry_guest PROPERTIES TIMEOUT 120)
         add_test(NAME multiple_workers COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiworker.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
