@@ -9,6 +9,13 @@
 extern "C" {
 #endif
 
+NTSTATUS WINAPI NtCreateTimer2(HANDLE*, void*, void*, ULONG, ACCESS_MASK);
+NTSTATUS WINAPI NtSetTimer2(HANDLE, const LARGE_INTEGER*, const LARGE_INTEGER*, const void*);
+NTSTATUS WINAPI NtCancelTimer2(HANDLE, const void*);
+NTSTATUS WINAPI NtCreateWaitCompletionPacket(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*);
+NTSTATUS WINAPI NtAssociateWaitCompletionPacket(HANDLE, HANDLE, HANDLE, void*, void*, NTSTATUS, ULONG_PTR, BOOLEAN*);
+NTSTATUS WINAPI NtCancelWaitCompletionPacket(HANDLE, BOOLEAN);
+
 NTSTATUS WINAPI NtQuerySecurityAttributesToken(HANDLE, const UNICODE_STRING*, ULONG, void*, ULONG, ULONG*);
 NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG, ULONG*, void*);
 NTSTATUS WINAPI NtIsUILanguageComitted(void);

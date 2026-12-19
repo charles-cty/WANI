@@ -199,6 +199,38 @@ static int pool_timer(void)
     return 0;
 }
 
+static int completion(void)
+{
+    HANDLE port, event, packet, timer;
+    CHECK(!NtCreateIoCompletion(&port, IO_COMPLETION_ALL_ACCESS, NULL, 0));
+    CHECK(!NtCreateWaitCompletionPacket(&packet, 1, NULL));
+    CHECK(!NtCreateEvent(&event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE));
+    BOOLEAN signaled = TRUE;
+    CHECK(!NtAssociateWaitCompletionPacket(packet, port, event, (void*)11, (void*)22, STATUS_CANCELLED, 33, &signaled));
+    CHECK(!signaled && !NtSetEvent(event, NULL) && !NtResetEvent(event, NULL));
+    CHECK(!NtSetIoCompletion(port, 44, 55, STATUS_SUCCESS, 66));
+    FILE_IO_COMPLETION_INFORMATION items[2];
+    ULONG count;
+    LARGE_INTEGER poll = {0}, timeout = {.QuadPart = -20000000};
+    CHECK(!NtRemoveIoCompletionEx(port, items, 2, &count, &poll, FALSE) && count == 2);
+    CHECK(items[0].CompletionKey == 11 && items[0].CompletionValue == 22 &&
+        items[0].IoStatusBlock.Status == STATUS_CANCELLED && items[0].IoStatusBlock.Information == 33);
+    CHECK(items[1].CompletionKey == 44 && items[1].IoStatusBlock.Information == 66);
+    CHECK(!NtSetEvent(event, NULL));
+    CHECK(!NtAssociateWaitCompletionPacket(packet, port, event, NULL, NULL, 0, 0, &signaled) && signaled);
+    CHECK(!NtCancelWaitCompletionPacket(packet, TRUE));
+    CHECK(NtRemoveIoCompletionEx(port, items, 2, &count, &poll, FALSE) == STATUS_TIMEOUT && !count);
+    CHECK(!NtCreateTimer2(&timer, NULL, NULL, 8, TIMER_ALL_ACCESS));
+    CHECK(!NtAssociateWaitCompletionPacket(packet, port, timer, NULL, NULL, 0, 7, NULL));
+    LARGE_INTEGER due = {.QuadPart = -20000};
+    CHECK(!NtSetTimer2(timer, &due, NULL, NULL));
+    CHECK(!NtRemoveIoCompletionEx(port, items, 2, &count, &timeout, FALSE));
+    CHECK(count == 1 && items[0].IoStatusBlock.Information == 7);
+    CHECK(!NtCancelTimer2(timer, NULL));
+    CHECK(!NtClose(timer) && !NtClose(event) && !NtClose(packet) && !NtClose(port));
+    return 0;
+}
+
 static int synchronization(void)
 {
     HANDLE thread = OpenThread(THREAD_ALL_ACCESS, FALSE, GetCurrentThreadId());
@@ -237,7 +269,8 @@ static int synchronization(void)
 
 int main(void)
 {
-    int status = pool_timer();
+    int status = completion();
+    if (!status) status = pool_timer();
     if (!status) status = synchronization();
     if (!status) status = tokens();
     if (!status) status = pe32_token();

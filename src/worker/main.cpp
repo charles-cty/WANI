@@ -104,7 +104,10 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.payload_bytes < sizeof(wani_pipe_result) ||
             response.payload_bytes > sizeof(wani_pipe_result) + request.offset) return false;
     } else if (request.operation == wani::Operation::object_service) {
-        if (response.payload_bytes != (response.status ? 0u : sizeof(wani_object_state))) return false;
+        std::uint32_t operation;
+        memcpy(&operation, channel.payload, sizeof(operation));
+        const auto bytes = operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
+        if (response.payload_bytes != (response.status ? 0u : bytes)) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {
         if (response.payload_bytes != (response.status ? 0 : wani::metadata_size(request.operation, request.flags, static_cast<std::uint32_t>(request.offset))))
             return false;
@@ -1284,15 +1287,17 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
     const auto bytes = arguments[1];
     if (bytes < sizeof(wani_object_request) || bytes > sizeof(wani_object_request) + WANI_MAX_PATH_BYTES)
         return complete(status, WANI_STATUS_INVALID_PARAMETER);
-    if (!vm.can_access(arguments[0], bytes, false) || !vm.can_access(arguments[2], sizeof(wani_object_state), true))
-        return invalid_memory;
     if (vm.read(arguments[0], channel.payload, bytes) < 0) return invalid_memory;
+    std::uint32_t operation;
+    memcpy(&operation, channel.payload, sizeof(operation));
+    const auto size = operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
+    if (!vm.can_access(arguments[2], size, true)) return invalid_memory;
     wani::Request request{};
     request.operation = wani::Operation::object_service;
     request.length = static_cast<std::uint32_t>(bytes);
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    if (!response.status && vm.write(arguments[2], channel.payload, sizeof(wani_object_state)) < 0) return invalid_memory;
+    if (!response.status && vm.write(arguments[2], channel.payload, size) < 0) return invalid_memory;
     return complete(status, response.status);
 }
 

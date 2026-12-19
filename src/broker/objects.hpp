@@ -13,9 +13,19 @@ namespace wani {
 class ObjectSession;
 class ObjectGroup {
     friend class ObjectSession;
-    enum class Kind { mutant, event, semaphore };
+    enum class Kind { mutant, event, semaphore, port, packet, timer };
+    struct Queue {
+        std::deque<wani_completion> items;
+        unsigned reserved = 0;
+    };
     struct Object {
         Kind kind = Kind::mutant;
+        std::unique_ptr<Queue> queue;
+        std::shared_ptr<Object> target;
+        std::weak_ptr<Object> port;
+        wani_completion completion{};
+        std::uint64_t deadline = 0, period = 0;
+        bool armed = false;
         std::uint32_t count = 0, maximum = 0;
         std::uint32_t id;
         std::u16string name;
@@ -54,7 +64,7 @@ public:
     ObjectSession(std::shared_ptr<ObjectGroup> group, std::uint32_t process, std::uint32_t limit)
         : group_(std::move(group)), process_(process), limit_(limit) {}
     ~ObjectSession();
-    FileResult request(const void* data, std::uint32_t bytes, wani_object_state& output);
+    FileResult request(const void* data, std::uint32_t bytes, wani_object_state& output, wani_completion* completion = nullptr);
     FileResult inherit_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
     FileResult inherit_pipes_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
     FileResult pipe_request(const void* data, std::uint32_t bytes, void* output, std::uint32_t capacity,
@@ -65,6 +75,9 @@ private:
     struct Grant { std::shared_ptr<ObjectGroup::Object> object; unsigned references; };
     void abandon(std::uint32_t thread);
     void collect();
+    void dispatch();
+    FileResult completion_request(wani_object_request request, const unsigned char* payload,
+        wani_object_state& output, wani_completion* completion);
     void finish_pipe_writes(std::uint32_t thread = 0, std::uint32_t object = 0);
     std::shared_ptr<ObjectGroup> group_;
     std::uint32_t process_, limit_;

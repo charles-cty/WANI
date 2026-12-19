@@ -201,6 +201,21 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_SEMAPHORE_RELEASE 17u
 #define WANI_ALLOCATE_LUID 18u
 #define WANI_CANCEL_INPUT 19u
+#define WANI_PORT_CREATE 20u
+#define WANI_PACKET_CREATE 21u
+#define WANI_TIMER_CREATE 22u
+#define WANI_PORT_POST 23u
+#define WANI_PORT_REMOVE 24u
+#define WANI_PORT_QUERY 25u
+#define WANI_PACKET_ASSOCIATE 26u
+#define WANI_PACKET_CANCEL 27u
+#define WANI_TIMER_SET 28u
+#define WANI_TIMER_CANCEL 29u
+typedef struct wani_completion {
+    uint64_t key, context, information;
+    uint32_t status, packet;
+} wani_completion;
+typedef struct wani_timer_setting { int64_t due, period; } wani_timer_setting;
 /* Return STATUS_PENDING to the SDK so a synchronous read can be cancelled. */
 #define WANI_READ_POLL UINT32_C(0x80000000)
 /* The create request has this prefix before the UTF-16 name. */

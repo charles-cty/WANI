@@ -128,6 +128,8 @@ NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAI
             status = wani_object_id(handles[i], WANI_OBJECT_MUTANT, SYNCHRONIZE, &request.ids[i]);
         if (status == STATUS_OBJECT_TYPE_MISMATCH)
             status = wani_object_id(handles[i], WANI_OBJECT_SEMAPHORE, SYNCHRONIZE, &request.ids[i]);
+        if (status == STATUS_OBJECT_TYPE_MISMATCH)
+            status = wani_object_id(handles[i], WANI_OBJECT_TIMER, SYNCHRONIZE, &request.ids[i]);
         if (status) return status;
     }
     LARGE_INTEGER deadline = {{0}};

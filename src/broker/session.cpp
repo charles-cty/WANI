@@ -153,13 +153,20 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             break;
         case wani::Operation::object_service: {
             wani_object_state state{};
+            wani_completion completion{};
             wani_object_request operation;
             std::memcpy(&operation, payload.data(), sizeof(operation));
             if (operation.operation == WANI_CANCEL_INPUT && request.length == sizeof(operation) &&
                 !operation.flags && !operation.object && operation.thread && !operation.name_bytes)
                 result = files.cancel_input();
-            else result = objects.request(payload.data(), request.length, state);
-            if (!result.status) { payload_size = sizeof(state); std::memcpy(payload.data(), &state, sizeof(state)); }
+            else result = objects.request(payload.data(), request.length, state, &completion);
+            if (!result.status && operation.operation == WANI_PORT_REMOVE) {
+                payload_size = sizeof(completion);
+                std::memcpy(payload.data(), &completion, sizeof(completion));
+            } else if (!result.status) {
+                payload_size = sizeof(state);
+                std::memcpy(payload.data(), &state, sizeof(state));
+            }
             break;
         }
         case wani::Operation::process_spawn: {

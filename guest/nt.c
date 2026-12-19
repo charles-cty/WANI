@@ -2598,6 +2598,9 @@ static void release_object(GuestObject* object)
     case WANI_OBJECT_CHILD_PROCESS:
     case WANI_OBJECT_CHILD_THREAD: status = wani_child_close(object->id); break;
     case WANI_OBJECT_TOKEN: status = STATUS_SUCCESS; break;
+    case WANI_OBJECT_PORT:
+    case WANI_OBJECT_TIMER:
+    case WANI_OBJECT_PACKET:
     case WANI_OBJECT_SEMAPHORE:
     case WANI_OBJECT_EVENT:
     case WANI_OBJECT_MUTANT: {
@@ -4025,7 +4028,7 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             lock = NULL;
             return wait_mutant(handle, timeout);
         } else if (entry->object && (entry->object->type == WANI_OBJECT_EVENT ||
-                   entry->object->type == WANI_OBJECT_SEMAPHORE)) {
+                   entry->object->type == WANI_OBJECT_SEMAPHORE || entry->object->type == WANI_OBJECT_TIMER)) {
             if (alertable) return STATUS_NOT_SUPPORTED;
             if (!(entry->access & SYNCHRONIZE)) return STATUS_ACCESS_DENIED;
             RtlLeaveCriticalSection(lock);
