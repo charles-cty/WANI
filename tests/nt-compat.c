@@ -316,9 +316,82 @@ static int synchronization(void)
     return 0;
 }
 
+static int registry_watch(void)
+{
+    HANDLE key, event = CreateEventW(NULL, TRUE, TRUE, NULL);
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"\\Registry\\Machine\\Notify");
+    OBJECT_ATTRIBUTES attr;
+    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    CHECK(event && !NtCreateKey(&key, KEY_ALL_ACCESS, &attr, 0, NULL, 0, NULL));
+    ULONG tag = 0x100, value, bytes;
+    CHECK(!NtSetInformationKey(key, 5, &tag, sizeof(tag)));
+    CHECK(!NtQueryKey(key, KeyHandleTagsInformation, &value, sizeof(value), &bytes) && value == tag);
+    IO_STATUS_BLOCK io;
+    CHECK(NtNotifyChangeKey(key, event, NULL, NULL, &io, 0x10000004, FALSE, NULL, 0, TRUE) == STATUS_PENDING);
+    CHECK(WaitForSingleObject(event, 0) == WAIT_TIMEOUT);
+    RtlInitUnicodeString(&name, L"Test");
+    CHECK(!NtSetValueKey(key, &name, 0, REG_DWORD, &value, sizeof(value)));
+    CHECK(WaitForSingleObject(event, 3000) == WAIT_OBJECT_0 && io.Status == STATUS_SUCCESS);
+    CHECK(NtNotifyChangeKey(key, event, NULL, NULL, &io, 0x10000001, TRUE, NULL, 0, TRUE) == STATUS_PENDING);
+    CHECK(!NtClose(key));
+    CHECK(WaitForSingleObject(event, 3000) == WAIT_OBJECT_0 && io.Status == STATUS_NOTIFY_CLEANUP);
+    CHECK(!NtClose(event));
+    RtlInitUnicodeString(&name, L"Kernel-MUI-Number-Allowed");
+    CHECK(NtQueryLicenseValue(&name, NULL, NULL, 0, &bytes) == STATUS_BUFFER_TOO_SMALL && bytes == 4);
+    CHECK(!NtQueryLicenseValue(&name, &tag, &value, sizeof(value), &bytes) && tag == REG_DWORD && value == 1);
+    return 0;
+}
+
+typedef struct { HANDLE pipe; IO_STATUS_BLOCK io; NTSTATUS status; } Read;
+
+static DWORD WINAPI blocked_read(void* context)
+{
+    Read* read = context;
+    BYTE byte;
+    read->status = NtReadFile(read->pipe, NULL, NULL, NULL, &read->io, &byte, 1, NULL, NULL);
+    return 0;
+}
+
+static int cancellation(void)
+{
+    Read read;
+    HANDLE writer;
+    CHECK(CreatePipe(&read.pipe, &writer, NULL, 64));
+    HANDLE thread = CreateThread(NULL, 0, blocked_read, &read, 0, NULL);
+    CHECK(thread);
+    IO_STATUS_BLOCK io;
+    ULONGLONG start = GetTickCount64();
+    NTSTATUS status;
+    while ((status = NtCancelSynchronousIoFile(thread, &read.io, &io)) == STATUS_NOT_FOUND &&
+        GetTickCount64() - start < 3000) Sleep(1);
+    CHECK(!status && !io.Status);
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0);
+    CHECK(read.status == STATUS_CANCELLED && read.io.Status == STATUS_CANCELLED);
+    CHECK(!NtClose(thread) && !NtClose(writer) && !NtClose(read.pipe));
+    return 0;
+}
+
+static int port_boundary(void)
+{
+    HANDLE port = (HANDLE)123;
+    UNICODE_STRING name;
+    SECURITY_QUALITY_OF_SERVICE qos = {.Length = sizeof(qos)};
+    RtlInitUnicodeString(&name, L"\\Sessions\\2\\Windows\\ApiPort");
+    CHECK(NtConnectPort(&port, &name, &qos, NULL, NULL, NULL, NULL, NULL) == STATUS_NOT_SUPPORTED);
+    CHECK(port == (HANDLE)123);
+    SIZE_T size = 12;
+    CHECK(NtAlpcSendWaitReceivePort(NULL, 0, NULL, NULL, NULL, &size, NULL, NULL) == STATUS_INVALID_HANDLE);
+    CHECK(size == 12);
+    return 0;
+}
+
 int main(void)
 {
     int status = named_sections();
+    if (!status) status = port_boundary();
+    if (!status) status = registry_watch();
+    if (!status) status = cancellation();
     if (!status) status = completion();
     if (!status) status = worker_factory();
     if (!status) status = pool_timer();

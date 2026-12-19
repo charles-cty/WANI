@@ -4275,3 +4275,32 @@ NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE handle, HANDLE event, PIO_APC_ROUT
 }
 
 _Static_assert(sizeof(wani_directory_entry) == 112, "PAL directory entry layout");
+
+NTSTATUS WINAPI NtConnectPort(HANDLE* port, UNICODE_STRING* name, SECURITY_QUALITY_OF_SERVICE* qos,
+    LPC_SECTION_WRITE* write, LPC_SECTION_READ* read, ULONG* maximum, void* data, ULONG* length)
+{
+    (void)maximum;
+    if (!port || !name || !qos || !name->Buffer) return STATUS_ACCESS_VIOLATION;
+    if (!name->Length || (name->Length & 1) || name->Length > name->MaximumLength ||
+        qos->Length != sizeof(*qos) || (data && !length)) return STATUS_INVALID_PARAMETER;
+    if (write || read) return STATUS_NOT_SUPPORTED;
+    if (name->Buffer[0] != '\\') return STATUS_OBJECT_PATH_SYNTAX_BAD;
+    /* CSR startup requires a real reply. Do not turn a session port into a host handle. */
+    UNICODE_STRING suffix;
+    RtlInitUnicodeString(&suffix, L"\\Windows\\ApiPort");
+    if (name->Length >= suffix.Length) {
+        UNICODE_STRING tail = {suffix.Length, suffix.Length, name->Buffer + (name->Length - suffix.Length) / 2};
+        if (RtlEqualUnicodeString(&tail, &suffix, TRUE)) return STATUS_NOT_SUPPORTED;
+    }
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS WINAPI NtAlpcSendWaitReceivePort(HANDLE port, DWORD flags, ALPC_PORT_MESSAGE* message,
+    ALPC_MESSAGE_ATTRIBUTES* send, ALPC_PORT_MESSAGE* reply, SIZE_T* length,
+    ALPC_MESSAGE_ATTRIBUTES* receive, LARGE_INTEGER* timeout)
+{
+    (void)flags; (void)message; (void)send; (void)reply; (void)length; (void)receive; (void)timeout;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    /* No guest grant currently denotes an ALPC endpoint. Preserve all reply fields. */
+    return find_handle(port) == ARRAYSIZE(handles) ? STATUS_INVALID_HANDLE : STATUS_OBJECT_TYPE_MISMATCH;
+}
