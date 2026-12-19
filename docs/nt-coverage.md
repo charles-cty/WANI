@@ -42,7 +42,7 @@ work. The interfaces use the existing `wani_v6` imports.
 
 | Entry points | Supported behavior |
 | --- | --- |
-| `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Named and unnamed counting semaphores. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
+| `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Counting semaphores accept a relative family name or no name. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
 | `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Events, semaphores, timers and mutants share the wait path. WaitAny consumes only the selected object. WaitAll checks the complete set before it consumes any object. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
 | `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
@@ -306,15 +306,6 @@ handle and a writable mount. See the [guest registry](registry.md) for key and v
 Asynchronous file I/O is outside this implementation. Guest
 named mutexes and byte and message pipes follow the bounded contracts below.
 
-## Semaphores and identifiers
-
-`NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore` and
-`NtReleaseSemaphore` use the family object service. Use a relative name
-or an unnamed object. A successful wait consumes one unit. WaitAll checks
-all objects before consuming a unit. Release reports the previous count
-and fails without changing the count if the sum exceeds the maximum.
-`NtAllocateLocallyUniqueId` allocates an ID within the process family.
-
 ## Handle attributes
 
 `NtQueryObject` and `NtSetInformationObject` support
@@ -325,7 +316,7 @@ close makes `NtClose` return `STATUS_HANDLE_NOT_CLOSABLE` until the flag is
 cleared. The current process pseudohandle reports both flags clear and
 returns `STATUS_ACCESS_DENIED` on updates. The inherit flag is available
 for inspection and copying. Child creation supports inheritance of selected files, directories, streams,
-events, mutants and pipes. See [child processes](broker-processes.md).
+events, semaphores, mutants and pipes. See [child processes](broker-processes.md).
 
 Each process argument to `NtDuplicateObject` can be the current process
 pseudohandle or an open handle with `PROCESS_DUP_HANDLE`. With
@@ -513,7 +504,7 @@ handle closure.
 `NtCreateEvent`, `NtOpenEvent`, `NtQueryEvent`, `NtSetEvent`, `NtResetEvent`
 and `NtClearEvent` use family-owned manual-reset and auto-reset events.
 Signals survive duplicated or inherited handles. `NtWaitForMultipleObjects`
-supports WaitAny and atomic WaitAll for events and mutants, with polling,
+supports WaitAny and atomic WaitAll for events, semaphores, timers and mutants, with polling,
 finite deadlines and indefinite waits. A failed WaitAll consumes no signals.
 Alertable waits and thread/process mixtures require additional support.
 

@@ -87,8 +87,9 @@ The report also records the outer Job's memory limit, peak committed memory,
 total native process count and final active process count. The report is
 diagnostic output under launcher authority.
 
-Files, mutants, events and pipes retain separate per-process grants. Event
-WaitAll checks and consumes signals under one family lock. Pipe buffers and
+Files, mutants, events, semaphores, named sections and pipes retain separate
+per-process grants. A child can reopen a named section within its family.
+WaitAll checks readiness and consumes signals or counts under one family lock. Pipe buffers and
 message boundaries belong to the family; inherited endpoints retain the same
 connection. Closing a writer completes its partial message and releases its
 write reservation. Independent families have separate object namespaces. The

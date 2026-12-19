@@ -187,12 +187,19 @@ Other fixed-address views require wasm64. A direct write to a read-only view
 raises a guest trap.
 See [execution modes](execution-modes.md).
 
-Create an unnamed page-file section with `CreateFileMappingW` by passing
+Create a page-file section with `CreateFileMappingW` by passing
 `INVALID_HANDLE_VALUE`, null security attributes, a nonzero size, and
 `PAGE_READONLY` or `PAGE_READWRITE`. Map read-only or read-write views with
 `MapViewOfFile`. Use 64 KiB aligned offsets. A zero view size maps through
 the end of the section. Views share the backing pages and stay valid after
 the section handle closes. `UnmapViewOfFile` releases a view.
+
+To share the section by name, pass a name to `CreateFileMappingW`. Use
+`OpenFileMappingW` in the same process family before the last handle closes.
+The broker keeps these names private to the family. A name cannot refer to
+both a section and a synchronization object. Each successful named create
+or open consumes a section grant and its page-rounded byte extent from the
+session budget. File-backed sections require a null name.
 
 To map an ordinary file, open it with read access and use `PAGE_READONLY`
 and `FILE_MAP_READ`. Use `PAGE_WRITECOPY` and `FILE_MAP_COPY` for a private
