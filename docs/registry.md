@@ -53,6 +53,22 @@ from `--write-mib`. This budget is separate from file writes. Each request and
 response fits within the 64 KiB transport limit, including its headers.
 
 The two WOW64 flags select the same guest view. The SDK supports the machine
-classes subtree for HKCR. Merging per-user classes, registry notifications,
+classes subtree for HKCR. Merging per-user classes, APC notifications,
 transactions, custom security descriptors, registry links, guest hive
 load/unload, and inherited key handles are outside the supported subset.
+
+## Handle tags and change events
+
+`NtSetInformationKey` class 5 stores a 32-bit tag on an open key grant.
+`NtQueryKey` class 7 reads it. Duplicates share the tag.
+
+`NtNotifyChangeKey` supports one asynchronous event per open key grant.
+The key must grant `KEY_NOTIFY`. Select name changes, last-set changes or
+both. A watch can include subkeys. The guest accepts the thread-agnostic
+flag. Supply a writable I/O status block and omit APCs and data buffers.
+
+The broker registers a Windows change event inside the private hive.
+A guest thread polls the event, writes the status and signals the supplied
+guest event. A completed watch must be registered again. Closing the last
+guest handle ends an outstanding watch with `STATUS_NOTIFY_CLEANUP`.
+Keep the status block valid until the guest event is signaled.

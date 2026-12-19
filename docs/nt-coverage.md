@@ -16,6 +16,7 @@ the entries that Wine's `winternl.h` omits.
 | `NtOpenThreadToken`, `NtOpenThreadTokenEx`, `NtQuerySecurityAttributesToken` | Return `STATUS_NO_TOKEN` for an existing guest thread and `STATUS_NOT_FOUND` for a security attribute query on a guest token. |
 | `NtQueryInformationToken` | Report Administrator, Administrators membership, high integrity, elevation with `TokenElevationTypeDefault`, and the guest PEB session. The profile has no AppContainer or BNO isolation. The query also supports token type and statistics. Variable-size records use pointers into the caller's buffer and report the required byte count. |
 | `NtQueryDefaultLocale`, `NtQueryInstallUILanguage`, `NtIsUILanguageComitted`, `NtGetMUIRegistryInfo` | Report a committed `en-US` profile with locale and language ID `0x0409`. The MUI query returns a registry image with one installed language and supports a size query. |
+| `NtQueryLicenseValue` | Report one guest language, `en-US`, with no disallowed language and no terminal server mode. Support size queries. Unknown names return `STATUS_OBJECT_NAME_NOT_FOUND`. |
 | `NtInitializeNlsFiles`, `NtGetNlsSectionPtr` | Map Wine locale, code page, case, or normalization data into a read-only guest view. Code page sections include 1252, 437, and 936. Call `NtUnmapViewOfSection` to release a view. Win32 default locale and code page queries use the same profile, with ANSI 1252 and OEM 437. |
 | `NtApphelpCacheControl`, `NtManageHotPatch`, `NtManagePartition`, `NtTraceControl` | Accept AppHelp database lookup and refresh, report disabled hotpatching, report the current guest memory partition, and provide local results for the observed trace registration and discovery calls. |
 | `NtCreateWnfStateName`, `NtDeleteWnfStateName`, `NtQueryWnfStateData`, `NtSetWnfProcessNotificationEvent`, `NtSubscribeWnfStateChange` | Keep WNF names, payloads, stamps, and one notification event in the current guest process. Provide fixed contents for the observed Windows feature configuration, WIL, and ETW names. A process can publish with `NtUpdateWnfStateData` and remove a subscription with `NtUnsubscribeWnfStateChange`. |
@@ -33,6 +34,56 @@ their existing resource grants and isolation rules. The `nt_compat_wasm32`
 and `nt_compat_wasm64` tests cover handle lifetime, size queries, read-only NLS
 mappings, and WNF publication and notification.
 
+## Synchronization and completion
+
+The broker owns the shared state. The guest checks access on each handle and
+waits between polls. No operation holds the broker channel while it waits for
+work. The interfaces use the existing `wani_v6` imports.
+
+| Entry points | Supported behavior |
+| --- | --- |
+| `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Named and unnamed counting semaphores. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
+| `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Events, semaphores, timers and mutants share the wait path. WaitAny consumes only the selected object. WaitAll checks the complete set before it consumes any object. |
+| `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
+| `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
+| `NtTestAlert` | Return success with no pending alert. Guest APC delivery and alertable object waits are unavailable. |
+| `NtCancelSynchronousIoFile` | Match a pending standard input read or pipe transfer by thread and optional I/O status block. No match returns `STATUS_NOT_FOUND`. |
+| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. File association and asynchronous file completion are unavailable. |
+| `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The broker checks deadlines during object requests. The clock has millisecond resolution. |
+| `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a one-shot wait on an event, semaphore or timer under the broker lock. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
+| `NtCreateWorkerFactory`, `NtSetInformationWorkerFactory`, `NtReleaseWorkerFactoryWorker`, `NtWorkerFactoryWorkerReady`, `NtWaitForWorkViaWorkerFactory` | Each factory retains a completion port and starts guest threads. A worker reports readiness before each batch. Close interrupts pending waits. The guest permits eight factories with up to eight workers each, subject to thread and fuel limits. |
+
+The factory accepts relative idle timeouts, minimum and maximum worker counts
+and pause state (classes 2 through 5). Setting a minimum starts workers up to
+that count. It does not replace a worker that exits. Classes 13 and 14,
+deferred work, and APC returns need additional contracts. The Win32 thread
+pool timer APIs use a separate limit of eight timers. Each timer serializes
+callbacks on one guest thread. Disarm stops future dispatch. Wait drains
+a running callback. Close requests shutdown.
+
+## Native trace boundaries
+
+The December 17 sample contains nine workloads and seven short baselines.
+All 24 workload names absent from the original SDK also occur in the matched
+baselines. A native entry may come from Windows initialization. Check the PE
+imports and guest tests separately before attributing a call to an application.
+
+* The session `Windows\ApiPort` exchanges used 48 bytes of connection data
+  and 80-byte or 88-byte messages. The traces do not establish the meaning
+  of the output references. `NtConnectPort` returns `STATUS_NOT_SUPPORTED`
+  for this endpoint. Unknown absolute names return a name miss.
+  `NtAlpcSendWaitReceivePort` rejects handles without a port grant and leaves
+  reply storage intact. There is no host port forwarding or CSR dispatcher.
+* `NtContinue`, `NtContinueEx` and `NtCallbackReturn` belong to the PE engine.
+  The matching Win32Wasmify runtime restores a saved guest context and
+  transfers execution. It rejects explicit APC delivery. Callback return
+  copies output to the active kernel callback frame and resumes its dispatcher.
+  Ordinary callbacks have no such frame and get `STATUS_NO_CALLBACK_ACTIVE`.
+  The SDK does not dispatch Windows GUI callbacks.
+* Use the PE loader for translated images. `KnownDlls`, `KnownDlls32` and
+  the Windows session `SharedSection` have no synthetic system backing.
+  Guest data sections use the family namespace described below.
+
 ## File and directory APIs
 
 | API | Implemented contract |
@@ -42,7 +93,7 @@ mappings, and WNF publication and notification.
 | `NtReadFile` | Synchronous reads with file offsets or sequential reads from granted standard input |
 | `NtWriteFile` | Synchronous writes at the current position, an explicit offset, or `FILE_WRITE_TO_END_OF_FILE`. Stdout and stderr accept sequential writes |
 | `NtCopyFileChunk` | Synchronous byte-range copy between readable and writable ordinary files at explicit offsets. The destination can also select EOF |
-| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Poll or wait for a live thread handle or acquire a guest mutant in nonalertable mode |
+| `NtWaitForSingleObject` | Return immediately for a live synchronous file or directory handle with `SYNCHRONIZE` access. Wait on a guest thread or synchronization object in nonalertable mode |
 | `NtCancelIoFile` | Validate an I/O handle and complete successfully when the guest has no pending request |
 | `NtCancelIoFileEx` | Return `STATUS_NOT_FOUND` when a valid I/O handle has no matching pending request |
 | `NtLockFile` | Try to acquire a shared or exclusive byte-range lock on an ordinary data handle |
@@ -406,7 +457,7 @@ reservation. Guest process IDs are assigned by the broker; initial thread ID
 is one, independently of native Windows worker IDs.
 Child sessions inherit the parent's explicit mounts and standard-stream permissions.
 `PROCESS_CREATE_FLAGS_INHERIT_HANDLES` copies inheritable file, directory,
-stream and mutant handles. `PS_ATTRIBUTE_HANDLE_LIST` restricts the selected set. The child
+stream, mutant, event, semaphore and pipe handles. `PS_ATTRIBUTE_HANDLE_LIST` restricts the selected set. The child
 retains handle values, access, close protection and shared open-file identity.
 Shared positions, locks and directory cursors remain broker-owned. Standard
 bindings use `STARTF_USESTDHANDLES`. Parent closure before child resume leaves
@@ -590,7 +641,8 @@ ordinary WASM loads and stores.
 
 | API | Supported mode |
 | --- | --- |
-| `NtCreateSection`, `NtCreateSectionEx` | Create an unnamed `SEC_COMMIT` section backed by the page file or an open file. File-backed sections accept `PAGE_READONLY` or `PAGE_WRITECOPY` with read access, or `PAGE_READWRITE` with read-write access in a writable mount. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtCreateSection`, `NtCreateSectionEx` | Create a page-backed `SEC_COMMIT` section with an optional family name, or an unnamed file-backed section. File-backed sections accept `PAGE_READONLY` or `PAGE_WRITECOPY` with read access, or `PAGE_READWRITE` with read-write access in a writable mount. The `Ex` form takes a null extended-parameter array and zero count. |
+| `NtOpenSection` | Open a guest page-backed section by name. The guest supports read-only and shared writable mappings. The name expires at the last handle close. Views retain the backing pages. Named file sections and directory handles are unavailable. |
 | `NtQuerySection` | `SectionBasicInformation` reports a null base, `SEC_COMMIT` and a page-rounded size for anonymous sections, or `SEC_FILE` and the exact size for file-backed sections. Requires `SECTION_QUERY`. `SectionImageInformation` reports `STATUS_SECTION_NOT_IMAGE` after checking the buffer size and handle rights. |
 | `NtMapViewOfSection`, `NtMapViewOfSectionEx` | Map a view in the current guest. Offsets use 64 KiB alignment. A zero view size maps through the end of the section. The `Ex` form takes zero flags, a null extended-parameter array, and zero count. |
 | `NtFlushVirtualMemory` | Flush a range in a live file view of the current guest. A zero size selects the remainder of the view. Anonymous views return `STATUS_NOT_MAPPED_DATA`. |
@@ -834,5 +886,5 @@ number of PAL operations needed.
 | Clocks | Native and WASM tests cover UTC reads, Gregorian calendar conversion, date conversion across a daylight transition and a historical rule change, monotonic counters, millisecond ticks, interrupt time, standard and precise active uptime, clock adjustments, time zone enumeration, annual rules, and relative and absolute delays | Precise active uptime across system suspend and resume |
 | Entropy | Native and WASM tests cover the system RNG wrappers, requests that span multiple PAL transfers, and argument errors. Direct PAL tests check the end of guest memory | Named or custom cryptographic providers |
 | Memory and runtime support | Native and WASM tests cover process and private heaps, page reservation, commit, decommit, memory queries, release, and current-process memory transfers. WASM tests cover inaccessible ranges, protection, the session quota, reuse of released pages, anonymous section views, and read-only and copy-on-write file views. Cross-process tests cover shared writable file views, range locks and cleanup after process termination | Cross-process memory transfers, partial transfers, executable sections, C runtime coverage, and loader behavior |
-| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic event/mutant waits, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits |
-| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry notifications, access to other processes, networking, and GUI require review of their resource and authority models |
+| Thread and synchronization | Native, wasm32, and wasm64 tests cover suspended starts and resume, native relative priorities, guest named mutex recursion and abandonment, events, atomic waits on events, mutants and semaphores, cross-worker byte and message pipes, recursive heap locks, and control handlers during computation and blocked input. SDK tests cover thread IDs, access checks, exit status, affinity, TEB/TLS isolation, and concurrent allocation | Running-thread suspension, thread times and descriptions, alertable waits, mixed thread/process/object waits |
+| Other host objects | Native and WASM tests cover guest handle attributes and identity, same-process handle moves, current process identity and pseudohandle duplication, exit status, CPU time and cycles, process error modes, guest priority settings, job queries, and changes to the process handle count. WASM tests check the current guest CPU number against the reported topology | Registry APCs, access to other processes, networking, and GUI require review of their resource and authority models |

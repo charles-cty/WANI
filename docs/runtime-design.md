@@ -156,8 +156,12 @@ If main traps while guest threads are live, the worker reports that trap before
 thread joins. A trapped call can retain guest heap or synchronization locks,
 so normal thread cleanup cannot be required to make progress on this path.
 
-`object_service` uses a 20-byte request header and a 16-byte result for shared
-events and mutants. WaitAny selects the first ready object. WaitAll checks
+`object_service` uses a 20-byte request header. The usual guest result has
+16 bytes. `WANI_PORT_REMOVE` returns a 32-byte completion record with the
+key, context, information, status and packet ID. The worker converts a
+named section grant to guest IDs before it writes the 16-byte result.
+The broker serializes event, semaphore, timer and mutant state changes
+with packet registration and dispatch. WaitAny selects the first ready object. WaitAll checks
 the full set before it changes any state. The broker owns process-family names, grants, owner process
 and thread IDs, recursion and abandonment. Acquisition polls return timeout
 while owned by another thread; the guest implements timed waits between polls.
@@ -166,6 +170,11 @@ reports abandonment; session cleanup also abandons all remaining ownership.
 Independent root sessions have separate object groups. Inheritance copies only
 granted object references and retains the parent's ownership until release or
 exit. A zero handle count does not release an owned mutant.
+
+`WANI_READ_POLL` lets the SDK regain control when standard input is pending.
+The SDK can then detect cancellation by thread and ask the broker to cancel
+the input operation. The poll flag is local to the worker. Pipe cancellation
+releases the interrupted transfer and leaves the endpoint open.
 
 `event_start` starts one dispatcher using a sixteenth of the initial session
 fuel reserved before main. Ordinary event handling uses child threads whose
