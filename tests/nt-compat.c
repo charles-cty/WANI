@@ -538,7 +538,17 @@ static int pe_apc(void)
     return 0;
 }
 
-static int pe_pending(HANDLE server, HANDLE port)
+static uint32_t pe_io_probe(void* context, uint64_t address, const uint64_t* args, const uint8_t* widths,
+    uint32_t count, uint64_t* result)
+{
+    if (address != 456 || count != 3 || widths[0] != 4 || widths[1] != 4 || widths[2] != sizeof(void*) ||
+        args[0] || args[1] != 1) return 1;
+    *(OVERLAPPED**)context = (OVERLAPPED*)(uintptr_t)args[2];
+    *result = 0;
+    return 0;
+}
+
+static int pe_pending(HANDLE server, HANDLE client, HANDLE port)
 {
     const unsigned bits = sizeof(void*) * 8;
     wani_pe_context c = {.address_bits = bits};
@@ -558,6 +568,27 @@ static int pe_pending(HANDLE server, HANDLE port)
     OVERLAPPED* item;
     CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000) &&
         GetLastError() == ERROR_OPERATION_ABORTED && item == &op && key == 77);
+    const uint32_t nt_read = wani_pe_find_export("ntdll.dll", "NtReadFile", bits);
+    const uint64_t request[] = {handle, event, 0, (uintptr_t)&op, (uintptr_t)&op, (uintptr_t)&data, 1, 0, 0};
+    CHECK(!wani_pe_invoke(&c, nt_read, request, 9, &result) && result == STATUS_PENDING);
+    CHECK(WaitForSingleObject(signal, 0) == WAIT_TIMEOUT);
+    uint64_t writer;
+    CHECK(!wani_pe_encode_handle(bits, (uintptr_t)client, &writer));
+    OVERLAPPED write = {0}, *completed = NULL;
+    c.callback = pe_io_probe;
+    c.context = &completed;
+    const uint32_t write_ex = wani_pe_find_export("kernel32.dll", "WriteFileEx", bits);
+    const uint64_t send[] = {writer, (uintptr_t)"P", 1, (uintptr_t)&write, 456};
+    CHECK(!wani_pe_invoke(&c, write_ex, send, 5, &result) && result && !completed);
+    const uint32_t sleep = wani_pe_find_export("kernel32.dll", "SleepEx", bits);
+    const uint64_t wait[] = {3000, TRUE};
+    wani_pe_context* previous = wani_pe_select_context(&c);
+    uint32_t status = wani_pe_invoke(&c, sleep, wait, 2, &result);
+    wani_pe_select_context(previous);
+    CHECK(!status && !c.callback_status && result == WAIT_IO_COMPLETION && completed == &write);
+    CHECK(WaitForSingleObject(signal, 3000) == WAIT_OBJECT_0 && !op.Internal && op.InternalHigh == 1);
+    CHECK(GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000));
+    CHECK(item == &op && key == 77 && bytes == 1 && data == 'P');
     CHECK(CloseHandle(signal));
     return 0;
 }
@@ -576,7 +607,7 @@ static int async_pipe(void)
     CHECK(GetOverlappedResultEx(server, &first, &bytes, 3000, FALSE));
     HANDLE port = CreateIoCompletionPort(server, NULL, 77, 0);
     CHECK(port && !CreateIoCompletionPort(server, port, 0, 0));
-    CHECK(!pe_pending(server, port));
+    CHECK(!pe_pending(server, client, port));
     BYTE data[2] = {0};
     CHECK(!ReadFile(server, data, 1, NULL, &first) && GetLastError() == ERROR_IO_PENDING);
     CHECK(!ReadFile(server, data + 1, 1, NULL, &second) && GetLastError() == ERROR_IO_PENDING);
