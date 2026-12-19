@@ -818,8 +818,8 @@ static int async_file(void)
     CHECK(bytes == 3 && item == &op && key == 123);
     op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent | 1);
     CHECK(!ReadFile(file, data, 3, NULL, &op) && GetLastError() == ERROR_IO_PENDING);
-    op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent & ~(ULONG_PTR)1);
     CHECK(GetOverlappedResultEx(file, &op, &bytes, 3000, FALSE) && bytes == 3);
+    op.hEvent = (HANDLE)((ULONG_PTR)op.hEvent & ~(ULONG_PTR)1);
     CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 0) && !item);
     CHECK(CloseHandle(file) && CloseHandle(op.hEvent) && CloseHandle(port));
     return 0;

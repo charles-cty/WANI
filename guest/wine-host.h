@@ -70,6 +70,8 @@ struct WaniApc* wani_io_apc(PIO_APC_ROUTINE, void*, IO_STATUS_BLOCK*);
 void wani_apc_ready(struct WaniApc*);
 void wani_apc_discard(struct WaniApc*);
 BOOL wani_dispatch_apcs(void);
+NTSTATUS wani_queue_pe_apc(HANDLE, uint64_t, const uint64_t*, unsigned);
+void wani_call_pe_apc(uint64_t, const uint64_t*, unsigned, BOOL);
 void wani_apc_detach(void);
 LARGE_INTEGER wani_deadline(const LARGE_INTEGER*);
 NTSTATUS wani_wait_slice(LARGE_INTEGER);

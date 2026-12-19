@@ -509,6 +509,59 @@ static int pool_objects(void)
     return 0;
 }
 
+static uint32_t apc_probe(void* context, uint64_t address, const uint64_t* args, const uint8_t* widths,
+    uint32_t count, uint64_t* result)
+{
+    if (address != 123 || count != 3 || widths[0] != sizeof(void*) || args[1] != 20 || args[2] != 30)
+        return 1;
+    *(DWORD*)context = args[0];
+    *result = 0;
+    return 0;
+}
+
+static int pe_apc(void)
+{
+    const unsigned bits = sizeof(void*) * 8;
+    DWORD received = 0;
+    wani_pe_context c = {.address_bits = bits, .context = &received, .callback = apc_probe};
+    const uint32_t enqueue = wani_pe_find_export("ntdll.dll", "NtQueueApcThread", bits);
+    const uint32_t sleep = wani_pe_find_export("kernel32.dll", "SleepEx", bits);
+    CHECK(enqueue != UINT32_MAX && sleep != UINT32_MAX);
+    const uint64_t params[] = {(uintptr_t)GetCurrentThread(), 123, 10, 20, 30};
+    const uint64_t wait[] = {0, TRUE};
+    uint64_t value;
+    CHECK(!wani_pe_invoke(&c, enqueue, params, 5, &value) && !value && !received);
+    wani_pe_context* previous = wani_pe_select_context(&c);
+    uint32_t status = wani_pe_invoke(&c, sleep, wait, 2, &value);
+    wani_pe_select_context(previous);
+    CHECK(!status && !c.callback_status && value == WAIT_IO_COMPLETION && received == 10);
+    return 0;
+}
+
+static int pe_pending(HANDLE server, HANDLE port)
+{
+    const unsigned bits = sizeof(void*) * 8;
+    wani_pe_context c = {.address_bits = bits};
+    uint64_t handle, event, result;
+    HANDLE signal = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CHECK(signal && !wani_pe_encode_handle(bits, (uintptr_t)server, &handle));
+    CHECK(!wani_pe_encode_handle(bits, (uintptr_t)signal, &event));
+    OVERLAPPED op = {.hEvent = (HANDLE)(uintptr_t)event};
+    BYTE data;
+    const uint64_t params[] = {handle, (uintptr_t)&data, 1, 0, (uintptr_t)&op};
+    const uint32_t read = wani_pe_find_export("kernel32.dll", "ReadFile", bits);
+    CHECK(!wani_pe_invoke(&c, read, params, 5, &result) && !result && GetLastError() == ERROR_IO_PENDING);
+    CHECK(CancelIoEx(server, &op) && WaitForSingleObject(signal, 3000) == WAIT_OBJECT_0);
+    CHECK((NTSTATUS)op.Internal == STATUS_CANCELLED);
+    DWORD bytes;
+    ULONG_PTR key;
+    OVERLAPPED* item;
+    CHECK(!GetQueuedCompletionStatus(port, &bytes, &key, &item, 3000) &&
+        GetLastError() == ERROR_OPERATION_ABORTED && item == &op && key == 77);
+    CHECK(CloseHandle(signal));
+    return 0;
+}
+
 static int async_pipe(void)
 {
     const WCHAR* name = L"\\\\.\\pipe\\async";
@@ -523,6 +576,7 @@ static int async_pipe(void)
     CHECK(GetOverlappedResultEx(server, &first, &bytes, 3000, FALSE));
     HANDLE port = CreateIoCompletionPort(server, NULL, 77, 0);
     CHECK(port && !CreateIoCompletionPort(server, port, 0, 0));
+    CHECK(!pe_pending(server, port));
     BYTE data[2] = {0};
     CHECK(!ReadFile(server, data, 1, NULL, &first) && GetLastError() == ERROR_IO_PENDING);
     CHECK(!ReadFile(server, data + 1, 1, NULL, &second) && GetLastError() == ERROR_IO_PENDING);
@@ -632,6 +686,7 @@ int main(void)
     int status = named_sections();
     if (!status) status = lock_tests();
     if (!status) status = mixed_wait();
+    if (!status) status = pe_apc();
     if (!status) status = pool_objects();
     if (!status) status = async_pipe();
     if (!status) status = port_boundary();

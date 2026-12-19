@@ -92,10 +92,12 @@ static DWORD WINAPI dispatch(void* unused)
         for (Request** link = &requests; *link;) {
             Request* item = *link;
             /* Preserve message boundaries and FIFO order on each pipe direction. */
-            Request* prior = requests;
-            while (prior != item && (!item->pipe || prior->owner != item->owner ||
-                prior->operation != item->operation)) prior = prior->next;
-            if (prior != item) { link = &item->next; continue; }
+            if (item->pipe) {
+                Request* prior = requests;
+                while (prior != item && (prior->owner != item->owner || prior->operation != item->operation))
+                    prior = prior->next;
+                if (prior != item) { link = &item->next; continue; }
+            }
             const ULONG_PTR before = item->done;
             const NTSTATUS status = step(item);
             if (status == STATUS_PENDING) {

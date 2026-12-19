@@ -516,6 +516,53 @@ static uint64_t pe_open_osfhandle(const wani_pe_context* context, const uint64_t
     return (uint32_t)_open_osfhandle((intptr_t)pe_handle(context, arguments[0]), (int)arguments[1]);
 }
 
+/* Dispatch through the waiting thread's current machine. Never keep the
+ * issuing import's stack context across a pending request. */
+void wani_call_pe_apc(uint64_t address, const uint64_t* args, unsigned count, BOOL io)
+{
+    wani_pe_context* c = active_pe_context;
+    if (!c || !c->callback || c->callback_status) return;
+    const uint8_t width = c->address_bits / 8;
+    const uint8_t widths[] = {io ? 4 : width, io ? 4 : width, width};
+    uint64_t result;
+    c->callback_status = c->callback(c->context, address, args, widths, count, &result);
+}
+
+static void WINAPI pe_io_apc(void* fn, IO_STATUS_BLOCK* io, ULONG reserved)
+{
+    (void)reserved;
+    const uint64_t args[] = {RtlNtStatusToDosError(io->Status), io->Information, (uintptr_t)io};
+    wani_call_pe_apc((uintptr_t)fn, args, 3, TRUE);
+}
+
+static uint64_t pe_transfer_ex(wani_pe_context* c, const uint64_t* a, BOOL writing)
+{
+    if (!a[3] || !a[4]) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (!c->callback || c->address_bits != sizeof(void*) * 8) return set_ntstatus(STATUS_NOT_SUPPORTED);
+    OVERLAPPED* op = (void*)(uintptr_t)a[3];
+    LARGE_INTEGER at = {.QuadPart = ((uint64_t)op->OffsetHigh << 32) | op->Offset};
+    IO_STATUS_BLOCK* io = (IO_STATUS_BLOCK*)op;
+    HANDLE handle = pe_handle(c, a[0]);
+    void* data = (void*)(uintptr_t)a[1];
+    void* fn = (void*)(uintptr_t)a[4];
+    NTSTATUS status = writing ? NtWriteFile(handle, NULL, pe_io_apc, fn, io, data, a[2], &at, NULL) :
+        NtReadFile(handle, NULL, pe_io_apc, fn, io, data, a[2], &at, NULL);
+    return status == STATUS_PENDING || set_ntstatus(status);
+}
+
+static uint64_t pe_nt_transfer(wani_pe_context* c, const uint64_t* a, BOOL writing)
+{
+    if (a[2] || c->address_bits != sizeof(void*) * 8) return (uint32_t)STATUS_NOT_SUPPORTED;
+    HANDLE file = pe_handle(c, a[0]), event = (HANDLE)(uintptr_t)a[1];
+    void* context = (void*)(uintptr_t)a[3];
+    IO_STATUS_BLOCK* io = (void*)(uintptr_t)a[4];
+    void* data = (void*)(uintptr_t)a[5];
+    LARGE_INTEGER* offset = (void*)(uintptr_t)a[7];
+    ULONG* key = (void*)(uintptr_t)a[8];
+    return (uint32_t)(writing ? NtWriteFile(file, event, NULL, context, io, data, a[6], offset, key) :
+        NtReadFile(file, event, NULL, context, io, data, a[6], offset, key));
+}
+
 static uint64_t pe_transfer(wani_pe_context* context, const uint64_t* a, BOOL write)
 {
     OVERLAPPED temporary, *overlapped = (void*)(uintptr_t)a[4];

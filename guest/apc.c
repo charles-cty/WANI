@@ -8,6 +8,8 @@ typedef struct WaniApc {
     PNTAPCFUNC routine;
     PIO_APC_ROUTINE io;
     ULONG_PTR args[3];
+    uint64_t address;
+    unsigned argc;
 } WaniApc;
 static WaniMutex lock;
 static WaniApc* ready;
@@ -65,9 +67,10 @@ static void complete(WaniApc* item, BOOL deliver)
 void wani_apc_ready(WaniApc* item) { complete(item, TRUE); }
 void wani_apc_discard(WaniApc* item) { complete(item, FALSE); }
 
-NTSTATUS WINAPI NtQueueApcThread(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+static NTSTATUS queue(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c,
+    uint64_t address, unsigned argc)
 {
-    if (!fn) return STATUS_INVALID_PARAMETER;
+    if (!fn && !address) return STATUS_INVALID_PARAMETER;
     uint32_t id = GetCurrentThreadId();
     if (thread != NtCurrentThread()) {
         NTSTATUS status = wani_object_id(thread, WANI_OBJECT_THREAD, THREAD_SET_CONTEXT, &id);
@@ -76,6 +79,8 @@ NTSTATUS WINAPI NtQueueApcThread(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULON
     wani_mutex_lock(&lock);
     WaniApc* item = allocate(id);
     if (item) {
+        item->address = address;
+        item->argc = argc;
         item->routine = fn;
         item->args[0] = a;
         item->args[1] = b;
@@ -84,6 +89,16 @@ NTSTATUS WINAPI NtQueueApcThread(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULON
     }
     wani_mutex_unlock(&lock);
     return item ? STATUS_SUCCESS : STATUS_QUOTA_EXCEEDED;
+}
+
+NTSTATUS WINAPI NtQueueApcThread(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+{
+    return queue(thread, fn, a, b, c, 0, 0);
+}
+
+NTSTATUS wani_queue_pe_apc(HANDLE thread, uint64_t address, const uint64_t* args, unsigned argc)
+{
+    return queue(thread, NULL, args[0], argc == 3 ? args[1] : 0, argc == 3 ? args[2] : 0, address, argc);
 }
 
 static void CALLBACK invoke_user(ULONG_PTR fn, ULONG_PTR arg, ULONG_PTR unused)
@@ -121,7 +136,10 @@ static BOOL drain(BOOL deliver)
         wani_mutex_unlock(&lock);
         if (!deliver) continue;
         dispatched = TRUE;
-        if (call.io) call.io((void*)call.args[0], (IO_STATUS_BLOCK*)call.args[1], 0);
+        if (call.address) {
+            const uint64_t args[] = {call.args[0], call.args[1], call.args[2]};
+            wani_call_pe_apc(call.address, args, call.argc, FALSE);
+        } else if (call.io) call.io((void*)call.args[0], (IO_STATUS_BLOCK*)call.args[1], 0);
         else call.routine(call.args[0], call.args[1], call.args[2]);
     }
 }

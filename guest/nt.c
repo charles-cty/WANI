@@ -4165,6 +4165,9 @@ NTSTATUS wani_wait_target(HANDLE handle, uint32_t* id)
 
 NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
+    /* Wine can pass the completion suppression bit to the wait. */
+    if ((uintptr_t)handle >= WANI_LOCAL_HANDLE_BASE && (uintptr_t)handle < WANI_SECTION_HANDLE_BASE)
+        handle = (HANDLE)((uintptr_t)handle & ~(uintptr_t)1);
     if (alertable) return NtWaitForMultipleObjects(1, &handle, WaitAny, TRUE, timeout);
     if (wani_is_child(handle, FALSE) || wani_is_child(handle, TRUE)) {
         return wani_child_wait(handle, wani_is_child(handle, TRUE), timeout);
