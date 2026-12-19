@@ -19,6 +19,42 @@ typedef struct TestHandleFlags { BOOLEAN inherit, protect; } TestHandleFlags;
 static const OBJECT_INFORMATION_CLASS handle_flag_information = (OBJECT_INFORMATION_CLASS)4;
 
 #ifdef __wasm__
+#include <winioctl.h>
+#include "wani-pe.h"
+static int pe_file_queries(void)
+{
+    const unsigned bits = 8 * sizeof(void*);
+    wani_pe_context c = {.address_bits = bits};
+    HANDLE dir = CreateFileW(L"input", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    uint64_t encoded, status;
+    CHECK(dir != INVALID_HANDLE_VALUE && !wani_pe_encode_handle(bits, (uintptr_t)dir, &encoded));
+    IO_STATUS_BLOCK io;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"large.bin");
+    ULONG data[128];
+    const uint64_t args[] = {encoded, 0, 0, 0, (uintptr_t)&io, (uintptr_t)data, sizeof(data),
+        FileNamesInformation, 1, (uintptr_t)&name, 1};
+    for (int i = 0; i < 2; ++i) {
+        const uint32_t query = wani_pe_find_export("ntdll.dll", i ? "NtQueryDirectoryFileEx" : "NtQueryDirectoryFile", bits);
+        CHECK(!wani_pe_invoke(&c, query, args, i ? 10 : 11, &status) && !status);
+        CHECK(!io.Status && io.Information >= 12 + name.Length && data[2] == name.Length);
+    }
+    OBJECT_ATTRIBUTES attr;
+    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, (HANDLE)(uintptr_t)encoded, NULL);
+    const uint64_t by_name[] = {(uintptr_t)&attr, (uintptr_t)&io, (uintptr_t)data, sizeof(data), FileStatInformation};
+    const uint32_t query = wani_pe_find_export("ntdll.dll", "NtQueryInformationByName", bits);
+    CHECK(!wani_pe_invoke(&c, query, by_name, 5, &status) && !status && !io.Status && io.Information);
+    ULONG property[] = {6, 0, 0};
+    const uint64_t device[] = {encoded, 0, 0, 0, (uintptr_t)&io, IOCTL_STORAGE_QUERY_PROPERTY,
+        (uintptr_t)property, sizeof(property), (uintptr_t)data, sizeof(data)};
+    const uint32_t control = wani_pe_find_export("ntdll.dll", "NtDeviceIoControlFile", bits);
+    CHECK(!wani_pe_invoke(&c, control, device, 10, &status) && !status);
+    CHECK(io.Information == 28 && data[0] == 28 && data[1] == 28 && data[4] && data[5]);
+    CHECK(CloseHandle(dir));
+    return 0;
+}
+
 typedef FILE_BASIC_INFORMATION TestBasicInfo;
 #define Open NtOpenFile
 #define Read NtReadFile
@@ -1116,7 +1152,10 @@ int main(int argc, char** argv)
         Sleep(INFINITE);
         return __LINE__;
     }
-#ifndef __wasm__
+#ifdef __wasm__
+    const int query_error = pe_file_queries();
+    if (query_error) return query_error;
+#else
     HMODULE module = GetModuleHandleW(L"ntdll.dll");
     HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
     HMODULE primitives = LoadLibraryExW(L"bcryptprimitives.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);

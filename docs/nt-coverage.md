@@ -939,9 +939,9 @@ the PE adapters with a pending pipe read and write. The test checks the
 event, the original status block address in the IOCP packet and the
 arguments of the APC on the waiting thread. A test executor runs a
 suspended PE thread after resume and verifies its exit code.
-`tests/file-operations.c` calls both directory queries, the relative stat
-query and the storage alignment query through the PE adapters. It checks
-that 16 simultaneous read requests each produce one IOCP record.
+`tests/nt-files.c` calls both directory queries, the relative stat
+query and the storage alignment query through the PE adapters.
+`tests/file-operations.c` checks that 16 simultaneous read requests each produce one IOCP record.
 
 `tests/files.cpp` collects disk writes in reverse order. It checks write
 budget reservations, output buffer retries, close during a pending read,
