@@ -36,6 +36,10 @@ NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind,
     void* data, ULONG size, ULONG* returned, unsigned pointer_bytes);
 NTSTATUS wani_open_named_section(HANDLE*, ACCESS_MASK, const OBJECT_ATTRIBUTES*, ULONG, BOOL, BOOL);
+NTSTATUS wani_section_remember_path(HANDLE, HANDLE);
+const WCHAR* wani_section_path(HANDLE);
+NTSTATUS wani_image_snapshot(const void*, MEMORY_IMAGE_INFORMATION*, UNICODE_STRING*);
+NTSTATUS wani_query_memory(HANDLE, const void*, MEMORY_INFORMATION_CLASS, void*, SIZE_T, void*, unsigned);
 NTSTATUS wani_section_file_id(HANDLE file, uint32_t* id);
 NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event, IO_STATUS_BLOCK* io,
     ULONG length, LARGE_INTEGER* source_offset, LARGE_INTEGER* destination_offset,

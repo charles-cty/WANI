@@ -162,7 +162,7 @@ device and thread tables describe the supported parameter modes.
 The `guest_sdk` and `wasm64_guest_sdk` tests compare each generated export
 catalog with the [recorded names](../tests/nt-workload-20261217.txt).
 Only SDK and engine-local bindings for the selected width count.
-For PE32 on the 64-bit SDK, the catalog flags 29 of these names with
+For PE32 on the 64-bit SDK, the catalog flags 28 of these names with
 `supported32: false`. Check `restriction32` for the affected layouts or
 address requirements. Use matching widths for the full set of bindings.
 
@@ -716,7 +716,7 @@ Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 | `NtFreeVirtualMemory` | Use `MEM_DECOMMIT` for a page-rounded range within one reservation, or pass the allocation base and zero size to decommit the whole reservation. Use `MEM_RELEASE` with the exact allocation base and zero size to free the reservation. |
 | `NtProtectVirtualMemory` | Change a committed range to a data page protection and return the previous protection of its first page. |
 | `NtLockVirtualMemory`, `NtUnlockVirtualMemory` | Pin or unpin committed, readable guest pages in the worker's process working set. Use flags `1`. The range is page-rounded on success. A repeated lock can return `STATUS_WAS_LOCKED`. |
-| `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. |
+| `NtQueryVirtualMemory` | `MemoryBasicInformation` returns a run of pages with the same allocation and state. `MemoryRegionInformation` returns the entire live allocation and the sum of its committed pages, even when the queried page is reserved. See the additional query classes below. |
 | `NtSetInformationVirtualMemory` | `VmPrefetchInformation` validates a nonempty array of ranges and accepts flags 0 or 1. Prefetch is advisory. |
 | `NtReadVirtualMemory`, `NtWriteVirtualMemory` | Copy between guest ranges with `PROCESS_VM_READ` or `PROCESS_VM_WRITE`, respectively. An inaccessible source reports zero bytes. A partially writable destination receives the writable prefix. Both failures return `STATUS_PARTIAL_COPY` and report the bytes copied. |
 | `NtFlushInstructionCache` | Accept a current guest process handle and succeed without a host cache operation. Guest mappings hold data, and the AOT image is separate. |
@@ -726,6 +726,19 @@ Reservation bases use 64 KiB alignment. Commit, decommit, and protection use
 The kernel can discard the contents and preserves reservation and commit state.
 The Win32 `DiscardVirtualMemory` contract additionally requires all pages in
 the range to be committed.
+
+The memory query adapter uses the caller's pointer width for these records.
+
+- `MemoryMappedFilenameInformation` copies a registered image path or the
+  guest NT filename saved when the file section was created. A view keeps
+  its name after the section closes. Renames do not change this snapshot.
+- `MemoryWorkingSetExInformation` reports accessible committed guest pages
+  as valid. Protection and shared mapping bits describe guest memory.
+  Physical residency and NUMA placement are outside this model.
+- `MemoryImageInformation` returns the registered image base and size. A live
+  ordinary allocation returns a zero record. A free address fails.
+- `MemoryImageExtensionInformation` accepts selector zero and flags zero.
+  Translated images have no native image extension. The result is empty.
 
 `MemoryRegionInformation` accepts a buffer through the end of `RegionSize`.
 It writes any remaining fields that fit in full and returns the bytes written.

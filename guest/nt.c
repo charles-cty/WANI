@@ -1432,6 +1432,34 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     return STATUS_SUCCESS;
 }
 
+/* Section names are immutable snapshots. The caller holds the handle lock. */
+NTSTATUS wani_section_remember_path(HANDLE section, HANDLE file)
+{
+    const unsigned source = find_file_handle(file), slot = find_handle(section);
+    if (source == ARRAYSIZE(handles)) return STATUS_SUCCESS;
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    GuestOpenFile* opened = handles[source].file;
+    const unsigned drive = find_drive(opened->drive);
+    if (drive == guest_drive_count) return STATUS_INVALID_HANDLE;
+    const UNICODE_STRING* prefix = &guest_drives[drive].device;
+    ULONG bytes = prefix->Length + opened->name_bytes;
+    if (bytes > UINT16_MAX - 2) return STATUS_NAME_TOO_LONG;
+    WCHAR* path = RtlAllocateHeap(GetProcessHeap(), 0, bytes + 2);
+    if (!path) return STATUS_NO_MEMORY;
+    memcpy(path, prefix->Buffer, prefix->Length);
+    memcpy(path + prefix->Length / 2, opened->name, opened->name_bytes);
+    path[bytes / 2] = 0;
+    handles[slot].object->state = path;
+    return STATUS_SUCCESS;
+}
+
+const WCHAR* wani_section_path(HANDLE section)
+{
+    const unsigned slot = find_handle(section);
+    if (slot == ARRAYSIZE(handles) || !handles[slot].object) return NULL;
+    return handles[slot].object->state;
+}
+
 static NTSTATUS device_identity(const void* unused, uint32_t* id)
 {
     (void)unused;
@@ -2752,6 +2780,7 @@ static void release_object(GuestObject* object)
     uint32_t status;
     switch (object->type) {
     case WANI_OBJECT_SECTION:
+        if (object->state) RtlFreeHeap(GetProcessHeap(), 0, object->state);
         status = wani_section_close(object->id);
         if (!status && object->subtype) {
             const wani_object_request request = {WANI_MUTANT_CLOSE, object->subtype, GetCurrentThreadId(), 0, 0};

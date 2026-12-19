@@ -90,6 +90,21 @@ NTSTATUS WINAPI LdrFindEntryForAddress(const void* address, LDR_DATA_TABLE_ENTRY
     return STATUS_NO_MORE_ENTRIES;
 }
 
+NTSTATUS wani_image_snapshot(const void* address, MEMORY_IMAGE_INFORMATION* info, UNICODE_STRING* path)
+{
+    RtlEnterCriticalSection(&loader_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* guard = &loader_lock;
+    for (GuestImage* image = images; image; image = image->next) {
+        const LDR_DATA_TABLE_ENTRY* entry = &image->entry;
+        if ((uintptr_t)address - (uintptr_t)entry->DllBase >= entry->SizeOfImage) continue;
+        info->ImageBase = entry->DllBase;
+        info->SizeOfImage = entry->SizeOfImage;
+        if (path && !RtlCreateUnicodeString(path, entry->FullDllName.Buffer)) return STATUS_NO_MEMORY;
+        return STATUS_SUCCESS;
+    }
+    return STATUS_NOT_FOUND;
+}
+
 uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* path)
 {
     if (!base || base > UINTPTR_MAX || !bytes || bytes > UINT32_MAX || bytes > UINTPTR_MAX - base || !path)

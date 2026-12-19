@@ -140,7 +140,6 @@
     "NtQueryInformationFile": "FILE_INFORMATION_CLASS selects the output layout.",
     "NtSetInformationFile": "FILE_INFORMATION_CLASS selects the input layout.",
     "NtQuerySystemInformation": "SYSTEM_INFORMATION_CLASS selects the output layout.",
-    "NtQueryVirtualMemory": "MEMORY_INFORMATION_CLASS selects the output layout.",
     "NtQueryObject": "OBJECT_INFORMATION_CLASS selects the output layout.",
     "NtSetInformationObject": "OBJECT_INFORMATION_CLASS selects the input layout.",
     "NtGetNlsSectionPtr": "The mapped view must fit the caller's address width.",

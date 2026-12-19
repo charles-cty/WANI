@@ -188,3 +188,6 @@ WANI_PE_EXPORT(NtQueryDirectoryFileEx, u32, sdk, (handle, handle, pointer, point
 WANI_PE_EXPORT(NtQueryInformationByName, u32, sdk, (pointer, pointer, pointer, u32, u32), pe_by_name(c, a))
 WANI_PE_EXPORT(NtDeviceIoControlFile, u32, sdk, (handle, handle, pointer, pointer, pointer, u32, pointer, u32, pointer, u32), pe_device_control(c, a))
 WANI_PE_EXPORT(NtCreateThreadEx, u32, sdk, (pointer, u32, pointer, handle, pointer, pointer, u32, size, size, size, pointer), pe_nt_thread(c, a))
+WANI_PE_EXPORT(NtQueryVirtualMemory, u32, sdk, (handle, pointer, u32, pointer, size, pointer),
+    (uint32_t)wani_query_memory(pe_handle(c, a[0]), (const void*)(uintptr_t)a[1], a[2], (void*)(uintptr_t)a[3],
+        a[4], (void*)(uintptr_t)a[5], c->address_bits / 8))
