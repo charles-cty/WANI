@@ -410,6 +410,49 @@ static void CALLBACK record_apc(ULONG_PTR value)
 
 static DWORD WINAPI empty_thread(void* arg) { (void)arg; return 0; }
 
+static SRWLOCK srw = SRWLOCK_INIT;
+static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+static BOOL ready;
+
+static DWORD WINAPI signal_condition(void* unused)
+{
+    (void)unused;
+    AcquireSRWLockExclusive(&srw);
+    ready = TRUE;
+    WakeConditionVariable(&changed);
+    ReleaseSRWLockExclusive(&srw);
+    return 0;
+}
+
+static int lock_tests(void)
+{
+    InitializeSRWLock(&srw);
+    InitializeConditionVariable(&changed);
+    AcquireSRWLockShared(&srw);
+    CHECK(!TryAcquireSRWLockExclusive(&srw));
+    HANDLE thread = CreateThread(NULL, 0, signal_condition, NULL, 0, NULL);
+    CHECK(thread);
+    while (!ready) CHECK(SleepConditionVariableSRW(&changed, &srw, 3000, CONDITION_VARIABLE_LOCKMODE_SHARED));
+    CHECK(!TryAcquireSRWLockExclusive(&srw));
+    ReleaseSRWLockShared(&srw);
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0 && CloseHandle(thread));
+    CHECK(TryAcquireSRWLockExclusive(&srw) && !TryAcquireSRWLockShared(&srw));
+    CHECK(!SleepConditionVariableSRW(&changed, &srw, 0, 0) && GetLastError() == ERROR_TIMEOUT);
+    CHECK(!TryAcquireSRWLockShared(&srw));
+    ReleaseSRWLockExclusive(&srw);
+    CRITICAL_SECTION cs;
+    InitializeCriticalSection(&cs);
+    EnterCriticalSection(&cs);
+    CHECK(!SleepConditionVariableCS(&changed, &cs, 0) && GetLastError() == ERROR_TIMEOUT);
+    LeaveCriticalSection(&cs);
+    DeleteCriticalSection(&cs);
+    HANDLE timer = CreateWaitableTimerW(NULL, FALSE, NULL);
+    LARGE_INTEGER due = {.QuadPart = -10000};
+    CHECK(timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE));
+    CHECK(WaitForSingleObject(timer, 3000) == WAIT_OBJECT_0 && CloseHandle(timer));
+    return 0;
+}
+
 static int mixed_wait(void)
 {
     HANDLE pair[] = {CreateThread(NULL, 0, empty_thread, NULL, CREATE_SUSPENDED, NULL),
@@ -481,6 +524,7 @@ static int port_boundary(void)
 int main(void)
 {
     int status = named_sections();
+    if (!status) status = lock_tests();
     if (!status) status = mixed_wait();
     if (!status) status = async_pipe();
     if (!status) status = port_boundary();

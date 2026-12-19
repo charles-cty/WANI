@@ -196,3 +196,19 @@ NTSTATUS WINAPI NtCancelTimer2(HANDLE timer, const void* parameters)
 {
     return parameters ? STATUS_NOT_SUPPORTED : NtCancelTimer(timer, NULL);
 }
+
+NTSTATUS WINAPI NtSetTimer(HANDLE timer, const LARGE_INTEGER* due, PTIMER_APC_ROUTINE callback,
+    void* context, BOOLEAN resume, ULONG milliseconds, BOOLEAN* previous)
+{
+    if (!due) return STATUS_ACCESS_VIOLATION;
+    if (callback || context || resume) return STATUS_NOT_SUPPORTED;
+    if (milliseconds > INT32_MAX) return STATUS_INVALID_PARAMETER;
+    uint32_t id;
+    NTSTATUS status = wani_object_id(timer, WANI_OBJECT_TIMER, TIMER_MODIFY_STATE, &id);
+    if (status) return status;
+    const wani_timer_setting setting = {due->QuadPart, (LONGLONG)milliseconds * 10000};
+    wani_object_state state;
+    status = call_object(WANI_TIMER_SET, id, 0, &setting, sizeof(setting), &state);
+    if (!status && previous) *previous = state.flags;
+    return status;
+}

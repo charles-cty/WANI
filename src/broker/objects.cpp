@@ -318,6 +318,7 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
         const auto utc = (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
         const auto due = static_cast<std::uint64_t>(setting.due);
         const auto delay = setting.due < 0 ? 0 - due : due > utc ? due - utc : 0;
+        output.flags = object.signaled;
         object.deadline = GetTickCount64() * 10000 + delay;
         object.period = setting.period;
         object.armed = true;
