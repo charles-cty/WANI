@@ -47,6 +47,8 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     if (bytes < sizeof(wani_pipe_request)) return {WANI_STATUS_INVALID_PARAMETER};
     wani_pipe_request request;
     std::memcpy(&request, data, sizeof(request));
+    if (request.operation >= WANI_ALPC_CREATE)
+        return port_request(data, bytes, output, capacity, result);
     const auto payload = static_cast<const unsigned char*>(data) + sizeof(request);
     const auto payload_bytes = bytes - sizeof(request);
     if (!request.thread || request.operation < WANI_PIPE_CREATE || request.operation > WANI_PIPE_ABORT_WRITE ||

@@ -28,6 +28,7 @@ ObjectSession::~ObjectSession()
     std::lock_guard<std::mutex> lock(group_->mutex_);
     abandon(0);
     grants_.clear();
+    ports_.clear();
     for (auto& entry : pipe_grants_) if (entry.second.open) {
         auto& endpoint = *entry.second.endpoint;
         --endpoint.grants;

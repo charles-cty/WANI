@@ -37,6 +37,23 @@ class ObjectGroup {
         bool abandoned = false;
         bool manual = false, signaled = false;
     };
+    struct Port;
+    struct Message {
+        wani_alpc_message header;
+        std::vector<unsigned char> data;
+        std::weak_ptr<Port> client;
+        bool delivered = false;
+    };
+    struct Port {
+        std::u16string name;
+        std::weak_ptr<Port> peer;
+        std::deque<Message> messages;
+        std::vector<std::uint32_t> replies;
+        std::uint32_t maximum = WANI_ALPC_MAX_DATA;
+        bool connecting = false, rejected = false, closed = false;
+    };
+    std::vector<std::weak_ptr<Port>> listeners_;
+    std::uint32_t next_message_ = 1;
     struct PipeMessage { std::deque<unsigned char> data; bool complete = false; };
     struct PipeQueue {
         std::deque<PipeMessage> messages;
@@ -75,9 +92,11 @@ public:
     FileResult inherit_pipes_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
     FileResult pipe_request(const void* data, std::uint32_t bytes, void* output, std::uint32_t capacity,
         wani_pipe_result& result);
-    std::size_t size() const { return grants_.size() + pipe_grants_.size(); }
+    std::size_t size() const { return grants_.size() + pipe_grants_.size() + ports_.size(); }
     void handle_limit(std::uint32_t limit) { limit_ = limit; }
 private:
+    FileResult port_request(const void*, std::uint32_t, void*, std::uint32_t, wani_pipe_result&);
+    std::unordered_map<std::uint32_t, std::shared_ptr<ObjectGroup::Port>> ports_;
     struct Grant { std::shared_ptr<ObjectGroup::Object> object; unsigned references; };
     void abandon(std::uint32_t thread);
     void collect();

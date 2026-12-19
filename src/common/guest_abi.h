@@ -248,6 +248,25 @@ typedef struct wani_pipe_result { uint32_t object, flags, bytes, reserved; } wan
 #define WANI_PIPE_CANCEL 10u
 #define WANI_PIPE_CLOSE 11u
 #define WANI_PIPE_ABORT_WRITE 12u
+/* Family-local ports share the bounded pipe transport. Send only data bytes.
+ * The broker supplies sender IDs and the receiver constructs its native header. */
+#define WANI_ALPC_CREATE 32u
+#define WANI_ALPC_CONNECT 33u
+#define WANI_ALPC_ACCEPT 34u
+#define WANI_ALPC_REJECT 35u
+#define WANI_ALPC_SEND 36u
+#define WANI_ALPC_RECEIVE 37u
+#define WANI_ALPC_DISCONNECT 38u
+#define WANI_ALPC_CLOSE 39u
+#define WANI_ALPC_MAX_DATA 4096u
+#define WANI_ALPC_REQUEST 1u
+#define WANI_ALPC_REPLY 2u
+#define WANI_ALPC_DATAGRAM 3u
+#define WANI_ALPC_CONNECTION 10u
+typedef struct wani_alpc_request {
+    uint32_t operation, object, thread, type, name_bytes, message_id, maximum, reserved[5];
+} wani_alpc_request;
+typedef struct wani_alpc_message { uint32_t type, id, process, thread; } wani_alpc_message;
 #define WANI_PIPE_MESSAGE 1u
 #define WANI_PIPE_READ_MESSAGE 2u
 #define WANI_PIPE_NOWAIT 4u

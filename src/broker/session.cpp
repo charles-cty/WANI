@@ -142,7 +142,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
                 static_cast<std::uint32_t>(request.offset), state);
             const auto operation = reinterpret_cast<const wani_pipe_request*>(payload.data())->operation;
             const auto transferred = operation == WANI_PIPE_READ || operation == WANI_PIPE_PEEK ||
-                operation == WANI_PIPE_QUERY ? state.bytes : 0u;
+                operation == WANI_PIPE_QUERY || operation == WANI_ALPC_RECEIVE ? state.bytes : 0u;
             memcpy(payload.data(), &state, sizeof(state));
             if (transferred) memcpy(payload.data() + sizeof(state), output + sizeof(state), transferred);
             payload_size = sizeof(state) + transferred;

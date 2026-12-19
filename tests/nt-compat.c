@@ -557,6 +557,62 @@ static int async_pipe(void)
     return 0;
 }
 
+typedef struct { ALPC_PORT_MESSAGE header; BYTE data[8]; } Packet;
+
+static DWORD WINAPI port_server(void* listener)
+{
+    LARGE_INTEGER limit = {.QuadPart = -30000000};
+    Packet packet;
+    SIZE_T size = sizeof(packet);
+    CHECK(!NtAlpcSendWaitReceivePort(listener, 0, NULL, NULL, &packet.header, &size, NULL, &limit));
+    CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_CONNECTION_REQUEST && packet.header.DataLength == 1 &&
+        packet.data[0] == 42 && packet.header.ClientId.UniqueProcess == ULongToHandle(GetCurrentProcessId()));
+    HANDLE peer;
+    packet.data[0] = 43;
+    CHECK(!NtAlpcAcceptConnectPort(&peer, listener, 0, NULL, NULL, NULL, &packet.header, NULL, TRUE));
+    size = sizeof(packet.header);
+    CHECK(NtAlpcSendWaitReceivePort(peer, 0, NULL, NULL, &packet.header, &size, NULL, &limit) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(size == sizeof(packet.header) + 4);
+    CHECK(!NtAlpcSendWaitReceivePort(peer, 0, NULL, NULL, &packet.header, &size, NULL, &limit));
+    CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_REQUEST && !memcmp(packet.data, "ping", 4));
+    memcpy(packet.data, "pong", 4);
+    CHECK(!NtAlpcSendWaitReceivePort(peer, ALPC_MSGFLG_REPLY_MESSAGE, &packet.header, NULL, NULL, NULL, NULL, NULL));
+    CHECK(!NtClose(peer));
+    return 0;
+}
+
+static int port_exchange(void)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"\\RPC Control\\WaniPort");
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, 0, NULL, NULL);
+    HANDLE listener, client;
+    CHECK(!NtAlpcCreatePort(&listener, &attributes, NULL));
+    CHECK(NtAlpcCreatePort(&client, &attributes, NULL) == STATUS_OBJECT_NAME_COLLISION);
+    LARGE_INTEGER poll = {0}, limit = {.QuadPart = -30000000};
+    CHECK(NtAlpcConnectPort(&client, &name, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, &poll) == STATUS_TIMEOUT);
+    HANDLE thread = CreateThread(NULL, 0, port_server, listener, 0, NULL);
+    CHECK(thread);
+    Packet packet = {.header = {.DataLength = 1, .TotalLength = sizeof(ALPC_PORT_MESSAGE) + 1}, .data = {42}};
+    SIZE_T size = sizeof(packet);
+    CHECK(!NtAlpcConnectPort(&client, &name, NULL, NULL, 0, NULL, &packet.header, &size, NULL, NULL, &limit));
+    CHECK(packet.data[0] == 43);
+    packet.header.DataLength = 4;
+    packet.header.TotalLength = sizeof(packet.header) + 4;
+    memcpy(packet.data, "ping", 4);
+    size = sizeof(packet);
+    CHECK(!NtAlpcSendWaitReceivePort(client, ALPC_MSGFLG_SYNC_REQUEST, &packet.header, NULL, &packet.header,
+        &size, NULL, &limit));
+    CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_REPLY && !memcmp(packet.data, "pong", 4));
+    DWORD code;
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0 && GetExitCodeThread(thread, &code) && !code);
+    CHECK(NtAlpcSendWaitReceivePort(client, 0, NULL, NULL, &packet.header, &size, NULL, &poll) == STATUS_PORT_DISCONNECTED);
+    CHECK(!NtAlpcDisconnectPort(client, 0));
+    CHECK(!NtClose(thread) && !NtClose(client) && !NtClose(listener));
+    return 0;
+}
+
 static int port_boundary(void)
 {
     HANDLE port = (HANDLE)123;
@@ -579,6 +635,7 @@ int main(void)
     if (!status) status = pool_objects();
     if (!status) status = async_pipe();
     if (!status) status = port_boundary();
+    if (!status) status = port_exchange();
     if (!status) status = registry_watch();
     if (!status) status = cancellation();
     if (!status) status = completion();

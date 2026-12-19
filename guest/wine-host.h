@@ -59,7 +59,8 @@ typedef enum {
     WANI_OBJECT_TIMER,
     WANI_OBJECT_PACKET,
     WANI_OBJECT_REGISTRY,
-    WANI_OBJECT_TOKEN
+    WANI_OBJECT_TOKEN,
+    WANI_OBJECT_ALPC
 } WaniObjectType;
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
@@ -88,6 +89,7 @@ NTSTATUS wani_pipe_open(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* a
     IO_STATUS_BLOCK* io, ULONG sharing, ULONG disposition, ULONG options);
 NTSTATUS wani_registry_handle(HANDLE handle, uint32_t* id, ACCESS_MASK* access);
 NTSTATUS wani_registry_close(uint32_t id);
+NTSTATUS wani_alpc_close(uint32_t);
 NTSTATUS wani_pipe_close(uint32_t id);
 void wani_pipe_cancel(uint32_t id);
 extern _Thread_local BOOL wani_pe32_io;

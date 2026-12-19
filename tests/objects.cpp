@@ -96,6 +96,36 @@ static void semaphore_checks()
         "Event operation accepted a semaphore");
 }
 
+static void port_checks()
+{
+    auto group = std::make_shared<wani::ObjectGroup>();
+    wani::ObjectSession owner(group, 1, 2), client(group, 2, 1);
+    wani::ObjectSession other(std::make_shared<wani::ObjectGroup>(), 3, 1);
+    wani_pipe_result state{};
+    wani_alpc_message message{};
+    auto call = [&](wani::ObjectSession& session, unsigned op, unsigned port = 0, unsigned id = 0) {
+        struct { wani_alpc_request header; char16_t name[2]; } data{};
+        data.header = {op, port, 7, 0, port ? 0u : 4u, id};
+        data.name[0] = u'\\';
+        data.name[1] = u'p';
+        return session.pipe_request(&data, static_cast<unsigned>(sizeof(data.header)) + data.header.name_bytes,
+            &message, sizeof(message), state).status;
+    };
+    require(!call(owner, WANI_ALPC_CREATE), "Cannot create port");
+    auto listener = state.object;
+    require(call(other, WANI_ALPC_CONNECT) == 0xc0000034u, "Port name escaped its family");
+    require(!call(client, WANI_ALPC_CONNECT), "Cannot connect from child session");
+    auto child = state.object;
+    require(call(client, WANI_ALPC_RECEIVE, listener) == WANI_STATUS_INVALID_HANDLE, "Client used server grant");
+    require(!call(owner, WANI_ALPC_RECEIVE, listener) && message.process == 2 && message.thread == 7,
+        "Wrong connection sender");
+    require(!call(owner, WANI_ALPC_ACCEPT, listener, message.id), "Cannot accept connection");
+    auto server = state.object;
+    require(!call(client, WANI_ALPC_RECEIVE, child) && message.process == 1, "Missing connection reply");
+    require(!call(owner, WANI_ALPC_CLOSE, server), "Cannot close server");
+    require(call(client, WANI_ALPC_RECEIVE, child) == 0xc0000037u, "Missing disconnect");
+}
+
 static void completion_checks()
 {
     auto group = std::make_shared<wani::ObjectGroup>();
@@ -232,6 +262,7 @@ try {
     event_checks();
     semaphore_checks();
     completion_checks();
+    port_checks();
     section_checks();
     pipe_checks();
     auto group = std::make_shared<wani::ObjectGroup>();
