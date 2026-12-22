@@ -53,6 +53,9 @@ adapter record. A C declaration alone does not describe these operations.
 ## Validation
 
 The SDK build checks export names against Wine specifications and the linked
-WANI archive. Win32Wasmify checks the manifest schema, dense export IDs and its
+WANI archive. Each native DLL, name and architecture must have one PE
+classification. A callable binding and a diagnostic for the same key conflict.
+The build stops if a native binding is missing or has conflicting records.
+Win32Wasmify checks the manifest schema, dense export IDs and its
 parameter limit before it binds a PE image. The application package records the
 manifest ABI and rejects a mismatched SDK at startup.

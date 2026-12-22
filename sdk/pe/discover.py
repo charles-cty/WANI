@@ -299,6 +299,25 @@ def api_sets(wine):
     return result
 
 
+def check_coverage(native, exports, unavailable):
+    """Require a PE binding or a diagnostic for each SDK name and width."""
+
+    def keys(entries):
+        return {
+            (binding["library"], binding["name"], bits)
+            for item in entries
+            for binding in item["bindings"]
+            for bits in binding["architectures"]
+        }
+
+    available = keys(exports)
+    rejected = keys(item for item in unavailable if item.get("reason"))
+    if conflict := available & rejected:
+        raise ValueError(f"Contradictory PE bindings: {sorted(conflict)}")
+    if missing := keys(native) - available - rejected:
+        raise ValueError(f"Unclassified native SDK bindings: {sorted(missing)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
@@ -672,6 +691,7 @@ def main():
     )
     if not set(base["libraries"]) <= set(modules):
         raise ValueError("PE binding has no SDK module")
+    check_coverage(native, base["exports"], inventory)
     base["unavailable"] = inventory
     base["address_bits"] = args.address_bits
     # Keep this manifest format independent from the SDK ABI hash. The schema
