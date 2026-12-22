@@ -978,6 +978,7 @@ _Static_assert(sizeof(INPUT_RECORD) == 20 && offsetof(INPUT_RECORD, Event) == 4,
 _Static_assert(sizeof(KEY_EVENT_RECORD) == 16 && offsetof(KEY_EVENT_RECORD, uChar) == 10 &&
     offsetof(KEY_EVENT_RECORD, dwControlKeyState) == 12, "PE keyboard record layout");
 
+#define WANI_PE_LOCAL(name, result, parameters, operation) WANI_PE_EXPORT(name, result, local, parameters, 0)
 #define WANI_PE_EXPORT(name, result, behavior, parameters, expression) \
     static uint64_t pe_call_##name(wani_pe_context* c, const uint64_t* a) \
     { (void)c; (void)a; return (uint64_t)(expression); }
@@ -997,6 +998,8 @@ static const Export exports[] = {
 #include "../sdk/pe/exports.inc"
 };
 #undef WANI_PE_EXPORT
+
+#undef WANI_PE_LOCAL
 
 extern uint64_t wani_pe_auto_abi(void);
 extern uint32_t wani_pe_auto_invoke(uint32_t bits, uint32_t id, const uint64_t* arguments,

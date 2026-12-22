@@ -1,4 +1,31 @@
 {
+  "sdk_hooks": {
+    "FreeEnvironmentStringsA": "free_environment_strings",
+    "FreeEnvironmentStringsW": "free_environment_strings",
+    "GetCommandLineA": "get_command_line_a",
+    "GetCommandLineW": "get_command_line_w",
+    "GetEnvironmentStringsA": "get_environment_strings_a",
+    "GetEnvironmentStringsW": "get_environment_strings_w",
+    "GetStartupInfoA": "get_startup_info_a",
+    "GetStartupInfoW": "get_startup_info_w",
+    "HeapAlloc": "heap_allocate",
+    "HeapDestroy": "heap_destroy",
+    "HeapFree": "heap_free",
+    "HeapReAlloc": "heap_reallocate",
+    "InitializeCriticalSection": "initialize_critical_section",
+    "InitializeCriticalSectionAndSpinCount": "initialize_critical_section",
+    "InitializeCriticalSectionEx": "initialize_critical_section",
+    "RtlAllocateHeap": "heap_allocate",
+    "RtlDestroyHeap": "rtl_heap_destroy",
+    "RtlFreeHeap": "heap_free",
+    "RtlInitializeCriticalSection": "rtl_initialize_critical_section",
+    "RtlInitializeCriticalSectionAndSpinCount": "rtl_initialize_critical_section",
+    "RtlInitializeCriticalSectionEx": "rtl_initialize_critical_section",
+    "RtlReAllocateHeap": "heap_reallocate",
+    "__p___argc": "crt_argc",
+    "__p___argv": "crt_argv",
+    "__p___wargv": "crt_argv"
+  },
   "pe_only": ["IsBadStringPtrA", "IsBadStringPtrW"],
   "implementation_targets": {
     "_stdio_common_vfprintf": "__stdio_common_vfprintf"

@@ -15,6 +15,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+PE_MANIFEST_SCHEMA_VERSION = 1
+
 
 def run(arguments):
     completed = subprocess.run(
@@ -205,20 +207,15 @@ class Types:
         return False
 
 
-def exports(wine, symbols, execution_conventions=None, implementation_targets=None,
-            execution_exports=None):
+def exports(
+    wine,
+    symbols,
+    modules,
+    execution_conventions=None,
+    implementation_targets=None,
+    execution_exports=None,
+):
     result = {}
-    # These are the public module identities provided by guest/modules.c.
-    modules = [
-        "kernel32",
-        "kernelbase",
-        "advapi32",
-        "ntdll",
-        "ucrtbase",
-        "msvcrt",
-        "bcryptprimitives",
-        "shlwapi",
-    ]
     for module in modules:
         library = module + ".dll"
         specification = run(
@@ -341,9 +338,15 @@ def main():
         item["name"] for item in base["exports"] if item["behavior"] == "sdk"
     }:
         raise ValueError("Each PE-only export needs an explicit SDK adapter")
+    modules = base.pop("modules")
+    if len(set(modules)) != len(modules) or any(
+        not re.fullmatch(r"[a-z0-9_]+[.]dll", name) for name in modules
+    ):
+        raise ValueError("Invalid SDK module registry")
     candidates = exports(
         args.wine,
         symbols | local_names | pe_only,
+        [name.removesuffix(".dll") for name in modules],
         policy.get("execution_conventions"),
         policy.get("implementation_targets"),
         policy.get("execution_exports"),
@@ -603,6 +606,18 @@ def main():
     for entry in automatic:
         entry["id"] = len(base["exports"])
         base["exports"].append(entry)
+    hooks = policy["sdk_hooks"]
+    for entry in base["exports"]:
+        if entry["behavior"] == "sdk":
+            entry["dispatch"] = hooks.get(entry["name"], "sdk")
+        if entry["behavior"] == "local" and entry["dispatch"] == "sdk":
+            raise ValueError(f"Missing execution service for {entry['name']}")
+        if entry["name"] in policy["pe32"] or entry.get("return_layout32"):
+            entry["pe32_mode"] = "unsupported"
+        elif not entry["supported32"]:
+            entry["pe32_mode"] = "conditional"
+        else:
+            entry["pe32_mode"] = "supported"
     # A domain is part of an export identity. Keep the implementation target
     # separate so ordinary and explicit adapters can share compiler-checked code.
     originals = []
@@ -655,7 +670,13 @@ def main():
     base["libraries"] = sorted(
         {b["library"] for e in base["exports"] for b in e["bindings"]}
     )
+    if not set(base["libraries"]) <= set(modules):
+        raise ValueError("PE binding has no SDK module")
     base["unavailable"] = inventory
+    base["address_bits"] = args.address_bits
+    # Keep this manifest format independent from the SDK ABI hash. The schema
+    # describes the fields and dispatch rules consumed by Win32Wasmify.
+    base["schema_version"] = PE_MANIFEST_SCHEMA_VERSION
     base["api_sets"] = api_sets(args.wine)
     base["c_abi"] = args.c_abi
     layouts = {
@@ -681,6 +702,8 @@ def main():
     ).hexdigest()
     identity = json.dumps(
         {
+            "schema_version": base["schema_version"],
+            "address_bits": base["address_bits"],
             "exports": base["exports"],
             "adapter": base["adapter_abi"],
             "types": base["type_abi"],
@@ -715,11 +738,9 @@ def main():
             }[p]
             for p in entry["plans"]
         )
-        mode = (
-            "0"
-            if entry["name"] in policy["pe32"] or entry.get("return_layout32")
-            else ("1" if entry["supported32"] else "n")
-        )
+        mode = {"supported": "1", "unsupported": "0", "conditional": "n"}[
+            entry["pe32_mode"]
+        ]
         rows.append(
             "\t".join(
                 [
