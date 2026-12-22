@@ -16,7 +16,7 @@ if (git.exe -C $WineDirectory status --porcelain) {
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $winePaths = @('COPYING.LIB', 'include', 'dlls/kernelbase/file.c', 'dlls/kernelbase/volume.c', 'dlls/kernelbase/memory.c',
-    'dlls/kernelbase/process.c', 'dlls/kernelbase/sync.c', 'dlls/kernelbase/path.c', 'dlls/kernelbase/kernelbase.h', 'dlls/bcryptprimitives/main.c',
+    'dlls/kernelbase/process.c', 'dlls/kernelbase/sync.c', 'dlls/kernelbase/path.c', 'dlls/kernelbase/string.c', 'dlls/kernelbase/kernelbase.h', 'dlls/bcryptprimitives/main.c',
     'dlls/msvcrt', 'dlls/ucrtbase', 'dlls/ntdll/rtlbitmap.c', 'dlls/ntdll/actctx.c',
     'dlls/ntdll/ntdll_misc.h', 'dlls/ntdll/unixlib.h', 'dlls/ntdll/error.h', 'libs/musl')
 $patchDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'patches\wine'

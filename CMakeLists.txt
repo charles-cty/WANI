@@ -204,6 +204,7 @@ if(WASI_SDK_DIR)
     if(NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/file.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/sync.c" OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/path.c"
+        OR NOT EXISTS "${WANI_WINE_DIR}/dlls/kernelbase/string.c"
         OR NOT EXISTS "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c")
         message(FATAL_ERROR "Initialize the WINE submodule with git submodule update --init")
     endif()
@@ -239,6 +240,7 @@ if(WASI_SDK_DIR)
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/memory.c" "${WANI_WINE_DIR}/dlls/kernelbase/process.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/sync.c" "${WANI_WINE_DIR}/dlls/kernelbase/path.c"
+                "${WANI_WINE_DIR}/dlls/kernelbase/string.c"
                 "${WANI_WINE_DIR}/dlls/kernelbase/kernelbase.h" "${WANI_WINE_DIR}/dlls/bcryptprimitives/main.c" VERBATIM)
         add_custom_target(win${width}_guests ALL DEPENDS ${guest_outputs})
     endforeach()

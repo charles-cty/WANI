@@ -48,8 +48,8 @@ own TEB layout with the same wasm64 SDK.
 
 ## PE execution adapters
 
-The SDK also exposes `wani-pe.h` and `pe-exports.json` for an embedded PE
-execution engine. `sdk/pe/discover.py` combines public C declarations, the
+The SDK also exposes `wani-pe.h` and the [PE export manifest](pe-manifest.md)
+for an embedded PE execution engine. `sdk/pe/discover.py` combines public C declarations, the
 pinned Wine DLL export definitions and defined SDK symbols. It checks each
 function's link dependencies. Zig translates `sdk/pe/api.h` and instantiates
 typed calls in `sdk/pe/bridge.zig`; discovery emits metadata only.
@@ -61,6 +61,12 @@ null character or the specified character count. The native SDK export
 table excludes these adapters.
 The Windows SDK build uses MSVC for the override metadata utility and the
 WASI SDK's Clang, nm and linker for discovery. Both SDK builds require uv.
+
+The SDK builds Wine's `kernelbase/string.c` and registers `user32.dll` for
+string APIs. Both native and translated callers can use `CharUpperBuffW`,
+`CharNextExA` and `IsCharAlphaW`. The SDK uses its code page and character
+classification services for lead byte ranges and letter classification.
+`RtlGetVersion` uses the same guest version as `GetVersionExW`.
 
 The catalog identifies execution-engine services for LastError, process exit,
 module loading, dynamic TLS, exceptions and CRT callbacks. The PE executor
@@ -87,8 +93,8 @@ The ABI identity covers export metadata, type layouts and adapter sources.
 Missing declarations, link dependencies, callback adapters and machine ABI
 features have explicit diagnostics. `sdk/pe/policy.json` records execution-state
 and PE32 mode restrictions. New ordinary APIs require no manual catalog entry.
-The catalog and callback contexts use a single current layout, with required
-fields and no format-version selection. SDK GetProcAddress resolves through
+The manifest schema specifies the required fields and the callback context
+layout. The SDK also checks its exact ABI identity at the execution boundary. SDK GetProcAddress resolves through
 the generated native export table. PE callers use the generated machine ABI
 adapters. DLL identities derive from Wine specifications and the explicit
 execution-export declarations in `sdk/pe/policy.json` for newer executor APIs.

@@ -7,23 +7,28 @@ DWORD WINAPI GetVersion(void)
     return wani_guest_version;
 }
 
-BOOL WINAPI GetVersionExW(OSVERSIONINFOW* info)
+NTSTATUS WINAPI RtlGetVersion(RTL_OSVERSIONINFOEXW* info)
 {
-    if (!info || (info->dwOSVersionInfoSize != sizeof(*info) &&
-        info->dwOSVersionInfoSize != sizeof(OSVERSIONINFOEXW))) {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
-    }
-    const DWORD size = info->dwOSVersionInfoSize;
+    if (!info || (info->dwOSVersionInfoSize != sizeof(OSVERSIONINFOW) &&
+        info->dwOSVersionInfoSize != sizeof(*info))) return STATUS_INVALID_PARAMETER;
     const OSVERSIONINFOEXW version = {
-        .dwOSVersionInfoSize = size,
+        .dwOSVersionInfoSize = info->dwOSVersionInfoSize,
         .dwMajorVersion = wani_guest_major_version,
         .dwMinorVersion = wani_guest_minor_version,
         .dwBuildNumber = wani_guest_build_number,
         .dwPlatformId = VER_PLATFORM_WIN32_NT,
         .wProductType = VER_NT_WORKSTATION
     };
-    memcpy(info, &version, size);
+    memcpy(info, &version, version.dwOSVersionInfoSize);
+    return STATUS_SUCCESS;
+}
+
+BOOL WINAPI GetVersionExW(OSVERSIONINFOW* info)
+{
+    if (RtlGetVersion((RTL_OSVERSIONINFOEXW*)info)) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
     return TRUE;
 }
 

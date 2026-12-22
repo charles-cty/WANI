@@ -528,6 +528,30 @@ static uintptr_t guest_pointer(uint64_t address, unsigned bits)
     return value;
 }
 
+static int string_exports(unsigned bits)
+{
+    uint64_t result;
+    WCHAR text[] = L"abc";
+    const uint64_t upper[] = {(uintptr_t)text, 3};
+    CHECK(!invoke(bits, "user32.dll", "CharUpperBuffW", upper, 2, &result));
+    CHECK(result == 3 && !wcscmp(text, L"ABC"));
+    const uint64_t compare[] = {(uintptr_t)text, (uintptr_t)L"abc"};
+    CHECK(!invoke(bits, "kernel32.dll", "lstrcmpiW", compare, 2, &result) && !result);
+    CHECK(!invoke(bits, "kernel32.dll", "lstrcmpW", compare, 2, &result) && result);
+    const char sjis[] = "\x81\x40x";
+    const uint64_t next[] = {932, (uintptr_t)sjis, 0};
+    CHECK(!invoke(bits, "user32.dll", "CharNextExA", next, 3, &result));
+    CHECK(result == (uintptr_t)(sjis + 2));
+    const uint64_t letter[] = {L'Q'}, digit[] = {L'1'};
+    CHECK(!invoke(bits, "user32.dll", "IsCharAlphaW", letter, 1, &result) && result);
+    CHECK(!invoke(bits, "user32.dll", "IsCharAlphaW", digit, 1, &result) && !result);
+    RTL_OSVERSIONINFOEXW version = {.dwOSVersionInfoSize = sizeof(version)};
+    const uint64_t args[] = {(uintptr_t)&version};
+    CHECK(!invoke(bits, "ntdll.dll", "RtlGetVersion", args, 1, &result) && !result);
+    CHECK(version.dwMajorVersion == 10 && version.dwPlatformId == VER_PLATFORM_WIN32_NT);
+    return 0;
+}
+
 static int startup_arguments(unsigned bits)
 {
     uint64_t count, cell, again;
@@ -574,6 +598,7 @@ int main(void)
     uint64_t cp_result;
     for (unsigned bits = 32; bits <= sizeof(void*) * 8; bits += 32) {
         CHECK(!startup_arguments(bits));
+        CHECK(!string_exports(bits));
         const uint64_t cp_args[] = {CP_UTF8, (uintptr_t)&cp.value};
         CHECK(!invoke(bits, "kernel32.dll", "GetCPInfo", cp_args, 2, &cp_result) && cp_result);
         CHECK(cp.value.MaxCharSize == 4 && cp.value.DefaultChar[0] == '?' && !cp.value.DefaultChar[1]);
@@ -609,6 +634,8 @@ int main(void)
         !wcscmp(combined, L"C:\\base\\leaf"));
     CHECK(FreeLibrary(paths));
     HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    CHECK(user && GetProcAddress(user, "CharUpperBuffW"));
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
     HMODULE crt = GetModuleHandleW(L"msvcrt.dll");
     CHECK(kernel && nt && crt);

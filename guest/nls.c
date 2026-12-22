@@ -147,6 +147,26 @@ BOOL WINAPI GetCPInfo(UINT page, CPINFO* info)
     return text_call(request, NULL, NULL, NULL, info, sizeof(*info), NULL);
 }
 
+BOOL WINAPI IsDBCSLeadByteEx(UINT page, BYTE value)
+{
+    CPINFO info;
+    if (!GetCPInfo(page, &info)) return FALSE;
+    for (unsigned i = 0; i + 1 < sizeof(info.LeadByte) && info.LeadByte[i]; i += 2)
+        if (value >= info.LeadByte[i] && value <= info.LeadByte[i + 1]) return TRUE;
+    return FALSE;
+}
+
+BOOL WINAPI IsDBCSLeadByte(BYTE value)
+{
+    return IsDBCSLeadByteEx(CP_ACP, value);
+}
+
+BOOL WINAPI IsCharAlphaW(WCHAR value)
+{
+    WORD flags;
+    return GetStringTypeW(CT_CTYPE1, &value, 1, &flags) && (flags & C1_ALPHA);
+}
+
 UINT WINAPI GetACP(void) { return WANI_ANSI_CODE_PAGE; }
 UINT WINAPI GetOEMCP(void) { return WANI_OEM_CODE_PAGE; }
 BOOL WINAPI IsValidCodePage(UINT page) { CPINFO info; return GetCPInfo(page, &info); }
