@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <corecrt_startup.h>
 #include <wchar.h>
 #include <fcntl.h>
 #include <io.h>
@@ -520,11 +521,59 @@ static int startup_layout(void)
     return 0;
 }
 
+static uintptr_t guest_pointer(uint64_t address, unsigned bits)
+{
+    uintptr_t value = 0;
+    memcpy(&value, (const void*)(uintptr_t)address, bits / 8);
+    return value;
+}
+
+static int startup_arguments(unsigned bits)
+{
+    uint64_t count, cell, again;
+    CHECK(!invoke(bits, "ucrtbase.dll", "__p___argc", NULL, 0, &count) && count);
+    const int argc = *(const int*)(uintptr_t)count;
+    CHECK(argc > 0);
+    for (unsigned wide = 0; wide <= 1; ++wide) {
+        const char* name = wide ? "__p___wargv" : "__p___argv";
+        CHECK(!invoke(bits, "ucrtbase.dll", name, NULL, 0, &cell) && cell);
+        CHECK(!invoke(bits, "ucrtbase.dll", name, NULL, 0, &again) && again == cell);
+        const uintptr_t table = guest_pointer(cell, bits);
+        CHECK(table && !guest_pointer(table + argc * (bits / 8), bits));
+        for (int i = 0; i < argc; ++i) {
+            const uintptr_t entry = guest_pointer(table + i * (bits / 8), bits);
+            CHECK(entry);
+            if (wide) CHECK(!wcscmp((const WCHAR*)entry, (*__p___wargv())[i]));
+            else CHECK(!strcmp((const char*)entry, (*__p___argv())[i]));
+        }
+
+        name = wide ? "_get_initial_wide_environment" : "_get_initial_narrow_environment";
+        uint64_t env;
+        CHECK(!invoke(bits, "ucrtbase.dll", name, NULL, 0, &env));
+        CHECK(!invoke(bits, "ucrtbase.dll", name, NULL, 0, &again) && again == env);
+        WCHAR** env_w = wide ? _get_initial_wide_environment() : NULL;
+        char** env_a = wide ? NULL : _get_initial_narrow_environment();
+        CHECK(!!env == (wide ? !!env_w : !!env_a));
+        if (!env) continue;
+        size_t index = 0;
+        while (wide ? env_w[index] != NULL : env_a[index] != NULL) {
+            const uintptr_t entry = guest_pointer(env + index * (bits / 8), bits);
+            CHECK(entry);
+            if (wide) CHECK(!wcscmp((const WCHAR*)entry, env_w[index]));
+            else CHECK(!strcmp((const char*)entry, env_a[index]));
+            ++index;
+        }
+        CHECK(!guest_pointer(env + index * (bits / 8), bits));
+    }
+    return 0;
+}
+
 int main(void)
 {
     struct { uint32_t before; CPINFO value; uint32_t after; } cp = {.before = 0x9137, .after = 0x7139};
     uint64_t cp_result;
     for (unsigned bits = 32; bits <= sizeof(void*) * 8; bits += 32) {
+        CHECK(!startup_arguments(bits));
         const uint64_t cp_args[] = {CP_UTF8, (uintptr_t)&cp.value};
         CHECK(!invoke(bits, "kernel32.dll", "GetCPInfo", cp_args, 2, &cp_result) && cp_result);
         CHECK(cp.value.MaxCharSize == 4 && cp.value.DefaultChar[0] == '?' && !cp.value.DefaultChar[1]);

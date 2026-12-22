@@ -1,4 +1,5 @@
 {
+  "pe_only": ["IsBadStringPtrA", "IsBadStringPtrW"],
   "implementation_targets": {
     "_stdio_common_vfprintf": "__stdio_common_vfprintf"
   },

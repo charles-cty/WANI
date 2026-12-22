@@ -394,7 +394,12 @@ void section_handle_quota()
         "Enforce the backing limit without views");
     std::uintptr_t base = 0;
     std::size_t bytes = 0;
-    expect(vm.map_section(section, base, bytes, 0, PAGE_READWRITE), 0, "Map the complete section");
+    base = 0xffff0000;
+    expect(vm.map_section(section, base, bytes, 0, PAGE_READWRITE, base + page - 1),
+        STATUS_INVALID_PARAMETER, "Reject a view that crosses the address limit");
+    base = 0;
+    expect(vm.map_section(section, base, bytes, 0, PAGE_READWRITE, UINT32_MAX), 0, "Map a PE32 section");
+    require(base && base + bytes - 1 <= UINT32_MAX, "PE32 section exceeds the address range");
     require(bytes == 2 * page, "Wrong size for a complete section view");
     expect(vm.close_section(section), 0, "Close section handle before unmapping");
     expect(vm.close_section(section), STATUS_INVALID_HANDLE, "Reject duplicate section close");

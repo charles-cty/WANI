@@ -62,10 +62,13 @@ access, commitment and guards. Queries and previous-protection values reflect
 the clearing of a consumed `PAGE_GUARD`. Guest x86 code executes through
 translation into Wasm; the x86 byte storage has no host execute permission.
 
-`WANI_VM_ADDRESS32` constrains an allocation to the 32-bit address range.
+`WANI_VM_ADDRESS32` constrains an allocation or section view to the 32-bit
+address range. For section views the worker removes this flag from the
+protection word and applies the limit to the page-rounded view.
 The VM checks the complete extent and passes an address requirement to Windows
 for automatic placement. The PE adapter uses it for null-address PE32
-allocations, including implicit reservation with `MEM_COMMIT`.
+allocations, including implicit reservation with `MEM_COMMIT`, and for PE32
+section views even when the SDK uses 64-bit pointers.
 Embedded translators query this VM state for access and instruction fetch,
 so SDK allocations and protection changes need no second registration.
 

@@ -21,7 +21,6 @@ typedef struct Request {
     struct WaniApc* apc;
 } Request;
 
-_Thread_local unsigned wani_pe_io_bits;
 static Request* requests;
 static DWORD worker;
 static BOOL stopping;
@@ -163,7 +162,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
     PIO_APC_ROUTINE callback, void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
     uint64_t offset, BOOL append, const DeviceControl* control)
 {
-    if (wani_pe_io_bits && wani_pe_io_bits != sizeof(void*) * 8) return STATUS_NOT_SUPPORTED;
+    if (wani_pe_address_bits && wani_pe_address_bits != sizeof(void*) * 8) return STATUS_NOT_SUPPORTED;
     if (stopping) return STATUS_CANCELLED;
     if (length && !buffer) return STATUS_ACCESS_VIOLATION;
     if (owner->port.object && callback) return STATUS_INVALID_PARAMETER;
@@ -197,7 +196,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
     item->post = owner->port.object && context && !((uintptr_t)event & 1);
     NTSTATUS status = STATUS_SUCCESS;
     event = (HANDLE)((uintptr_t)event & ~(uintptr_t)1);
-    if (event && wani_pe_io_bits == 32) event = (HANDLE)(uintptr_t)wani_pe_decode_handle(32, (uintptr_t)event);
+    if (event && wani_pe_address_bits == 32) event = (HANDLE)(uintptr_t)wani_pe_decode_handle(32, (uintptr_t)event);
     if (event) status = wani_reference(event, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &item->event);
     if (!status && callback) {
         item->apc = wani_io_apc(callback, context, io);

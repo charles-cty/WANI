@@ -54,6 +54,11 @@ pinned Wine DLL export definitions and defined SDK symbols. It checks each
 function's link dependencies. Zig translates `sdk/pe/api.h` and instantiates
 typed calls in `sdk/pe/bridge.zig`; discovery emits metadata only.
 `sdk/pe/exports.inc` contains execution services and explicit adapters.
+The `pe_only` list in `sdk/pe/policy.json` identifies explicit adapters that
+use PE executor callbacks without a native SDK symbol. For example,
+`IsBadStringPtrA` and `IsBadStringPtrW` probe guest memory up to the first
+null character or the specified character count. The native SDK export
+table excludes these adapters.
 The Windows SDK build uses MSVC for the override metadata utility and the
 WASI SDK's Clang, nm and linker for discovery. Both SDK builds require uv.
 
@@ -92,6 +97,11 @@ indices. Critical-section adapters use the 24-byte PE32 layout, including
 recursive ownership, wait/wake operations, spin counts, and debug records.
 PE32 SDK calls constrain heap allocation and reallocation to 32-bit addresses,
 including internal SDK allocations. Nested calls restore the previous constraint.
+PE32 section views also fit in the 32-bit address range. With a wasm64 SDK,
+PE32 callers receive persistent arrays of 32-bit pointers for the narrow and
+wide argument vectors and initial environments. Each array ends with a null
+pointer. The argument accessors return the address of the pointer variable.
+The initial environment accessors return the array address directly.
 Startup-info adapters write the 68-byte PE32 layout, encode standard handles,
 and keep returned strings and runtime data in PE32-addressable storage.
 Code-page information uses its fixed 20-byte layout at both PE widths.

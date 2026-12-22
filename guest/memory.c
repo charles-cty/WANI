@@ -205,7 +205,9 @@ NTSTATUS WINAPI NtMapViewOfSectionEx(HANDLE section, HANDLE process, void** base
         if (!view) return STATUS_NO_MEMORY;
         memcpy(view->path, path, bytes);
     }
-    const NTSTATUS status = (NTSTATUS)wani_section_map(id, &range, offset ? offset->QuadPart : 0, protect);
+    /* The SDK can have wider addresses than the caller of MapViewOfFile. */
+    const ULONG placement = wani_pe_address_bits == 32 ? WANI_VM_ADDRESS32 : 0;
+    const NTSTATUS status = (NTSTATUS)wani_section_map(id, &range, offset ? offset->QuadPart : 0, protect | placement);
     if (view) {
         if (status) RtlFreeHeap(GetProcessHeap(), 0, view);
         else {

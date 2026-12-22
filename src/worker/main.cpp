@@ -477,8 +477,9 @@ const char* section_map(GuestVm& vm, const std::uint64_t* arguments, std::uint32
         return invalid_memory;
     std::uintptr_t address = range.address;
     std::size_t bytes = range.bytes;
+    const auto flags = static_cast<ULONG>(arguments[3]);
     const auto result = vm.map_section(static_cast<std::uint32_t>(arguments[0]), address, bytes,
-        arguments[2], static_cast<ULONG>(arguments[3]));
+        arguments[2], flags & ~WANI_VM_ADDRESS32, (flags & WANI_VM_ADDRESS32) ? UINT32_MAX : UINTPTR_MAX);
     if (result < 0) return complete(status, result);
     range = {address, bytes};
     if (vm.write(record, &range, sizeof(range)) < 0) {

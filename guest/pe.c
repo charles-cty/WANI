@@ -6,8 +6,12 @@
 #include "wincon.h"
 #include "winnls.h"
 #include <io.h>
+#include <stdlib.h>
+#include <corecrt_startup.h>
+#include <corecrt_stdio_config.h>
 #include "crt-hooks.h"
 
+_Thread_local unsigned wani_pe_address_bits;
 static _Thread_local wani_pe_context* active_pe_context;
 static _Thread_local uint32_t active_crt_domain = WANI_CRT_APPLICATION;
 static _Thread_local void* crt_thread_data[WANI_CRT_DOMAIN_COUNT];
@@ -24,6 +28,71 @@ typedef struct {
 _Static_assert(sizeof(PeStartup32) == 68 && offsetof(PeStartup32, input) == 56, "PE32 startup layout");
 
 static RTL_CRITICAL_SECTION startup_lock = {.LockCount = -1};
+/* Probe one guest character at a time. Do not touch memory after the first NUL. */
+static BOOL pe_bad_string(wani_pe_context* c, uint64_t address, uint64_t count, unsigned unit)
+{
+    const uint64_t limit = c->address_bits == 32 ? UINT32_MAX : UINT64_MAX;
+    if (!address) return TRUE;
+    if (!count) return FALSE;
+    if (!c->read_memory) { c->callback_status = 2; return TRUE; }
+    while (count--) {
+        uint16_t value = 0;
+        if (address > limit - (unit - 1) || c->read_memory(c->context, address, &value, unit))
+            return TRUE;
+        if (!value) return FALSE;
+        if (count && address > limit - unit) return TRUE;
+        address += unit;
+    }
+    return FALSE;
+}
+
+static uint64_t pe_vsnprintf(wani_pe_context* c, const uint64_t* a)
+{
+    const uint64_t values[] = {_CRT_INTERNAL_PRINTF_LEGACY_VSPRINTF_NULL_TERMINATION,
+        a[0], a[1], a[2], 0, a[3]};
+    return wani_pe_vsprintf(c, values, FALSE, FALSE);
+}
+
+/* The CRT owns the native vectors. A narrower PE needs persistent pointer
+ * cells, a terminated table and writable strings in its own address range. */
+static uint64_t pe_startup_vector(wani_pe_context* c, BOOL wide, BOOL environment)
+{
+    static uint32_t vectors[2][2];
+    static BOOL ready[2][2];
+    void* cell = wide ? (void*)__p___wargv() : (void*)__p___argv();
+    void* source = environment
+        ? (wide ? (void*)_get_initial_wide_environment() : (void*)_get_initial_narrow_environment())
+        : (wide ? (void*)*__p___wargv() : (void*)*__p___argv());
+    if (c->address_bits == sizeof(void*) * 8) return (uintptr_t)(environment ? source : cell);
+    if (c->address_bits != 32) { c->callback_status = 2; return 0; }
+    RtlEnterCriticalSection(&startup_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &startup_lock;
+    uint32_t* slot = &vectors[environment][wide];
+    if (!ready[environment][wide] && source) {
+        WCHAR** strings_w = source;
+        char** strings_a = source;
+        SIZE_T count = 0, bytes = sizeof(uint32_t);
+        while (wide ? strings_w[count] != NULL : strings_a[count] != NULL) {
+            bytes += sizeof(uint32_t) + (wide ? (wcslen(strings_w[count]) + 1) * sizeof(WCHAR)
+                                             : strlen(strings_a[count]) + 1);
+            ++count;
+        }
+        uint32_t* table = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
+        if (!table) { c->callback_status = 8; return 0; }
+        char* out = (char*)(table + count + 1);
+        for (SIZE_T i = 0; i < count; ++i) {
+            const SIZE_T size = wide ? (wcslen(strings_w[i]) + 1) * sizeof(WCHAR) : strlen(strings_a[i]) + 1;
+            table[i] = (uint32_t)(uintptr_t)out;
+            memcpy(out, wide ? (void*)strings_w[i] : (void*)strings_a[i], size);
+            out += size;
+        }
+        table[count] = 0;
+        *slot = (uint32_t)(uintptr_t)table;
+        ready[environment][wide] = TRUE;
+    }
+    return environment ? *slot : (uintptr_t)slot;
+}
+
 static struct { void* data; SIZE_T capacity; } startup_copies[2][4];
 static uint32_t pe_startup_pointer(const void* source, SIZE_T bytes, unsigned variant, unsigned field)
 {
@@ -944,9 +1013,9 @@ static void pe_restore_heap_width(BOOL* previous)
     wani_heap_address32(*previous);
 }
 
-static void restore_io_width(unsigned* previous)
+static void restore_pe_width(unsigned* previous)
 {
-    wani_pe_io_bits = *previous;
+    wani_pe_address_bits = *previous;
 }
 
 uint64_t wani_pe_abi(void)
@@ -958,9 +1027,9 @@ uint32_t wani_pe_invoke(wani_pe_context* context, uint32_t id, const uint64_t* a
 {
     if (context->address_bits != 32 && context->address_bits != 64) return 1;
     __attribute__((cleanup(pe_restore_heap_width))) BOOL previous_heap_width = wani_heap_address32(context->address_bits == 32);
-    /* A width adapter can place an IOSB on the bridge stack. */
-    __attribute__((cleanup(restore_io_width))) unsigned previous_io = wani_pe_io_bits;
-    wani_pe_io_bits = context->address_bits;
+    /* Nested SDK calls must use the active PE width for I/O and section views. */
+    __attribute__((cleanup(restore_pe_width))) unsigned previous_width = wani_pe_address_bits;
+    wani_pe_address_bits = context->address_bits;
     const uint32_t domain = wani_pe_export_domain(id);
     if (domain >= WANI_CRT_DOMAIN_COUNT) return 1;
     const uint32_t previous = active_crt_domain;

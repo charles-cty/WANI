@@ -335,9 +335,15 @@ def main():
     base = json.loads(args.base.read_text(encoding="utf-8-sig"))
     policy = json.loads((source / "sdk/pe/policy.json").read_text(encoding="utf-8"))
     local_names = {item["name"] for item in base["exports"] if item["behavior"] == "local"}
+    # PE-only adapters use executor callbacks instead of native SDK symbols.
+    pe_only = set(policy["pe_only"])
+    if not pe_only <= {
+        item["name"] for item in base["exports"] if item["behavior"] == "sdk"
+    }:
+        raise ValueError("Each PE-only export needs an explicit SDK adapter")
     candidates = exports(
         args.wine,
-        symbols | local_names,
+        symbols | local_names | pe_only,
         policy.get("execution_conventions"),
         policy.get("implementation_targets"),
         policy.get("execution_exports"),
@@ -439,7 +445,7 @@ def main():
                 {**item, "reason": "The public SDK headers have no declaration."}
             )
             continue
-        if name not in local_names or name in symbols:
+        if name not in pe_only and (name not in local_names or name in symbols):
             native.append(item)
         if name in base_names:
             continue

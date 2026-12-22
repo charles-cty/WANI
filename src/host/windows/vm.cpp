@@ -485,7 +485,7 @@ NTSTATUS GuestVm::map(std::uintptr_t& address, std::size_t bytes, HANDLE section
 }
 
 NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
-    ULONG protection, Section* owner)
+    ULONG protection, Section* owner, std::uintptr_t highest_address)
 {
     if (offset % host_allocation_granularity || offset > INT64_MAX) return STATUS_INVALID_PARAMETER;
     constexpr auto mask = host_page_bytes - 1;
@@ -495,7 +495,7 @@ NTSTATUS GuestVm::map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE 
     reclaim_offers(view_bytes);
     if (view_bytes > budget_ - charge_) return STATUS_QUOTA_EXCEEDED;
     Region* region = nullptr;
-    auto status = place(address, view_bytes, region);
+    auto status = place(address, view_bytes, region, highest_address);
     if (status < 0) return status;
     auto* base = reinterpret_cast<void*>(region->base);
     LARGE_INTEGER section_offset{};
@@ -636,7 +636,7 @@ void GuestVm::release_section(Section* section)
 }
 
 NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes,
-    std::uint64_t offset, ULONG protect)
+    std::uint64_t offset, ULONG protect, std::uintptr_t highest_address)
 {
     VmLock locked(lock_);
     auto* section = find_section(id);
@@ -648,7 +648,7 @@ NTSTATUS GuestVm::map_section(std::uint32_t id, std::uintptr_t& address, std::si
     if (offset % host_allocation_granularity || address % host_allocation_granularity) return STATUS_MAPPED_ALIGNMENT;
     if (offset >= section->bytes || bytes > section->bytes - offset) return STATUS_INVALID_VIEW_SIZE;
     const auto view_bytes = bytes ? bytes : section->bytes - offset;
-    const auto status = map_locked(address, view_bytes, section->handle, offset, protect, section);
+    const auto status = map_locked(address, view_bytes, section->handle, offset, protect, section, highest_address);
     if (status >= 0) {
         constexpr auto mask = host_page_bytes - 1;
         bytes = (view_bytes + mask) & ~mask;

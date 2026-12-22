@@ -44,7 +44,8 @@ public:
     NTSTATUS create_section(std::uint64_t bytes, ULONG protect, ACCESS_MASK access, std::uint32_t& id);
     // On success the VM owns the incoming section handle.
     NTSTATUS adopt_section(HANDLE handle, std::uint64_t bytes, ACCESS_MASK access, std::uint32_t& id, bool file_backed);
-    NTSTATUS map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes, std::uint64_t offset, ULONG protect);
+    NTSTATUS map_section(std::uint32_t id, std::uintptr_t& address, std::size_t& bytes, std::uint64_t offset,
+        ULONG protect, std::uintptr_t highest_address = UINTPTR_MAX);
     NTSTATUS close_section(std::uint32_t id);
     NTSTATUS query_section(std::uint32_t id, wani_section_info& info);
     NTSTATUS flush_view(std::uintptr_t address, std::size_t bytes);
@@ -90,7 +91,7 @@ private:
     Region* containing(std::uintptr_t address) const;
     NTSTATUS place(std::uintptr_t address, std::size_t bytes, Region*& region, std::uintptr_t highest_address = UINTPTR_MAX);
     NTSTATUS map_locked(std::uintptr_t& address, std::size_t bytes, HANDLE section, std::uint64_t offset,
-        ULONG protection, Section* owner);
+        ULONG protection, Section* owner, std::uintptr_t highest_address = UINTPTR_MAX);
     Section* find_section(std::uint32_t id) const;
     bool can_add_section(std::uint64_t bytes) const;
     void add_section(Section* storage, HANDLE handle, std::uint64_t bytes, ACCESS_MASK access,

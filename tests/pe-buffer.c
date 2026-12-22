@@ -44,6 +44,32 @@ static int check_width(unsigned bits)
     wani_pe_context context = {.address_bits = bits, .read_memory = read_guest,
         .write_memory = write_guest, .invalid_parameter = invalid_guest};
     uint64_t result;
+    for (unsigned unit = 1; unit <= 2; ++unit) {
+        const uint32_t id = wani_pe_find_export("kernel32.dll", unit == 1 ? "IsBadStringPtrA" : "IsBadStringPtrW", bits);
+        CHECK(id != UINT32_MAX);
+        uint64_t probe[] = {base + sizeof(guest) - unit, 2};
+        memset(guest + sizeof(guest) - unit, 0, unit);
+        CHECK(!wani_pe_invoke(&context, id, probe, 2, &result) && !result);
+        guest[sizeof(guest) - 1] = 1;
+        CHECK(!wani_pe_invoke(&context, id, probe, 2, &result) && result);
+        probe[1] = 1;
+        CHECK(!wani_pe_invoke(&context, id, probe, 2, &result) && !result);
+        probe[0] = 0;
+        CHECK(!wani_pe_invoke(&context, id, probe, 2, &result) && result);
+    }
+    const uint32_t legacy = wani_pe_find_export("ntdll.dll", "_vsnprintf", bits);
+    CHECK(legacy != UINT32_MAX);
+    strcpy((char*)guest + 256, "%s");
+    strcpy((char*)guest + 512, "abc");
+    const uint64_t string = base + 512;
+    memcpy(guest + 1024, &string, bits / 8);
+    for (unsigned capacity = 2; capacity <= 4; ++capacity) {
+        const uint64_t args[] = {base + 2048, capacity, base + 256, base + 1024};
+        memset(guest + 2048, 0x53, 5);
+        CHECK(!wani_pe_invoke(&context, legacy, args, 4, &result));
+        CHECK(result == (capacity < 3 ? UINT32_MAX : 3));
+        CHECK(!memcmp(guest + 2048, "abc", capacity) && guest[2048 + capacity] == 0x53);
+    }
     uint64_t arguments[] = {0, base + 2048, 0, base + 256, 0, base + 1024};
     for (unsigned wide = 0; wide < 2; ++wide) {
         const unsigned unit = wide ? 2 : 1;
