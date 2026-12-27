@@ -1,6 +1,7 @@
 # Execution modes
 
-WANI supports exactly two combinations. The module's memory address width
+Use `run-native` for an x64 executable linked with the [native SDK](native-sdk.md).
+The following two modes apply to `run`. The Wasm module's memory address width
 selects its execution mode. There is no mode override or fallback.
 
 wasm32 uses standard Wasm instructions and linear offsets. WANI section imports

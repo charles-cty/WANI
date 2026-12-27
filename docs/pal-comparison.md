@@ -32,7 +32,7 @@ wasm3 worker rejects `thread_spawn`. Entry counts measure the interface
 surface. Implementation cost and isolation depend on the resources and
 semantics behind those entries.
 [WANI runtime contract](runtime-design.md#internal-guest-abi) ·
-[Worker dispatch](../src/worker/main.cpp) ·
+[Worker dispatch](../src/worker/pal.cpp) ·
 [Wasm entry points](../engine/worker/src/lib.rs#L289) ·
 [Single-thread wasm3 worker](../src/worker/wasm3.cpp#L101)
 

@@ -4,6 +4,7 @@ The [calls and events contract](calls-and-events.md) defines execution direction
 callback lifetime, asynchronous event delivery, and console acceptance checks.
 
 WANI runs wasm32 with standard linear memory and wasm64 with native addresses.
+The [native SDK](native-sdk.md) links x64 applications to the same NT services.
 The [execution modes](execution-modes.md) define the memory capabilities.
 The broker owns the [session mount namespace](namespace.md), I/O handles,
 permissions and resource accounting. Windows x64 is the implemented host.
@@ -15,9 +16,10 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 87 `wani_v6` function imports.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 87 `wani_v6` services.
 [`registry_service.h`](../src/common/registry_service.h) declares one more.
-The C++ worker binds 75 and the Rust thread module binds thirteen. The runtime
+Both targets share 75 C++ PAL handlers. Each target supplies its own thread
+and exit bindings. For Wasm, the Rust thread module binds thirteen imports. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
 of 89 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.

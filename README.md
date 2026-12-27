@@ -1,8 +1,12 @@
 # WANI
 
-WANI (WebAssembly NT Interface) runs WebAssembly programs on Windows through a small, versioned NT-level interface. One broker owns a guest process family, its mount namespace, I/O grants and resource policy. Each guest process runs in its own isolated worker with an independent broker connection and service thread. See the [broker process contract](docs/broker-processes.md) for concurrent workers, process lifetime and family limits.
+WANI (WebAssembly NT Interface) is a Windows library OS. Its Win32 SDK
+uses Wine and shared NT services for wasm32, wasm64 and native x64 C
+applications. Windows x64 is the current host. The broker owns the mount
+namespace, I/O grants and resource policy for each process family.
 
-WANI uses the host NT kernel directly. Its design draws on WASI, WALI, gVisor, CheerpX, and Drawbridge. The guest SDK runs simple Win32 C file programs through WINE functions compiled to WebAssembly. See the [Win32 SDK guide](docs/win32-sdk.md) to compile your own program.
+See the [Win32 SDK guide](docs/win32-sdk.md), [native SDK guide](docs/native-sdk.md)
+and [broker process contract](docs/broker-processes.md).
 
 The [host boundary](docs/host-boundary.md) sits half a level above NTAPI. It reuses
 NT semantics, status values, and records while separating session policy from
@@ -10,7 +14,7 @@ Windows execution mechanisms. Windows x64 is the current host implementation.
 
 ## Execution modes
 
-WANI supports exactly two combinations. The module's memory address width
+For Wasm, the module's memory address width
 selects the compiler configuration and worker. There is no independent mode
 option or fallback.
 
@@ -18,6 +22,7 @@ option or fallback.
 | --- | --- | --- | --- |
 | wasm32 | Standard Wasm linear memory; pointers are offsets | Unmodified upstream Wasmtime | `wani-worker32.exe` |
 | wasm64 | Native addresses; pointers are guest process virtual addresses | WANI Wasmtime fork | `wani-worker.exe` |
+| Native x64 | Process addresses | Private Wine and WANI DLL | SDK EXE launched with `run-native` |
 
 wasm32 uses standard Wasm instructions and linear offsets. Its section imports
 add aliases and read-only views. wasm64 supports native-address memory.

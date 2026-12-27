@@ -31,7 +31,7 @@ guest callbacks, and the required asynchronous console execution rules.
 Win32 applications call the WINE functions linked by the guest SDK. The guest
 NT adapter accepts WINE calls and implements
 TEB and last-error state, path aliases, and the supported NT calling conventions.
-It reduces those calls to the `wani_v6` imports. Guest pointers and
+It reduces those calls to `wani_v6` services through Wasm imports or native calls. Guest pointers and
 callback addresses remain in guest memory.
 
 The worker checks guest memory, links imports, and transports bounded requests.
@@ -61,7 +61,11 @@ those values.
 | Code | Responsibility |
 | --- | --- |
 | `guest/nt-*.c`, `guest/process.c`, and `guest/error.c` | Guest NT reduction and guest state |
-| `src/worker/main.cpp`, `engine/worker/` | AOT loader, guest memory checks, imports, and protocol |
+| `src/common/guest_abi.h`, `src/common/pal_binding.h` | Service contract and target binding |
+| `src/worker/main.cpp`, `src/worker/transport.cpp` | Startup validation and broker communication |
+| `src/worker/pal.cpp`, `src/worker/services.inc` | Shared service handlers and dispatch table |
+| `src/worker/wasm.cpp`, `engine/worker/` | Wasm imports, AOT execution and thread support |
+| `src/worker/native.cpp`, `guest/native-entry.c` | Native SDK entry and C service calls |
 | `src/broker/files.*` and `src/broker/session.*` | Authority, accounting, and session dispatch |
 | `src/host/*.hpp` | Build-time host contract using existing WANI and NT values |
 | `src/host/windows/` | Windows objects, file operations, channels, processes, entry points, and startup |
