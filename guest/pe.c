@@ -919,8 +919,18 @@ static uint64_t pe_wait_completion(wani_pe_context* c, const uint64_t* a, BOOL f
     FILE_IO_COMPLETION_INFORMATION* entries = narrow ? batch : (void*)(uintptr_t)a[1];
     ULONG count = UINT32_MAX, capacity = narrow ? min(a[2], ARRAYSIZE(batch)) : a[2];
     HANDLE handle = pe_handle(c, a[0]);
+    void* deferred = (void*)(uintptr_t)a[4];
+    WANI_WORKER_FACTORY_DEFERRED_WORK work;
+    if (factory && c->address_bits == 32 && deferred) {
+        uint32_t fields[4];
+        memcpy(fields, deferred, sizeof(fields));
+        if (narrow && fields[0]) return (uint32_t)STATUS_NOT_SUPPORTED;
+        work = (WANI_WORKER_FACTORY_DEFERRED_WORK){(void*)(uintptr_t)fields[0],
+            pe_handle(c, fields[1]), fields[2], fields[3]};
+        deferred = &work;
+    }
     NTSTATUS status = factory ?
-        NtWaitForWorkViaWorkerFactory(handle, entries, capacity, &count, (void*)(uintptr_t)a[4]) :
+        NtWaitForWorkViaWorkerFactory(handle, entries, capacity, &count, deferred) :
         NtRemoveIoCompletionEx(handle, entries, capacity, &count, (void*)(uintptr_t)a[4], a[5]);
     if (count != UINT32_MAX) {
         if (narrow) for (ULONG i = 0; i < count; ++i) {

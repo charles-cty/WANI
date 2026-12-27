@@ -26,8 +26,9 @@ of the guest file mounts.
 | `HKEY_CLASSES_ROOT` | `\Registry\Machine\Software\Classes` |
 | `HKEY_CURRENT_CONFIG` | `\Registry\Machine\System\CurrentControlSet\Hardware Profiles\Current` |
 
-The guest starts with these roots and can populate them. The guest SID is
-fixed. Win32 and NT use the same hive, and `RegOverridePredefKey` changes Win32
+The guest starts with these roots and can populate them. The fixed SID in
+the default user path matches `TokenUser` and `TokenOwner` in the guest token.
+Win32 and NT use the same hive, and `RegOverridePredefKey` changes Win32
 root resolution in the calling guest process. The override keeps the key open
 with the access of the supplied handle. A null target restores the original
 root mapping.

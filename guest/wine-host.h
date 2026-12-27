@@ -26,6 +26,7 @@ void wani_crt_finish(void);
 void wani_console_ready(void);
 void wani_console_shutdown(void);
 void wani_factory_close(uint32_t id);
+void wani_factory_detach(void);
 NTSTATUS wani_watch_key(HANDLE, HANDLE, void*, ULONG, BOOLEAN, unsigned);
 DWORD wani_message_module(HMODULE module);
 DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity);
@@ -35,6 +36,7 @@ DWORD wani_format_message_pe(DWORD flags, const void* source, DWORD id, DWORD la
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required);
 NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind,
     void* data, ULONG size, ULONG* returned, unsigned pointer_bytes);
+NTSTATUS wani_named_root(const OBJECT_ATTRIBUTES*, BOOL);
 NTSTATUS wani_open_named_section(HANDLE*, ACCESS_MASK, const OBJECT_ATTRIBUTES*, ULONG, BOOL, BOOL);
 NTSTATUS wani_section_remember_path(HANDLE, HANDLE);
 const WCHAR* wani_section_path(HANDLE);
@@ -70,6 +72,7 @@ typedef enum {
 typedef NTSTATUS (*WaniObjectCreate)(const void* context, uint32_t* id);
 NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK access, ULONG attributes,
     WaniObjectCreate create, const void* context, uint32_t* id, HANDLE* result);
+NTSTATUS wani_object_info(HANDLE, WaniObjectType, ACCESS_MASK, uint32_t*, ACCESS_MASK*, uint32_t*);
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id);
 struct WaniApc* wani_io_apc(PIO_APC_ROUTINE, void*, IO_STATUS_BLOCK*);
 void wani_apc_ready(struct WaniApc*);
@@ -80,7 +83,12 @@ LONG wani_wait_epoch(void);
 NTSTATUS wani_wait_change(LONG, const LARGE_INTEGER*);
 NTSTATUS wani_queue_pe_apc(HANDLE, uint64_t, const uint64_t*, unsigned);
 void wani_call_pe_apc(uint64_t, const uint64_t*, unsigned, BOOL);
+NTSTATUS wani_apc_target(HANDLE, uint32_t*);
+void wani_thread_detach(void);
 void wani_apc_detach(void);
+void wani_completion_detach(void);
+BOOL wani_completion_pause(void);
+void wani_completion_resume(BOOL* paused);
 LARGE_INTEGER wani_deadline(const LARGE_INTEGER*);
 NTSTATUS wani_wait_slice(LARGE_INTEGER);
 void wani_abandon_thread_objects(uint32_t thread);

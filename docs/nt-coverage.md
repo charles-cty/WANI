@@ -12,9 +12,9 @@ the entries that Wine's `winternl.h` omits.
 
 | Entry points | Guest contract |
 | --- | --- |
-| `NtOpenProcessToken`, `NtOpenProcessTokenEx`, `NtDuplicateToken` | Open the synthetic Administrator token or create a primary or impersonation token with the same identity. Close and duplicate the handles through the guest handle table. |
-| `NtOpenThreadToken`, `NtOpenThreadTokenEx`, `NtQuerySecurityAttributesToken` | Return `STATUS_NO_TOKEN` for an existing guest thread and `STATUS_NOT_FOUND` for a security attribute query on a guest token. |
-| `NtQueryInformationToken` | Report Administrator, Administrators membership, high integrity, elevation with `TokenElevationTypeDefault`, and the guest PEB session. The profile has no AppContainer or BNO isolation. The query also supports token type and statistics. Variable-size records use pointers into the caller's buffer and report the required byte count. |
+| `NtOpenProcessToken`, `NtOpenProcessTokenEx`, `NtDuplicateToken` | Opening the guest token requires `PROCESS_QUERY_LIMITED_INFORMATION`. Creating a primary or impersonation token requires `TOKEN_DUPLICATE`. A zero access mask in `NtDuplicateToken` preserves the source handle rights. |
+| `NtOpenThreadToken`, `NtOpenThreadTokenEx`, `NtQuerySecurityAttributesToken` | Thread token opens require `THREAD_QUERY_LIMITED_INFORMATION` and return `STATUS_NO_TOKEN` for a guest thread. A security attribute query with `TOKEN_QUERY` returns `STATUS_NOT_FOUND`. |
+| `NtQueryInformationToken` | Require `TOKEN_QUERY`. Report the [guest registry user](registry.md#roots-and-access) as user and owner, Administrators membership, high integrity, elevation with `TokenElevationTypeDefault`, and the guest PEB session. The profile has no AppContainer or BNO isolation. The query also supports token type and statistics. Variable-size records use pointers into the caller's buffer and report the required byte count. |
 | `NtQueryDefaultLocale`, `NtQueryInstallUILanguage`, `NtIsUILanguageComitted`, `NtGetMUIRegistryInfo` | Report a committed `en-US` profile with locale and language ID `0x0409`. The MUI query returns a registry image with one installed language and supports a size query. |
 | `NtQueryLicenseValue` | Report one guest language, `en-US`, with no disallowed language and no terminal server mode. Support size queries. Unknown names return `STATUS_OBJECT_NAME_NOT_FOUND`. |
 | `NtInitializeNlsFiles`, `NtGetNlsSectionPtr` | Map Wine locale, code page, case, or normalization data into a read-only guest view. Code page sections include 1252, 437, and 936. Call `NtUnmapViewOfSection` to release a view. Win32 default locale and code page queries use the same profile, with ANSI 1252 and OEM 437. |
@@ -46,21 +46,40 @@ work. The interfaces use the existing `wani_v6` imports.
 | `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Combine events, semaphores, timers and mutants with threads, child processes and files. WaitAny selects the first ready handle. WaitAll checks local targets before it consumes the shared objects under the broker lock. |
 | `NtSignalAndWaitForSingleObject`, `SignalObjectAndWait` | Validate both handles before setting an event, releasing a semaphore or releasing an owned mutant. The broker performs the signal and the initial check of a shared wait target under one lock. A local target uses the guest wait path after the signal. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
-| `NtOpenThread`, `OpenThread` | Open the current thread or a thread with a retained guest handle. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
-| `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. |
+| `NtOpenThread`, `OpenThread` | Open any live thread in the process, including suspended threads. A terminated thread remains available until the last handle closes. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
+| `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. `NtQueueApcThread` returns `STATUS_THREAD_IS_TERMINATING` for an exited target without consuming queue capacity. |
 | `NtCancelSynchronousIoFile` | Match a pending standard input read or pipe transfer by thread and optional I/O status block. No match returns `STATUS_NOT_FOUND`. |
-| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. The guest scheduler limits concurrency. Overlapped files, devices and pipes can reserve this queue and post one completion record when the request finishes. |
+| `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. Duplicates share the active consumer limit. Zero selects the guest processor count. Overlapped files, devices and pipes can reserve this queue and post one completion record when the request finishes. |
 | `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The broker checks deadlines during object requests. The clock has millisecond resolution. |
 | `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a one-shot wait on an event, semaphore or timer under the broker lock. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
 | `NtCreateWorkerFactory`, `NtSetInformationWorkerFactory`, `NtReleaseWorkerFactoryWorker`, `NtWorkerFactoryWorkerReady`, `NtWaitForWorkViaWorkerFactory` | Each factory retains a completion port and starts guest threads. A worker reports readiness before each batch. Close interrupts pending waits. The guest permits eight factories with up to eight workers each, subject to thread and fuel limits. |
 
-The factory accepts relative idle timeouts, minimum and maximum worker counts
-and pause state (classes 2 through 5). Setting a minimum starts workers up to
-that count. It does not replace a worker that exits. Classes 13 and 14,
-deferred work, and APC returns need additional contracts. The Win32 thread
-pool timer APIs use a separate limit of eight timers. Each timer serializes
-callbacks on one guest thread. Disarm stops future dispatch. Wait drains
-a running callback. Close requests shutdown.
+Use `NtOpenDirectoryObject` to open `\BaseNamedObjects` or
+`\Sessions\0\BaseNamedObjects` in the guest family. Pass the handle in
+`OBJECT_ATTRIBUTES.RootDirectory` with a relative semaphore, event, mutant
+or data section name. Request traverse access for lookups. Creation also
+requires create-object access.
+
+An IOCP consumer holds a slot after a successful dequeue. Switching ports,
+waiting for more packets or exiting releases the slot. The SDK discounts
+consumers during blocking address, clock and thread waits. It polls for
+available slots and has no guarantee of waiter order.
+
+The factory supports relative idle timeouts (class 2), binding count changes
+(3), minimum and maximum worker counts (4 and 5), scheduling flags (13)
+and a soft maximum (14). The guest records bindings and flags without
+changing the host scheduler. Pause (6) returns `STATUS_NOT_IMPLEMENTED`.
+The factory starts workers to meet the minimum and requests a replacement
+when a worker exits below that minimum. Resource limits still apply.
+
+Worker waits can return `STATUS_USER_APC` with zero entries. Pass null or a
+`WANI_WORKER_FACTORY_DEFERRED_WORK` record with zero `Flags`. A message in
+that record sends a guest ALPC datagram or reply before dequeue. Use matching
+PE and SDK widths for messages. PE32 on the 64-bit SDK accepts an empty record.
+
+The Win32 thread pool timer APIs use a separate limit of eight timers.
+Each timer serializes callbacks on one guest thread. Disarm stops future
+dispatch. Wait drains a running callback. Close requests shutdown.
 
 ### Locks and thread pool callbacks
 
@@ -166,7 +185,7 @@ device and thread tables describe the supported parameter modes.
 The `guest_sdk` and `wasm64_guest_sdk` tests compare each generated export
 catalog with the [recorded names](../tests/nt-workload-20261217.txt).
 Only SDK and engine-local bindings for the selected width count.
-For PE32 on the 64-bit SDK, the catalog flags 28 of these names with
+For PE32 on the 64-bit SDK, the catalog flags 27 of these names with
 `supported32: false`. Check `restriction32` for the affected layouts or
 address requirements. Use matching widths for the full set of bindings.
 

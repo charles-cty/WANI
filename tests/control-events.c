@@ -37,11 +37,18 @@ static BOOL WINAPI first(DWORD event)
 
 static BOOL check_control_thread(DWORD event)
 {
+    static HANDLE previous;
     if (event != expected_event) { InterlockedExchange(&failure, 8); return FALSE; }
     const DWORD thread = GetCurrentThreadId();
     if (thread == main_thread || thread == previous_control || TlsGetValue(tls_index))
         InterlockedExchange(&failure, 3);
     previous_control = thread;
+    if (!previous) {
+        if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                &previous, SYNCHRONIZE, FALSE, 0)) InterlockedExchange(&failure, 11);
+    } else if (WaitForSingleObject(previous, 3000) != WAIT_OBJECT_0 || !CloseHandle(previous)) {
+        InterlockedExchange(&failure, 12);
+    }
     if (InterlockedCompareExchange(&order, 1, 0)) InterlockedExchange(&failure, 4);
     if (!TlsSetValue(tls_index, (void*)(uintptr_t)0x456u)) InterlockedExchange(&failure, 5);
     return FALSE;

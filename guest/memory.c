@@ -71,6 +71,7 @@ NTSTATUS WINAPI RtlWaitOnAddress(const void* address, const void* compare, SIZE_
     }
 
     uint32_t outcome;
+    __attribute__((cleanup(wani_completion_resume))) BOOL paused = timeout_ns && wani_completion_pause();
     const NTSTATUS status = (NTSTATUS)wani_address_wait(address, expected, (uint32_t)bytes, timeout_ns, &outcome);
     if (status) return status;
     return outcome == WANI_WAIT_TIMED_OUT ? STATUS_TIMEOUT : STATUS_SUCCESS;

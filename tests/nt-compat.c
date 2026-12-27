@@ -7,19 +7,39 @@
 #include "wani-pe.h"
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 
 #define CHECK(expression) do { if (!(expression)) { puts(#expression); return __LINE__; } } while (0)
 
 static int tokens(void)
 {
-    HANDLE token, alias, duplicate;
+    HANDLE token, alias, duplicate, process;
+    CHECK(!NtDuplicateObject(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
+        &process, SYNCHRONIZE, 0, 0));
+    CHECK(NtOpenProcessToken(process, TOKEN_QUERY, &token) == STATUS_ACCESS_DENIED);
+    CHECK(!NtClose(process));
+    HANDLE thread = OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId());
+    CHECK(thread && NtOpenThreadToken(thread, TOKEN_QUERY, FALSE, &token) == STATUS_ACCESS_DENIED);
+    CHECK(!NtClose(thread));
+    thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentThreadId());
+    CHECK(thread && NtOpenThreadTokenEx(thread, TOKEN_QUERY, FALSE, 0, &token) == STATUS_NO_TOKEN);
+    CHECK(!NtClose(thread));
     CHECK(NtOpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &token) == STATUS_NO_TOKEN);
     CHECK(NtOpenThreadTokenEx(GetCurrentThread(), TOKEN_QUERY, TRUE, 0, &token) == STATUS_NO_TOKEN);
     CHECK(!NtOpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
     CHECK(!NtOpenProcessTokenEx(GetCurrentProcess(), TOKEN_ALL_ACCESS, 0, &alias));
     CHECK(!NtCompareObjects(token, alias));
+    CHECK(NtDuplicateToken(token, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate) == STATUS_ACCESS_DENIED);
+    CHECK(!NtDuplicateToken(alias, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate));
     CHECK(!NtClose(alias));
-    CHECK(!NtDuplicateToken(token, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate));
+    HANDLE only_duplicate, inherited;
+    CHECK(!NtOpenProcessTokenEx(GetCurrentProcess(), TOKEN_DUPLICATE, 0, &only_duplicate));
+    CHECK(!NtDuplicateToken(only_duplicate, 0, NULL, FALSE, TokenPrimary, &inherited));
+    ULONG kind, required;
+    CHECK(NtQueryInformationToken(only_duplicate, TokenType, &kind, sizeof(kind), &required) == STATUS_ACCESS_DENIED);
+    CHECK(NtQueryInformationToken(inherited, TokenType, &kind, sizeof(kind), &required) == STATUS_ACCESS_DENIED);
+    CHECK(NtQuerySecurityAttributesToken(inherited, NULL, 0, NULL, 0, &required) == STATUS_ACCESS_DENIED);
+    CHECK(!NtClose(only_duplicate) && !NtClose(inherited));
     CHECK(!NtDuplicateObject(GetCurrentProcess(), token, GetCurrentProcess(), &alias, 0, 0, DUPLICATE_SAME_ACCESS));
     CHECK(!NtClose(token));
 
@@ -30,7 +50,16 @@ static int tokens(void)
     CHECK(!NtQueryInformationToken(alias, TokenUser, &info, sizeof(info), &bytes));
     const SID* user = info.user.User.Sid;
     const DWORD* subauthorities = (const DWORD*)((const BYTE*)user + offsetof(SID, SubAuthority));
-    CHECK((BYTE*)user == info.data + sizeof(TOKEN_USER) && user->SubAuthorityCount == 5 && subauthorities[4] == 500);
+    CHECK((BYTE*)user == info.data + sizeof(TOKEN_USER) && user->SubAuthorityCount == 5);
+    WCHAR path[128];
+    CHECK(swprintf(path, ARRAYSIZE(path), L"S-1-5-%lu-%lu-%lu-%lu-%lu", subauthorities[0],
+        subauthorities[1], subauthorities[2], subauthorities[3], subauthorities[4]) > 0);
+    HKEY key;
+    CHECK(!RegOpenKeyExW(HKEY_USERS, path, 0, KEY_READ, &key));
+    CHECK(!RegCloseKey(key));
+    union { TOKEN_OWNER owner; BYTE data[64]; } owner_info;
+    CHECK(!NtQueryInformationToken(alias, TokenOwner, &owner_info, sizeof(owner_info), &bytes));
+    CHECK(!memcmp(owner_info.owner.Owner, user, 28));
     CHECK(!NtQueryInformationToken(alias, TokenIntegrityLevel, &info, sizeof(info), &bytes));
     const SID* sid = info.label.Label.Sid;
     CHECK(sid->IdentifierAuthority.Value[5] == 16 && sid->SubAuthority[0] == SECURITY_MANDATORY_HIGH_RID);
@@ -110,6 +139,31 @@ static int pe32_sync(void)
         packet[3] == 33 && packet[4] == 0xbeef);
     close_args[0] = handle[0];
     CHECK(!wani_pe_invoke(&context, close, close_args, 1, &status) && !status);
+
+    const uint32_t directory = wani_pe_find_export("ntdll.dll", "NtOpenDirectoryObject", 32);
+    const uint32_t semaphore = wani_pe_find_export("ntdll.dll", "NtOpenSemaphore", 32);
+    struct { USHORT length, maximum; uint32_t buffer; WCHAR text[32]; } local, *name = &local;
+#ifdef _WIN64
+    name = VirtualAlloc((void*)0x3000000, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CHECK(name);
+#endif
+    attributes[2] = (uint32_t)(uintptr_t)name;
+    name->buffer = (uint32_t)(uintptr_t)name->text;
+    name->maximum = sizeof(name->text);
+    name->length = sizeof(L"\\BaseNamedObjects") - sizeof(WCHAR);
+    memcpy(name->text, L"\\BaseNamedObjects", name->length);
+    const uint64_t directory_args[] = {(uintptr_t)handle, 2, (uintptr_t)attributes};
+    CHECK(!wani_pe_invoke(&context, directory, directory_args, 3, &status) && !status && handle[1] == 0xbeef);
+    attributes[1] = close_args[0] = handle[0];
+    name->length = sizeof(L"Missing") - sizeof(WCHAR);
+    memcpy(name->text, L"Missing", name->length);
+    const uint64_t semaphore_args[] = {(uintptr_t)handle, SYNCHRONIZE, (uintptr_t)attributes};
+    CHECK(!wani_pe_invoke(&context, semaphore, semaphore_args, 3, &status) &&
+        (NTSTATUS)status == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(!wani_pe_invoke(&context, close, close_args, 1, &status) && !status);
+#ifdef _WIN64
+    CHECK(VirtualFree(name, 0, MEM_RELEASE));
+#endif
     return 0;
 }
 
@@ -278,16 +332,141 @@ static int completion(void)
     return 0;
 }
 
-typedef struct { HANDLE factory, done; NTSTATUS status; } Work;
+static void CALLBACK count_apc(ULONG_PTR value)
+{
+    ++*(ULONG*)value;
+}
+
+static DWORD WINAPI check_primary(void* arg)
+{
+    DWORD* data = arg;
+    HANDLE primary = OpenThread(THREAD_QUERY_INFORMATION, FALSE, data[0]);
+    DWORD code;
+    CHECK(primary && GetExitCodeThread(primary, &code) && code == STILL_ACTIVE);
+    CHECK(CloseHandle(primary));
+    if (data[1]) ExitThread(42);
+    return 42;
+}
+
+static int thread_lifetime(void)
+{
+    ULONG received = 0;
+    for (DWORD explicit_exit = 0; explicit_exit <= 1; ++explicit_exit) {
+        DWORD id, code;
+        DWORD data[] = {GetCurrentThreadId(), explicit_exit};
+        HANDLE thread = CreateThread(NULL, 0, check_primary, data, CREATE_SUSPENDED, &id);
+        CHECK(thread && CloseHandle(thread));
+        thread = OpenThread(THREAD_ALL_ACCESS, FALSE, id);
+        CHECK(thread && ResumeThread(thread) == 1);
+        CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0);
+        HANDLE retained = OpenThread(THREAD_ALL_ACCESS, FALSE, id);
+        CHECK(retained && !NtCompareObjects(thread, retained) && CloseHandle(thread));
+        thread = retained;
+        CHECK(GetExitCodeThread(thread, &code) && code == 42);
+        for (int i = 0; i < 256; ++i) CHECK(!QueueUserAPC(count_apc, thread, (uintptr_t)&received));
+        CHECK(CloseHandle(thread));
+        CHECK(!OpenThread(THREAD_ALL_ACCESS, FALSE, id));
+        CHECK(QueueUserAPC(count_apc, GetCurrentThread(), (uintptr_t)&received));
+        CHECK(!NtTestAlert() && received == explicit_exit + 1);
+    }
+    return 0;
+}
+
+typedef struct {
+    HANDLE port, ready, wake, other;
+    LONG release;
+} PortTest;
+
+static DWORD WINAPI active_consumer(void* context)
+{
+    PortTest* test = context;
+    OVERLAPPED* op;
+    DWORD bytes;
+    ULONG_PTR key;
+    CHECK(GetQueuedCompletionStatus(test->port, &bytes, &key, &op, 3000) && key == 1);
+    CHECK(SetEvent(test->ready));
+    while (!__atomic_load_n(&test->release, __ATOMIC_ACQUIRE)) SwitchToThread();
+    if (test->other) {
+        CHECK(GetQueuedCompletionStatus(test->other, &bytes, &key, &op, 0) && key == 3);
+        while (__atomic_load_n(&test->release, __ATOMIC_ACQUIRE) == 1) SwitchToThread();
+    }
+    if (test->wake) CHECK(WaitForSingleObject(test->wake, 3000) == WAIT_OBJECT_0);
+    return 0;
+}
+
+enum ConsumerAction { exit_consumer, block_consumer, switch_port };
+
+static int port_concurrency(ULONG limit, enum ConsumerAction action)
+{
+    PortTest test = {.port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, limit),
+        .ready = CreateEventW(NULL, TRUE, FALSE, NULL)};
+    if (action == block_consumer) {
+        test.wake = CreateEventW(NULL, TRUE, FALSE, NULL);
+        CHECK(test.wake);
+    } else if (action == switch_port) {
+        test.other = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        CHECK(test.other && PostQueuedCompletionStatus(test.other, 0, 3, NULL));
+    }
+    HANDLE alias;
+    CHECK(test.port && test.ready);
+    CHECK(DuplicateHandle(GetCurrentProcess(), test.port, GetCurrentProcess(), &alias, 0, FALSE, DUPLICATE_SAME_ACCESS));
+    CHECK(PostQueuedCompletionStatus(test.port, 0, 1, NULL));
+    CHECK(PostQueuedCompletionStatus(test.port, 0, 2, NULL));
+    HANDLE thread = CreateThread(NULL, 0, active_consumer, &test, 0, NULL);
+    CHECK(thread && WaitForSingleObject(test.ready, 3000) == WAIT_OBJECT_0);
+    OVERLAPPED* op;
+    DWORD bytes, code;
+    ULONG_PTR key;
+    BOOL second = GetQueuedCompletionStatus(alias, &bytes, &key, &op, 30);
+    DWORD error = GetLastError();
+    __atomic_store_n(&test.release, 1, __ATOMIC_RELEASE);
+    if (limit == 2) CHECK(second && key == 2);
+    else {
+        CHECK(!second && error == WAIT_TIMEOUT);
+        second = GetQueuedCompletionStatus(alias, &bytes, &key, &op, 3000);
+        __atomic_store_n(&test.release, 2, __ATOMIC_RELEASE);
+        CHECK(second && key == 2);
+    }
+    if (test.wake) CHECK(SetEvent(test.wake));
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0 && GetExitCodeThread(thread, &code) && !code);
+    CHECK(CloseHandle(thread) && CloseHandle(test.ready) && CloseHandle(alias) && CloseHandle(test.port));
+    if (test.wake) CHECK(CloseHandle(test.wake));
+    if (test.other) CHECK(CloseHandle(test.other));
+    return 0;
+}
+
+typedef struct {
+    HANDLE factory, done;
+    NTSTATUS status;
+    LONG starts;
+    WANI_WORKER_FACTORY_DEFERRED_WORK deferred;
+} Work;
 
 static void WINAPI work(void* context)
 {
     Work* w = context;
     FILE_IO_COMPLETION_INFORMATION item;
-    ULONG count;
+    WANI_WORKER_FACTORY_DEFERRED_WORK deferred = {.Flags = 0x80000000};
+    ULONG count = 99, received = 0;
     w->status = NtWorkerFactoryWorkerReady(w->factory);
-    if (!w->status) w->status = NtWaitForWorkViaWorkerFactory(w->factory, &item, 1, &count, NULL);
+    if (!w->status && (NtWaitForWorkViaWorkerFactory(w->factory, &item, 1, &count, &deferred) !=
+        STATUS_NOT_SUPPORTED || count)) w->status = STATUS_UNSUCCESSFUL;
+    deferred.Flags = 0;
+    if (!w->status && (!QueueUserAPC(count_apc, GetCurrentThread(), (uintptr_t)&received) ||
+        NtWaitForWorkViaWorkerFactory(w->factory, &item, 1, &count, &deferred) != STATUS_USER_APC ||
+        count || received != 1)) w->status = STATUS_UNSUCCESSFUL;
+    if (!w->status) w->status = NtWorkerFactoryWorkerReady(w->factory);
+    if (!w->status) w->status = NtWaitForWorkViaWorkerFactory(w->factory, &item, 1, &count, &w->deferred);
     if (!w->status && (count != 1 || item.CompletionKey != 42)) w->status = STATUS_UNSUCCESSFUL;
+    SetEvent(w->done);
+}
+
+static void WINAPI replace_worker(void* context)
+{
+    Work* w = context;
+    if (InterlockedIncrement(&w->starts) == 1) ExitThread(0);
+    ULONG minimum = 0;
+    w->status = NtSetInformationWorkerFactory(w->factory, 4, &minimum, sizeof(minimum));
     SetEvent(w->done);
 }
 
@@ -298,15 +477,50 @@ static int worker_factory(void)
     CHECK(w.done && !NtCreateIoCompletion(&port, IO_COMPLETION_ALL_ACCESS, NULL, 1));
     CHECK(!NtCreateWorkerFactory(&w.factory, 0xf00ff, NULL, port, GetCurrentProcess(), work, &w, 1, 0, 0));
     CHECK(NtWorkerFactoryWorkerReady(w.factory) == STATUS_INVALID_PARAMETER);
-    ULONG paused = 1;
-    CHECK(!NtSetInformationWorkerFactory(w.factory, 5, &paused, sizeof(paused)));
-    CHECK(NtReleaseWorkerFactoryWorker(w.factory) == STATUS_DEVICE_NOT_READY);
-    paused = 0;
-    CHECK(!NtSetInformationWorkerFactory(w.factory, 5, &paused, sizeof(paused)));
+    ULONG value = 2;
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 5, &value, sizeof(value)));
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 3, &value, sizeof(value)));
+    CHECK(NtSetInformationWorkerFactory(w.factory, 6, &value, sizeof(value)) == STATUS_NOT_IMPLEMENTED);
+    CHECK(NtSetInformationWorkerFactory(w.factory, 13, &value, 1) == STATUS_INFO_LENGTH_MISMATCH);
+    value = 1;
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 13, &value, sizeof(value)));
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 14, &value, sizeof(value)));
     CHECK(!NtReleaseWorkerFactoryWorker(w.factory));
+    CHECK(NtReleaseWorkerFactoryWorker(w.factory) == STATUS_QUOTA_EXCEEDED);
     CHECK(!NtSetIoCompletion(port, 42, 0, 0, 0) && !NtClose(port));
     CHECK(WaitForSingleObject(w.done, 3000) == WAIT_OBJECT_0 && w.status == STATUS_SUCCESS);
     CHECK(!NtClose(w.factory) && !NtClose(w.done));
+
+    w.done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CHECK(w.done && !NtCreateIoCompletion(&port, IO_COMPLETION_ALL_ACCESS, NULL, 1));
+    CHECK(!NtCreateWorkerFactory(&w.factory, 0xf00ff, NULL, port, GetCurrentProcess(), replace_worker, &w, 1, 0, 0));
+    CHECK(!NtSetInformationWorkerFactory(w.factory, 4, &value, sizeof(value)));
+    CHECK(WaitForSingleObject(w.done, 3000) == WAIT_OBJECT_0 && !w.status && w.starts == 2);
+    CHECK(!NtClose(w.factory) && !NtClose(w.done) && !NtClose(port));
+    return 0;
+}
+
+static int named_semaphore(void)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    HANDLE directory, limited, sem, alias;
+    RtlInitUnicodeString(&name, L"\\Sessions\\0\\BaseNamedObjects");
+    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    CHECK(!NtOpenDirectoryObject(&directory, 0xf, &attr));
+    CHECK(!NtDuplicateObject(GetCurrentProcess(), directory, GetCurrentProcess(), &limited, 2, 0, 0));
+    RtlInitUnicodeString(&name, L"Local\\WaniCount");
+    attr.RootDirectory = limited;
+    CHECK(NtOpenSemaphore(&sem, SYNCHRONIZE, &attr) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(NtCreateSemaphore(&sem, SEMAPHORE_ALL_ACCESS, &attr, 1, 2) == STATUS_ACCESS_DENIED);
+    attr.RootDirectory = directory;
+    CHECK(!NtCreateSemaphore(&sem, SEMAPHORE_ALL_ACCESS, &attr, 1, 2));
+    attr.RootDirectory = limited;
+    CHECK(!NtOpenSemaphore(&alias, SYNCHRONIZE, &attr) && !NtCompareObjects(sem, alias));
+    CHECK(!NtClose(limited) && !NtClose(directory));
+    CHECK(NtOpenSemaphore(&directory, SYNCHRONIZE, &attr) == STATUS_INVALID_HANDLE);
+    CHECK(WaitForSingleObject(alias, 0) == WAIT_OBJECT_0 && WaitForSingleObject(sem, 0) == WAIT_TIMEOUT);
+    CHECK(!NtClose(alias) && !NtClose(sem));
     return 0;
 }
 
@@ -680,7 +894,14 @@ static DWORD WINAPI port_server(void* listener)
     CHECK(!NtAlpcSendWaitReceivePort(peer, 0, NULL, NULL, &packet.header, &size, NULL, &limit));
     CHECK(packet.header.Type == ALPC_MESSAGE_TYPE_REQUEST && !memcmp(packet.data, "ping", 4));
     memcpy(packet.data, "pong", 4);
-    CHECK(!NtAlpcSendWaitReceivePort(peer, ALPC_MSGFLG_REPLY_MESSAGE, &packet.header, NULL, NULL, NULL, NULL, NULL));
+    Work w = {.done = CreateEventW(NULL, TRUE, FALSE, NULL),
+        .deferred = {&packet.header, peer, ALPC_MSGFLG_REPLY_MESSAGE, 0}};
+    HANDLE port;
+    CHECK(w.done && !NtCreateIoCompletion(&port, IO_COMPLETION_ALL_ACCESS, NULL, 1));
+    CHECK(!NtCreateWorkerFactory(&w.factory, 0xf00ff, NULL, port, GetCurrentProcess(), work, &w, 1, 0, 0));
+    CHECK(!NtSetIoCompletion(port, 42, 0, 0, 0) && !NtReleaseWorkerFactoryWorker(w.factory));
+    CHECK(WaitForSingleObject(w.done, 3000) == WAIT_OBJECT_0 && !w.status);
+    CHECK(!NtClose(w.factory) && !NtClose(w.done) && !NtClose(port));
     CHECK(!NtClose(peer));
     return 0;
 }
@@ -763,7 +984,8 @@ static int pe_thread(void)
 
 int main(void)
 {
-    int status = named_sections();
+    int status = thread_lifetime();
+    if (!status) status = named_sections();
     if (!status) status = lock_tests();
     if (!status) status = signal_wait();
     if (!status) status = mixed_wait();
@@ -775,7 +997,12 @@ int main(void)
     if (!status) status = registry_watch();
     if (!status) status = cancellation();
     if (!status) status = completion();
+    if (!status) status = port_concurrency(1, exit_consumer);
+    if (!status) status = port_concurrency(0, block_consumer);
+    if (!status) status = port_concurrency(1, switch_port);
+    if (!status) status = port_concurrency(2, exit_consumer);
     if (!status) status = worker_factory();
+    if (!status) status = named_semaphore();
     if (!status) status = pool_timer();
     if (!status) status = synchronization();
     if (!status) status = tokens();

@@ -35,7 +35,9 @@ static NTSTATUS open_sync(BOOL semaphore, LONG count, LONG maximum, HANDLE* resu
     if (type != NotificationEvent && type != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
     if (attributes) {
         if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
-        if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+        NTSTATUS status = wani_named_root(attributes, create);
+        if (status) return status;
+        if (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
             (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT | OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
         const UNICODE_STRING* name = attributes->ObjectName;
         if (name && ((name->Length & 1) || (name->Length && !name->Buffer))) return STATUS_INVALID_PARAMETER;

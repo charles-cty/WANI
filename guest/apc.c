@@ -88,8 +88,10 @@ static NTSTATUS queue(HANDLE thread, PNTAPCFUNC fn, ULONG_PTR a, ULONG_PTR b, UL
 {
     if (!fn && !address) return STATUS_INVALID_PARAMETER;
     uint32_t id = GetCurrentThreadId();
-    if (thread != NtCurrentThread()) {
-        NTSTATUS status = wani_object_id(thread, WANI_OBJECT_THREAD, THREAD_SET_CONTEXT, &id);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* handles =
+        thread == NtCurrentThread() ? NULL : wani_inheritance_lock();
+    if (handles) {
+        NTSTATUS status = wani_apc_target(thread, &id);
         if (status) return status;
     }
     wani_mutex_lock(&lock);
@@ -180,5 +182,6 @@ NTSTATUS wani_wait_slice(LARGE_INTEGER deadline)
     LARGE_INTEGER now;
     NtQuerySystemTime(&now);
     if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
+    __attribute__((cleanup(wani_completion_resume))) BOOL paused = wani_completion_pause();
     return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, min(deadline.QuadPart - now.QuadPart, 10000));
 }

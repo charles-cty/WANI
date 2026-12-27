@@ -12,7 +12,11 @@
 #define WANI_REGISTRY_WIN_ROOT 8u
 #define WANI_REGISTRY_FIRST_KEY 16u
 #define WANI_REGISTRY_MAX_NAME_BYTES 32766u
-#define WANI_REGISTRY_USER_SID "S-1-5-21-0-0-0-1000"
+/* Keep the token SID and the persistent HKCU path in sync. */
+#define WANI_USER_SID(format) format(21, 0, 0, 0, 1000)
+#define WANI_SID_NUMBERS(a, b, c, d, e) a, b, c, d, e
+#define WANI_SID_STRING(a, b, c, d, e) "S-1-5-" #a "-" #b "-" #c "-" #d "-" #e
+#define WANI_REGISTRY_USER_SID WANI_USER_SID(WANI_SID_STRING)
 
 enum wani_registry_operation {
     WANI_REGISTRY_OPEN = 1, WANI_REGISTRY_CREATE, WANI_REGISTRY_QUERY_KEY,

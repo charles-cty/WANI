@@ -56,9 +56,11 @@ static DWORD WINAPI console_dispatcher(void* context)
             const LONG expected = 0;
             RtlWaitOnAddress(&console_ready, &expected, sizeof(expected), NULL);
         }
-        uint32_t thread, code;
-        NTSTATUS status = (NTSTATUS)wani_thread_spawn((uint32_t)(uintptr_t)console_event_thread, event, &thread);
-        if (!status) status = (NTSTATUS)wani_thread_join(thread, &code);
+        /* A handler can duplicate its thread handle and retain it after return. */
+        HANDLE thread = CreateThread(NULL, 0, console_event_thread, (void*)(uintptr_t)event, 0, NULL);
+        if (!thread) ExitProcess(GetLastError());
+        NTSTATUS status = NtWaitForSingleObject(thread, FALSE, NULL);
+        NtClose(thread);
         if (status) ExitProcess(RtlNtStatusToDosError(status));
     }
     return 0;

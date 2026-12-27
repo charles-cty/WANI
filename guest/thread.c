@@ -97,8 +97,7 @@ uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
 {
     LPTHREAD_START_ROUTINE entry = (LPTHREAD_START_ROUTINE)(uintptr_t)function;
     const uint32_t result = entry((void*)argument);
-    wani_apc_detach();
-    wani_abandon_thread_objects(GetCurrentThreadId());
+    wani_thread_detach();
     RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     return result;
@@ -217,8 +216,7 @@ HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stack_size, L
 
 void WINAPI ExitThread(DWORD code)
 {
-    wani_apc_detach();
-    wani_abandon_thread_objects(GetCurrentThreadId());
+    wani_thread_detach();
     RtlFreeThreadActivationContextStack();
     wani_crt_thread_detach();
     wani_thread_exit(code);

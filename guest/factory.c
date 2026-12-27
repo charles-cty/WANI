@@ -5,9 +5,15 @@
 
 enum { release_worker = 1, wait_worker = 2, set_information = 4, worker_ready = 16, max_workers = 8 };
 
+enum {
+    factory_idle_timeout = 2, factory_binding_count, factory_minimum, factory_maximum, factory_paused,
+    factory_flags = 13, factory_soft_maximum
+};
+
 typedef struct {
-    ULONG id, references, active, maximum, minimum;
-    BOOL closing, paused;
+    ULONG id, references, active, maximum, minimum, soft_maximum;
+    ULONG bindings, flags;
+    BOOL closing;
     LONGLONG idle;
     HANDLE port;
     PRTL_THREAD_START_ROUTINE start;
@@ -121,8 +127,6 @@ static DWORD WINAPI run_worker(void* context)
     Factory* f = current = context;
     if (f->start) f->start(f->argument);
     else f->executor.worker(f->executor.context, f->address, (uintptr_t)f->argument);
-    current = NULL;
-    finish(f);
     return 0;
 }
 
@@ -133,9 +137,11 @@ static NTSTATUS launch(Factory* f, BOOL explicit_release)
     wani_mutex_unlock(&mutex);
     while (remaining--) {
         wani_mutex_lock(&mutex);
-        if (f->closing || f->paused || f->active >= (explicit_release ? f->maximum : f->minimum)) {
+        ULONG limit = f->maximum;
+        if (f->soft_maximum) limit = min(limit, max(f->minimum, f->soft_maximum));
+        if (f->closing || f->active >= (explicit_release ? limit : f->minimum)) {
             NTSTATUS status = f->closing ? STATUS_INVALID_HANDLE :
-                !explicit_release ? STATUS_SUCCESS : f->paused ? STATUS_DEVICE_NOT_READY : STATUS_QUOTA_EXCEEDED;
+                !explicit_release ? STATUS_SUCCESS : STATUS_QUOTA_EXCEEDED;
             wani_mutex_unlock(&mutex);
             return status;
         }
@@ -147,6 +153,20 @@ static NTSTATUS launch(Factory* f, BOOL explicit_release)
         NtClose(worker);
     }
     return STATUS_SUCCESS;
+}
+
+/* Normal returns and ExitThread both pass through thread teardown. */
+void wani_factory_detach(void)
+{
+    Factory* f = current;
+    if (!f) return;
+    current = NULL;
+    wani_mutex_lock(&mutex);
+    --f->active;
+    BOOL replace = !f->closing && f->active < f->minimum;
+    wani_mutex_unlock(&mutex);
+    if (replace) launch(f, FALSE);
+    drop(f);
 }
 
 NTSTATUS WINAPI NtReleaseWorkerFactoryWorker(HANDLE handle)
@@ -161,8 +181,11 @@ NTSTATUS WINAPI NtReleaseWorkerFactoryWorker(HANDLE handle)
 
 NTSTATUS WINAPI NtSetInformationWorkerFactory(HANDLE handle, ULONG kind, void* data, ULONG size)
 {
-    if (kind != 2 && kind != 3 && kind != 4 && kind != 5) return STATUS_INVALID_INFO_CLASS;
-    if (size != (kind == 2 ? sizeof(LONGLONG) : sizeof(ULONG))) return STATUS_INFO_LENGTH_MISMATCH;
+    if (kind == factory_paused) return STATUS_NOT_IMPLEMENTED;
+    if ((kind < factory_idle_timeout || kind > factory_maximum) && kind != factory_flags &&
+        kind != factory_soft_maximum) return STATUS_INVALID_INFO_CLASS;
+    if (size != (kind == factory_idle_timeout ? sizeof(LONGLONG) : sizeof(ULONG)))
+        return STATUS_INFO_LENGTH_MISMATCH;
     if (!data) return STATUS_ACCESS_VIOLATION;
     LONGLONG value = 0;
     memcpy(&value, data, size);
@@ -170,13 +193,33 @@ NTSTATUS WINAPI NtSetInformationWorkerFactory(HANDLE handle, ULONG kind, void* d
     NTSTATUS status = acquire(handle, set_information, &f);
     if (status) return status;
     wani_mutex_lock(&mutex);
-    if (kind == 2 && value <= 0) f->idle = value;
-    else if (kind == 3 && value <= f->maximum) f->minimum = value;
-    else if (kind == 4 && value && value >= f->minimum && value <= max_workers) f->maximum = value;
-    else if (kind == 5 && value <= 1) f->paused = value;
-    else status = STATUS_INVALID_PARAMETER;
+    switch (kind) {
+    case factory_idle_timeout:
+        if (value > 0) status = STATUS_INVALID_PARAMETER;
+        else f->idle = value;
+        break;
+    case factory_binding_count:
+        if (value) ++f->bindings;
+        else if (f->bindings) --f->bindings;
+        break;
+    case factory_minimum:
+        if (value > f->maximum) status = STATUS_INVALID_PARAMETER;
+        else f->minimum = value;
+        break;
+    case factory_maximum:
+        if (value < f->minimum) status = STATUS_INVALID_PARAMETER;
+        else f->maximum = min(value, max_workers);
+        break;
+    case factory_flags:
+        /* Retain the scheduling hints. Guest workers use the SDK scheduler. */
+        f->flags = value;
+        break;
+    case factory_soft_maximum:
+        f->soft_maximum = value;
+        break;
+    }
     wani_mutex_unlock(&mutex);
-    if (!status && (kind == 3 || kind == 5)) status = launch(f, FALSE);
+    if (!status && kind == factory_minimum) status = launch(f, FALSE);
     drop(f);
     return status;
 }
@@ -195,31 +238,35 @@ NTSTATUS WINAPI NtWorkerFactoryWorkerReady(HANDLE handle)
 NTSTATUS WINAPI NtWaitForWorkViaWorkerFactory(HANDLE handle, FILE_IO_COMPLETION_INFORMATION* entries,
     ULONG capacity, ULONG* count, void* deferred)
 {
-    if (deferred) return STATUS_NOT_SUPPORTED;
     if (!entries || !count) return STATUS_ACCESS_VIOLATION;
     if (!capacity) return STATUS_INVALID_PARAMETER;
     Factory* f;
     NTSTATUS status = acquire(handle, wait_worker, &f);
     if (status) return status;
     if (current != f || !ready) { drop(f); return STATUS_INVALID_PARAMETER; }
+    /* The worker holds a reference until detach, even if an APC calls ExitThread. */
+    drop(f);
     *count = 0;
+    if (deferred) {
+        WANI_WORKER_FACTORY_DEFERRED_WORK work;
+        memcpy(&work, deferred, sizeof(work));
+        if (work.Flags) status = STATUS_NOT_SUPPORTED;
+        else if (work.AlpcSendMessage)
+            status = NtAlpcSendWaitReceivePort(work.AlpcSendMessagePort, work.AlpcSendMessageFlags,
+                work.AlpcSendMessage, NULL, NULL, NULL, NULL, NULL);
+        if (status) return status;
+    }
     const uint64_t started = GetTickCount64();
     LARGE_INTEGER slice = {.QuadPart = -10000};
     for (;;) {
         wani_mutex_lock(&mutex);
-        BOOL closing = f->closing, paused = f->paused;
+        BOOL closing = f->closing;
         uint64_t timeout = f->active > f->minimum ? 0 - (uint64_t)f->idle : 0;
         wani_mutex_unlock(&mutex);
         if (closing) { status = STATUS_CANCELLED; break; }
-        if (paused) {
-            status = NtDelayExecution(FALSE, &slice);
-            if (status) break;
-            continue;
-        }
-        status = NtRemoveIoCompletionEx(f->port, entries, capacity, count, &slice, FALSE);
+        status = NtRemoveIoCompletionEx(f->port, entries, capacity, count, &slice, TRUE);
         if (status != STATUS_TIMEOUT || (timeout && (GetTickCount64() - started) * 10000 >= timeout)) break;
     }
     ready = FALSE;
-    drop(f);
     return status;
 }

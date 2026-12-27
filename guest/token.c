@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "wani-nt.h"
+#include "common/registry_service.h"
 
 _Static_assert(sizeof(TOKEN_STATISTICS) == 56, "Windows token statistics layout");
 
@@ -8,7 +9,7 @@ static const struct {
     BYTE revision, count;
     SID_IDENTIFIER_AUTHORITY authority;
     DWORD subauthority[5];
-} administrator = {SID_REVISION, 5, SECURITY_NT_AUTHORITY, {21, 1, 2, 3, 500}};
+} guest_user = {SID_REVISION, 5, SECURITY_NT_AUTHORITY, {WANI_USER_SID(WANI_SID_NUMBERS)}};
 
 static const struct {
     BYTE revision, count;
@@ -38,14 +39,24 @@ static NTSTATUS create_token(const void* context, uint32_t* id)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS token_id(HANDLE token, uint32_t* id)
+static ACCESS_MASK token_access(ACCESS_MASK access)
+{
+    if (access & (GENERIC_ALL | MAXIMUM_ALLOWED)) access |= TOKEN_ALL_ACCESS;
+    if (access & GENERIC_READ) access |= TOKEN_READ;
+    if (access & GENERIC_WRITE) access |= TOKEN_WRITE;
+    if (access & GENERIC_EXECUTE) access |= TOKEN_EXECUTE;
+    return access & ~(GENERIC_ALL | GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | MAXIMUM_ALLOWED);
+}
+
+static NTSTATUS token_id(HANDLE token, ACCESS_MASK required, uint32_t* id, ACCESS_MASK* granted)
 {
     if (token == GetCurrentProcessToken() || token == GetCurrentThreadEffectiveToken()) {
+        if (required & ~TOKEN_QUERY) return STATUS_ACCESS_DENIED;
         *id = primary_token;
         return STATUS_SUCCESS;
     }
     if (token == GetCurrentThreadToken()) return STATUS_NO_TOKEN;
-    return wani_object_id(token, WANI_OBJECT_TOKEN, 0, id);
+    return wani_object_info(token, WANI_OBJECT_TOKEN, required, id, granted, NULL);
 }
 
 NTSTATUS WINAPI NtOpenProcessTokenEx(HANDLE process, DWORD access, DWORD attributes, HANDLE* result)
@@ -54,11 +65,13 @@ NTSTATUS WINAPI NtOpenProcessTokenEx(HANDLE process, DWORD access, DWORD attribu
     NTSTATUS status;
     if (wani_is_child(process, FALSE)) {
         wani_process_state state;
-        status = wani_child_query(process, FALSE, 0, &state);
-    } else status = wani_check_process_access(process, 0);
+        status = wani_child_query(process, FALSE, PROCESS_QUERY_LIMITED_INFORMATION, &state);
+    } else status = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
     if (status) return status;
+    access = token_access(access);
+    if (access & ~TOKEN_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     const uint32_t id = primary_token;
-    return wani_create_object(WANI_OBJECT_TOKEN, 0, TOKEN_ALL_ACCESS | access, attributes,
+    return wani_create_object(WANI_OBJECT_TOKEN, 0, access, attributes,
         create_token, &id, NULL, result);
 }
 
@@ -74,10 +87,10 @@ NTSTATUS WINAPI NtOpenThreadTokenEx(HANDLE thread, DWORD access, BOOLEAN open_as
     NTSTATUS status;
     if (wani_is_child(thread, TRUE)) {
         wani_process_state state;
-        status = wani_child_query(thread, TRUE, 0, &state);
+        status = wani_child_query(thread, TRUE, THREAD_QUERY_LIMITED_INFORMATION, &state);
     } else {
         uint32_t id;
-        status = wani_object_id(thread, WANI_OBJECT_THREAD, 0, &id);
+        status = wani_object_id(thread, WANI_OBJECT_THREAD, THREAD_QUERY_LIMITED_INFORMATION, &id);
     }
     return status ? status : STATUS_NO_TOKEN;
 }
@@ -93,8 +106,11 @@ NTSTATUS WINAPI NtDuplicateToken(HANDLE source, ACCESS_MASK access, OBJECT_ATTRI
     if (!result) return STATUS_ACCESS_VIOLATION;
     if (type != TokenPrimary && type != TokenImpersonation) return STATUS_INVALID_PARAMETER;
     uint32_t source_id;
-    const NTSTATUS status = token_id(source, &source_id);
+    ACCESS_MASK granted;
+    const NTSTATUS status = token_id(source, TOKEN_DUPLICATE, &source_id, &granted);
     if (status) return status;
+    access = access ? token_access(access) : granted;
+    if (access & ~TOKEN_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     SECURITY_IMPERSONATION_LEVEL level =
         source_id & impersonation_token ? (source_id & impersonation_level_mask) : SecurityImpersonation;
     if (attributes) {
@@ -107,7 +123,7 @@ NTSTATUS WINAPI NtDuplicateToken(HANDLE source, ACCESS_MASK access, OBJECT_ATTRI
         }
     }
     const uint32_t flags = type == TokenImpersonation ? impersonation_token | level : 0;
-    return wani_create_object(WANI_OBJECT_TOKEN, 0, TOKEN_ALL_ACCESS | access,
+    return wani_create_object(WANI_OBJECT_TOKEN, 0, access,
         attributes ? attributes->Attributes : 0, create_token, &flags, NULL, result);
 }
 
@@ -151,7 +167,7 @@ NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind
     void* data, ULONG size, ULONG* returned, unsigned pointer_bytes)
 {
     uint32_t id;
-    const NTSTATUS status = token_id(token, &id);
+    const NTSTATUS status = token_id(token, TOKEN_QUERY, &id, NULL);
     if (status) return status;
     const TOKEN_TYPE type = id & impersonation_token ? TokenImpersonation : TokenPrimary;
     const ULONG group_flags = SE_GROUP_MANDATORY | SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_OWNER;
@@ -160,9 +176,9 @@ NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind
     ULONG value = 0;
     switch (kind) {
     case TokenUser:
-        return token_sid(data, size, returned, pointer_bytes, &administrator, sizeof(administrator), TRUE, 0);
+        return token_sid(data, size, returned, pointer_bytes, &guest_user, sizeof(guest_user), TRUE, 0);
     case TokenOwner:
-        return token_sid(data, size, returned, pointer_bytes, &administrator, sizeof(administrator), FALSE, 0);
+        return token_sid(data, size, returned, pointer_bytes, &guest_user, sizeof(guest_user), FALSE, 0);
     case TokenPrimaryGroup:
         return token_sid(data, size, returned, pointer_bytes, &administrators, sizeof(administrators), FALSE, 0);
     case TokenIntegrityLevel:
@@ -240,6 +256,6 @@ NTSTATUS WINAPI NtQuerySecurityAttributesToken(HANDLE token, const UNICODE_STRIN
     ULONG count, void* data, ULONG size, ULONG* returned)
 {
     uint32_t id;
-    const NTSTATUS status = token_id(token, &id);
+    const NTSTATUS status = token_id(token, TOKEN_QUERY, &id, NULL);
     return status ? status : STATUS_NOT_FOUND;
 }

@@ -123,7 +123,7 @@ const Scratch = struct {
             },
             'k' => return @intFromPtr(&self.registry_handle),
             'O' => {
-                if (@sizeOf(usize) == 4) return address;
+                // PE32 encodes RootDirectory even on a 32-bit SDK.
                 if (read32(address, 0) != 24) return error.InvalidRegistryAttributes;
                 const name = read32(address, 8);
                 if (name != 0) self.registry_unicode = read_unicode(name);

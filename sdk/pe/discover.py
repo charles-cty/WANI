@@ -487,7 +487,7 @@ def main():
         if name in {"NtOpenKey", "NtOpenKeyEx", "NtCreateKey", "NtQueryValueKey",
                     "NtSetValueKey", "NtDeleteValueKey", "NtDuplicateToken",
                     "NtCreateIoCompletion", "NtCreateWaitCompletionPacket", "NtCreateSemaphore",
-                    "NtOpenSemaphore", "NtOpenSection", "NtOpenThread", "NtQueryLicenseValue",
+                    "NtOpenSemaphore", "NtOpenDirectoryObject", "NtOpenSection", "NtOpenThread", "NtQueryLicenseValue",
                     "NtConnectPort"}:
             layouts = {"struct _OBJECT_ATTRIBUTES": "registry_attributes",
                        "struct _UNICODE_STRING": "registry_unicode"}

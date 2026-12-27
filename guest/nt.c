@@ -43,7 +43,10 @@ typedef struct GuestObject {
     WaniObjectType type;
     uint32_t subtype;
     unsigned references;
-    void* state;
+    union {
+        void* state;
+        struct GuestObject* next_thread;
+    };
     unsigned handle_count;
     WaniAsync async;
 } GuestObject;
@@ -59,13 +62,17 @@ typedef struct GuestHandle {
     GuestObject* object;
     GuestStream* stream;
 } GuestHandle;
-enum { local_dos_directory = 0, local_object = UINT16_MAX - 1, local_process = UINT16_MAX };
+enum { local_dos_directory = 0, local_named_directory = UINT16_MAX - 2, local_object = UINT16_MAX - 1, local_process = UINT16_MAX };
 struct GuestStream {
     BOOL closed;
     OBJECT_HANDLE_FLAG_INFORMATION flags;
     uint32_t slot;
 };
 static GuestHandle handles[4096];
+/* The engine reserves ID 1 for the primary thread. Each running thread
+ * retains a reference even after the last handle closes. */
+static GuestObject primary_thread = {.id = 1, .type = WANI_OBJECT_THREAD, .references = 1};
+static GuestObject* live_threads = &primary_thread;
 /* Reserve the Win32 predefined HKEY values. */
 static uint32_t next_local_handle = WANI_LOCAL_HANDLE_BASE + 0x100;
 static RTL_CRITICAL_SECTION handles_lock = {.LockCount = -1};
@@ -555,6 +562,7 @@ NTSTATUS WINAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER* timeout
     }
     LONGLONG ticks = INT64_MIN;
     if (timeout) memcpy(&ticks, timeout, sizeof(ticks));
+    __attribute__((cleanup(wani_completion_resume))) BOOL paused = ticks && wani_completion_pause();
     // NULL and the largest relative interval both outlast the session deadline.
     if (ticks == INT64_MIN) return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, INT64_MAX);
     if (ticks < 0) return (NTSTATUS)wani_clock_wait(WANI_CLOCK_WAIT_RELATIVE, -ticks);
@@ -1456,7 +1464,8 @@ NTSTATUS wani_section_remember_path(HANDLE section, HANDLE file)
 const WCHAR* wani_section_path(HANDLE section)
 {
     const unsigned slot = find_handle(section);
-    if (slot == ARRAYSIZE(handles) || !handles[slot].object) return NULL;
+    if (slot == ARRAYSIZE(handles) || !handles[slot].object ||
+        handles[slot].object->type != WANI_OBJECT_SECTION) return NULL;
     return handles[slot].object->state;
 }
 
@@ -1743,6 +1752,11 @@ NTSTATUS wani_create_object(WaniObjectType type, uint32_t subtype, ACCESS_MASK a
     object->subtype = subtype;
     object->references = 1;
     object->state = NULL;
+    if (type == WANI_OBJECT_THREAD) {
+        ++object->references;
+        object->next_thread = live_threads;
+        live_threads = object;
+    }
     object->handle_count = 1;
     object->async = (WaniAsync){0};
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes & OBJ_INHERIT) != 0, FALSE};
@@ -1764,7 +1778,9 @@ NTSTATUS wani_open_named_section(HANDLE* result, ACCESS_MASK access, const OBJEC
     if (!result || !attr || !attr->ObjectName) return STATUS_ACCESS_VIOLATION;
     if (attr->Length != sizeof(*attr) || !attr->ObjectName->Length || (attr->ObjectName->Length & 1))
         return STATUS_INVALID_PARAMETER;
-    if (attr->RootDirectory || attr->SecurityDescriptor || attr->SecurityQualityOfService ||
+    NTSTATUS root_status = wani_named_root(attr, create);
+    if (root_status) return root_status;
+    if (attr->SecurityDescriptor || attr->SecurityQualityOfService ||
         (attr->Attributes & ~(OBJ_OPENIF | OBJ_CASE_INSENSITIVE))) return STATUS_NOT_SUPPORTED;
     if (!attr->ObjectName->Buffer) return STATUS_ACCESS_VIOLATION;
     if (access == SECTION_ALL_ACCESS) access = STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
@@ -1796,6 +1812,12 @@ NTSTATUS WINAPI NtOpenSection(HANDLE* result, ACCESS_MASK access, const OBJECT_A
 
 NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id)
 {
+    return wani_object_info(handle, type, required, id, NULL, NULL);
+}
+
+NTSTATUS wani_object_info(HANDLE handle, WaniObjectType type, ACCESS_MASK required, uint32_t* id,
+    ACCESS_MASK* access, uint32_t* subtype)
+{
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
     const unsigned slot = find_handle(handle);
     if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
@@ -1803,6 +1825,8 @@ NTSTATUS wani_object_id(HANDLE handle, WaniObjectType type, ACCESS_MASK required
     if (!entry->object || entry->object->type != type) return STATUS_OBJECT_TYPE_MISMATCH;
     if ((entry->access & required) != required) return STATUS_ACCESS_DENIED;
     *id = entry->object->id;
+    if (access) *access = entry->access;
+    if (subtype) *subtype = entry->object->subtype;
     return STATUS_SUCCESS;
 }
 
@@ -1844,25 +1868,49 @@ NTSTATUS wani_registry_handle(HANDLE handle, uint32_t* id, ACCESS_MASK* access)
     return STATUS_SUCCESS;
 }
 
+/* The guest PEB uses session zero. Both aliases refer to the family namespace. */
+static const UNICODE_STRING named_directory = RTL_CONSTANT_STRING(L"\\BaseNamedObjects");
+static const UNICODE_STRING session_directory = RTL_CONSTANT_STRING(L"\\Sessions\\0\\BaseNamedObjects");
+enum { directory_query = 1, directory_traverse = 2, directory_create_object = 4 };
+
+NTSTATUS wani_named_root(const OBJECT_ATTRIBUTES* attr, BOOL create)
+{
+    if (!attr->RootDirectory) return STATUS_SUCCESS;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    const unsigned slot = find_handle(attr->RootDirectory);
+    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
+    if (handles[slot].local_kind != local_named_directory) return STATUS_OBJECT_TYPE_MISMATCH;
+    const ACCESS_MASK required = directory_traverse | (create ? directory_create_object : 0);
+    if ((handles[slot].access & required) != required) return STATUS_ACCESS_DENIED;
+    const UNICODE_STRING* name = attr->ObjectName;
+    if (!name || !name->Length || !name->Buffer || name->Buffer[0] == '\\')
+        return STATUS_OBJECT_NAME_INVALID;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS WINAPI NtOpenDirectoryObject(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes)
 {
     initialize_namespace();
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const ACCESS_MASK directory_query = 0x0001;
     if (!result || !attributes || !attributes->ObjectName) return STATUS_ACCESS_VIOLATION;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
     if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT))) return STATUS_NOT_SUPPORTED;
-    if (access != directory_query) return STATUS_NOT_SUPPORTED;
 
     const UNICODE_STRING* name = attributes->ObjectName;
     if (!name->Buffer) return STATUS_ACCESS_VIOLATION;
     const BOOLEAN insensitive = (attributes->Attributes & OBJ_CASE_INSENSITIVE) != 0;
+    const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
+    if (RtlEqualUnicodeString(name, &named_directory, insensitive) ||
+        RtlEqualUnicodeString(name, &session_directory, insensitive)) {
+        if (access & ~(STANDARD_RIGHTS_REQUIRED | 0xfu)) return STATUS_ACCESS_DENIED;
+        return open_local_handle(free_handle_slot(), local_named_directory, flags, access, result);
+    }
+    if (access != directory_query) return STATUS_NOT_SUPPORTED;
     if (!(name->Length == dos_devices.Length && !RtlCompareUnicodeString(name, &dos_devices, insensitive)) &&
         !(name->Length == dos_alias.Length && !RtlCompareUnicodeString(name, &dos_alias, insensitive)))
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
-    const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
     return open_local_handle(free_handle_slot(), local_dos_directory, flags, 0, result);
 }
 
@@ -2423,6 +2471,7 @@ static const void* handle_object(HANDLE handle)
     if (entry->file) return entry->file;
     if (entry->object) return entry->object;
     if (entry->local_kind == local_process) return &process_environment;
+    if (entry->local_kind == local_named_directory) return &named_directory;
     if (entry->local_kind == local_dos_directory) return &dos_devices;
     return &guest_drives[entry->local_kind - 1];
 }
@@ -2451,8 +2500,9 @@ static NTSTATUS duplicate_handle(const GuestHandle* source, HANDLE* result, ACCE
     if (source->stream && !(options & DUPLICATE_SAME_ACCESS)) return STATUS_NOT_SUPPORTED;
     if (options & DUPLICATE_SAME_ACCESS) access = source->access;
     else {
-        if (source->local_kind != local_process && !source->object && !source->stream) return STATUS_NOT_SUPPORTED;
-        if (!source->object && (access & PROCESS_QUERY_INFORMATION)) access |= PROCESS_QUERY_LIMITED_INFORMATION;
+        if (source->local_kind != local_process && source->local_kind != local_named_directory &&
+            !source->object && !source->stream) return STATUS_NOT_SUPPORTED;
+        if (source->local_kind == local_process && (access & PROCESS_QUERY_INFORMATION)) access |= PROCESS_QUERY_LIMITED_INFORMATION;
         if (source->object && source->object->type == WANI_OBJECT_THREAD && (access & THREAD_QUERY_INFORMATION))
             access |= THREAD_QUERY_LIMITED_INFORMATION;
         if (access & ~source->access) return STATUS_ACCESS_DENIED;
@@ -2677,6 +2727,47 @@ static void initialize_inherited_handles(void)
     RtlFreeHeap(GetProcessHeap(), 0, data);
 }
 
+static GuestObject* live_thread(HANDLE id)
+{
+    for (GuestObject* item = live_threads; item; item = item->next_thread)
+        if (ULongToHandle(item->id) == id) return item;
+    return NULL;
+}
+
+/* The caller holds the handle lock through APC insertion. */
+NTSTATUS wani_apc_target(HANDLE handle, uint32_t* id)
+{
+    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_THREAD, THREAD_SET_CONTEXT, id);
+    if (status) return status;
+    return live_thread(ULongToHandle(*id)) ? STATUS_SUCCESS : STATUS_THREAD_IS_TERMINATING;
+}
+
+void wani_thread_detach(void)
+{
+    DWORD id = GetCurrentThreadId();
+    {
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+        GuestObject** link = &live_threads;
+        while (*link && (*link)->id != id) link = &(*link)->next_thread;
+        if (*link) {
+            GuestObject* thread = *link;
+            *link = thread->next_thread;
+            release_object(thread);
+        }
+    }
+    /* No new APC can pass the target check after removal. */
+    wani_apc_detach();
+    wani_completion_detach();
+    wani_factory_detach();
+    wani_abandon_thread_objects(id);
+}
+
+static NTSTATUS duplicate_thread(GuestObject* object, HANDLE* result, ACCESS_MASK access, ULONG attributes)
+{
+    const GuestHandle source = {.local_kind = local_object, .access = THREAD_ALL_ACCESS, .object = object};
+    return duplicate_handle(&source, result, access, attributes, 0);
+}
+
 NTSTATUS WINAPI NtOpenThread(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const CLIENT_ID* client)
 {
@@ -2692,13 +2783,13 @@ NTSTATUS WINAPI NtOpenThread(HANDLE* result, ACCESS_MASK access, const OBJECT_AT
     if (access & THREAD_QUERY_INFORMATION) access |= THREAD_QUERY_LIMITED_INFORMATION;
     const ULONG flags = attributes ? attributes->Attributes : 0;
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    GuestObject* thread = live_thread(client->UniqueThread);
+    if (thread) return duplicate_thread(thread, result, access, flags);
+    /* A retained handle keeps a terminated thread visible by ID. */
     for (unsigned i = 0; i < ARRAYSIZE(handles); ++i) {
-        const GuestHandle* source = &handles[i];
-        if (!source->object || source->object->type != WANI_OBJECT_THREAD ||
-            ULongToHandle(source->object->id) != client->UniqueThread) continue;
-        GuestHandle opened = *source;
-        opened.access = THREAD_ALL_ACCESS;
-        return duplicate_handle(&opened, result, access, flags, 0);
+        thread = handles[i].object;
+        if (thread && thread->type == WANI_OBJECT_THREAD && ULongToHandle(thread->id) == client->UniqueThread)
+            return duplicate_thread(thread, result, access, flags);
     }
     if (client->UniqueThread != ULongToHandle(GetCurrentThreadId())) return STATUS_INVALID_CID;
     return NtDuplicateObject(NtCurrentProcess(), NtCurrentThread(), NtCurrentProcess(), result, access, flags, 0);
@@ -2735,12 +2826,10 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
         if (status) return status;
         if (options & DUPLICATE_SAME_ACCESS) access = THREAD_ALL_ACCESS;
         if (access & ~THREAD_ALL_ACCESS) return STATUS_ACCESS_DENIED;
+        if (access & THREAD_QUERY_INFORMATION) access |= THREAD_QUERY_LIMITED_INFORMATION;
         const uint32_t id = GetCurrentThreadId();
-        for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot) {
-            const GuestHandle* handle = &handles[slot];
-            if (handle->object && handle->object->type == WANI_OBJECT_THREAD && handle->object->id == id)
-                return duplicate_handle(handle, result, access, attributes, options & ~DUPLICATE_CLOSE_SOURCE);
-        }
+        GuestObject* thread = live_thread(ULongToHandle(id));
+        if (thread) return duplicate_thread(thread, result, access, attributes);
         return wani_create_object(WANI_OBJECT_THREAD, 0, access, attributes,
             current_thread_object, &id, NULL, result);
     }
@@ -2778,6 +2867,7 @@ NTSTATUS WINAPI NtDuplicateObject(HANDLE source_process, HANDLE source, HANDLE t
 static void release_object(GuestObject* object)
 {
     if (--object->references) return;
+    if (object == &primary_thread) return;
     uint32_t status;
     switch (object->type) {
     case WANI_OBJECT_SECTION:
@@ -2875,7 +2965,7 @@ static NTSTATUS mutant_name(const OBJECT_ATTRIBUTES* attributes, UNICODE_STRING*
     *name = (UNICODE_STRING){0};
     if (!attributes) return STATUS_SUCCESS;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
-    if (attributes->RootDirectory || attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+    if (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_INHERIT | OBJ_OPENIF))) return STATUS_NOT_SUPPORTED;
     if (!attributes->ObjectName) return STATUS_SUCCESS;
     *name = *attributes->ObjectName;
@@ -2890,6 +2980,7 @@ static NTSTATUS open_mutant(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
     if (!result) return STATUS_ACCESS_VIOLATION;
     UNICODE_STRING name;
     NTSTATUS status = mutant_name(attributes, &name);
+    if (!status && attributes) status = wani_named_root(attributes, create);
     if (status) return status;
     if (access & GENERIC_ALL) access = (access & ~GENERIC_ALL) | MUTANT_ALL_ACCESS;
     if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | STANDARD_RIGHTS_READ | MUTANT_QUERY_STATE;
@@ -4456,6 +4547,8 @@ NTSTATUS WINAPI NtWaitForSingleObject(HANDLE handle, BOOLEAN alertable, const LA
             return STATUS_SUCCESS;
         }
     }
+    __attribute__((cleanup(wani_completion_resume))) BOOL paused =
+        (!timeout || timeout->QuadPart) && wani_completion_pause();
     return (NTSTATUS)wani_thread_wait(thread, timeout != NULL, timeout ? timeout->QuadPart : 0);
 }
 

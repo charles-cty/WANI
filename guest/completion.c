@@ -26,7 +26,7 @@ static NTSTATUS allocate(const void* data, uint32_t* id)
     return status;
 }
 
-static NTSTATUS create(HANDLE* result, WaniObjectType type, ULONG operation, ULONG flags,
+static NTSTATUS create(HANDLE* result, WaniObjectType type, ULONG operation, ULONG flags, ULONG subtype,
     ACCESS_MASK access, const OBJECT_ATTRIBUTES* attr)
 {
     if (!result) return STATUS_ACCESS_VIOLATION;
@@ -34,14 +34,13 @@ static NTSTATUS create(HANDLE* result, WaniObjectType type, ULONG operation, ULO
         attr->Attributes & ~OBJ_OPENIF || attr->SecurityDescriptor || attr->SecurityQualityOfService))
         return STATUS_NOT_SUPPORTED;
     const ULONG args[] = {operation, flags};
-    return wani_create_object(type, 0, access, 0, allocate, args, NULL, result);
+    return wani_create_object(type, subtype, access, 0, allocate, args, NULL, result);
 }
 
 NTSTATUS WINAPI NtCreateIoCompletion(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attr, ULONG threads)
 {
-    /* The queue supports explicit posts. Guest scheduling limits worker concurrency. */
-    (void)threads;
-    return create(result, WANI_OBJECT_PORT, WANI_PORT_CREATE, 0, access, attr);
+    if (!threads) threads = max(1u, NtCurrentTeb()->Peb->NumberOfProcessors);
+    return create(result, WANI_OBJECT_PORT, WANI_PORT_CREATE, 0, threads, access, attr);
 }
 
 NTSTATUS WINAPI NtSetIoCompletion(HANDLE handle, ULONG_PTR key, ULONG_PTR context, NTSTATUS status, SIZE_T info)
@@ -71,13 +70,63 @@ NTSTATUS WINAPI NtQueryIoCompletion(HANDLE handle, IO_COMPLETION_INFORMATION_CLA
     return status;
 }
 
+/* Ports are process-local. A thread can consume from only one port at a time.
+ * Monotonic broker IDs keep a closed port distinct from a later port. */
+typedef struct Consumer {
+    struct Consumer* next;
+    uint32_t port;
+    BOOL blocked;
+} Consumer;
+
+static WaniMutex consumer_lock;
+static Consumer* consumers;
+static _Thread_local Consumer consumer;
+
+void wani_completion_detach(void)
+{
+    if (!consumer.port) return;
+    wani_mutex_lock(&consumer_lock);
+    Consumer** link = &consumers;
+    while (*link != &consumer) link = &(*link)->next;
+    *link = consumer.next;
+    consumer.port = 0;
+    wani_mutex_unlock(&consumer_lock);
+}
+
+/* Address waits also implement internal locks. Do not take a lock here. */
+BOOL wani_completion_pause(void)
+{
+    return consumer.port && !__atomic_exchange_n(&consumer.blocked, TRUE, __ATOMIC_ACQ_REL);
+}
+
+void wani_completion_resume(BOOL* paused)
+{
+    if (*paused) __atomic_store_n(&consumer.blocked, FALSE, __ATOMIC_RELEASE);
+}
+
+static BOOL enter_port(uint32_t port, ULONG limit)
+{
+    if (consumer.port == port) return TRUE;
+    wani_completion_detach();
+    wani_mutex_lock(&consumer_lock);
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* guard = &consumer_lock;
+    for (Consumer* item = consumers; item; item = item->next) {
+        if (item->port != port || __atomic_load_n(&item->blocked, __ATOMIC_ACQUIRE)) continue;
+        if (!--limit) return FALSE;
+    }
+    consumer.port = port;
+    consumer.next = consumers;
+    consumers = &consumer;
+    return TRUE;
+}
+
 NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMATION* entries,
     ULONG capacity, ULONG* returned, LARGE_INTEGER* timeout, BOOLEAN alertable)
 {
     if (!capacity) return STATUS_INVALID_PARAMETER;
     if (!entries || !returned) return STATUS_ACCESS_VIOLATION;
-    uint32_t port;
-    NTSTATUS status = wani_object_id(handle, WANI_OBJECT_PORT, IO_COMPLETION_MODIFY_STATE, &port);
+    uint32_t port, limit;
+    NTSTATUS status = wani_object_info(handle, WANI_OBJECT_PORT, IO_COMPLETION_MODIFY_STATE, &port, NULL, &limit);
     if (status) return status;
     const uint64_t started = GetTickCount64() * 10000;
     ULONG count = 0;
@@ -86,12 +135,14 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMA
         LONG epoch = wani_wait_epoch();
         if (!count && alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
         wani_completion item;
-        status = call_object(WANI_PORT_REMOVE, port, 0, NULL, 0, &item);
+        const BOOL associated = consumer.port == port;
+        status = enter_port(port, limit) ? call_object(WANI_PORT_REMOVE, port, 0, NULL, 0, &item) : STATUS_TIMEOUT;
         if (!status) {
             entries[count++] = (FILE_IO_COMPLETION_INFORMATION){.CompletionKey = item.key,
                 .CompletionValue = item.context, .IoStatusBlock = {.Status = item.status, .Information = item.information}};
             continue;
         }
+        if (!associated) wani_completion_detach();
         if (count || status != STATUS_TIMEOUT) break;
         LARGE_INTEGER delay = {.QuadPart = -10000};
         if (timeout) {
@@ -109,6 +160,7 @@ NTSTATUS WINAPI NtRemoveIoCompletionEx(HANDLE handle, FILE_IO_COMPLETION_INFORMA
             }
             if (remaining < 10000) delay.QuadPart = -(LONGLONG)remaining;
         }
+        wani_completion_detach();
         if ((status = wani_wait_change(epoch, &delay))) break;
     }
     *returned = count;
@@ -132,7 +184,7 @@ NTSTATUS WINAPI NtRemoveIoCompletion(HANDLE handle, ULONG_PTR* key, ULONG_PTR* c
 
 NTSTATUS WINAPI NtCreateWaitCompletionPacket(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attr)
 {
-    return create(result, WANI_OBJECT_PACKET, WANI_PACKET_CREATE, 0, access, attr);
+    return create(result, WANI_OBJECT_PACKET, WANI_PACKET_CREATE, 0, 0, access, attr);
 }
 
 NTSTATUS WINAPI NtAssociateWaitCompletionPacket(HANDLE packet, HANDLE completion, HANDLE target,
@@ -164,13 +216,13 @@ NTSTATUS WINAPI NtCancelWaitCompletionPacket(HANDLE packet, BOOLEAN remove)
 NTSTATUS WINAPI NtCreateTimer2(HANDLE* result, void* reserved1, void* reserved2, ULONG flags, ACCESS_MASK access)
 {
     if (reserved1 || reserved2 || (flags & ~9u)) return STATUS_NOT_SUPPORTED;
-    return create(result, WANI_OBJECT_TIMER, WANI_TIMER_CREATE, !(flags & 1), access, NULL);
+    return create(result, WANI_OBJECT_TIMER, WANI_TIMER_CREATE, !(flags & 1), 0, access, NULL);
 }
 
 NTSTATUS WINAPI NtCreateTimer(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attr, TIMER_TYPE type)
 {
     if (type != NotificationTimer && type != SynchronizationTimer) return STATUS_INVALID_PARAMETER;
-    return create(result, WANI_OBJECT_TIMER, WANI_TIMER_CREATE, type == NotificationTimer, access, attr);
+    return create(result, WANI_OBJECT_TIMER, WANI_TIMER_CREATE, type == NotificationTimer, 0, access, attr);
 }
 
 NTSTATUS WINAPI NtSetTimer2(HANDLE timer, const LARGE_INTEGER* due, const LARGE_INTEGER* period, const void* parameters)
