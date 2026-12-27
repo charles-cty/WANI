@@ -27,7 +27,9 @@ function(wani_native_worker target entry)
     target_link_options(${target} PRIVATE /NODEFAULTLIB /ENTRY:worker_entry /SUBSYSTEM:NATIVE
         /OPT:REF /LTCG /STACK:8388608,8388608 /MAP /BASE:0x10000000000 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 endfunction()
-wani_native_worker(wani-worker src/worker/main.cpp)
+set(WANI_WORKER_SOURCES src/worker/main.cpp src/worker/pal.cpp src/worker/transport.cpp)
+wani_native_worker(wani-worker "${WANI_WORKER_SOURCES}")
+target_sources(wani-worker PRIVATE src/worker/wasm.cpp)
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wasmtime/crates/wasmtime/Cargo.toml")
     message(FATAL_ERROR "Initialize the Wasmtime fork with git submodule update --init")
@@ -48,7 +50,7 @@ target_sources(wani-worker PRIVATE src/host/windows/aot_platform.cpp src/host/wi
 target_link_libraries(wani-worker PRIVATE "${WANI_AOT_LIBRARY}")
 add_dependencies(wani-worker wani_aot_tools)
 function(wani_standard_worker target runtime)
-    add_executable(${target} src/worker/main.cpp src/host/windows/standard_startup.cpp
+    add_executable(${target} ${WANI_WORKER_SOURCES} src/worker/wasm.cpp src/host/windows/standard_startup.cpp
         src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/aot_platform.cpp src/host/windows/vm.cpp src/host/windows/memory_access.cpp)
     target_include_directories(${target} PRIVATE src)
     target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME "WANI_NOINLINE=__declspec(noinline)")
