@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "objects.hpp"
-#include <windows.h>
+#include "host/object.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -166,10 +166,7 @@ FileResult ObjectSession::request(const void* data, std::uint32_t bytes, wani_ob
         std::shared_ptr<ObjectGroup::Object> object;
         for (const auto& candidate : group_->objects_) {
             if (name.empty() || candidate->name.size() != name.size()) continue;
-            const auto equal = CompareStringOrdinal(reinterpret_cast<const wchar_t*>(name.data()),
-                static_cast<int>(name.size()), reinterpret_cast<const wchar_t*>(candidate->name.data()),
-                static_cast<int>(candidate->name.size()), request.flags & 1);
-            if (equal == CSTR_EQUAL) { object = candidate; break; }
+            if (host::equal_names(name, candidate->name, request.flags & 1)) { object = candidate; break; }
         }
         const bool existed = bool(object);
         if (existed && object->kind != kind) return {0xc0000024u};
@@ -258,7 +255,7 @@ namespace wani {
 void ObjectSession::dispatch()
 {
     using Kind = ObjectGroup::Kind;
-    const auto now = GetTickCount64() * 10000;
+    const auto now = host::monotonic_ticks();
     for (auto& timer : group_->objects_) {
         if (!timer->armed || timer->deadline > now) continue;
         timer->signaled = true;
@@ -331,13 +328,11 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
         wani_timer_setting setting;
         std::memcpy(&setting, payload, sizeof(setting));
         if (setting.period < 0) return invalid;
-        FILETIME time;
-        GetSystemTimePreciseAsFileTime(&time);
-        const auto utc = (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+        const auto utc = host::utc_ticks();
         const auto due = static_cast<std::uint64_t>(setting.due);
         const auto delay = setting.due < 0 ? 0 - due : due > utc ? due - utc : 0;
         output.flags = object.signaled;
-        object.deadline = GetTickCount64() * 10000 + delay;
+        object.deadline = host::monotonic_ticks() + delay;
         object.period = setting.period;
         object.armed = true;
         object.signaled = false;
@@ -418,6 +413,10 @@ FileResult ObjectSession::completion_request(wani_object_request request, const 
 }
 
 namespace wani {
+// NT access mask for a named section.
+constexpr std::uint32_t section_map_write = 2;
+constexpr std::uint32_t section_rights = 0x000f0000u | 1u | section_map_write | 4u;
+
 FileResult ObjectSession::named_section(const void* data, std::uint32_t bytes, std::uint32_t budget,
     wani_object_state& output, std::shared_ptr<host::Object>& backing)
 {
@@ -431,7 +430,7 @@ FileResult ObjectSession::named_section(const void* data, std::uint32_t bytes, s
     const bool writable = (request.flags & WANI_SECTION_WRITABLE) != 0;
     if (request.operation != WANI_SECTION_NAMED || request.object || !request.thread ||
         request.name_bytes != bytes - sizeof(request) || request.flags & ~15u ||
-        options.access & ~(STANDARD_RIGHTS_REQUIRED | SECTION_MAP_READ | SECTION_MAP_WRITE | SECTION_QUERY) ||
+        options.access & ~section_rights ||
         (create ? !options.bytes || options.bytes > WANI_MAX_MEMORY_BYTES :
             options.bytes || writable || (request.flags & WANI_SECTION_OPENIF))) return invalid;
     std::u16string name((bytes - sizeof(header)) / 2, 0);
@@ -442,9 +441,7 @@ FileResult ObjectSession::named_section(const void* data, std::uint32_t bytes, s
     std::shared_ptr<ObjectGroup::Object> object;
     for (const auto& candidate : group_->objects_) {
         if (candidate->name.size() == name.size() &&
-            CompareStringOrdinal(reinterpret_cast<const wchar_t*>(name.data()), static_cast<int>(name.size()),
-                reinterpret_cast<const wchar_t*>(candidate->name.data()), static_cast<int>(name.size()),
-                !!(request.flags & WANI_SECTION_INSENSITIVE)) == CSTR_EQUAL) {
+            host::equal_names(name, candidate->name, !!(request.flags & WANI_SECTION_INSENSITIVE))) {
             object = candidate;
             break;
         }
@@ -454,7 +451,7 @@ FileResult ObjectSession::named_section(const void* data, std::uint32_t bytes, s
     if (existed && create && !(request.flags & WANI_SECTION_OPENIF)) return {0xc0000035u};
     if (!object && !create) return {0xc0000034u};
     if ((!object || !grants_.count(object->id)) && size() >= limit_) return {WANI_STATUS_QUOTA_EXCEEDED};
-    if ((options.access & SECTION_MAP_WRITE) && !(object ? object->writable : writable)) return {WANI_STATUS_ACCESS_DENIED};
+    if ((options.access & section_map_write) && !(object ? object->writable : writable)) return {WANI_STATUS_ACCESS_DENIED};
     const auto length = object ? object->section_bytes : (options.bytes + 4095u) & ~4095u;
     if (length > budget) return {WANI_STATUS_QUOTA_EXCEEDED};
     if (!object) {

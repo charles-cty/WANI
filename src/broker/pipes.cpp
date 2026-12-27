@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "objects.hpp"
-#include <windows.h>
-#include <winioctl.h>
+#include "host/object.hpp"
 #include <algorithm>
 #include <cstring>
 
 namespace wani {
+// NT FILE_GENERIC_READ and FILE_GENERIC_WRITE.
+constexpr std::uint32_t pipe_rights = 0x120089u | 0x120116u;
+
 void ObjectSession::finish_pipe_writes(std::uint32_t thread, std::uint32_t object)
 {
     for (const auto& entry : pipe_grants_) {
@@ -59,8 +61,8 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
         const bool wait = request.operation == WANI_PIPE_WAIT;
         if (request.object || (request.cursor && (request.operation != WANI_PIPE_CREATE || request.cursor > UINT32_MAX)) || !payload_bytes || payload_bytes % 2 ||
             payload_bytes > WANI_MAX_PATH_BYTES || request.flags & ~7u ||
-            (request.access & ~(FILE_GENERIC_READ | FILE_GENERIC_WRITE)) ||
-            (!wait && !(request.access & (FILE_READ_DATA | FILE_WRITE_DATA)))) return {WANI_STATUS_INVALID_PARAMETER};
+            (request.access & ~pipe_rights) ||
+            (!wait && !(request.access & (WANI_ACCESS_READ | WANI_ACCESS_WRITE)))) return {WANI_STATUS_INVALID_PARAMETER};
         if (!wait && (size() >= limit_ || group_->next_id_ == UINT32_MAX)) return {WANI_STATUS_QUOTA_EXCEEDED};
         std::u16string name(payload_bytes / 2, 0);
         std::memcpy(name.data(), payload, payload_bytes);
@@ -73,8 +75,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
             ++it;
             const auto server = candidate->server.lock();
             if (!server || !server->grants || candidate->name.size() != name.size() ||
-                CompareStringOrdinal(reinterpret_cast<const wchar_t*>(name.data()), static_cast<int>(name.size()),
-                    reinterpret_cast<const wchar_t*>(candidate->name.data()), static_cast<int>(name.size()), TRUE) != CSTR_EQUAL)
+                !host::equal_names(name, candidate->name, true))
                 continue;
             ++instances;
             if (wait) result.flags = candidate->timeout_ms;
@@ -100,8 +101,8 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
             group_->pipes_.push_back(pipe);
         } else {
             if (!pipe) return {instances ? 0xc00000acu : 0xc0000034u};
-            if (((request.access & FILE_READ_DATA) && !(pipe->sharing & FILE_SHARE_READ)) ||
-                ((request.access & FILE_WRITE_DATA) && !(pipe->sharing & FILE_SHARE_WRITE))) return {WANI_STATUS_ACCESS_DENIED};
+            if (((request.access & WANI_ACCESS_READ) && !(pipe->sharing & WANI_SHARE_READ)) ||
+                ((request.access & WANI_ACCESS_WRITE) && !(pipe->sharing & WANI_SHARE_WRITE))) return {WANI_STATUS_ACCESS_DENIED};
             pipe->listening = false;
         }
         auto endpoint = std::make_shared<ObjectGroup::PipeEndpoint>();
@@ -187,8 +188,8 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     if (request.operation == WANI_PIPE_QUERY) {
         // Fixed-width FILE_PIPE_INFORMATION or FILE_PIPE_LOCAL_INFORMATION.
         const std::uint32_t values[] = {endpoint->message_mode, endpoint->nonblocking};
-        const std::uint32_t local[] = {pipe.message, pipe.sharing == FILE_SHARE_WRITE ? 0u :
-            pipe.sharing == FILE_SHARE_READ ? 1u : 2u, pipe.maximum, 1, pipe.inbound.capacity,
+        const std::uint32_t local[] = {pipe.message, pipe.sharing == WANI_SHARE_WRITE ? 0u :
+            pipe.sharing == WANI_SHARE_READ ? 1u : 2u, pipe.maximum, 1, pipe.inbound.capacity,
             input.bytes, pipe.outbound.capacity, (endpoint->server ? pipe.outbound : pipe.inbound).capacity -
             (endpoint->server ? pipe.outbound : pipe.inbound).bytes,
             connected ? 3u : pipe.listening ? 2u : 1u, endpoint->server ? 1u : 0u};
@@ -200,7 +201,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     }
     if (request.operation == WANI_PIPE_PEEK) {
         if (!server_open || (!connected && !queue.bytes)) return {broken};
-        if (!(endpoint->access & FILE_READ_DATA)) return {WANI_STATUS_ACCESS_DENIED};
+        if (!(endpoint->access & WANI_ACCESS_READ)) return {WANI_STATUS_ACCESS_DENIED};
         if (capacity < 16) return {WANI_STATUS_BUFFER_TOO_SMALL};
         const auto available = pipe.message && !queue.messages.empty() ? queue.messages.front().data.size() : queue.bytes;
         const std::uint32_t info[] = {connected ? 3u : 1u, queue.bytes,
@@ -218,7 +219,7 @@ FileResult ObjectSession::pipe_request(const void* data, std::uint32_t bytes, vo
     }
     if (request.operation != WANI_PIPE_READ && request.operation != WANI_PIPE_WRITE) return {WANI_STATUS_INVALID_PARAMETER};
     const bool writing = request.operation == WANI_PIPE_WRITE;
-    if (!(endpoint->access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return {WANI_STATUS_ACCESS_DENIED};
+    if (!(endpoint->access & (writing ? WANI_ACCESS_WRITE : WANI_ACCESS_READ))) return {WANI_STATUS_ACCESS_DENIED};
     if (!server_open || (writing && !connected)) return {broken};
     if (writing) {
         if (payload_bytes != request.length || request.cursor > UINT32_MAX || request.cursor + request.length > UINT32_MAX)

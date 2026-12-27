@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "children.hpp"
 #include "files.hpp"
-#include <windows.h>
-#include <shellapi.h>
+#include "host/process.hpp"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -13,24 +12,13 @@
 
 namespace wani {
 namespace {
-std::string utf8(const std::wstring& value)
-{
-    if (value.empty()) return {};
-    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
-        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
-    if (!bytes) throw std::invalid_argument("Invalid child UTF-16 text");
-    std::string result(bytes, 0);
-    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()),
-        result.data(), bytes, nullptr, nullptr)) throw std::invalid_argument("Invalid child UTF-16 text");
-    return result;
-}
-bool text(const unsigned char*& cursor, std::uint32_t bytes, std::wstring& result)
+bool text(const unsigned char*& cursor, std::uint32_t bytes, std::u16string& result)
 {
     if (bytes & 1) return false;
-    result.resize(bytes / sizeof(wchar_t));
+    result.resize(bytes / sizeof(char16_t));
     if (bytes) std::memcpy(result.data(), cursor, bytes);
     cursor += bytes;
-    return result.find(L'\0') == std::wstring::npos;
+    return result.find(u'\0') == std::u16string::npos;
 }
 
 bool inherited_ids(const unsigned char* data, std::uint32_t bytes, std::vector<std::uint32_t>& files,
@@ -117,7 +105,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         !request.image_bytes || request.environment_bytes < 4 || (request.environment_bytes & 1))
         return {WANI_STATUS_INVALID_PARAMETER};
     const auto* cursor = static_cast<const unsigned char*>(data) + sizeof(request);
-    std::wstring image, command, directory, environment;
+    std::u16string image, command, directory, environment;
     if (!text(cursor, request.image_bytes, image) || !text(cursor, request.command_bytes, command) ||
         !text(cursor, request.directory_bytes, directory)) return {WANI_STATUS_INVALID_PARAMETER};
     environment.resize(request.environment_bytes / 2);
@@ -135,7 +123,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
     const auto process = creation.process;
     try {
         auto compilation = config_.processes->compilation(process->cancellation);
-        const auto path = guest_path(utf8(image));
+        const auto path = guest_path(host::utf8(image));
         const auto opened = files_.open(0, path, WANI_OPEN_READ | WANI_OPEN_SHARING | WANI_OPEN_SHARE_READ);
         if (opened.status) return opened;
         const auto file = opened.value;
@@ -177,28 +165,18 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         config_.processes->configure(process, compiled.creates_processes);
         limits.gas = process->resources.fuel;
         limits.sdk_abi = 0;
-        limits.current_directory = directory.empty() ? config_.current_directory : guest_path(utf8(directory));
+        limits.current_directory = directory.empty() ? config_.current_directory : guest_path(host::utf8(directory));
         limits.aot.metrics.clear();
         auto inherited_files = std::make_unique<Files>(limits.mounts, (std::max)(1u, limits.handles),
             limits.write_bytes - config_.processes->unused_write(process->id), limits.stdin_enabled, limits.console_input_enabled,
             process->cancellation);
         if (const auto inherited = inherited_files->inherit_from(files_, handles); inherited.status) return inherited;
         Arguments arguments;
-        int count = 0;
-        wchar_t** values = CommandLineToArgvW((command.empty() ? image : command).c_str(), &count);
-        if (!values) return {WANI_STATUS_INVALID_PARAMETER};
-        try {
-            for (int i = 0; i < count; ++i) {
-                const auto value = utf8(values[i]);
-                arguments.bytes.insert(arguments.bytes.end(), value.begin(), value.end());
-                arguments.bytes.push_back(0);
-            }
-            arguments.count = static_cast<std::uint32_t>(count);
-            LocalFree(values);
-        } catch (...) { LocalFree(values); throw; }
+        if (!host::split_command_line(command.empty() ? image : command, arguments.bytes, arguments.count))
+            return {WANI_STATUS_INVALID_PARAMETER};
         if (arguments.count > WANI_MAX_ARGUMENTS || arguments.bytes.size() > WANI_MAX_ARGUMENT_BYTES)
             return {WANI_STATUS_INVALID_PARAMETER};
-        const auto encoded = utf8(environment);
+        const auto encoded = host::utf8(environment);
         if (encoded.size() > WANI_MAX_ENVIRONMENT_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
         std::vector<char> variables(encoded.begin(), encoded.end());
         auto worker = std::make_shared<host::Worker>(limits.timeout_ms, compiled.address_bits, process->cancellation,

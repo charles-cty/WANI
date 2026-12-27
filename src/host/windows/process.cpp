@@ -16,6 +16,7 @@
 #include <iterator>
 #include <bcrypt.h>
 #include <userenv.h>
+#include <shellapi.h>
 
 extern "C" {
 __declspec(dllimport) BOOLEAN NTAPI RtlDosPathNameToNtPathName_U(PCWSTR, PUNICODE_STRING, PWSTR*, void*);
@@ -874,5 +875,34 @@ std::uint32_t convert_calendar(std::uint32_t mode, const wani_calendar_time& inp
     if (!success) return last_error_status();
     std::memcpy(&result, &converted, sizeof(result));
     return WANI_STATUS_SUCCESS;
+}
+}
+
+namespace wani::host {
+std::string utf8(std::u16string_view value)
+{
+    if (value.empty()) return {};
+    const int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, reinterpret_cast<const wchar_t*>(value.data()),
+        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (!bytes) throw std::invalid_argument("Invalid child UTF-16 text");
+    std::string result(bytes, 0);
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, reinterpret_cast<const wchar_t*>(value.data()), static_cast<int>(value.size()),
+        result.data(), bytes, nullptr, nullptr)) throw std::invalid_argument("Invalid child UTF-16 text");
+    return result;
+}
+
+bool split_command_line(const std::u16string& command, std::vector<char>& arguments, std::uint32_t& count)
+{
+    int length = 0;
+    auto values = CommandLineToArgvW(reinterpret_cast<const wchar_t*>(command.c_str()), &length);
+    if (!values) return false;
+    std::unique_ptr<wchar_t*, decltype(&LocalFree)> storage(values, LocalFree);
+    for (int i = 0; i < length; ++i) {
+        const auto value = utf8(reinterpret_cast<const char16_t*>(values[i]));
+        arguments.insert(arguments.end(), value.begin(), value.end());
+        arguments.push_back(0);
+    }
+    count = static_cast<std::uint32_t>(length);
+    return true;
 }
 }

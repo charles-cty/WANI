@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cstdint>
+#include <string_view>
 
 namespace wani::host {
 struct NativeAccess;
+bool equal_names(std::u16string_view left, std::u16string_view right, bool ignore_case);
+// Both clocks use 100 ns units. UTC starts at 1601-01-01.
+std::uint64_t utc_ticks();
+std::uint64_t monotonic_ticks();
 
 // An owned host object. Only the selected host implementation can interpret it.
 class Object {

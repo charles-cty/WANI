@@ -3,6 +3,21 @@
 #include <winternl.h>
 
 namespace wani::host {
+bool equal_names(std::u16string_view left, std::u16string_view right, bool ignore_case)
+{
+    return CompareStringOrdinal(reinterpret_cast<const wchar_t*>(left.data()), static_cast<int>(left.size()),
+        reinterpret_cast<const wchar_t*>(right.data()), static_cast<int>(right.size()), ignore_case) == CSTR_EQUAL;
+}
+
+std::uint64_t monotonic_ticks() { return GetTickCount64() * 10000; }
+
+std::uint64_t utc_ticks()
+{
+    FILETIME time;
+    GetSystemTimePreciseAsFileTime(&time);
+    return (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+}
+
 std::uint32_t create_shared_section(std::uint32_t bytes, bool writable, Object& section)
 {
     const auto handle = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, writable ? PAGE_READWRITE : PAGE_READONLY,

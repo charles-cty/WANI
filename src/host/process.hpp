@@ -10,6 +10,8 @@
 
 namespace wani::host {
 class Object;
+std::string utf8(std::u16string_view value);
+bool split_command_line(const std::u16string& command, std::vector<char>& arguments, std::uint32_t& count);
 struct ProcessGroupStats {
     std::uint64_t memory_limit, peak_memory;
     std::uint32_t total_processes, active_processes;
