@@ -7,12 +7,12 @@ static _Thread_local ACTIVATION_CONTEXT_STACK activation_stack;
 static _Thread_local void* tls_modules[1];
 
 static WCHAR empty_environment[2];
-RTL_USER_PROCESS_PARAMETERS process_parameters = {
+RTL_USER_PROCESS_PARAMETERS wani_nt_process_parameters = {
     .hStdOutput = WANI_STDOUT_HANDLE, .hStdError = WANI_STDERR_HANDLE,
     .dwFlags = STARTF_USESTDHANDLES, .Environment = empty_environment
 };
-PEB process_environment = {
-    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &process_parameters, .NumberOfProcessors = 1
+PEB wani_nt_process_environment = {
+    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &wani_nt_process_parameters, .NumberOfProcessors = 1
 };
 TEB* WINAPI NtCurrentTeb(void)
 {
@@ -22,7 +22,7 @@ TEB* WINAPI NtCurrentTeb(void)
         thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
         if (wani_thread_id(&id)) __builtin_trap();
         thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)id;
-        thread_environment.Peb = &process_environment;
+        thread_environment.Peb = &wani_nt_process_environment;
         thread_environment.Tib.Self = &thread_environment.Tib;
         wani_runtime_stack(&thread_environment, tls_modules);
         thread_environment.ThreadLocalStoragePointer = tls_modules;

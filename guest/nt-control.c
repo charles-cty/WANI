@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
 
-const ULONG guest_disk_type = FILE_DEVICE_DISK;
+const ULONG wani_nt_guest_disk_type = FILE_DEVICE_DISK;
 static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, IO_STATUS_BLOCK* request, BOOL current)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!result) return STATUS_ACCESS_VIOLATION;
-    const unsigned slot = find_handle(handle);
-    WaniAsync* state = slot < ARRAYSIZE(handles) ? async_state(&handles[slot]) : NULL;
-    if (!state && find_file_handle(handle) == ARRAYSIZE(handles) && !find_stream(handle)) {
-        if (handle == NtCurrentProcess() || find_handle(handle) < ARRAYSIZE(handles))
+    const unsigned slot = wani_nt_find_handle(handle);
+    WaniAsync* state = slot < ARRAYSIZE(wani_nt_handles) ? wani_nt_async_state(&wani_nt_handles[slot]) : NULL;
+    if (!state && wani_nt_find_file_handle(handle) == ARRAYSIZE(wani_nt_handles) && !wani_nt_find_stream(handle)) {
+        if (handle == NtCurrentProcess() || wani_nt_find_handle(handle) < ARRAYSIZE(wani_nt_handles))
             return STATUS_OBJECT_TYPE_MISMATCH;
         return STATUS_INVALID_HANDLE;
     }
@@ -30,17 +30,17 @@ NTSTATUS WINAPI NtCancelIoFileEx(HANDLE handle, IO_STATUS_BLOCK* request, IO_STA
 
 NTSTATUS WINAPI NtFlushBuffersFile(HANDLE handle, IO_STATUS_BLOCK* io)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    return io->Status = (NTSTATUS)wani_file_flush(handles[slot].id, WANI_FLUSH_FULL);
+    unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
+    return io->Status = (NTSTATUS)wani_file_flush(wani_nt_handles[slot].id, WANI_FLUSH_FULL);
 }
 
 NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameters,
     ULONG parameter_length, IO_STATUS_BLOCK* io)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     if (parameters || parameter_length) return io->Status = STATUS_NOT_SUPPORTED;
@@ -52,41 +52,41 @@ NTSTATUS WINAPI NtFlushBuffersFileEx(HANDLE handle, ULONG flags, void* parameter
     case 4: mode = WANI_FLUSH_DATA_TO_STORAGE; break; /* FLUSH_FLAGS_FILE_DATA_SYNC_ONLY */
     default: return io->Status = STATUS_NOT_SUPPORTED;
     }
-    const unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    return io->Status = (NTSTATUS)wani_file_flush(handles[slot].id, mode);
+    const unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
+    return io->Status = (NTSTATUS)wani_file_flush(wani_nt_handles[slot].id, mode);
 }
 
 NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void* context,
     IO_STATUS_BLOCK* io, ULONG code, void* input, ULONG input_length, void* output, ULONG output_length)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    const unsigned pipe_slot = find_handle(handle);
-    GuestObject* target = pipe_slot < ARRAYSIZE(handles) ? handles[pipe_slot].object : NULL;
+    const unsigned pipe_slot = wani_nt_find_handle(handle);
+    GuestObject* target = pipe_slot < ARRAYSIZE(wani_nt_handles) ? wani_nt_handles[pipe_slot].object : NULL;
     if (target && target->type == WANI_OBJECT_DEVICE && (target->subtype & ~DevAsync) == DevPipe &&
         code == FSCTL_PIPE_WAIT) {
         if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
         RtlLeaveCriticalSection(lock);
         lock = NULL;
         SyncIo wait;
-        begin_io(&wait, io);
+        wani_nt_begin_io(&wait, io);
         NTSTATUS status = wani_pipe_wait_name(input, input_length);
-        end_io(&wait);
+        wani_nt_end_io(&wait);
         return io->Status = status;
     }
     if (code == FSCTL_PIPE_LISTEN && target && target->type == WANI_OBJECT_PIPE &&
-        async_state(&handles[pipe_slot]) && !input_length) {
-        GuestObject* pipe = handles[pipe_slot].object;
+        wani_nt_async_state(&wani_nt_handles[pipe_slot]) && !input_length) {
+        GuestObject* pipe = wani_nt_handles[pipe_slot].object;
         return wani_submit(&pipe->async, pipe->id, TRUE, AsyncListen, event, apc, context, io, NULL, 0, 0, FALSE, NULL);
     }
     if ((event || apc) && (code != FSCTL_PIPE_TRANSCEIVE || !target || target->type != WANI_OBJECT_PIPE ||
-        !async_state(&handles[pipe_slot]))) return io->Status = STATUS_NOT_SUPPORTED;
-    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
-        GuestObject* object = handles[pipe_slot].object;
+        !wani_nt_async_state(&wani_nt_handles[pipe_slot]))) return io->Status = STATUS_NOT_SUPPORTED;
+    if (pipe_slot < ARRAYSIZE(wani_nt_handles) && wani_nt_handles[pipe_slot].object && wani_nt_handles[pipe_slot].object->type == WANI_OBJECT_PIPE) {
+        GuestObject* object = wani_nt_handles[pipe_slot].object;
         if (code == FSCTL_PIPE_TRANSCEIVE) {
-            if ((handles[pipe_slot].access & 3) != 3) return io->Status = STATUS_ACCESS_DENIED;
+            if ((wani_nt_handles[pipe_slot].access & 3) != 3) return io->Status = STATUS_ACCESS_DENIED;
             if (!input_length || !output_length) return io->Status = STATUS_INVALID_PARAMETER;
             if (!input || !output) return io->Status = STATUS_ACCESS_VIOLATION;
             FILE_PIPE_INFORMATION mode;
@@ -94,7 +94,7 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             io->Information = 0;
             if (status || !mode.ReadMode || mode.CompletionMode)
                 return io->Status = status ? status : STATUS_INVALID_PIPE_STATE;
-            if (async_state(&handles[pipe_slot])) {
+            if (wani_nt_async_state(&wani_nt_handles[pipe_slot])) {
                 const DeviceControl request = {DevPipe, code, input, input_length};
                 return wani_submit(&object->async, object->id, TRUE, AsyncTransact, event, apc, context,
                     io, output, output_length, 0, FALSE, &request);
@@ -103,13 +103,13 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
             RtlLeaveCriticalSection(lock);
             lock = NULL;
             SyncIo operation;
-            begin_io(&operation, io);
+            wani_nt_begin_io(&operation, io);
             ULONG_PTR sent;
             status = wani_pipe_transfer(object->id, TRUE, input, input_length, &sent);
             if (!status) status = wani_pipe_transfer(object->id, FALSE, output, output_length, &io->Information);
-            end_io(&operation);
-            lock = lock_handles();
-            release_object(object);
+            wani_nt_end_io(&operation);
+            lock = wani_nt_lock_handles();
+            wani_nt_release_object(object);
             return io->Status = status;
         }
         if (input_length) return io->Status = wani_pipe_attribute(object->id, code, input,
@@ -119,25 +119,25 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
         RtlLeaveCriticalSection(lock);
         lock = NULL;
         SyncIo item;
-        begin_io(&item, io);
+        wani_nt_begin_io(&item, io);
         const NTSTATUS status = wani_pipe_control(object->id, code, output, output_length, &io->Information);
-        end_io(&item);
-        RtlEnterCriticalSection(&handles_lock);
-        release_object(object);
-        RtlLeaveCriticalSection(&handles_lock);
+        wani_nt_end_io(&item);
+        RtlEnterCriticalSection(&wani_nt_handles_lock);
+        wani_nt_release_object(object);
+        RtlLeaveCriticalSection(&wani_nt_handles_lock);
         return io->Status = status;
     }
     if (code == FSCTL_IS_VOLUME_MOUNTED && target && target->type == WANI_OBJECT_DEVICE) {
         const ULONG drive = target->subtype & ~DevAsync;
         if (drive < 'A' || drive > 'Z') return io->Status = STATUS_INVALID_DEVICE_REQUEST;
-        return io->Status = drive_exists(drive) ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
+        return io->Status = wani_nt_drive_exists(drive) ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
     }
     if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION &&
         code != FSCTL_GET_OBJECT_ID && code != FSCTL_GET_REPARSE_POINT && code != FSCTL_QUERY_ALLOCATED_RANGES)
         return io->Status = STATUS_INVALID_DEVICE_REQUEST;
-    const unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    const uint32_t id = handles[slot].id;
+    const unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
+    const uint32_t id = wani_nt_handles[slot].id;
     if (code == FSCTL_GET_REPARSE_POINT) {
         /* The broker rejects reparse points when it opens a mounted path. */
         return io->Status = output_length ? STATUS_NOT_A_REPARSE_POINT : STATUS_INVALID_USER_BUFFER;
@@ -212,11 +212,11 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
 {
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const unsigned slot = find_handle(handle);
-    if (slot == ARRAYSIZE(handles))
-        return io->Status = find_stream(handle) ? STATUS_INVALID_DEVICE_REQUEST : STATUS_INVALID_HANDLE;
-    const GuestHandle* entry = &handles[slot];
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    const unsigned slot = wani_nt_find_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles))
+        return io->Status = wani_nt_find_stream(handle) ? STATUS_INVALID_DEVICE_REQUEST : STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &wani_nt_handles[slot];
     if (!entry->file && (!entry->object || entry->object->type != WANI_OBJECT_DEVICE))
         return io->Status = STATUS_INVALID_DEVICE_REQUEST;
     const ULONG access = entry->file ? entry->file->access : entry->access;
@@ -224,7 +224,7 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
     if ((required & access) != required) return io->Status = STATUS_ACCESS_DENIED;
     const DeviceControl request = {entry->file ? wani_drive_letter(entry->file->drive) :
         entry->object->subtype & ~DevAsync, code, input, input_length};
-    WaniAsync* state = async_state(entry);
+    WaniAsync* state = wani_nt_async_state(entry);
     if (input_length && !input) return io->Status = STATUS_ACCESS_VIOLATION;
     if (state) return wani_submit(state, entry->file ? entry->id : 0, FALSE, AsyncControl,
         event, apc, context, io, output, output_length, 0, FALSE, &request);
@@ -273,9 +273,9 @@ static ULONG volume_drive(const GuestObject* object)
 /* The handle lock keeps the selected file or local volume alive. */
 static NTSTATUS query_volume_record(HANDLE handle, ULONG kind, void* data)
 {
-    const unsigned slot = find_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-    const GuestHandle* entry = &handles[slot];
+    const unsigned slot = wani_nt_find_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
+    const GuestHandle* entry = &wani_nt_handles[slot];
     if (entry->file) return (NTSTATUS)wani_io_query(entry->id, WANI_QUERY_VOLUME, kind, data);
     uint32_t root;
     NTSTATUS status = wani_open_drive_root(volume_drive(entry->object), &root);
@@ -340,10 +340,10 @@ static NTSTATUS query_volume_capacity(HANDLE handle, IO_STATUS_BLOCK* io, void* 
 NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FS_INFORMATION_CLASS kind)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    const unsigned slot = find_handle(handle);
-    const GuestObject* object = slot < ARRAYSIZE(handles) ? handles[slot].object : NULL;
+    const unsigned slot = wani_nt_find_handle(handle);
+    const GuestObject* object = slot < ARRAYSIZE(wani_nt_handles) ? wani_nt_handles[slot].object : NULL;
     const ULONG drive = volume_drive(object);
     if (object && !drive && (object->type == WANI_OBJECT_PIPE || object->type == WANI_OBJECT_DEVICE)) {
         if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
@@ -356,8 +356,8 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
         io->Information = sizeof(device);
         return io->Status = STATUS_SUCCESS;
     }
-    int stream = stream_slot(handle);
-    if (stream < 0 && !drive && find_file_handle(handle) == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    int stream = wani_nt_stream_slot(handle);
+    if (stream < 0 && !drive && wani_nt_find_file_handle(handle) == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (length && !buffer) return io->Status = STATUS_ACCESS_VIOLATION;
     if (kind == FileFsSectorSizeInformation && stream < 0) {
         wani_volume_sectors sectors;
@@ -390,10 +390,10 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     }
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
-    FILE_FS_DEVICE_INFORMATION device = {guest_disk_type, 0};
+    FILE_FS_DEVICE_INFORMATION device = {wani_nt_guest_disk_type, 0};
     if (stream >= 0) {
         uint32_t stream_kind;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(stream_id(handle), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &stream_kind);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_stream_id(handle), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &stream_kind);
         if (status) return io->Status = status;
         if (stream_kind == WANI_STREAM_CHARACTER) device.DeviceType = FILE_DEVICE_UNKNOWN;
         if (stream_kind == WANI_STREAM_PIPE) device.DeviceType = FILE_DEVICE_NAMED_PIPE;
@@ -406,13 +406,13 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
 NTSTATUS wani_query_volume_attributes(HANDLE handle, void* volume, ULONG volume_length,
     void* filesystem, ULONG filesystem_length, NTSTATUS* filesystem_status)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     IO_STATUS_BLOCK io;
     if (volume_length < sizeof(FILE_FS_VOLUME_INFORMATION) ||
         filesystem_length < sizeof(FILE_FS_ATTRIBUTE_INFORMATION))
         return STATUS_INFO_LENGTH_MISMATCH;
-    const unsigned slot = find_handle(handle);
-    if (slot == ARRAYSIZE(handles) || (!handles[slot].file && !volume_drive(handles[slot].object)))
+    const unsigned slot = wani_nt_find_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles) || (!wani_nt_handles[slot].file && !volume_drive(wani_nt_handles[slot].object)))
         return NtQueryVolumeInformationFile(handle, &io, volume, volume_length, FileFsVolumeInformation);
 
     wani_volume_attributes attributes;

@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
 
-WaniMutex standard_read_lock;
+WaniMutex wani_nt_standard_read_lock;
 static WaniMutex sync_io_lock;
 static SyncIo* pending_io;
 static _Thread_local SyncIo* active_io;
 
-void begin_io(SyncIo* item, IO_STATUS_BLOCK* io)
+void wani_nt_begin_io(SyncIo* item, IO_STATUS_BLOCK* io)
 {
     const DWORD id = GetCurrentThreadId();
     wani_mutex_lock(&sync_io_lock);
@@ -15,7 +15,7 @@ void begin_io(SyncIo* item, IO_STATUS_BLOCK* io)
     wani_mutex_unlock(&sync_io_lock);
 }
 
-void end_io(SyncIo* item)
+void wani_nt_end_io(SyncIo* item)
 {
     wani_mutex_lock(&sync_io_lock);
     SyncIo** link = &pending_io;
@@ -52,11 +52,11 @@ NTSTATUS WINAPI NtCancelSynchronousIoFile(HANDLE thread, IO_STATUS_BLOCK* target
     return result->Status = status;
 }
 
-NTSTATUS read_input(uint32_t id, uint32_t encoding, void* buffer, uint32_t capacity,
+NTSTATUS wani_nt_read_input(uint32_t id, uint32_t encoding, void* buffer, uint32_t capacity,
     uint32_t* count, IO_STATUS_BLOCK* io)
 {
-    __attribute__((cleanup(end_io))) SyncIo item;
-    begin_io(&item, io);
+    __attribute__((cleanup(wani_nt_end_io))) SyncIo item;
+    wani_nt_begin_io(&item, io);
     for (;;) {
         NTSTATUS status = encoding ?
             (NTSTATUS)wani_terminal_read(id, encoding | WANI_READ_POLL, buffer, capacity, count) :
@@ -79,11 +79,11 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
     io->Information = 0;
     GuestObject* pipe = NULL;
     {
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        const unsigned slot = find_handle(handle);
-        WaniAsync* state = slot < ARRAYSIZE(handles) ? async_state(&handles[slot]) : NULL;
-        if (slot < ARRAYSIZE(handles) && handles[slot].object && handles[slot].object->type == WANI_OBJECT_DEVICE) {
-            const GuestHandle* entry = &handles[slot];
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+        const unsigned slot = wani_nt_find_handle(handle);
+        WaniAsync* state = slot < ARRAYSIZE(wani_nt_handles) ? wani_nt_async_state(&wani_nt_handles[slot]) : NULL;
+        if (slot < ARRAYSIZE(wani_nt_handles) && wani_nt_handles[slot].object && wani_nt_handles[slot].object->type == WANI_OBJECT_DEVICE) {
+            const GuestHandle* entry = &wani_nt_handles[slot];
             if ((entry->object->subtype & ~DevAsync) != DevNull) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
             if (!(entry->access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
             if (state && !key) return wani_submit(state, 0, FALSE, writing ? AsyncNullWrite : AsyncNullRead,
@@ -93,7 +93,7 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             return io->Status = writing || !length ? STATUS_SUCCESS : STATUS_END_OF_FILE;
         }
         if (state) {
-            const GuestHandle* entry = &handles[slot];
+            const GuestHandle* entry = &wani_nt_handles[slot];
             const ACCESS_MASK access = entry->file ? entry->file->access : entry->access;
             if (!(access & (writing ? FILE_WRITE_DATA | FILE_APPEND_DATA : FILE_READ_DATA))) return STATUS_ACCESS_DENIED;
             if (key) return STATUS_NOT_SUPPORTED;
@@ -108,38 +108,38 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
             return wani_submit(state, entry->file ? entry->id : entry->object->id, !entry->file,
                 writing ? AsyncWrite : AsyncRead, event, apc, context, io, buffer, length, at, append, NULL);
         }
-        if (slot < ARRAYSIZE(handles) && handles[slot].object && handles[slot].object->type == WANI_OBJECT_PIPE) {
+        if (slot < ARRAYSIZE(wani_nt_handles) && wani_nt_handles[slot].object && wani_nt_handles[slot].object->type == WANI_OBJECT_PIPE) {
             if (event || apc || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
-            if (!(handles[slot].access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
-            pipe = handles[slot].object;
+            if (!(wani_nt_handles[slot].access & (writing ? FILE_WRITE_DATA : FILE_READ_DATA))) return io->Status = STATUS_ACCESS_DENIED;
+            pipe = wani_nt_handles[slot].object;
             ++pipe->references;
         }
     }
     if (pipe) {
         SyncIo item;
-        begin_io(&item, io);
+        wani_nt_begin_io(&item, io);
         const NTSTATUS status = wani_pipe_transfer(pipe->id, writing, buffer, length, &io->Information);
-        end_io(&item);
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        release_object(pipe);
+        wani_nt_end_io(&item);
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+        wani_nt_release_object(pipe);
         return io->Status = status;
     }
-    if (stream_slot(handle) == 0) {
-        if (!find_stream(handle)) return io->Status = STATUS_INVALID_HANDLE;
+    if (wani_nt_stream_slot(handle) == 0) {
+        if (!wani_nt_find_stream(handle)) return io->Status = STATUS_INVALID_HANDLE;
         if (writing) return io->Status = STATUS_ACCESS_DENIED;
-        if (standard_input_kind != WANI_STREAM_DISK) {
+        if (wani_nt_standard_input_kind != WANI_STREAM_DISK) {
             if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
-            wani_mutex_lock(&standard_read_lock);
-            __attribute__((cleanup(wani_mutex_release))) WaniMutex* input_lock = &standard_read_lock;
+            wani_mutex_lock(&wani_nt_standard_read_lock);
+            __attribute__((cleanup(wani_mutex_release))) WaniMutex* input_lock = &wani_nt_standard_read_lock;
             uint32_t count = 0;
             const uint32_t capacity = min(length, WANI_MAX_TRANSFER_BYTES);
-            const NTSTATUS status = read_input(stream_id(handle), 0, buffer, capacity, &count, io);
+            const NTSTATUS status = wani_nt_read_input(wani_nt_stream_id(handle), 0, buffer, capacity, &count, io);
             io->Information = count;
             return io->Status = status;
         }
     }
-    if (stream_slot(handle) > 0) {
-        if (!find_stream(handle))
+    if (wani_nt_stream_slot(handle) > 0) {
+        if (!wani_nt_find_stream(handle))
             return io->Status = STATUS_INVALID_HANDLE;
         if (!writing) return io->Status = STATUS_ACCESS_DENIED;
         if (event || apc || context || offset || key) return io->Status = STATUS_NOT_SUPPORTED;
@@ -147,21 +147,21 @@ static NTSTATUS transfer(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void*
         do {
             uint32_t chunk = length - io->Information, count = 0;
             if (chunk > WANI_MAX_TRANSFER_BYTES) chunk = WANI_MAX_TRANSFER_BYTES;
-            status = (NTSTATUS)wani_io_write(stream_id(handle), WANI_IO_SEQUENTIAL, 0, (const unsigned char*)buffer + io->Information, chunk, &count);
+            status = (NTSTATUS)wani_io_write(wani_nt_stream_id(handle), WANI_IO_SEQUENTIAL, 0, (const unsigned char*)buffer + io->Information, chunk, &count);
             if (status) break;
             io->Information += count;
             if (count < chunk || !chunk) break;
         } while (io->Information < length);
         return io->Status = status;
     }
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const BOOL disk_input = stream_slot(handle) == 0;
-    const unsigned slot = find_file_handle(handle);
-    if (disk_input ? !find_stream(handle) : slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    const BOOL disk_input = wani_nt_stream_slot(handle) == 0;
+    const unsigned slot = wani_nt_find_file_handle(handle);
+    if (disk_input ? !wani_nt_find_stream(handle) : slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
     /* Wine passes an OVERLAPPED context even for synchronous files without an event. */
     if (event || apc || key) return io->Status = STATUS_NOT_SUPPORTED;
-    const uint32_t id = disk_input ? stream_id(handle) : handles[slot].id;
-    GuestOpenFile* file = disk_input ? NULL : handles[slot].file;
+    const uint32_t id = disk_input ? wani_nt_stream_id(handle) : wani_nt_handles[slot].id;
+    GuestOpenFile* file = disk_input ? NULL : wani_nt_handles[slot].file;
     const ACCESS_MASK write_rights = writing ? file->access & (FILE_APPEND_DATA | FILE_WRITE_DATA) : 0;
     uint64_t position = 0;
     uint32_t mode = WANI_IO_SEQUENTIAL;
@@ -198,7 +198,7 @@ NTSTATUS WINAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, voi
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, buffer, length, offset, key, FALSE);
     if (length && status != STATUS_PENDING && (!status || status == STATUS_END_OF_FILE || (io && io->Information))) {
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
         wani_count_io(FALSE, io->Information);
     }
     return status;
@@ -208,7 +208,7 @@ NTSTATUS WINAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, vo
 {
     const NTSTATUS status = transfer(handle, event, apc, context, io, (void*)buffer, length, offset, key, TRUE);
     if (length && status != STATUS_PENDING && (!status || (io && io->Information))) {
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
         wani_count_io(TRUE, io->Information);
     }
     return status;
@@ -225,11 +225,11 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
     if (from < 0 || from > INT64_MAX - (LONGLONG)length || requested < -1 ||
         requested > INT64_MAX - (LONGLONG)length) return STATUS_INVALID_PARAMETER;
 
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const unsigned input = find_file_handle(source), output = find_file_handle(destination);
-    if (input == ARRAYSIZE(handles) || output == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-    GuestOpenFile* source_file = handles[input].file;
-    GuestOpenFile* destination_file = handles[output].file;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    const unsigned input = wani_nt_find_file_handle(source), output = wani_nt_find_file_handle(destination);
+    if (input == ARRAYSIZE(wani_nt_handles) || output == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
+    GuestOpenFile* source_file = wani_nt_handles[input].file;
+    GuestOpenFile* destination_file = wani_nt_handles[output].file;
     if (source_file->directory || destination_file->directory) return STATUS_INVALID_DEVICE_REQUEST;
     if (!(source_file->access & FILE_READ_DATA) || !(destination_file->access & FILE_WRITE_DATA))
         return STATUS_ACCESS_DENIED;
@@ -237,20 +237,20 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
     uint64_t to = requested == -1 ? 0 : (uint64_t)requested;
     if (requested == -1 && length) {
         wani_file_info info;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(handles[output].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[output].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
         if (status) return status;
         to = info.size;
     }
     uint32_t transferred = 0;
-    const NTSTATUS status = (NTSTATUS)wani_file_copy_range(handles[input].id, handles[output].id,
+    const NTSTATUS status = (NTSTATUS)wani_file_copy_range(wani_nt_handles[input].id, wani_nt_handles[output].id,
         (uint64_t)from, to, length, &transferred);
     if (transferred) {
-        ++process_io.WriteOperationCount;
-        process_io.WriteTransferCount += transferred;
+        ++wani_nt_process_io.WriteOperationCount;
+        wani_nt_process_io.WriteTransferCount += transferred;
     }
     if (length && (!status || status == STATUS_END_OF_FILE)) {
-        ++process_io.ReadOperationCount;
-        process_io.ReadTransferCount += transferred;
+        ++wani_nt_process_io.ReadOperationCount;
+        wani_nt_process_io.ReadTransferCount += transferred;
     }
     io->Information = transferred;
     return io->Status = status;
@@ -259,13 +259,13 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
 static NTSTATUS file_lock(HANDLE handle, IO_STATUS_BLOCK* io, const LARGE_INTEGER* offset,
     const LARGE_INTEGER* length, const ULONG* key, uint32_t mode)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     NTSTATUS status = STATUS_NOT_SUPPORTED;
     if (mode && !key) {
-        const unsigned slot = find_file_handle(handle);
-        if (slot == ARRAYSIZE(handles)) status = STATUS_INVALID_HANDLE;
+        const unsigned slot = wani_nt_find_file_handle(handle);
+        if (slot == ARRAYSIZE(wani_nt_handles)) status = STATUS_INVALID_HANDLE;
         else if (!offset || !length) status = STATUS_INVALID_PARAMETER;
-        else status = (NTSTATUS)wani_file_lock(handles[slot].id, offset->QuadPart, length->QuadPart, mode);
+        else status = (NTSTATUS)wani_file_lock(wani_nt_handles[slot].id, offset->QuadPart, length->QuadPart, mode);
     }
     if (io) {
         io->Information = 0;

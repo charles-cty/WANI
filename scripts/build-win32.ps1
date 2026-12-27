@@ -35,9 +35,7 @@ if ($AddressBits -eq 64) {
 }
 $flags += $abiFlags
 $wineSources = "$OutputDirectory\generated\dlls"
-$wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
-    "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\kernelbase\path.c", "$wineSources\kernelbase\string.c", "$wineSources\bcryptprimitives\main.c",
-    "$wineSources\ntdll\actctx.c")
+$wineUnits = @(Get-Content -LiteralPath "$source\sdk\wine-sources.txt" | ForEach-Object { Join-Path $wineSources $_ })
 $guestUnits = @(Get-Content -LiteralPath "$source\sdk\guest-sources.txt" | ForEach-Object { "$source\guest\$_.c" })
 $guestUnits += "$source\guest\entry.c"
 $objects = @()

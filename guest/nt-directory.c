@@ -131,11 +131,11 @@ static NTSTATUS query_directory(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     void* context, IO_STATUS_BLOCK* io, void* buffer, ULONG length,
     FILE_INFORMATION_CLASS kind, ULONG options, BOOL single, UNICODE_STRING* mask)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-    GuestOpenFile* file = handles[slot].file;
+    unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
+    GuestOpenFile* file = wani_nt_handles[slot].file;
     if (!file->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
     if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
     if ((unsigned)kind >= ARRAYSIZE(directory_layouts) || !directory_layouts[kind].name)
@@ -148,7 +148,7 @@ static NTSTATUS query_directory(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     DirectoryBatch peek = {0};
     DirectoryBatch* batch = options & WANI_DIRECTORY_PEEK ? &peek : &file->listing;
     ULONG_PTR transferred = 0;
-    NTSTATUS status = pack_directory(batch, handles[slot].id, options, single, mask, layout, buffer, length, &transferred);
+    NTSTATUS status = pack_directory(batch, wani_nt_handles[slot].id, options, single, mask, layout, buffer, length, &transferred);
     if (peek.data) RtlFreeHeap(GetProcessHeap(), 0, peek.data);
     io->Information = transferred;
     return io->Status = status;

@@ -1,8 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "execution.h"
-#include "wani-sdk.h"
-#include "common/guest_abi.h"
-extern void wani_console_shutdown(void);
 
 /* WASI-targeted Clang uses separate symbols for the two standard main forms. */
 extern int __main_argc_argv(int, char**) __attribute__((weak));

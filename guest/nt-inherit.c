@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
 
-RTL_CRITICAL_SECTION* wani_inheritance_lock(void) { return lock_handles(); }
+RTL_CRITICAL_SECTION* wani_inheritance_lock(void) { return wani_nt_lock_handles(); }
 
 static NTSTATUS pack_handle(const GuestHandle* handle, BOOL standard, unsigned char* output, ULONG* bytes)
 {
@@ -50,8 +50,8 @@ NTSTATUS wani_inheritance_pack(BOOL all, const HANDLE* selected, SIZE_T count,
     GuestHandle standards[3] = {0};
     const HANDLE names[] = {WANI_STDIN_HANDLE, WANI_STDOUT_HANDLE, WANI_STDERR_HANDLE};
     for (unsigned i = 0; i < ARRAYSIZE(standards); ++i) {
-        GuestStream* stream = find_stream(names[i]);
-        if (stream) standards[i] = (GuestHandle){.id = stream_id(names[i]), .flags = stream->flags,
+        GuestStream* stream = wani_nt_find_stream(names[i]);
+        if (stream) standards[i] = (GuestHandle){.id = wani_nt_stream_id(names[i]), .flags = stream->flags,
             .access = i ? FILE_GENERIC_WRITE : FILE_GENERIC_READ, .stream = stream};
     }
     const GuestHandle* entries[4096];
@@ -59,17 +59,17 @@ NTSTATUS wani_inheritance_pack(BOOL all, const HANDLE* selected, SIZE_T count,
     if (all) {
         for (unsigned i = 0; i < ARRAYSIZE(standards); ++i)
             if (standards[i].id && standards[i].flags.Inherit) entries[used++] = &standards[i];
-        for (unsigned i = 0; i < ARRAYSIZE(handles); ++i) {
-            if (!handles[i].id || !handles[i].flags.Inherit) continue;
+        for (unsigned i = 0; i < ARRAYSIZE(wani_nt_handles); ++i) {
+            if (!wani_nt_handles[i].id || !wani_nt_handles[i].flags.Inherit) continue;
             if (used == ARRAYSIZE(entries)) return STATUS_TOO_MANY_OPENED_FILES;
-            entries[used++] = &handles[i];
+            entries[used++] = &wani_nt_handles[i];
         }
     } else for (SIZE_T i = 0; i < count; ++i) {
         const GuestHandle* entry = NULL;
         for (unsigned j = 0; j < ARRAYSIZE(names); ++j) if (selected[i] == names[j]) entry = &standards[j];
         if (!entry) {
-            const unsigned slot = find_handle(selected[i]);
-            if (slot < ARRAYSIZE(handles)) entry = &handles[slot];
+            const unsigned slot = wani_nt_find_handle(selected[i]);
+            if (slot < ARRAYSIZE(wani_nt_handles)) entry = &wani_nt_handles[slot];
         }
         if (!entry || !entry->id) return STATUS_INVALID_HANDLE;
         if (!entry->flags.Inherit) return STATUS_INVALID_PARAMETER;
@@ -101,7 +101,7 @@ NTSTATUS wani_inheritance_pack(BOOL all, const HANDLE* selected, SIZE_T count,
     return STATUS_SUCCESS;
 }
 
-void initialize_inherited_handles(void)
+void wani_nt_initialize_inherited_handles(void)
 {
     wani_startup_block block;
     if (wani_startup_read(WANI_STARTUP_HANDLES, NULL, 0, &block)) __builtin_trap();
@@ -111,7 +111,7 @@ void initialize_inherited_handles(void)
     if (!data || wani_startup_read(WANI_STARTUP_HANDLES, (char*)data, block.bytes, &block)) __builtin_trap();
     wani_inherited_handles header;
     memcpy(&header, data, sizeof(header));
-    if (header.size != block.bytes || header.count > ARRAYSIZE(handles)) __builtin_trap();
+    if (header.size != block.bytes || header.count > ARRAYSIZE(wani_nt_handles)) __builtin_trap();
     ULONG cursor = sizeof(header);
     for (unsigned i = 0; i < header.count; ++i) {
         if (block.bytes - cursor < sizeof(wani_inherited_record)) __builtin_trap();
@@ -120,7 +120,7 @@ void initialize_inherited_handles(void)
         cursor += sizeof(record);
         const ULONG name_bytes = (record.name_bytes + 3) & ~3u;
         if (name_bytes > block.bytes - cursor) __builtin_trap();
-        GuestHandle* handle = &handles[i];
+        GuestHandle* handle = &wani_nt_handles[i];
         *handle = (GuestHandle){.id = record.id, .flags = {
             !!(record.flags & OBJ_INHERIT), !!(record.flags & OBJ_PROTECT_CLOSE)}};
         if (record.type == WANI_INHERITED_DEVICE || record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
@@ -130,8 +130,8 @@ void initialize_inherited_handles(void)
                 record.type == WANI_INHERITED_PIPE ? WANI_OBJECT_PIPE : WANI_OBJECT_MUTANT;
             GuestObject* object = NULL;
             for (unsigned j = 0; j < i; ++j)
-                if (handles[j].object && handles[j].object->type == type &&
-                    handles[j].object->id == record.object) object = handles[j].object;
+                if (wani_nt_handles[j].object && wani_nt_handles[j].object->type == type &&
+                    wani_nt_handles[j].object->id == record.object) object = wani_nt_handles[j].object;
             if (!object) {
                 object = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
                 if (!object) __builtin_trap();
@@ -144,7 +144,7 @@ void initialize_inherited_handles(void)
             handle->object = object;
             handle->access = record.access;
             handle->local_kind = local_object;
-            if (next_local_handle <= record.id) next_local_handle = (record.id | 3u) + 1;
+            if (wani_nt_next_local_handle <= record.id) wani_nt_next_local_handle = (record.id | 3u) + 1;
         } else if (record.type >= WANI_INHERITED_STREAM) {
             GuestStream* stream = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*stream));
             if (!stream) __builtin_trap();
@@ -152,13 +152,13 @@ void initialize_inherited_handles(void)
             handle->access = record.access;
             handle->stream = stream;
             if (record.flags & WANI_INHERITED_STANDARD) {
-                GuestStream* standard = standard_by_slot(stream->slot);
+                GuestStream* standard = wani_nt_standard_by_slot(stream->slot);
                 standard->flags = handle->flags;
             }
         } else {
             GuestOpenFile* file = NULL;
             for (unsigned j = 0; j < i; ++j)
-                if (handles[j].file && handles[j].file->identity == record.object) file = handles[j].file;
+                if (wani_nt_handles[j].file && wani_nt_handles[j].file->identity == record.object) file = wani_nt_handles[j].file;
             if (file) ++file->references;
             else {
                 file = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*file) + record.name_bytes);
@@ -175,9 +175,9 @@ void initialize_inherited_handles(void)
     }
     if (cursor != block.bytes) __builtin_trap();
     if (header.flags & WANI_INHERITED_STANDARD_HANDLES) {
-        process_parameters.hStdInput = ULongToHandle(header.input);
-        process_parameters.hStdOutput = ULongToHandle(header.output);
-        process_parameters.hStdError = ULongToHandle(header.error);
+        wani_nt_process_parameters.hStdInput = ULongToHandle(header.input);
+        wani_nt_process_parameters.hStdOutput = ULongToHandle(header.output);
+        wani_nt_process_parameters.hStdError = ULongToHandle(header.error);
     }
     RtlFreeHeap(GetProcessHeap(), 0, data);
 }

@@ -69,24 +69,24 @@ typedef struct GuestPath {
     UNICODE_STRING relative;
 } GuestPath;
 
-RTL_CRITICAL_SECTION* lock_handles(void);
-unsigned free_handle_slot(void);
-unsigned find_handle(HANDLE handle);
-unsigned find_file_handle(HANDLE handle);
-NTSTATUS open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG_INFORMATION flags,
+RTL_CRITICAL_SECTION* wani_nt_lock_handles(void);
+unsigned wani_nt_free_handle_slot(void);
+unsigned wani_nt_find_handle(HANDLE handle);
+unsigned wani_nt_find_file_handle(HANDLE handle);
+NTSTATUS wani_nt_open_local_handle(unsigned slot, USHORT kind, OBJECT_HANDLE_FLAG_INFORMATION flags,
     ACCESS_MASK access, HANDLE* result);
-WaniAsync* async_state(const GuestHandle* entry);
-void release_object(GuestObject* object);
-void initialize_inherited_handles(void);
-GuestStream* find_stream(HANDLE handle);
-uint32_t stream_id(HANDLE handle);
-int stream_slot(HANDLE handle);
-BOOL path_separator(WCHAR value);
-BOOL drive_exists(WCHAR letter);
-NTSTATUS utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size);
-UNICODE_STRING skip_name(const UNICODE_STRING* name, USHORT bytes);
-NTSTATUS split_guest_path(UNICODE_STRING name, GuestPath* path);
-NTSTATUS query_file_object_name(unsigned slot, void* result, ULONG length, ULONG* required, BOOL normalized);
+WaniAsync* wani_nt_async_state(const GuestHandle* entry);
+void wani_nt_release_object(GuestObject* object);
+void wani_nt_initialize_inherited_handles(void);
+GuestStream* wani_nt_find_stream(HANDLE handle);
+uint32_t wani_nt_stream_id(HANDLE handle);
+int wani_nt_stream_slot(HANDLE handle);
+BOOL wani_nt_path_separator(WCHAR value);
+BOOL wani_nt_drive_exists(WCHAR letter);
+NTSTATUS wani_nt_utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size);
+UNICODE_STRING wani_nt_skip_name(const UNICODE_STRING* name, USHORT bytes);
+NTSTATUS wani_nt_split_guest_path(UNICODE_STRING name, GuestPath* path);
+NTSTATUS wani_nt_query_file_object_name(unsigned slot, void* result, ULONG length, ULONG* required, BOOL normalized);
 typedef struct SyncIo {
     struct SyncIo* next;
     IO_STATUS_BLOCK* io;
@@ -94,20 +94,20 @@ typedef struct SyncIo {
     LONG cancelled;
 } SyncIo;
 
-void begin_io(SyncIo* item, IO_STATUS_BLOCK* io);
-void end_io(SyncIo* item);
-NTSTATUS read_input(uint32_t id, uint32_t encoding, void* buffer, uint32_t capacity,
+void wani_nt_begin_io(SyncIo* item, IO_STATUS_BLOCK* io);
+void wani_nt_end_io(SyncIo* item);
+NTSTATUS wani_nt_read_input(uint32_t id, uint32_t encoding, void* buffer, uint32_t capacity,
     uint32_t* count, IO_STATUS_BLOCK* io);
-/* Hold handles_lock while accessing a slot or changing a reference count. */
-extern RTL_CRITICAL_SECTION handles_lock;
-extern GuestHandle handles[4096];
-extern RTL_USER_PROCESS_PARAMETERS process_parameters;
-extern PEB process_environment;
-extern IO_COUNTERS process_io;
-extern const ULONG guest_disk_type;
-extern uint32_t standard_input_kind;
-extern uint32_t next_local_handle;
-extern const ACCESS_MASK guest_process_rights;
-extern WaniMutex standard_read_lock;
-const void* namespace_object(USHORT kind);
-GuestStream* standard_by_slot(int slot);
+/* Hold wani_nt_handles_lock while accessing a slot or changing a reference count. */
+extern RTL_CRITICAL_SECTION wani_nt_handles_lock;
+extern GuestHandle wani_nt_handles[4096];
+extern RTL_USER_PROCESS_PARAMETERS wani_nt_process_parameters;
+extern PEB wani_nt_process_environment;
+extern IO_COUNTERS wani_nt_process_io;
+extern const ULONG wani_nt_guest_disk_type;
+extern uint32_t wani_nt_standard_input_kind;
+extern uint32_t wani_nt_next_local_handle;
+extern const ACCESS_MASK wani_nt_guest_process_rights;
+extern WaniMutex wani_nt_standard_read_lock;
+const void* wani_nt_namespace_object(USHORT kind);
+GuestStream* wani_nt_standard_by_slot(int slot);

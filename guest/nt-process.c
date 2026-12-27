@@ -6,16 +6,16 @@ static ULONG process_error_mode = SEM_FAILCRITICALERRORS;
 static ULONG process_priority_class = PROCESS_PRIOCLASS_NORMAL;
 static ULONG process_disable_boost;
 static ULONG process_page_priority = MEMORY_PRIORITY_NORMAL;
-IO_COUNTERS process_io;
+IO_COUNTERS wani_nt_process_io;
 const ULONG_PTR wani_guest_affinity = 1;
-const ACCESS_MASK guest_process_rights = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
+const ACCESS_MASK wani_nt_guest_process_rights = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION |
     PROCESS_SET_INFORMATION | PROCESS_TERMINATE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE |
     PROCESS_DUP_HANDLE | PROCESS_CREATE_THREAD | SYNCHRONIZE;
 
 NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     const CLIENT_ID* client)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!result || !attributes || !client) return STATUS_ACCESS_VIOLATION;
     if (attributes->Length != sizeof(*attributes)) return STATUS_INVALID_PARAMETER;
     if (attributes->ObjectName || attributes->RootDirectory || attributes->SecurityDescriptor ||
@@ -24,22 +24,22 @@ NTSTATUS WINAPI NtOpenProcess(HANDLE* result, ACCESS_MASK access, const OBJECT_A
     if (client->UniqueThread || client->UniqueProcess != NtCurrentTeb()->ClientId.UniqueProcess)
         return STATUS_INVALID_CID;
     if (!access) return STATUS_INVALID_PARAMETER;
-    if (access & ~guest_process_rights) return STATUS_NOT_SUPPORTED;
+    if (access & ~wani_nt_guest_process_rights) return STATUS_NOT_SUPPORTED;
     if (access & PROCESS_QUERY_INFORMATION) access |= PROCESS_QUERY_LIMITED_INFORMATION;
     const OBJECT_HANDLE_FLAG_INFORMATION flags = {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE};
-    return open_local_handle(free_handle_slot(), local_process, flags, access, result);
+    return wani_nt_open_local_handle(wani_nt_free_handle_slot(), local_process, flags, access, result);
 }
 
 NTSTATUS wani_check_process_access(HANDLE process, ACCESS_MASK required)
 {
     if (process == NtCurrentProcess()) return STATUS_SUCCESS;
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    const unsigned slot = find_handle(process);
-    if (slot < ARRAYSIZE(handles)) {
-        if (handles[slot].local_kind != local_process) return STATUS_OBJECT_TYPE_MISMATCH;
-        return (handles[slot].access & required) == required ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    const unsigned slot = wani_nt_find_handle(process);
+    if (slot < ARRAYSIZE(wani_nt_handles)) {
+        if (wani_nt_handles[slot].local_kind != local_process) return STATUS_OBJECT_TYPE_MISMATCH;
+        return (wani_nt_handles[slot].access & required) == required ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
     }
-    if (find_stream(process)) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (wani_nt_find_stream(process)) return STATUS_OBJECT_TYPE_MISMATCH;
     return STATUS_INVALID_HANDLE;
 }
 
@@ -133,7 +133,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     const ULONG* setting = process_setting(kind, &required);
     switch (kind) {
     case ProcessBasicInformation: required = sizeof(PROCESS_BASIC_INFORMATION); break;
-    case ProcessIoCounters: required = sizeof(process_io); break;
+    case ProcessIoCounters: required = sizeof(wani_nt_process_io); break;
     case ProcessAffinityMask: required = sizeof(wani_guest_affinity); break;
     case ProcessTimes: required = sizeof(KERNEL_USER_TIMES); break;
     case ProcessCycleTime: required = sizeof(PROCESS_CYCLE_TIME_INFORMATION); break;
@@ -169,8 +169,8 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         };
         memcpy(result, &info, sizeof(info));
     } else if (kind == ProcessIoCounters) {
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        memcpy(result, &process_io, sizeof(process_io));
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+        memcpy(result, &wani_nt_process_io, sizeof(wani_nt_process_io));
     } else if (kind == ProcessAffinityMask) {
         memcpy(result, &wani_guest_affinity, sizeof(wani_guest_affinity));
     } else if (kind == ProcessTimes) {
@@ -207,10 +207,10 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
         const ULONG session = NtCurrentTeb()->Peb->SessionId;
         memcpy(result, &session, sizeof(session));
     } else {
-        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-        ULONG count = !!find_stream(WANI_STDIN_HANDLE) + !!find_stream(WANI_STDOUT_HANDLE) + !!find_stream(WANI_STDERR_HANDLE);
-        for (unsigned slot = 0; slot < ARRAYSIZE(handles); ++slot)
-            if (handles[slot].id) ++count;
+        __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+        ULONG count = !!wani_nt_find_stream(WANI_STDIN_HANDLE) + !!wani_nt_find_stream(WANI_STDOUT_HANDLE) + !!wani_nt_find_stream(WANI_STDERR_HANDLE);
+        for (unsigned slot = 0; slot < ARRAYSIZE(wani_nt_handles); ++slot)
+            if (wani_nt_handles[slot].id) ++count;
         memcpy(result, &count, sizeof(count));
     }
     if (returned_length) *returned_length = required;
@@ -277,10 +277,10 @@ UINT WINAPI SetErrorMode(UINT mode)
 void wani_count_io(BOOL writing, ULONG_PTR bytes)
 {
     if (writing) {
-        ++process_io.WriteOperationCount;
-        process_io.WriteTransferCount += bytes;
+        ++wani_nt_process_io.WriteOperationCount;
+        wani_nt_process_io.WriteTransferCount += bytes;
     } else {
-        ++process_io.ReadOperationCount;
-        process_io.ReadTransferCount += bytes;
+        ++wani_nt_process_io.ReadOperationCount;
+        wani_nt_process_io.ReadTransferCount += bytes;
     }
 }

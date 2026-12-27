@@ -12,16 +12,16 @@ static uint32_t read_sharing(ULONG sharing)
 
 NTSTATUS wani_section_file_id(HANDLE file, uint32_t* id)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
-    if (stream_slot(file) == 0) {
-        if (!find_stream(file)) return STATUS_INVALID_HANDLE;
-        if (standard_input_kind != WANI_STREAM_DISK) return STATUS_NOT_SUPPORTED;
-        *id = stream_id(file);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    if (wani_nt_stream_slot(file) == 0) {
+        if (!wani_nt_find_stream(file)) return STATUS_INVALID_HANDLE;
+        if (wani_nt_standard_input_kind != WANI_STREAM_DISK) return STATUS_NOT_SUPPORTED;
+        *id = wani_nt_stream_id(file);
         return STATUS_SUCCESS;
     }
-    const unsigned slot = find_file_handle(file);
-    if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-    *id = handles[slot].id;
+    const unsigned slot = wani_nt_find_file_handle(file);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
+    *id = wani_nt_handles[slot].id;
     return STATUS_SUCCESS;
 }
 
@@ -37,23 +37,23 @@ static uint32_t open_io_flags(ULONG options)
 static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes, ULONG sharing,
     ULONG file_mode, uint32_t io_flags)
 {
-    const unsigned source = find_file_handle(attributes->RootDirectory);
-    if (source == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-    const GuestOpenFile* existing = handles[source].file;
+    const unsigned source = wani_nt_find_file_handle(attributes->RootDirectory);
+    if (source == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
+    const GuestOpenFile* existing = wani_nt_handles[source].file;
     if (existing->directory) return STATUS_FILE_IS_A_DIRECTORY;
 
     const ACCESS_MASK metadata = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     const BOOL read = access == (GENERIC_READ | metadata) || access == FILE_GENERIC_READ;
     if (!read && access != metadata) return STATUS_NOT_SUPPORTED;
-    const unsigned slot = free_handle_slot();
-    if (slot == ARRAYSIZE(handles)) return STATUS_TOO_MANY_OPENED_FILES;
+    const unsigned slot = wani_nt_free_handle_slot();
+    if (slot == ARRAYSIZE(wani_nt_handles)) return STATUS_TOO_MANY_OPENED_FILES;
     GuestOpenFile* opened = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(*opened) + existing->name_bytes);
     if (!opened) return STATUS_NO_MEMORY;
 
     uint32_t id;
     const uint32_t mode = (read ? WANI_OPEN_READ : WANI_OPEN_METADATA) | read_sharing(sharing) | io_flags |
         (read && !(file_mode & FILE_SYNCHRONOUS_IO_NONALERT) ? WANI_OPEN_ASYNC : 0);
-    const NTSTATUS status = (NTSTATUS)wani_reopen_mode(handles[source].id, mode, &id);
+    const NTSTATUS status = (NTSTATUS)wani_reopen_mode(wani_nt_handles[source].id, mode, &id);
     if (status) {
         RtlFreeHeap(GetProcessHeap(), 0, opened);
         return status;
@@ -62,7 +62,7 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
         .name_bytes = existing->name_bytes, .references = 1, .name = opened->initial_name,
         .io_priority = IoPriorityHintNormal};
     memcpy(opened->name, existing->name, existing->name_bytes);
-    handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
+    wani_nt_handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
     *result = (HANDLE)(uintptr_t)id;
     return STATUS_SUCCESS;
 }
@@ -70,7 +70,7 @@ static NTSTATUS reopen_file(HANDLE* result, ACCESS_MASK access, const OBJECT_ATT
 static NTSTATUS device_identity(const void* unused, uint32_t* id)
 {
     (void)unused;
-    *id = next_local_handle;
+    *id = wani_nt_next_local_handle;
     return STATUS_SUCCESS;
 }
 
@@ -85,7 +85,7 @@ static NTSTATUS open_device(ULONG device, HANDLE* result, ACCESS_MASK access, co
         !(device == DevNull && disposition == FILE_OVERWRITE_IF)) return STATUS_INVALID_PARAMETER;
     if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | FILE_GENERIC_READ;
     if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | FILE_GENERIC_WRITE;
-    if (device >= 'A' && (device > 'Z' || !drive_exists(device))) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (device >= 'A' && (device > 'Z' || !wani_nt_drive_exists(device))) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (device == DevInput || device == DevOutput) {
         HANDLE stream = device == DevInput ? WANI_STDIN_HANDLE : WANI_STDOUT_HANDLE;
         DWORD mode;
@@ -116,7 +116,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
         if (allocation || ea || ea_length) return io->Status = STATUS_NOT_SUPPORTED;
         return wani_pipe_open(result, access, attributes, io, sharing, disposition, options);
     }
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     (void)ea;
     io->Information = 0;
     const ULONG allowed_options = FILE_NON_DIRECTORY_FILE | (options & FILE_SYNCHRONOUS_IO_NONALERT);
@@ -170,24 +170,24 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
             if (!status) io->Information = FILE_OPENED;
             return io->Status = status;
         }
-        const unsigned source = find_file_handle(attributes->RootDirectory);
-        if (source == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
-        root = handles[source].file;
+        const unsigned source = wani_nt_find_file_handle(attributes->RootDirectory);
+        if (source == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
+        root = wani_nt_handles[source].file;
         if (!root->directory) return io->Status = STATUS_NOT_A_DIRECTORY;
-        root_id = handles[source].id;
+        root_id = wani_nt_handles[source].id;
         drive = root->drive;
         relative = *attributes->ObjectName;
         if (!relative.Buffer) return io->Status = STATUS_ACCESS_VIOLATION;
     } else {
         GuestPath resolved;
-        const NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
+        const NTSTATUS status = wani_nt_split_guest_path(*attributes->ObjectName, &resolved);
         if (status) return io->Status = status;
         root_id = WANI_NAMESPACE_ROOT;
         drive = resolved.drive;
-        relative = skip_name(&resolved.relative, sizeof(WCHAR));
+        relative = wani_nt_skip_name(&resolved.relative, sizeof(WCHAR));
     }
-    const unsigned slot = free_handle_slot();
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
+    const unsigned slot = wani_nt_free_handle_slot();
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_TOO_MANY_OPENED_FILES;
     uint32_t mode;
     const ACCESS_MASK data_access = access & ~DELETE;
     const ACCESS_MASK append = FILE_APPEND_DATA | SYNCHRONIZE;
@@ -245,7 +245,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     } else return io->Status = STATUS_NOT_SUPPORTED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length = 0, id = 0;
-    NTSTATUS status = utf8_path(&relative, path, &length);
+    NTSTATUS status = wani_nt_utf8_path(&relative, path, &length);
     if (status) return io->Status = status;
     if (!root) {
         if (length + 3 > sizeof(path)) return io->Status = STATUS_NAME_TOO_LONG;
@@ -269,7 +269,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (separator_bytes) opened->name[index++] = '\\';
     for (ULONG unit_index = 0; index < name_bytes / sizeof(WCHAR); ++index, ++unit_index) {
         const WCHAR unit = relative.Buffer[unit_index];
-        opened->name[index] = path_separator(unit) ? '\\' : unit;
+        opened->name[index] = wani_nt_path_separator(unit) ? '\\' : unit;
     }
 
     if (!(file_mode & FILE_SYNCHRONOUS_IO_NONALERT) && (read_file || write_file || read_write_file ||
@@ -284,7 +284,7 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     if (!status) {
         const BOOL created = (id & WANI_OPEN_CREATED) != 0;
         id &= ~WANI_OPEN_CREATED;
-        handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
+        wani_nt_handles[slot] = (GuestHandle){id, opened, {(attributes->Attributes & OBJ_INHERIT) != 0, FALSE}};
         opened->identity = id;
         opened->io_priority = IoPriorityHintNormal;
         opened->directory = directory;

@@ -3,24 +3,24 @@
 
 static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_t kind, void* info)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!attributes || !attributes->ObjectName || !attributes->ObjectName->Buffer) return STATUS_ACCESS_VIOLATION;
     if (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
         attributes->Attributes != OBJ_CASE_INSENSITIVE) return STATUS_NOT_SUPPORTED;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t length;
     if (attributes->RootDirectory) {
-        const unsigned slot = find_file_handle(attributes->RootDirectory);
-        if (slot == ARRAYSIZE(handles)) return STATUS_INVALID_HANDLE;
-        NTSTATUS status = utf8_path(attributes->ObjectName, path, &length);
+        const unsigned slot = wani_nt_find_file_handle(attributes->RootDirectory);
+        if (slot == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
+        NTSTATUS status = wani_nt_utf8_path(attributes->ObjectName, path, &length);
         if (status) return status;
-        return (NTSTATUS)wani_get_path_info(handles[slot].id, kind, path, length, info);
+        return (NTSTATUS)wani_get_path_info(wani_nt_handles[slot].id, kind, path, length, info);
     }
     GuestPath resolved;
-    NTSTATUS status = split_guest_path(*attributes->ObjectName, &resolved);
+    NTSTATUS status = wani_nt_split_guest_path(*attributes->ObjectName, &resolved);
     if (status) return status;
-    const UNICODE_STRING relative = skip_name(&resolved.relative, sizeof(WCHAR));
-    status = utf8_path(&relative, path, &length);
+    const UNICODE_STRING relative = wani_nt_skip_name(&resolved.relative, sizeof(WCHAR));
+    status = wani_nt_utf8_path(&relative, path, &length);
     if (status) return status;
     if (length + 3 > sizeof(path)) return STATUS_NAME_TOO_LONG;
     memmove(path + 3, path, length);
@@ -130,7 +130,7 @@ static void copy_extended_file_information(FILE_INFORMATION_CLASS kind, void* re
         .EndOfFile.QuadPart = (LONGLONG)file->size,
         .FileAttributes = file->attributes,
         .NumberOfLinks = file->links,
-        .DeviceType = guest_disk_type,
+        .DeviceType = wani_nt_guest_disk_type,
         .VolumeSerialNumber.QuadPart = (LONGLONG)stat->identity.volume
     };
     memcpy(basic.FileId128.Identifier, stat->identity.file, sizeof(stat->identity.file));
@@ -198,9 +198,9 @@ static FILE_STANDARD_INFORMATION standard_information(const wani_file_info* info
 static NTSTATUS append_file_name(unsigned slot, IO_STATUS_BLOCK* io, unsigned char* output,
     ULONG remaining, ULONG header_bytes)
 {
-    const ULONG size = handles[slot].file->name_bytes;
+    const ULONG size = wani_nt_handles[slot].file->name_bytes;
     const ULONG copied = size < remaining ? size : remaining & ~1u;
-    memcpy(output, handles[slot].file->name, copied);
+    memcpy(output, wani_nt_handles[slot].file->name, copied);
     io->Information = header_bytes + copied;
     return io->Status = copied == size ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }
@@ -210,10 +210,10 @@ static NTSTATUS query_file_stream(unsigned slot, IO_STATUS_BLOCK* io, void* buff
     static const WCHAR name[] = L"::$DATA";
     const ULONG header_bytes = offsetof(FILE_STREAM_INFORMATION, StreamName);
     const ULONG name_bytes = sizeof(name) - sizeof(WCHAR);
-    if (handles[slot].file->directory) return io->Status = STATUS_SUCCESS;
+    if (wani_nt_handles[slot].file->directory) return io->Status = STATUS_SUCCESS;
     if (length < header_bytes + name_bytes) return io->Status = STATUS_BUFFER_OVERFLOW;
     wani_file_info info;
-    const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
+    const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
     if (status) return io->Status = status;
     FILE_STREAM_INFORMATION stream = {0};
     stream.StreamNameLength = name_bytes;
@@ -227,17 +227,17 @@ static NTSTATUS query_file_stream(unsigned slot, IO_STATUS_BLOCK* io, void* buff
 
 static NTSTATUS query_file_all(unsigned slot, IO_STATUS_BLOCK* io, void* buffer, ULONG length, ULONG* serial)
 {
-    const GuestOpenFile* file = handles[slot].file;
+    const GuestOpenFile* file = wani_nt_handles[slot].file;
     wani_file_summary summary;
     const uint32_t query = serial ? WANI_FILE_SUMMARY_WITH_VOLUME : WANI_FILE_SUMMARY;
-    const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, query, &summary);
+    const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, query, &summary);
     if (status) return io->Status = status;
     FILE_ALL_INFORMATION all = {0};
     all.BasicInformation = basic_information(&summary.info);
     all.StandardInformation = standard_information(&summary.info, file);
     memcpy(&all.InternalInformation.IndexNumber.QuadPart, &summary.index, sizeof(summary.index));
     all.AccessInformation.AccessFlags = file->access;
-    NTSTATUS position_status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_POSITION,
+    NTSTATUS position_status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_POSITION,
         &all.PositionInformation.CurrentByteOffset.QuadPart);
     if (position_status) return io->Status = position_status;
     all.ModeInformation.Mode = file->mode;
@@ -252,21 +252,21 @@ static NTSTATUS query_file_all(unsigned slot, IO_STATUS_BLOCK* io, void* buffer,
 
 NTSTATUS wani_query_file_all(HANDLE handle, IO_STATUS_BLOCK* io, FILE_ALL_INFORMATION* buffer, ULONG* serial)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    const unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    const unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
     return query_file_all(slot, io, buffer, sizeof(*buffer), serial);
 }
 
 static NTSTATUS query_stdin_information(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer, ULONG length, FILE_INFORMATION_CLASS kind)
 {
-    if (standard_input_kind != WANI_STREAM_DISK) return STATUS_NOT_SUPPORTED;
+    if (wani_nt_standard_input_kind != WANI_STREAM_DISK) return STATUS_NOT_SUPPORTED;
     if (kind == FilePositionInformation) {
         if (length < sizeof(FILE_POSITION_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return STATUS_ACCESS_VIOLATION;
         FILE_POSITION_INFORMATION position;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(stream_id(handle), WANI_QUERY_FILE, WANI_FILE_POSITION,
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_stream_id(handle), WANI_QUERY_FILE, WANI_FILE_POSITION,
             &position.CurrentByteOffset.QuadPart);
         if (status) return status;
         memcpy(buffer, &position, sizeof(position));
@@ -277,7 +277,7 @@ static NTSTATUS query_stdin_information(HANDLE handle, IO_STATUS_BLOCK* io, void
     if (length < sizeof(FILE_STANDARD_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (!buffer) return STATUS_ACCESS_VIOLATION;
     wani_file_standard info;
-    const NTSTATUS status = (NTSTATUS)wani_io_query(stream_id(handle), WANI_QUERY_FILE, WANI_FILE_STANDARD, &info);
+    const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_stream_id(handle), WANI_QUERY_FILE, WANI_FILE_STANDARD, &info);
     if (status) return status;
     FILE_STANDARD_INFORMATION standard = {0};
     standard.AllocationSize.QuadPart = info.allocation_size;
@@ -293,24 +293,24 @@ static NTSTATUS query_stdin_information(HANDLE handle, IO_STATUS_BLOCK* io, void
 NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    const unsigned pipe_slot = find_handle(handle);
-    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE)
-        return io->Status = wani_pipe_query(handles[pipe_slot].object->id, kind, buffer, length, &io->Information);
-    if (stream_slot(handle) == 0)
+    const unsigned pipe_slot = wani_nt_find_handle(handle);
+    if (pipe_slot < ARRAYSIZE(wani_nt_handles) && wani_nt_handles[pipe_slot].object && wani_nt_handles[pipe_slot].object->type == WANI_OBJECT_PIPE)
+        return io->Status = wani_pipe_query(wani_nt_handles[pipe_slot].object->id, kind, buffer, length, &io->Information);
+    if (wani_nt_stream_slot(handle) == 0)
         return io->Status = query_stdin_information(handle, io, buffer, length, kind);
-    unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
     uint32_t query;
     const ULONG extended = extended_file_information(kind, &query);
     if (extended) {
         if (length < extended) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
         ExtendedFileInformation metadata;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, query, &metadata);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, query, &metadata);
         if (!status) {
-            copy_extended_file_information(kind, buffer, &metadata, handles[slot].file->access);
+            copy_extended_file_information(kind, buffer, &metadata, wani_nt_handles[slot].file->access);
             io->Information = extended;
         }
         return io->Status = status;
@@ -344,7 +344,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
     if (kind == FileRemoteProtocolInformation) return io->Status = STATUS_INVALID_PARAMETER;
     if (kind == FileIoPriorityHintInformation) {
-        const GuestOpenFile* file = handles[slot].file;
+        const GuestOpenFile* file = wani_nt_handles[slot].file;
         if (!(file->access & FILE_READ_DATA)) return io->Status = STATUS_ACCESS_DENIED;
         const FILE_IO_PRIORITY_HINT_INFO hint = {file->io_priority};
         memcpy(buffer, &hint, sizeof(hint));
@@ -364,19 +364,19 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         return io->Status = STATUS_SUCCESS;
     }
     if (kind == FileStandardLinkInformation) {
-        const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_LINKS, buffer);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_LINKS, buffer);
         if (!status) io->Information = required;
         return io->Status = status;
     }
     if (kind == FileAccessInformation || kind == FileModeInformation) {
-        const ULONG value = kind == FileAccessInformation ? handles[slot].file->access : handles[slot].file->mode;
+        const ULONG value = kind == FileAccessInformation ? wani_nt_handles[slot].file->access : wani_nt_handles[slot].file->mode;
         memcpy(buffer, &value, required);
         io->Information = required;
         return io->Status = STATUS_SUCCESS;
     }
     if (kind == FileNameInformation) {
         const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
-        memcpy(buffer, &handles[slot].file->name_bytes, header_bytes);
+        memcpy(buffer, &wani_nt_handles[slot].file->name_bytes, header_bytes);
         return append_file_name(slot, io, (unsigned char*)buffer + header_bytes,
             length - header_bytes, header_bytes);
     }
@@ -384,7 +384,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         const ULONG header_bytes = offsetof(FILE_NAME_INFORMATION, FileName);
         const ULONG capacity = min((length - header_bytes) & ~1u, WANI_MAX_FILE_NAME_BYTES);
         uint32_t name_bytes;
-        const NTSTATUS status = (NTSTATUS)wani_get_file_name(handles[slot].id,
+        const NTSTATUS status = (NTSTATUS)wani_get_file_name(wani_nt_handles[slot].id,
             (unsigned char*)buffer + header_bytes, capacity, &name_bytes);
         if (status && status != STATUS_BUFFER_OVERFLOW) return io->Status = status;
         memcpy(buffer, &name_bytes, sizeof(name_bytes));
@@ -394,7 +394,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (kind == FileAllInformation) return query_file_all(slot, io, buffer, length, NULL);
     if (kind == FileInternalInformation) {
         uint64_t index;
-        const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_INDEX, &index);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_INDEX, &index);
         if (status) return io->Status = status;
         FILE_INTERNAL_INFORMATION internal;
         memcpy(&internal.IndexNumber.QuadPart, &index, sizeof(index));
@@ -405,7 +405,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     if (kind == FileAlignmentInformation || kind == FileCompressionInformation) {
         wani_file_storage storage;
         const uint32_t query = kind == FileAlignmentInformation ? WANI_FILE_ALIGNMENT : WANI_FILE_COMPRESSION;
-        NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, query, &storage);
+        NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, query, &storage);
         if (status) return io->Status = status;
         if (kind == FileAlignmentInformation) {
             FILE_ALIGNMENT_INFORMATION output = {(ULONG)(storage.alignment_bytes - 1)};
@@ -424,7 +424,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
     }
     if (kind == FileIdInformation) {
         wani_file_identity identity;
-        NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_IDENTITY, &identity);
+        NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_IDENTITY, &identity);
         if (status) return io->Status = status;
         FILE_ID_INFORMATION* output = buffer;
         output->VolumeSerialNumber = identity.volume;
@@ -433,13 +433,13 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         return io->Status = STATUS_SUCCESS;
     }
     if (kind == FilePositionInformation) {
-        const NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_POSITION, buffer);
+        const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_POSITION, buffer);
         if (!status) io->Information = required;
         return io->Status = status;
     }
     wani_file_info info;
     {
-        NTSTATUS status = (NTSTATUS)wani_io_query(handles[slot].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
+        NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_handles[slot].id, WANI_QUERY_FILE, WANI_FILE_BASIC, &info);
         if (status) return io->Status = status;
     }
     memset(buffer, 0, required);
@@ -450,7 +450,7 @@ NTSTATUS WINAPI NtQueryInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void*
         break;
     }
     case FileStandardInformation: {
-        const FILE_STANDARD_INFORMATION standard = standard_information(&info, handles[slot].file);
+        const FILE_STANDARD_INFORMATION standard = standard_information(&info, wani_nt_handles[slot].file);
         memcpy(buffer, &standard, sizeof(standard));
         break;
     }
@@ -483,19 +483,19 @@ static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG lengt
     const USHORT bytes = (USHORT)rename.FileNameLength;
     const UNICODE_STRING target = {bytes, bytes, (WCHAR*)((const unsigned char*)buffer + header_bytes)};
     GuestPath resolved;
-    NTSTATUS status = split_guest_path(target, &resolved);
+    NTSTATUS status = wani_nt_split_guest_path(target, &resolved);
     if (status) return status;
     char path[WANI_MAX_PATH_BYTES];
     uint32_t size;
-    const UNICODE_STRING relative = skip_name(&resolved.relative, sizeof(WCHAR));
-    status = utf8_path(&relative, path, &size);
+    const UNICODE_STRING relative = wani_nt_skip_name(&resolved.relative, sizeof(WCHAR));
+    status = wani_nt_utf8_path(&relative, path, &size);
     if (status) return status;
     const ULONG name_bytes = resolved.relative.Length;
     WCHAR* name = RtlAllocateHeap(GetProcessHeap(), 0, name_bytes);
     if (!name) return STATUS_NO_MEMORY;
     for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) {
         const WCHAR unit = resolved.relative.Buffer[i];
-        name[i] = path_separator(unit) ? '\\' : unit;
+        name[i] = wani_nt_path_separator(unit) ? '\\' : unit;
     }
     if (size + 3 > sizeof(path)) { RtlFreeHeap(GetProcessHeap(), 0, name); return STATUS_NAME_TOO_LONG; }
     memmove(path + 3, path, size);
@@ -517,14 +517,14 @@ static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG lengt
 NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FILE_INFORMATION_CLASS kind)
 {
-    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_handles();
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     io->Information = 0;
-    const unsigned pipe_slot = find_handle(handle);
+    const unsigned pipe_slot = wani_nt_find_handle(handle);
     if (kind == FileCompletionInformation) {
-        if (pipe_slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+        if (pipe_slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
         if (length < sizeof(FILE_COMPLETION_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
-        WaniAsync* state = async_state(&handles[pipe_slot]);
+        WaniAsync* state = wani_nt_async_state(&wani_nt_handles[pipe_slot]);
         if (!state || state->port.object || state->pending) return io->Status = STATUS_INVALID_PARAMETER;
         FILE_COMPLETION_INFORMATION info;
         memcpy(&info, buffer, sizeof(info));
@@ -532,36 +532,36 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
         if (!status) state->key = info.CompletionKey;
         return io->Status = status;
     }
-    if (pipe_slot < ARRAYSIZE(handles) && handles[pipe_slot].object && handles[pipe_slot].object->type == WANI_OBJECT_PIPE)
-        return io->Status = wani_pipe_set(handles[pipe_slot].object->id, kind, buffer, length);
-    if (stream_slot(handle) == 0) {
-        if (kind != FilePositionInformation || standard_input_kind != WANI_STREAM_DISK)
+    if (pipe_slot < ARRAYSIZE(wani_nt_handles) && wani_nt_handles[pipe_slot].object && wani_nt_handles[pipe_slot].object->type == WANI_OBJECT_PIPE)
+        return io->Status = wani_pipe_set(wani_nt_handles[pipe_slot].object->id, kind, buffer, length);
+    if (wani_nt_stream_slot(handle) == 0) {
+        if (kind != FilePositionInformation || wani_nt_standard_input_kind != WANI_STREAM_DISK)
             return io->Status = STATUS_NOT_SUPPORTED;
         if (length < sizeof(FILE_POSITION_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
         FILE_POSITION_INFORMATION position;
         memcpy(&position, buffer, sizeof(position));
         if (position.CurrentByteOffset.QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
-        return io->Status = (NTSTATUS)wani_io_seek(stream_id(handle), position.CurrentByteOffset.QuadPart);
+        return io->Status = (NTSTATUS)wani_io_seek(wani_nt_stream_id(handle), position.CurrentByteOffset.QuadPart);
     }
-    unsigned slot = find_file_handle(handle);
-    if (slot == ARRAYSIZE(handles)) return io->Status = STATUS_INVALID_HANDLE;
+    unsigned slot = wani_nt_find_file_handle(handle);
+    if (slot == ARRAYSIZE(wani_nt_handles)) return io->Status = STATUS_INVALID_HANDLE;
     if (kind == FileIoPriorityHintInformation) {
         FILE_IO_PRIORITY_HINT_INFO hint;
         if (length < sizeof(hint)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
         memcpy(&hint, buffer, sizeof(hint));
         if ((ULONG)hint.PriorityHint >= MaximumIoPriorityHintType) return io->Status = STATUS_INVALID_PARAMETER;
-        handles[slot].file->io_priority = hint.PriorityHint;
+        wani_nt_handles[slot].file->io_priority = hint.PriorityHint;
         return io->Status = STATUS_SUCCESS;
     }
     if (kind == FileRenameInformation || kind == FileRenameInformationEx)
-        return io->Status = rename_file(&handles[slot], buffer, length, kind == FileRenameInformationEx);
+        return io->Status = rename_file(&wani_nt_handles[slot], buffer, length, kind == FileRenameInformationEx);
     if (kind == FileDispositionInformation || kind == FileDispositionInformationEx) {
         const ULONG size = kind == FileDispositionInformationEx ?
             sizeof(FILE_DISPOSITION_INFORMATION_EX) : sizeof(FILE_DISPOSITION_INFORMATION);
         if (length < size) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
-        if (!(handles[slot].file->access & DELETE)) return io->Status = STATUS_ACCESS_DENIED;
+        if (!(wani_nt_handles[slot].file->access & DELETE)) return io->Status = STATUS_ACCESS_DENIED;
         if (!buffer) return io->Status = STATUS_ACCESS_VIOLATION;
         uint32_t mode;
         if (kind == FileDispositionInformationEx) {
@@ -580,8 +580,8 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
             memcpy(&disposition, buffer, sizeof(disposition));
             mode = disposition.DoDeleteFile ? WANI_DELETE_WHEN_UNUSED : WANI_DELETE_CLEAR;
         }
-        const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(handles[slot].id, mode);
-        if (!status) handles[slot].file->delete_pending = mode != WANI_DELETE_CLEAR;
+        const NTSTATUS status = (NTSTATUS)wani_set_file_delete_pending(wani_nt_handles[slot].id, mode);
+        if (!status) wani_nt_handles[slot].file->delete_pending = mode != WANI_DELETE_CLEAR;
         return io->Status = status;
     }
     if (kind == FileBasicInformation) {
@@ -593,9 +593,9 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
         const wani_file_basic_update update = {
             basic.CreationTime.QuadPart, basic.LastAccessTime.QuadPart, basic.LastWriteTime.QuadPart,
             basic.ChangeTime.QuadPart, basic.FileAttributes, 0};
-        return io->Status = (NTSTATUS)wani_set_file_basic(handles[slot].id, &update);
+        return io->Status = (NTSTATUS)wani_set_file_basic(wani_nt_handles[slot].id, &update);
     }
-    if (handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
+    if (wani_nt_handles[slot].file->directory) return io->Status = STATUS_FILE_IS_A_DIRECTORY;
     if (kind != FilePositionInformation && kind != FileEndOfFileInformation && kind != FileAllocationInformation)
         return io->Status = STATUS_NOT_SUPPORTED;
     if (length < sizeof(LARGE_INTEGER)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
@@ -603,8 +603,8 @@ NTSTATUS WINAPI NtSetInformationFile(HANDLE handle, IO_STATUS_BLOCK* io, void* b
     memcpy(&value, buffer, sizeof(value));
     if (value.QuadPart < 0) return io->Status = STATUS_INVALID_PARAMETER;
     if (kind == FileEndOfFileInformation)
-        return io->Status = (NTSTATUS)wani_resize(handles[slot].id, value.QuadPart);
+        return io->Status = (NTSTATUS)wani_resize(wani_nt_handles[slot].id, value.QuadPart);
     if (kind == FileAllocationInformation)
-        return io->Status = (NTSTATUS)wani_file_allocate(handles[slot].id, value.QuadPart);
-    return io->Status = (NTSTATUS)wani_io_seek(handles[slot].id, value.QuadPart);
+        return io->Status = (NTSTATUS)wani_file_allocate(wani_nt_handles[slot].id, value.QuadPart);
+    return io->Status = (NTSTATUS)wani_io_seek(wani_nt_handles[slot].id, value.QuadPart);
 }

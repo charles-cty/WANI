@@ -9,23 +9,8 @@ mkdir -p -- "$output_dir"
 output_dir=$(cd -- "$output_dir" && pwd)
 generated_dir="$output_dir/generated"
 wine_dir="$source_dir/third_party/wine"
-expected_wine=$(git -C "$source_dir" rev-parse HEAD:third_party/wine)
-test "$(git -C "$wine_dir" rev-parse HEAD)" = "$expected_wine"
-mkdir -p -- "$generated_dir" "$output_dir/lib" "$output_dir/objects"
-uv run --no-project python "$source_dir/sdk/embed-nls.py" "$wine_dir/nls" "$generated_dir/wani-nls-data.h"
-git -C "$wine_dir" archive --format=tar HEAD -- COPYING.LIB include \
-    dlls/kernelbase/file.c dlls/kernelbase/volume.c dlls/kernelbase/memory.c \
-    dlls/kernelbase/process.c dlls/kernelbase/sync.c dlls/kernelbase/path.c dlls/kernelbase/string.c dlls/kernelbase/kernelbase.h \
-    dlls/bcryptprimitives/main.c dlls/msvcrt dlls/ucrtbase dlls/ntdll/rtlbitmap.c \
-    dlls/ntdll/actctx.c dlls/ntdll/ntdll_misc.h dlls/ntdll/unixlib.h dlls/ntdll/error.h libs/musl | tar -xf - -C "$generated_dir"
-cp -- "$generated_dir/dlls/ntdll/error.h" "$generated_dir/include/wani-nt-error-table.h"
-for patch in "$source_dir"/patches/wine/*.patch; do
-    git -C "$generated_dir" --git-dir="$generated_dir/.git" apply --no-index "$patch"
-done
-for name in wtypesbase wtypes unknwn objidlbase objidl shtypes propidl oaidl oleidl servprov msxml urlmon; do
-    widl --win32 --nostdinc -I "$generated_dir/include" -h \
-        -o "$generated_dir/include/$name.h" "$generated_dir/include/$name.idl"
-done
+mkdir -p "$output_dir/lib" "$output_dir/objects"
+bash "$source_dir/scripts/prepare-wine.sh" "$generated_dir" --win32
 
 target="wasm$address_bits-freestanding"
 flags=(-target "$target" -O2 -ffreestanding -matomics -mbulk-memory \
@@ -37,20 +22,14 @@ if [[ $address_bits == 64 ]]; then
     flags+=(-D_WIN64)
 fi
 objects=()
-for name in file volume memory process sync path string; do
-    object="$output_dir/objects/wine-$name.o"
+while IFS= read -r unit; do
+    name=${unit##*/}
+    if [[ $name == main.c ]]; then name=bcryptprimitives.c; fi
+    object="$output_dir/objects/wine-${name%.c}.o"
     zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
-        -c "$generated_dir/dlls/kernelbase/$name.c" -o "$object"
+        -c "$generated_dir/dlls/$unit" -o "$object"
     objects+=("$object")
-done
-object="$output_dir/objects/wine-bcryptprimitives.o"
-zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
-    -c "$generated_dir/dlls/bcryptprimitives/main.c" -o "$object"
-objects+=("$object")
-object="$output_dir/objects/wine-actctx.o"
-zig cc "${flags[@]}" -D__WINESRC__ -include "$source_dir/guest/wine-platform.h" \
-    -c "$generated_dir/dlls/ntdll/actctx.c" -o "$object"
-objects+=("$object")
+done < "$source_dir/sdk/wine-sources.txt"
 while IFS= read -r name; do
     object="$output_dir/objects/$name.o"
     internal=()

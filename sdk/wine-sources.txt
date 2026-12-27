@@ -1,0 +1,9 @@
+kernelbase/file.c
+kernelbase/volume.c
+kernelbase/memory.c
+kernelbase/process.c
+kernelbase/sync.c
+kernelbase/path.c
+kernelbase/string.c
+bcryptprimitives/main.c
+ntdll/actctx.c
