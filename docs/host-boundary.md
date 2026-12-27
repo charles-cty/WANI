@@ -60,7 +60,7 @@ those values.
 
 | Code | Responsibility |
 | --- | --- |
-| `guest/nt.c`, `guest/process.c`, and `guest/error.c` | Guest NT reduction and guest state |
+| `guest/nt-*.c`, `guest/process.c`, and `guest/error.c` | Guest NT reduction and guest state |
 | `src/worker/main.cpp`, `engine/worker/` | AOT loader, guest memory checks, imports, and protocol |
 | `src/broker/files.*` and `src/broker/session.*` | Authority, accounting, and session dispatch |
 | `src/host/*.hpp` | Build-time host contract using existing WANI and NT values |

@@ -1,0 +1,233 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "nt-internal.h"
+
+static WaniMutex standard_input_lock;
+static GuestStream standard_input, standard_output = {.slot = 1}, standard_error = {.slot = 2};
+uint32_t standard_input_kind;
+
+GuestStream* standard_by_slot(int slot)
+{
+    if (slot == 0) return &standard_input;
+    if (slot == 1) return &standard_output;
+    return slot == 2 ? &standard_error : NULL;
+}
+
+static void initialize_standard_input(void)
+{
+    wani_mutex_lock(&standard_input_lock);
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &standard_input_lock;
+    static BOOL initialized;
+    if (initialized) return;
+    const BOOL closed = wani_io_query(wani_inherited_handle(0), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &standard_input_kind) != 0;
+    __atomic_store_n(&standard_input.closed, closed, __ATOMIC_RELEASE);
+    initialized = TRUE;
+}
+
+static HANDLE* standard_handle_slot(DWORD kind)
+{
+    switch (kind) {
+    case STD_INPUT_HANDLE:
+        initialize_standard_input();
+        return &process_parameters.hStdInput;
+    case STD_OUTPUT_HANDLE: return &process_parameters.hStdOutput;
+    case STD_ERROR_HANDLE: return &process_parameters.hStdError;
+    default: return NULL;
+    }
+}
+
+static GuestStream* standard_stream(HANDLE handle)
+{
+    if (handle == WANI_STDIN_HANDLE) {
+        initialize_standard_input();
+        return &standard_input;
+    }
+    if (handle == WANI_STDOUT_HANDLE) return &standard_output;
+    if (handle == WANI_STDERR_HANDLE) return &standard_error;
+    return NULL;
+}
+
+GuestStream* find_stream(HANDLE handle)
+{
+    GuestStream* stream = standard_stream(handle);
+    if (!stream) { const unsigned slot = find_handle(handle); if (slot < ARRAYSIZE(handles)) stream = handles[slot].stream; }
+    return stream && !__atomic_load_n(&stream->closed, __ATOMIC_ACQUIRE) ? stream : NULL;
+}
+
+uint32_t stream_id(HANDLE handle)
+{
+    const unsigned slot = find_handle(handle);
+    if (slot < ARRAYSIZE(handles) && handles[slot].stream) return handles[slot].id;
+    const GuestStream* stream = find_stream(handle);
+    return stream ? wani_inherited_handle(stream->slot) : 0;
+}
+int stream_slot(HANDLE handle)
+{
+    const GuestStream* stream = find_stream(handle);
+    return stream ? (int)stream->slot : -1;
+}
+static uint32_t output_stream(HANDLE handle)
+{
+    return stream_slot(handle) > 0 ? stream_id(handle) : 0;
+}
+
+BOOL WINAPI GetConsoleMode(HANDLE handle, DWORD* mode)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream && (stream_slot(handle) != 0))
+        return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (!mode) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    uint32_t result;
+    if (!set_ntstatus((NTSTATUS)wani_terminal_query(stream ? stream : stream_id(handle), WANI_TERMINAL_MODE, &result))) return FALSE;
+    *mode = result;
+    return TRUE;
+}
+
+BOOL WINAPI SetConsoleMode(HANDLE handle, DWORD mode)
+{
+    if (stream_slot(handle) < 0) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus((NTSTATUS)wani_terminal_set_mode(stream_id(handle), mode));
+}
+
+UINT WINAPI GetConsoleCP(void)
+{
+    if (!find_stream(WANI_STDIN_HANDLE)) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    uint32_t code_page;
+    return set_ntstatus((NTSTATUS)wani_terminal_query(wani_inherited_handle(0), WANI_TERMINAL_CODE_PAGE, &code_page)) ? code_page : 0;
+}
+
+UINT WINAPI GetConsoleOutputCP(void)
+{
+    uint32_t code_page;
+    NTSTATUS status = STATUS_INVALID_HANDLE;
+    if (find_stream(WANI_STDOUT_HANDLE)) status = (NTSTATUS)wani_terminal_query(wani_inherited_handle(1), WANI_TERMINAL_CODE_PAGE, &code_page);
+    if (status && find_stream(WANI_STDERR_HANDLE)) status = (NTSTATUS)wani_terminal_query(wani_inherited_handle(2), WANI_TERMINAL_CODE_PAGE, &code_page);
+    return set_ntstatus(status) ? code_page : 0;
+}
+
+static BOOL query_console_output(HANDLE handle, uint32_t kind, void* result)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus((NTSTATUS)wani_terminal_query(stream ? stream : stream_id(handle), kind, result));
+}
+
+BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE handle, CONSOLE_SCREEN_BUFFER_INFO* info)
+{
+    if (!info) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    wani_terminal_screen screen;
+    if (!query_console_output(handle, WANI_TERMINAL_SCREEN, &screen)) return FALSE;
+    *info = (CONSOLE_SCREEN_BUFFER_INFO){
+        {screen.buffer.columns, screen.buffer.rows}, {screen.cursor.columns, screen.cursor.rows},
+        screen.attributes, {screen.left, screen.top, screen.right, screen.bottom},
+        {screen.max_window.columns, screen.max_window.rows}
+    };
+    return TRUE;
+}
+
+BOOL WINAPI SetConsoleTextAttribute(HANDLE handle, WORD attributes)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus(wani_terminal_set_attributes(stream, attributes));
+}
+
+static BOOL write_console(HANDLE handle, const void* buffer, DWORD length, DWORD* written,
+    const void* reserved, uint32_t encoding, uint32_t unit_bytes)
+{
+    const uint32_t stream = output_stream(handle);
+    if (!stream) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (reserved || length > WANI_MAX_TRANSFER_BYTES / unit_bytes) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (!buffer && length) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    uint32_t transferred;
+    if (!set_ntstatus((NTSTATUS)wani_terminal_write(stream, encoding, buffer, length * unit_bytes, &transferred)))
+        return FALSE;
+    if (written) *written = transferred / unit_bytes;
+    return TRUE;
+}
+
+BOOL WINAPI WriteConsoleA(HANDLE handle, const void* buffer, DWORD length, DWORD* written, void* reserved)
+{
+    return write_console(handle, buffer, length, written, reserved, WANI_TERMINAL_ANSI, 1);
+}
+
+BOOL WINAPI WriteConsoleW(HANDLE handle, const void* buffer, DWORD length, DWORD* written, void* reserved)
+{
+    return write_console(handle, buffer, length, written, reserved, WANI_TERMINAL_UTF16, sizeof(WCHAR));
+}
+
+static BOOL read_console(HANDLE handle, void* buffer, DWORD capacity, DWORD* read,
+    const void* control, uint32_t encoding, uint32_t unit_bytes)
+{
+    if (stream_slot(handle) != 0) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (control || capacity > WANI_MAX_TRANSFER_BYTES / unit_bytes) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if ((!buffer && capacity) || !read) return set_ntstatus(STATUS_ACCESS_VIOLATION);
+    wani_mutex_lock(&standard_read_lock);
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* input_lock = &standard_read_lock;
+    uint32_t transferred;
+    if (!set_ntstatus(read_input(stream_id(handle), encoding, buffer, capacity * unit_bytes, &transferred, NULL)))
+        return FALSE;
+    *read = transferred / unit_bytes;
+    return TRUE;
+}
+
+BOOL WINAPI ReadConsoleA(HANDLE handle, void* buffer, DWORD capacity, DWORD* read, void* control)
+{
+    return read_console(handle, buffer, capacity, read, control, WANI_TERMINAL_ANSI, 1);
+}
+
+BOOL WINAPI ReadConsoleW(HANDLE handle, void* buffer, DWORD capacity, DWORD* read, void* control)
+{
+    return read_console(handle, buffer, capacity, read, control, WANI_TERMINAL_UTF16, sizeof(WCHAR));
+}
+
+_Static_assert(sizeof(INPUT_RECORD) == WANI_TERMINAL_RECORD_BYTES, "Console record ABI");
+
+BOOL WINAPI ReadConsoleInputA(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL, WANI_TERMINAL_RECORDS_ANSI, sizeof(*buffer));
+}
+
+BOOL WINAPI ReadConsoleInputW(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
+{
+    return read_console(handle, buffer, capacity, read, NULL, WANI_TERMINAL_RECORDS_UTF16, sizeof(*buffer));
+}
+
+HANDLE WINAPI GetStdHandle(DWORD kind)
+{
+    const HANDLE* slot = standard_handle_slot(kind);
+    if (!slot) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return INVALID_HANDLE_VALUE;
+    }
+    const HANDLE handle = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    const GuestStream* stream = standard_stream(handle);
+    return stream && !find_stream(handle) ? NULL : handle;
+}
+
+BOOL WINAPI SetStdHandleEx(DWORD kind, HANDLE handle, HANDLE* previous)
+{
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
+    HANDLE* slot = standard_handle_slot(kind);
+    if (!slot) {
+        if (previous) *previous = NULL;
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    const HANDLE old = __atomic_exchange_n(slot, handle, __ATOMIC_ACQ_REL);
+    if (previous) *previous = old;
+    return TRUE;
+}
+
+BOOL WINAPI SetStdHandle(DWORD kind, HANDLE handle) { return SetStdHandleEx(kind, handle, NULL); }
+
+void wani_initialize_process(void)
+{
+    initialize_standard_input();
+    if (!__atomic_load_n(&standard_input.closed, __ATOMIC_ACQUIRE))
+        process_parameters.hStdInput = WANI_STDIN_HANDLE;
+    initialize_inherited_handles();
+}

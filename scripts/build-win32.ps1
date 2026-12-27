@@ -38,15 +38,7 @@ $wineSources = "$OutputDirectory\generated\dlls"
 $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume.c", "$wineSources\kernelbase\memory.c",
     "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\kernelbase\path.c", "$wineSources\kernelbase\string.c", "$wineSources\bcryptprimitives\main.c",
     "$wineSources\ntdll\actctx.c")
-$guestUnits = @("$source\guest\nt.c",
-    "$source\guest\start.c", "$source\guest\entry.c", "$source\guest\error.c", "$source\guest\memory.c", "$source\guest\process.c",
-    "$source\guest\thread.c", "$source\guest\file-policy.c", "$source\guest\pe.c", "$source\guest\crt.c",
-    "$source\guest\crt-thread.c", "$source\guest\crt-signals.c", "$source\guest\crt-float.c", "$source\guest\crt-format.c",
-    "$source\guest\nls.c", "$source\guest\nt-nls.c", "$source\guest\token.c", "$source\guest\wnf.c", "$source\guest\nt-compat.c", "$source\guest\version.c",
-    "$source\guest\rtl-path.c", "$source\guest\rtl-strings.c", "$source\guest\image.c",
-    "$source\guest\parameters.c", "$source\guest\console.c",
-    "$source\guest\modules.c", "$source\guest\format.c", "$source\guest\activation.c",
-    "$source\guest\debug.c", "$source\guest\child.c", "$source\guest\pipe.c", "$source\guest\device.c", "$source\guest\mountmgr.c", "$source\guest\condrv.c", "$source\guest\event.c", "$source\guest\timer.c", "$source\guest\completion.c", "$source\guest\factory.c", "$source\guest\async.c", "$source\guest\apc.c", "$source\guest\locks.c", "$source\guest\pool.c", "$source\guest\alpc.c", "$source\guest\registry.c")
+$guestUnits = @(Get-Content -LiteralPath "$source\sdk\guest-sources.txt" | ForEach-Object { "$source\guest\$_.c" })
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($unit)
@@ -55,7 +47,7 @@ foreach ($unit in ($wineUnits + $guestUnits)) {
         if ($name -eq 'main') { $name = 'bcryptprimitives' }
         $name = "wine-$name"
         $internal = @('-D__WINESRC__', '-include', "$source\guest\wine-platform.h")
-    } elseif ($name -in @('nt', 'process')) {
+    } elseif ($name -like 'nt-*' -or $name -eq 'process') {
         $internal = @('-D__WINESRC__')
     } elseif ($name -in @('crt-thread', 'crt-signals', 'crt-format')) {
         $internal = @('-D__WINESRC__', '-D_CORECRT_BUILD', '-D_MSVCR_VER=140', "-I$OutputDirectory\generated\dlls\msvcrt")

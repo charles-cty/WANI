@@ -155,6 +155,6 @@ handle information includes the volume serial when available. The combined
 volume query retains the filesystem query status so the Win32 adapter can
 return the volume outputs even if the filesystem outputs fail. The native
 queries still run separately inside the broker.
-[Guest file and volume adapters](../guest/nt.c) ·
+[Guest file and volume adapters](../guest/nt-io.c) ·
 [Broker metadata dispatch](../src/broker/files.cpp) ·
 [Wine patch](../patches/wine/0005-batched-metadata.patch)
