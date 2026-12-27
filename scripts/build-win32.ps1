@@ -27,7 +27,7 @@ if ($AddressBits -eq 64 -and $ClangExecutable) {
 & "$PSScriptRoot\prepare-wine.ps1" -WineDirectory $WineDirectory -OutputDirectory "$OutputDirectory\generated"
 & uv.exe run --no-project python "$source\sdk\embed-nls.py" "$WineDirectory\nls" "$OutputDirectory\generated\wani-nls-data.h"
 $flags = @("--target=wasm$AddressBits-unknown-unknown", '-nostdlibinc',
-    '-O2', '-ffreestanding', '-fno-builtin', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWIN32_LEAN_AND_MEAN',
+    '-O2', '-ffreestanding', '-fno-builtin', '-matomics', '-mbulk-memory', '-fshort-wchar', '-D_WIN32', '-DWANI_GUEST', '-DWIN32_LEAN_AND_MEAN',
     '-DWINE_NO_DEBUG_MSGS', '-DWINE_NO_TRACE_MSGS', '-DCOM_NO_WINDOWS_H', '-ffunction-sections', '-fdata-sections',
     "-I$OutputDirectory\generated\include\msvcrt", "-I$OutputDirectory\generated\include", "-I$source\guest", "-I$source\src", "-I$OutputDirectory\generated")
 if ($AddressBits -eq 64) {
@@ -39,6 +39,7 @@ $wineUnits = @("$wineSources\kernelbase\file.c", "$wineSources\kernelbase\volume
     "$wineSources\kernelbase\process.c", "$wineSources\kernelbase\sync.c", "$wineSources\kernelbase\path.c", "$wineSources\kernelbase\string.c", "$wineSources\bcryptprimitives\main.c",
     "$wineSources\ntdll\actctx.c")
 $guestUnits = @(Get-Content -LiteralPath "$source\sdk\guest-sources.txt" | ForEach-Object { "$source\guest\$_.c" })
+$guestUnits += "$source\guest\entry.c"
 $objects = @()
 foreach ($unit in ($wineUnits + $guestUnits)) {
     $name = [IO.Path]::GetFileNameWithoutExtension($unit)

@@ -29,7 +29,7 @@ done
 
 target="wasm$address_bits-freestanding"
 flags=(-target "$target" -O2 -ffreestanding -matomics -mbulk-memory \
-    -fshort-wchar -fno-builtin -nostdlibinc -D_WIN32 -DWIN32_LEAN_AND_MEAN -DWINE_NO_DEBUG_MSGS -DWINE_NO_TRACE_MSGS \
+    -fshort-wchar -fno-builtin -nostdlibinc -D_WIN32 -DWANI_GUEST -DWIN32_LEAN_AND_MEAN -DWINE_NO_DEBUG_MSGS -DWINE_NO_TRACE_MSGS \
     -DCOM_NO_WINDOWS_H -ffunction-sections -fdata-sections \
     -I "$generated_dir/include/msvcrt" -I "$generated_dir/include" -I "$source_dir/guest" -I "$source_dir/src"
     -I "$generated_dir")
@@ -60,7 +60,7 @@ while IFS= read -r name; do
     fi
     zig cc "${flags[@]}" "${internal[@]}" -c "$source_dir/guest/$name.c" -o "$object"
     objects+=("$object")
-done < "$source_dir/sdk/guest-sources.txt"
+done < <(cat "$source_dir/sdk/guest-sources.txt"; echo entry)
 while IFS= read -r unit; do
     name=${unit//\//-}
     object="$output_dir/objects/${name%.c}.o"

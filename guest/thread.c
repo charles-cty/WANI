@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
+#include "execution.h"
 
 enum { tls_fixed_slots = 64, tls_expansion_slots = 1024, tls_slots = tls_fixed_slots + tls_expansion_slots };
 static WaniMutex tls_lock;
@@ -93,18 +94,18 @@ BOOL WINAPI SwitchToThread(void)
     return NtYieldExecution() == STATUS_SUCCESS;
 }
 
-uint32_t wani_thread_start(uint32_t function, uintptr_t argument)
+uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument)
 {
     LPTHREAD_START_ROUTINE entry = (LPTHREAD_START_ROUTINE)(uintptr_t)function;
     const uint32_t result = entry((void*)argument);
     wani_thread_detach();
     RtlFreeThreadActivationContextStack();
-    wani_crt_thread_detach();
+    wani_runtime_detach();
     return result;
 }
 
 typedef struct ThreadCreate {
-    uint32_t function;
+    wani_thread_entry function;
     uintptr_t argument;
     BOOL suspended;
 } ThreadCreate;
@@ -146,7 +147,7 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 
     const NTSTATUS permission = wani_check_process_access(process, PROCESS_CREATE_THREAD);
     if (permission) return permission;
-    const ThreadCreate options = {(uint32_t)(uintptr_t)entry, (uintptr_t)argument, !!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)};
+    const ThreadCreate options = {(wani_thread_entry)(uintptr_t)entry, (uintptr_t)argument, !!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)};
     uint32_t thread;
     const NTSTATUS status = wani_create_object(WANI_OBJECT_THREAD, 0, access, 0,
         create_thread_object, &options, &thread, result);
@@ -218,7 +219,7 @@ void WINAPI ExitThread(DWORD code)
 {
     wani_thread_detach();
     RtlFreeThreadActivationContextStack();
-    wani_crt_thread_detach();
+    wani_runtime_detach();
     wani_thread_exit(code);
     __builtin_unreachable();
 }

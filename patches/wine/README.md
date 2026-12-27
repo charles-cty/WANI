@@ -4,6 +4,14 @@ Build scripts export the pinned Wine revision and apply these patches in filenam
 order. Patch only the build-tree copies. Keep platform policy in `guest` and
 use Wine changes for algorithm corrections or explicit architecture boundaries.
 
+## Patch categories
+
+Use `WANI_GUEST` for process, thread, console, TEB and CRT policy on both
+targets (0011, 0016, 0017, 0024 and 0025). Use `__wasm__` for CPU context,
+varargs, floating state and PE argument adapters (0001, 0012 and 0020 to
+0022). Keep target-independent declarations and algorithm fixes such as
+0006 and 0014 independent of both macros.
+
 ## C runtime boundary
 
 PE termination exports use explicit engine contracts for guest handler

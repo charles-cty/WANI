@@ -232,7 +232,7 @@ if(WASI_SDK_DIR)
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_NLS} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
                 guest/modules.inc sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/guest-sources.txt sdk/crt-sources.txt sdk/embed-nls.py
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
-                src/common/guest_abi.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
+                src/common/guest_abi.h src/common/pal_binding.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
                 tests/file-operations.c tests/nt-files.c tests/nt-compat.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
@@ -357,7 +357,7 @@ if(WASI_SDK_DIR)
             COMMAND "${WASI_SDK_DIR}/bin/wasm-ld.exe" -m wasm${width} --no-entry --export=wani_main --allow-undefined
                 --export-memory --global-base=65536 --no-stack-first --initial-memory=262144 ${GUEST_LINK_OPTIONS} "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
                 -o "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm"
-            DEPENDS "${source}" src/common/guest_abi.h VERBATIM)
+            DEPENDS "${source}" src/common/guest_abi.h src/common/pal_binding.h VERBATIM)
         add_custom_target(${name}_guest ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${name}.wasm")
     endfunction()
     if(WANI_BUILD_BENCHMARKS)

@@ -71,7 +71,7 @@ BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE function, BOOL add)
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_console();
     if (console_closing) { SetLastError(ERROR_SHUTDOWN_IN_PROGRESS); return FALSE; }
     if (!control_thread) {
-        const NTSTATUS status = (NTSTATUS)wani_event_start((uint32_t)(uintptr_t)console_dispatcher, &control_thread);
+        const NTSTATUS status = (NTSTATUS)wani_event_start((wani_thread_entry)(uintptr_t)console_dispatcher, &control_thread);
         if (!set_ntstatus(status)) return FALSE;
     }
     if (!function) { ignore_ctrl_c = !!add; return TRUE; }

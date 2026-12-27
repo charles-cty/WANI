@@ -39,6 +39,9 @@ typedef struct wani_registry_result {
     uint32_t disposition; /* Creation disposition. */
 } wani_registry_result;
 
-WANI_IMPORT("registry_service") uint32_t wani_registry_service(const void* request,
+#ifdef __cplusplus
+extern "C"
+#endif
+WANI_SERVICE("registry_service") uint32_t wani_registry_service(const void* request,
     uint32_t request_bytes, void* output, uint32_t capacity, wani_registry_result* result);
 #endif

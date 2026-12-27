@@ -2,9 +2,9 @@
 #ifndef WANI_ABI_H
 #define WANI_ABI_H
 #include <stdint.h>
+#include "pal_binding.h"
 
 /* Internal interface shared by the guest runtime and worker. */
-#define WANI_ABI_MODULE "wani_v6"
 #define WANI_PAGE_BYTES 65536u
 #define WANI_VM_PAGE_BYTES 4096u
 #define WANI_VM_ALLOCATION_GRANULARITY 65536u
@@ -277,11 +277,6 @@ typedef struct wani_alpc_message { uint32_t type, id, process, thread; } wani_al
 #define WANI_PIPE_READ_MESSAGE 2u
 #define WANI_PIPE_NOWAIT 4u
 
-#if defined(__wasm__)
-#define WANI_IMPORT(name) __attribute__((import_module(WANI_ABI_MODULE), import_name(name)))
-#else
-#define WANI_IMPORT(name)
-#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -302,7 +297,7 @@ extern "C" {
 typedef struct wani_standard_handles { uint32_t input, output, error; } wani_standard_handles;
 
 /* Open an absolute guest path from root 0, or a path relative to a directory handle. */
-WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
+WANI_SERVICE("open") uint32_t wani_open(uint32_t directory, const char* path,
     uint32_t path_bytes, const wani_open_options* options, uint32_t* handle);
 #define WANI_ASYNC_READ 1u
 #define WANI_ASYNC_WRITE 2u
@@ -313,26 +308,26 @@ WANI_IMPORT("open") uint32_t wani_open(uint32_t directory, const char* path,
 #define WANI_ASYNC_WAKE 0u
 #define WANI_ASYNC_WAIT 1u
 #define WANI_ASYNC_WAIT_PIPE 2u
-WANI_IMPORT("async_io") uint32_t wani_async_io(uint32_t operation, uint32_t handle,
+WANI_SERVICE("async_io") uint32_t wani_async_io(uint32_t operation, uint32_t handle,
     uint64_t offset, void* buffer, uint32_t length, uint32_t* result);
-WANI_IMPORT("async_notify") uint32_t wani_async_notify(uint32_t operation);
-WANI_IMPORT("io_read") uint32_t wani_io_read(uint32_t handle, uint32_t mode, uint64_t offset,
+WANI_SERVICE("async_notify") uint32_t wani_async_notify(uint32_t operation);
+WANI_SERVICE("io_read") uint32_t wani_io_read(uint32_t handle, uint32_t mode, uint64_t offset,
     void* buffer, uint32_t capacity, uint32_t* transferred);
-WANI_IMPORT("io_write") uint32_t wani_io_write(uint32_t handle, uint32_t mode, uint64_t offset,
+WANI_SERVICE("io_write") uint32_t wani_io_write(uint32_t handle, uint32_t mode, uint64_t offset,
     const void* buffer, uint32_t length, uint32_t* transferred);
 /* Copy between open files at explicit byte offsets. Success writes the byte count. */
-WANI_IMPORT("file_copy_range") uint32_t wani_file_copy_range(uint32_t source, uint32_t destination,
+WANI_SERVICE("file_copy_range") uint32_t wani_file_copy_range(uint32_t source, uint32_t destination,
     uint64_t source_offset, uint64_t destination_offset, uint32_t length, uint32_t* transferred);
-WANI_IMPORT("close") uint32_t wani_close(uint32_t handle);
-WANI_IMPORT("process_spawn") uint32_t wani_process_spawn(const void* request, uint32_t bytes,
+WANI_SERVICE("close") uint32_t wani_close(uint32_t handle);
+WANI_SERVICE("process_spawn") uint32_t wani_process_spawn(const void* request, uint32_t bytes,
     wani_process_created* result);
-WANI_IMPORT("process_query") uint32_t wani_process_query(uint32_t handle, wani_process_state* result);
-WANI_IMPORT("process_resume") uint32_t wani_process_resume(uint32_t handle, uint32_t* previous);
-WANI_IMPORT("process_terminate") uint32_t wani_process_terminate(uint32_t handle, uint32_t code);
-WANI_IMPORT("process_close") uint32_t wani_process_close(uint32_t handle);
-WANI_IMPORT("io_duplicate") uint32_t wani_io_duplicate(uint32_t handle, uint32_t* new_handle);
+WANI_SERVICE("process_query") uint32_t wani_process_query(uint32_t handle, wani_process_state* result);
+WANI_SERVICE("process_resume") uint32_t wani_process_resume(uint32_t handle, uint32_t* previous);
+WANI_SERVICE("process_terminate") uint32_t wani_process_terminate(uint32_t handle, uint32_t code);
+WANI_SERVICE("process_close") uint32_t wani_process_close(uint32_t handle);
+WANI_SERVICE("io_duplicate") uint32_t wani_io_duplicate(uint32_t handle, uint32_t* new_handle);
 /* Reopen the same ordinary file with independent state and explicit options. */
-WANI_IMPORT("file_reopen") uint32_t wani_file_reopen(uint32_t handle, const wani_open_options* options, uint32_t* new_handle);
+WANI_SERVICE("file_reopen") uint32_t wani_file_reopen(uint32_t handle, const wani_open_options* options, uint32_t* new_handle);
 /* Fixed-width file metadata, with NT timestamps in 100 ns units since 1601. */
 typedef struct wani_file_info {
     uint64_t size, allocation_size;
@@ -345,7 +340,7 @@ typedef struct wani_file_standard {
     uint8_t delete_pending, directory, reserved[2];
 } wani_file_standard;
 /* Select namespace root 0 or a live directory handle with lookup access. */
-WANI_IMPORT("path_info") uint32_t wani_get_path_info(uint32_t directory, uint32_t kind,
+WANI_SERVICE("path_info") uint32_t wani_get_path_info(uint32_t directory, uint32_t kind,
     const char* path, uint32_t path_bytes, void* info);
 /* Opaque volume and file identities for an open object. Compare for equality. */
 typedef struct wani_file_identity {
@@ -380,7 +375,7 @@ typedef struct wani_volume_attributes {
     wani_filesystem_info filesystem;
 } wani_volume_attributes;
 /* Counted UTF-16 name within the guest drive, including its mount prefix. */
-WANI_IMPORT("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
+WANI_SERVICE("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
     uint32_t capacity, uint32_t* name_bytes);
 /* The selected fields are returned on success. All other fields are zero. */
 typedef struct wani_file_storage {
@@ -402,43 +397,43 @@ typedef struct wani_file_links {
     uint16_t reserved;
 } wani_file_links;
 /* Query a live I/O object in the selected object, file or volume domain. */
-WANI_IMPORT("io_query") uint32_t wani_io_query(uint32_t handle, uint32_t domain, uint32_t kind, void* result);
+WANI_SERVICE("io_query") uint32_t wani_io_query(uint32_t handle, uint32_t domain, uint32_t kind, void* result);
 /* Zero leaves a field unchanged. Access and write accept -1 to suppress
  * automatic updates for this open file. */
 typedef struct wani_file_basic_update {
     int64_t creation, access, write, change;
     uint32_t attributes, reserved;
 } wani_file_basic_update;
-WANI_IMPORT("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);
+WANI_SERVICE("file_set_basic") uint32_t wani_set_file_basic(uint32_t handle, const wani_file_basic_update* update);
 #define WANI_DELETE_CLEAR 0u
 #define WANI_DELETE_WHEN_UNUSED 1u
 #define WANI_DELETE_ON_OPEN_RELEASE 2u
-WANI_IMPORT("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t mode);
+WANI_SERVICE("file_delete_pending") uint32_t wani_set_file_delete_pending(uint32_t handle, uint32_t mode);
 #define WANI_RENAME_REPLACE UINT32_C(0x80000000)
-WANI_IMPORT("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t length_and_flags);
-WANI_IMPORT("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
-WANI_IMPORT("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
-WANI_IMPORT("io_seek") uint32_t wani_io_seek(uint32_t handle, uint64_t position);
-WANI_IMPORT("object_service") uint32_t wani_object_service(const void* request, uint32_t bytes, wani_object_state* result);
-WANI_IMPORT("pipe_service") uint32_t wani_pipe_service(const void* request, uint32_t bytes,
+WANI_SERVICE("file_rename") uint32_t wani_rename_file(uint32_t handle, const char* path, uint32_t length_and_flags);
+WANI_SERVICE("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
+WANI_SERVICE("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
+WANI_SERVICE("io_seek") uint32_t wani_io_seek(uint32_t handle, uint64_t position);
+WANI_SERVICE("object_service") uint32_t wani_object_service(const void* request, uint32_t bytes, wani_object_state* result);
+WANI_SERVICE("pipe_service") uint32_t wani_pipe_service(const void* request, uint32_t bytes,
     void* output, uint32_t capacity, wani_pipe_result* result);
-WANI_IMPORT("file_set_sparse") uint32_t wani_file_set_sparse(uint32_t handle, uint32_t enabled);
+WANI_SERVICE("file_set_sparse") uint32_t wani_file_set_sparse(uint32_t handle, uint32_t enabled);
 /* Zero the half-open interval [begin, end) without extending the file. */
-WANI_IMPORT("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
+WANI_SERVICE("file_zero_range") uint32_t wani_file_zero_range(uint32_t handle, uint64_t begin, uint64_t end);
 typedef struct wani_file_range {
     uint64_t offset, length;
 } wani_file_range;
 /* Return whole allocation ranges. A partial result reports BUFFER_OVERFLOW. */
-WANI_IMPORT("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_t handle, uint64_t offset,
+WANI_SERVICE("file_allocated_ranges") uint32_t wani_file_allocated_ranges(uint32_t handle, uint64_t offset,
     uint64_t length, void* buffer, uint32_t capacity, uint32_t* bytes);
-WANI_IMPORT("file_flush") uint32_t wani_file_flush(uint32_t handle, uint32_t mode);
+WANI_SERVICE("file_flush") uint32_t wani_file_flush(uint32_t handle, uint32_t mode);
 /* Try to lock a byte range immediately, or release an exact range. */
-WANI_IMPORT("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
+WANI_SERVICE("file_lock") uint32_t wani_file_lock(uint32_t handle, uint64_t offset, uint64_t length, uint32_t mode);
 /* Return complete directory entries. Capacity is between MIN_BATCH_BYTES and
  * MAX_TRANSFER_BYTES. A nonempty mask supplies a UTF-16 component filter.
  * PEEK reads from the start with an independent filter and preserves the
  * cursor. Duplicated handles share the cursor. Count is written after dispatch. */
-WANI_IMPORT("directory_query") uint32_t wani_directory_query(uint32_t handle,
+WANI_SERVICE("directory_query") uint32_t wani_directory_query(uint32_t handle,
     uint32_t options, const uint16_t* mask, uint32_t mask_bytes,
     void* buffer, uint32_t capacity, uint32_t* transferred);
 #define WANI_STARTUP_ARGUMENTS 1u
@@ -451,7 +446,7 @@ typedef struct wani_startup_block {
 } wani_startup_block;
 /* Query or copy a NUL-separated UTF-8 block. Capacity zero requests its size.
  * The argument count includes argv[0]. The environment count is zero. */
-WANI_IMPORT("startup_read") uint32_t wani_startup_read(uint32_t kind, char* buffer,
+WANI_SERVICE("startup_read") uint32_t wani_startup_read(uint32_t kind, char* buffer,
     uint32_t capacity, wani_startup_block* info);
 /* Opaque identifier of the current guest process. */
 static inline uint32_t wani_inherited_handle(uint32_t slot)
@@ -461,25 +456,25 @@ static inline uint32_t wani_inherited_handle(uint32_t slot)
     if (slot > 2 || wani_startup_read(WANI_STARTUP_IO, (char*)&handles, sizeof(handles), &block)) return 0;
     return slot == 0 ? handles.input : slot == 1 ? handles.output : handles.error;
 }
-WANI_IMPORT("process_id") uint32_t wani_process_id(uint32_t* id);
+WANI_SERVICE("process_id") uint32_t wani_process_id(uint32_t* id);
 /* Stop other guest execution while the calling thread runs final cleanup. */
-WANI_IMPORT("process_exit_prepare") uint32_t wani_process_exit_prepare(void);
+WANI_SERVICE("process_exit_prepare") uint32_t wani_process_exit_prepare(void);
 /* End the current guest with a 32-bit application exit code. */
 #if defined(__cplusplus)
 [[noreturn]]
 #else
 _Noreturn
 #endif
-WANI_IMPORT("process_exit") void wani_process_exit(uint32_t code);
+WANI_SERVICE("process_exit") void wani_process_exit(uint32_t code);
 /* Creation time since 1601 UTC and cumulative CPU durations, in 100 ns units. */
 typedef struct wani_process_times {
     int64_t creation, kernel, user;
 } wani_process_times;
-WANI_IMPORT("process_times") uint32_t wani_get_process_times(wani_process_times* times);
+WANI_SERVICE("process_times") uint32_t wani_get_process_times(wani_process_times* times);
 typedef struct wani_process_cycles {
     uint64_t total, sample;
 } wani_process_cycles;
-WANI_IMPORT("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycles* cycles);
+WANI_SERVICE("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycles* cycles);
 #define WANI_MEMORY_NATIVE_ADDRESS 1u
 #define WANI_MEMORY_PAGE_PROTECTION 2u
 #define WANI_MEMORY_SECTION_VIEWS 4u
@@ -488,7 +483,7 @@ WANI_IMPORT("process_cycles") uint32_t wani_get_process_cycles(wani_process_cycl
 typedef struct wani_memory_usage {
     uint32_t limit_bytes, committed_bytes, peak_bytes, features;
 } wani_memory_usage;
-WANI_IMPORT("memory_usage") uint32_t wani_get_memory_usage(wani_memory_usage* result);
+WANI_SERVICE("memory_usage") uint32_t wani_get_memory_usage(wani_memory_usage* result);
 
 /* VM records use the same layout for both guest address widths. */
 typedef struct wani_vm_region {
@@ -499,33 +494,33 @@ typedef struct wani_vm_range {
     uint64_t address, bytes;
 } wani_vm_range;
 #define WANI_VM_ADDRESS32 UINT32_C(0x80000000)
-WANI_IMPORT("vm_allocate") uint32_t wani_vm_allocate(wani_vm_range* range, uint32_t type, uint32_t protect);
-WANI_IMPORT("sdk_abi") uint32_t wani_package_sdk_abi(uint64_t* result);
-WANI_IMPORT("vm_free") uint32_t wani_vm_free(wani_vm_range* range, uint32_t type);
+WANI_SERVICE("vm_allocate") uint32_t wani_vm_allocate(wani_vm_range* range, uint32_t type, uint32_t protect);
+WANI_SERVICE("sdk_abi") uint32_t wani_package_sdk_abi(uint64_t* result);
+WANI_SERVICE("vm_free") uint32_t wani_vm_free(wani_vm_range* range, uint32_t type);
 /* Offer complete unused private pages for quota recovery. Commit before reuse. */
-WANI_IMPORT("vm_offer") uint32_t wani_vm_offer(uintptr_t address, uintptr_t bytes);
-WANI_IMPORT("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_t protect, uint32_t* previous);
+WANI_SERVICE("vm_offer") uint32_t wani_vm_offer(uintptr_t address, uintptr_t bytes);
+WANI_SERVICE("vm_protect") uint32_t wani_vm_protect(wani_vm_range* range, uint32_t protect, uint32_t* previous);
 /* Lock or unlock committed guest pages. The range receives the page-rounded bounds on success. */
-WANI_IMPORT("vm_pin") uint32_t wani_vm_pin(wani_vm_range* range, uint32_t lock);
-WANI_IMPORT("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
-WANI_IMPORT("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
-WANI_IMPORT("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
+WANI_SERVICE("vm_pin") uint32_t wani_vm_pin(wani_vm_range* range, uint32_t lock);
+WANI_SERVICE("vm_reset") uint32_t wani_vm_reset(const wani_vm_range* range, uint32_t discard);
+WANI_SERVICE("vm_query") uint32_t wani_vm_query(uintptr_t address, wani_vm_region* region);
+WANI_SERVICE("vm_readable") uint32_t wani_vm_readable(const void* address, uintptr_t bytes);
 /* Require the source range to be readable. Copy up to the writable prefix. */
-WANI_IMPORT("vm_transfer") uint32_t wani_vm_transfer(void* destination, const void* source,
+WANI_SERVICE("vm_transfer") uint32_t wani_vm_transfer(void* destination, const void* source,
     uintptr_t bytes, uint64_t* copied);
 /* File zero creates a page-file section. A nonzero file ID requests a read-only section. */
-WANI_IMPORT("section_create") uint32_t wani_section_create(uint64_t bytes, uint32_t protect,
+WANI_SERVICE("section_create") uint32_t wani_section_create(uint64_t bytes, uint32_t protect,
     uint32_t access, uint32_t file, uint32_t* id);
-WANI_IMPORT("section_map") uint32_t wani_section_map(uint32_t id, wani_vm_range* range, uint64_t offset, uint32_t protect);
-WANI_IMPORT("section_unmap") uint32_t wani_section_unmap(uintptr_t address);
-WANI_IMPORT("section_close") uint32_t wani_section_close(uint32_t id);
+WANI_SERVICE("section_map") uint32_t wani_section_map(uint32_t id, wani_vm_range* range, uint64_t offset, uint32_t protect);
+WANI_SERVICE("section_unmap") uint32_t wani_section_unmap(uintptr_t address);
+WANI_SERVICE("section_close") uint32_t wani_section_close(uint32_t id);
 typedef struct wani_section_info {
     uint64_t bytes;
     uint32_t file_backed, reserved;
 } wani_section_info;
-WANI_IMPORT("section_query") uint32_t wani_section_query(uint32_t id, wani_section_info* info);
+WANI_SERVICE("section_query") uint32_t wani_section_query(uint32_t id, wani_section_info* info);
 /* Flush a range within one view. Zero bytes requests the remainder of the view. */
-WANI_IMPORT("view_flush") uint32_t wani_view_flush(const void* address, uintptr_t bytes);
+WANI_SERVICE("view_flush") uint32_t wani_view_flush(const void* address, uintptr_t bytes);
 
 #define WANI_WAIT_WOKEN 0u
 #define WANI_WAIT_MISMATCH 1u
@@ -533,53 +528,51 @@ WANI_IMPORT("view_flush") uint32_t wani_view_flush(const void* address, uintptr_
 /* Compare the low bytes of expected with a naturally aligned 1-, 2-, 4- or
  * 8-byte word. A negative timeout waits indefinitely. Zero polls.
  * The comparison and enrollment are atomic with respect to wake. */
-WANI_IMPORT("address_wait") uint32_t wani_address_wait(const volatile void* address,
+WANI_SERVICE("address_wait") uint32_t wani_address_wait(const volatile void* address,
     uint64_t expected, uint32_t bytes, int64_t timeout_ns, uint32_t* outcome);
 /* Wake up to count waiters on this exact address in this process.
  * UINT32_MAX wakes all. The result is the number selected for wakeup. */
-WANI_IMPORT("address_wake") uint32_t wani_address_wake(const void* address, uint32_t count, uint32_t* woken);
+WANI_SERVICE("address_wake") uint32_t wani_address_wake(const void* address, uint32_t count, uint32_t* woken);
 
-/* A shared-memory module supplies a thread entry with a 32-bit function
- * selector followed by an argument in the module's pointer width. */
-WANI_IMPORT("thread_spawn") uint32_t wani_thread_spawn(uint32_t function, uintptr_t argument,
+WANI_SERVICE("thread_spawn") uint32_t wani_thread_spawn(wani_thread_entry function, uintptr_t argument,
     uint32_t* thread_id);
-WANI_IMPORT("thread_spawn_suspended") uint32_t wani_thread_spawn_suspended(uint32_t function, uintptr_t argument,
+WANI_SERVICE("thread_spawn_suspended") uint32_t wani_thread_spawn_suspended(wani_thread_entry function, uintptr_t argument,
     uint32_t* thread_id);
-WANI_IMPORT("thread_resume") uint32_t wani_thread_resume(uint32_t thread_id, uint32_t* previous_count);
-WANI_IMPORT("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
-WANI_IMPORT("thread_id") uint32_t wani_thread_id(uint32_t* id);
+WANI_SERVICE("thread_resume") uint32_t wani_thread_resume(uint32_t thread_id, uint32_t* previous_count);
+WANI_SERVICE("thread_join") uint32_t wani_thread_join(uint32_t thread_id, uint32_t* exit_code);
+WANI_SERVICE("thread_id") uint32_t wani_thread_id(uint32_t* id);
 /* Query or set a relative native thread priority in the range -2 through 2. */
-WANI_IMPORT("thread_priority") uint32_t wani_thread_priority(uint32_t thread_id, uint32_t set, int32_t* priority);
+WANI_SERVICE("thread_priority") uint32_t wani_thread_priority(uint32_t thread_id, uint32_t set, int32_t* priority);
 /* Yield the calling worker thread's time slice without blocking. */
-WANI_IMPORT("thread_yield") uint32_t wani_thread_yield(void);
+WANI_SERVICE("thread_yield") uint32_t wani_thread_yield(void);
 /* Secondary thread stack addresses. The main thread receives zeroes. */
 typedef struct {
     uint64_t reservation, limit, top;
 } wani_stack_bounds;
-WANI_IMPORT("thread_stack_bounds") void wani_thread_stack_bounds(wani_stack_bounds* bounds);
+WANI_SERVICE("thread_stack_bounds") void wani_thread_stack_bounds(wani_stack_bounds* bounds);
 /* NT timeout ticks. With has_timeout zero the wait is indefinite. */
-WANI_IMPORT("thread_wait") uint32_t wani_thread_wait(uint32_t thread_id, uint32_t has_timeout, int64_t ticks);
-WANI_IMPORT("thread_close") uint32_t wani_thread_close(uint32_t thread_id);
-WANI_IMPORT("thread_exit_code") uint32_t wani_thread_exit_code(uint32_t thread_id, uint32_t* exit_code);
-WANI_IMPORT("thread_exit") void wani_thread_exit(uint32_t exit_code);
+WANI_SERVICE("thread_wait") uint32_t wani_thread_wait(uint32_t thread_id, uint32_t has_timeout, int64_t ticks);
+WANI_SERVICE("thread_close") uint32_t wani_thread_close(uint32_t thread_id);
+WANI_SERVICE("thread_exit_code") uint32_t wani_thread_exit_code(uint32_t thread_id, uint32_t* exit_code);
+WANI_SERVICE("thread_exit") void wani_thread_exit(uint32_t exit_code);
 
 /* Start the session control dispatcher with reserved execution capacity.
  * The guest function selector uses the ordinary thread entry contract. */
-WANI_IMPORT("event_start") uint32_t wani_event_start(uint32_t function, uint32_t* thread_id);
+WANI_SERVICE("event_start") uint32_t wani_event_start(wani_thread_entry function, uint32_t* thread_id);
 /* Wait independently of broker RPC. Zero and one denote Ctrl+C and Ctrl+Break.
  * Shutdown wakes the waiter with STATUS_CANCELLED. */
-WANI_IMPORT("event_wait") uint32_t wani_event_wait(uint32_t* event);
-WANI_IMPORT("event_stop") uint32_t wani_event_stop(void);
+WANI_SERVICE("event_wait") uint32_t wani_event_wait(uint32_t* event);
+WANI_SERVICE("event_stop") uint32_t wani_event_stop(void);
 
 /* Fill at most WANI_MAX_TRANSFER_BYTES with host-generated random bytes. */
-WANI_IMPORT("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
+WANI_SERVICE("random_bytes") uint32_t wani_random_bytes(void* buffer, uint32_t length);
 /* Terminal text uses an I/O handle and an explicit ANSI or UTF-16 encoding. */
-WANI_IMPORT("terminal_write") uint32_t wani_terminal_write(uint32_t handle, uint32_t encoding, const void* buffer,
+WANI_SERVICE("terminal_write") uint32_t wani_terminal_write(uint32_t handle, uint32_t encoding, const void* buffer,
     uint32_t length, uint32_t* transferred);
 /* Reads use byte counts. Record modes carry pointer-free Windows INPUT_RECORD
  * layouts of WANI_TERMINAL_RECORD_BYTES, with ANSI or UTF-16 character fields.
  * A zero capacity validates the terminal without consuming input. */
-WANI_IMPORT("terminal_read") uint32_t wani_terminal_read(uint32_t handle, uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
+WANI_SERVICE("terminal_read") uint32_t wani_terminal_read(uint32_t handle, uint32_t encoding, void* buffer, uint32_t capacity, uint32_t* transferred);
 /* Terminal dimensions use character cells. */
 typedef struct wani_terminal_extent {
     int16_t columns, rows;
@@ -589,22 +582,22 @@ typedef struct wani_terminal_screen {
     int16_t left, top, right, bottom;
     uint16_t attributes, reserved;
 } wani_terminal_screen;
-WANI_IMPORT("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
-WANI_IMPORT("terminal_set_attributes") uint32_t wani_terminal_set_attributes(uint32_t stream, uint32_t attributes);
-WANI_IMPORT("terminal_set_mode") uint32_t wani_terminal_set_mode(uint32_t stream, uint32_t mode);
+WANI_SERVICE("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
+WANI_SERVICE("terminal_set_attributes") uint32_t wani_terminal_set_attributes(uint32_t stream, uint32_t attributes);
+WANI_SERVICE("terminal_set_mode") uint32_t wani_terminal_set_mode(uint32_t stream, uint32_t mode);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {
     int64_t ticks, ticks_per_second;
 } wani_clock_reading;
-WANI_IMPORT("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
+WANI_SERVICE("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
 /* Relative duration or absolute UTC time since 1601, in 100 ns units. */
-WANI_IMPORT("clock_wait") uint32_t wani_clock_wait(uint32_t mode, uint64_t ticks);
+WANI_SERVICE("clock_wait") uint32_t wani_clock_wait(uint32_t mode, uint64_t ticks);
 typedef struct wani_clock_adjustment {
     uint64_t adjustment_100ns, interval_100ns;
     uint32_t disabled, reserved;
 } wani_clock_adjustment;
-WANI_IMPORT("clock_adjustment") uint32_t wani_get_clock_adjustment(uint32_t precision, wani_clock_adjustment* result);
+WANI_SERVICE("clock_adjustment") uint32_t wani_get_clock_adjustment(uint32_t precision, wani_clock_adjustment* result);
 typedef struct wani_calendar_time {
     uint16_t year, month, weekday, day, hour, minute, second, millisecond;
 } wani_calendar_time;
@@ -621,27 +614,27 @@ typedef struct wani_time_zone {
     uint32_t active_rule;
 } wani_time_zone;
 /* Mode zero reads current system rules. DISPLAY requests localized names and the active rule. */
-WANI_IMPORT("clock_zone") uint32_t wani_clock_zone(uint32_t mode, wani_time_zone* result);
+WANI_SERVICE("clock_zone") uint32_t wani_clock_zone(uint32_t mode, wani_time_zone* result);
 typedef struct wani_zone_years {
     uint32_t first, last;
 } wani_zone_years;
 /* Query time zone catalog entries, annual rules, or effective years. */
-WANI_IMPORT("clock_zone_lookup") uint32_t wani_clock_zone_lookup(uint32_t kind, uint32_t index_or_year,
+WANI_SERVICE("clock_zone_lookup") uint32_t wani_clock_zone_lookup(uint32_t kind, uint32_t index_or_year,
     const wani_time_zone* zone, void* result);
 /* Convert 100 ns ticks using the host's current local UTC offset. */
-WANI_IMPORT("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
+WANI_SERVICE("clock_convert") uint32_t wani_clock_convert(uint32_t direction, int64_t ticks, int64_t* result);
 /* Convert a calendar date using the selected time zone's rules. */
-WANI_IMPORT("clock_calendar") uint32_t wani_clock_calendar(uint32_t mode, const wani_calendar_time* time,
+WANI_SERVICE("clock_calendar") uint32_t wani_clock_calendar(uint32_t mode, const wani_calendar_time* time,
     const wani_time_zone* zone, wani_calendar_time* result);
 /* Count bytes. A zero capacity queries the full size. Conversion writes only
  * complete characters that fit. Buffers may overlap. */
-WANI_IMPORT("text_convert") uint32_t wani_text_convert(uint32_t direction, const void* source,
+WANI_SERVICE("text_convert") uint32_t wani_text_convert(uint32_t direction, const void* source,
     uint32_t source_bytes, void* destination, uint32_t capacity, uint32_t* result_bytes);
 /* Compare counted UTF-16 strings. Return -1, 0, or 1 through order. */
-WANI_IMPORT("text_compare") uint32_t wani_text_compare(uint32_t ignore_case, const uint16_t* left,
+WANI_SERVICE("text_compare") uint32_t wani_text_compare(uint32_t ignore_case, const uint16_t* left,
     uint32_t left_units, const uint16_t* right, uint32_t right_units, int32_t* order);
 /* Bounded NLS requests use the fixed-width records in text_service.h. */
-WANI_IMPORT("text_service") uint32_t wani_text_service(const void* request, uint32_t bytes,
+WANI_SERVICE("text_service") uint32_t wani_text_service(const void* request, uint32_t bytes,
     void* output, uint32_t capacity, void* result);
 #ifdef __cplusplus
 }

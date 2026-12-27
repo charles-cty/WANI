@@ -12,7 +12,6 @@ nt-control
 nt-io
 nt-directory
 start
-entry
 error
 memory
 process

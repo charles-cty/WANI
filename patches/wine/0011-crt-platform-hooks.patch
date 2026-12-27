@@ -1,4 +1,4 @@
-Subject: [PATCH] msvcrt: delegate Wasm process and thread operations
+Subject: [PATCH] msvcrt: delegate WANI process and thread operations
 
 Keep heap, TLS data, locks and onexit algorithms in Wine. WANI owns thread
 creation, process termination and console error reporting. The early platform
@@ -14,7 +14,7 @@ Remove a hook when the SDK implements the corresponding native facility.
    switch (fdwReason)
    {
    case DLL_PROCESS_ATTACH:
-+#ifndef __wasm__
++#ifndef WANI_GUEST
      msvcrt_init_exception(hinstDLL);
 +#endif
      if(!msvcrt_init_heap())
@@ -26,7 +26,7 @@ Remove a hook when the SDK implements the corresponding native facility.
  void CDECL _endthreadex(
    unsigned int retval) /* [in] Thread exit code */
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  ExitThread(retval);
 +#endif
 +
@@ -37,7 +37,7 @@ Remove a hook when the SDK implements the corresponding native facility.
    unsigned int stack_size, /* [in] Stack size for new thread or 0 */
    void *arglist)           /* [in] Argument list to be passed to new thread or NULL */
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  return wani_crt_beginthread(start_address, stack_size, arglist);
 +#endif
 +
@@ -48,7 +48,7 @@ Remove a hook when the SDK implements the corresponding native facility.
    unsigned int initflag,   /* [in] Initial state of new thread (0 for running or CREATE_SUSPEND for suspended) */
    unsigned int *thrdaddr)  /* [out] Points to a 32-bit variable that receives the thread identifier */
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  return wani_crt_beginthreadex(security, stack_size, start_address, arglist, initflag, thrdaddr);
 +#endif
 +
@@ -61,7 +61,7 @@ Remove a hook when the SDK implements the corresponding native facility.
  /* Print out an error message with an option to debug */
  static void DoMessageBoxW(const wchar_t *lead, const wchar_t *message)
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  wani_crt_report_error(lead, message);
 +  return;
 +#endif
@@ -73,7 +73,7 @@ Remove a hook when the SDK implements the corresponding native facility.
   */
  void CDECL exit(int exitcode)
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  wani_crt_exit(exitcode);
 +#endif
 +

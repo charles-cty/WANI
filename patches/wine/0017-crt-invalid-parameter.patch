@@ -4,7 +4,7 @@ diff --git a/dlls/msvcrt/errno.c b/dlls/msvcrt/errno.c
 @@ -461,4 +461,8 @@ void __cdecl _invalid_parameter(const wchar_t *expr, const wchar_t *func,
                                         const wchar_t *file, unsigned int line, uintptr_t arg)
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +    if (wani_crt_invalid_parameter(expr, func, file, line, arg)) return;
 +#endif
 +
@@ -27,7 +27,7 @@ diff --git a/dlls/msvcrt/file.c b/dlls/msvcrt/file.c
 +++ b/dlls/msvcrt/file.c
 @@ -3081,3 +3081,15 @@ int CDECL _read(int fd, void *buf, unsigned int count)
      info = get_ioinfo(fd);
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +    if (info->handle == INVALID_HANDLE_VALUE)
 +    {
 +        int previous_errno = *_errno();

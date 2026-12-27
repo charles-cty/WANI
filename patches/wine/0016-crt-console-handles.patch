@@ -5,7 +5,7 @@ diff --git a/dlls/msvcrt/console.c b/dlls/msvcrt/console.c
  /* INTERNAL: Initialise console handles, _CONIO_LOCK must be held */
  static HANDLE msvcrt_input_console(void)
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  if (!MSVCRT_console_in) MSVCRT_console_in = wani_crt_console_handle(STD_INPUT_HANDLE);
 +#endif
    if (!MSVCRT_console_in)
@@ -15,7 +15,7 @@ diff --git a/dlls/msvcrt/console.c b/dlls/msvcrt/console.c
  
  static HANDLE msvcrt_output_console(void)
  {
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +  if (!MSVCRT_console_out) MSVCRT_console_out = wani_crt_console_handle(STD_OUTPUT_HANDLE);
 +#endif
    if (!MSVCRT_console_out)

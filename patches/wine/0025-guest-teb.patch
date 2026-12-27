@@ -1,0 +1,14 @@
+diff --git a/include/winnt.h b/include/winnt.h
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -2713,7 +2713,9 @@
+ struct _TEB;
+
+-#ifdef WINE_UNIX_LIB
++#ifdef WANI_GUEST
++NTSYSAPI struct _TEB * WINAPI NtCurrentTeb(void);
++#elif defined(WINE_UNIX_LIB)
+ # ifdef __GNUC__
+ NTSYSAPI struct _TEB * WINAPI NtCurrentTeb(void) __attribute__((pure));
+ # else
+ NTSYSAPI struct _TEB * WINAPI NtCurrentTeb(void);

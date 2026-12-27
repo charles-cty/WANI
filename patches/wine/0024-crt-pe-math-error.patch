@@ -4,7 +4,7 @@ diff --git a/dlls/msvcrt/math.c b/dlls/msvcrt/math.c
 @@ -126,4 +126,12 @@ double math_error(int type, const char *name, double arg1, double arg2, double retval)
      TRACE("(%d, %s, %g, %g, %g)\n", type, debugstr_a(name), arg1, arg2, retval);
 
-+#ifdef __wasm__
++#ifdef WANI_GUEST
 +    int handled;
 +    if (wani_crt_math_error(&exception, &handled))
 +    {
