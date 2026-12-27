@@ -936,7 +936,7 @@ bool GuestVm::accessible(std::uintptr_t address, std::size_t bytes, bool write, 
         accessible_prefix(address, bytes, write, section) == bytes;
     if (bytes > UINTPTR_MAX - address) return false;
     if (!bytes) {
-        if (address <= host_allocation_granularity) return true;
+        if (width_ == GuestAddressWidth::native64 || address <= host_allocation_granularity) return true;
         for (const auto* region = regions_; region; region = region->next) {
             if (region->kind == Region::linear_memory) {
                 if (address <= region->base + region->charge) return true;
@@ -980,7 +980,9 @@ std::size_t GuestVm::accessible_prefix(std::uintptr_t address, std::size_t bytes
             continue;
         }
         MEMORY_BASIC_INFORMATION pages{};
-        if (!region || !region->contains(address) || region->kind == Region::placeholder ||
+        // Native arguments also live in the executable, DLL, TLS and thread stacks.
+        const bool managed = region && region->contains(address) && region->kind != Region::placeholder;
+        if ((!managed && width_ != GuestAddressWidth::native64) ||
             read_pages(address, pages) < 0 || pages.State != MEM_COMMIT || (pages.Protect & PAGE_GUARD))
             break;
         switch (pages.Protect & 0xff) {
@@ -996,12 +998,12 @@ std::size_t GuestVm::accessible_prefix(std::uintptr_t address, std::size_t bytes
         default:
             return address - start;
         }
-        section |= region->kind == Region::section_view;
+        section |= managed && region->kind == Region::section_view;
         const auto page_end = reinterpret_cast<std::uintptr_t>(pages.BaseAddress) + pages.RegionSize;
-        const auto region_end = region->base + region->bytes;
+        const auto region_end = managed ? region->base + region->bytes : page_end;
         const auto next = page_end < region_end ? page_end : region_end;
         address = next < end ? next : end;
-        if (address == region_end) region = region->next;
+        if (address == region_end) region = managed ? region->next : containing(address);
     }
     return address - start;
 }

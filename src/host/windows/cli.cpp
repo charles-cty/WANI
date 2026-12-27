@@ -100,8 +100,12 @@ int wmain(int argc, wchar_t** argv)
         return 0;
     }
     const bool compile_only = argc >= 3 && std::wstring_view(argv[1]) == L"compile";
-    if (!compile_only && (argc < 3 || std::wstring_view(argv[1]) != L"run")) {
+    const bool native = argc >= 3 && std::wstring_view(argv[1]) == L"run-native";
+    // Report loader failures through the broker instead of an interactive system dialog.
+    if (native) SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (!compile_only && !native && (argc < 3 || std::wstring_view(argv[1]) != L"run")) {
         std::cerr << "Usage: wani run <module.wasm|package-directory> [--mount GUEST HOST | --mount-ro GUEST HOST] [--cwd GUEST] [options] [-- arguments...]\n"
+            "       wani run-native <sdk-application.exe> [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH\n"
@@ -115,6 +119,10 @@ int wmain(int argc, wchar_t** argv)
         append(arguments, argv[2]);
         for (int index = 3; index < argc;) {
             const std::wstring_view name = argv[index++];
+            if (native && (name == L"--cache" || name == L"--cache-dir" || name == L"--gas" ||
+                name == L"--translator" || name == L"--translation-model" || name == L"--translation-cache" ||
+                name == L"--metrics" || name == L"--workers"))
+                throw std::invalid_argument("This option requires a Wasm module");
             if (name == L"--cache" || name == L"--cache-dir" || name == L"--metrics") {
                 check(index < argc, "Missing option value");
                 const std::wstring_view value = argv[index++];
@@ -177,7 +185,12 @@ int wmain(int argc, wchar_t** argv)
             return 0;
         }
         auto module = std::filesystem::absolute(argv[2]);
-        if (std::filesystem::is_directory(module)) module = package(module, limits);
+        if (native) {
+            check(std::filesystem::is_regular_file(module) && !_wcsicmp(module.extension().c_str(), L".exe"),
+                "run-native requires an SDK executable");
+            check(std::filesystem::is_regular_file(module.parent_path() / L"wani-win32.dll"),
+                "Place the SDK build of wani-win32.dll next to the executable");
+        } else if (std::filesystem::is_directory(module)) module = package(module, limits);
         // Expose an executable name only through an existing guest mount.
         std::string guest_image;
         for (const auto& mount : limits.mounts) {
@@ -198,7 +211,7 @@ int wmain(int argc, wchar_t** argv)
             check(updated.size() <= WANI_MAX_ARGUMENT_BYTES, "Guest arguments exceed the byte limit");
             arguments.bytes = std::move(updated);
         }
-        return wani::run(module, limits, arguments, encode_environment(environment));
+        return wani::run(module, limits, arguments, encode_environment(environment), native);
     }
     catch (const std::exception& error) {
         std::cerr << "wani: " << error.what() << '\n';

@@ -70,7 +70,8 @@ private:
 class Worker {
 public:
     explicit Worker(std::uint32_t timeout_ms, std::uint32_t address_bits = 64,
-        std::shared_ptr<Cancellation> cancellation = nullptr, std::shared_ptr<ProcessGroup> group = nullptr);
+        std::shared_ptr<Cancellation> cancellation = nullptr, std::shared_ptr<ProcessGroup> group = nullptr,
+        const std::filesystem::path& native_image = {});
     ~Worker();
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;

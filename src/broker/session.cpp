@@ -38,10 +38,10 @@ host::CompiledGuest prepare_module(const std::filesystem::path& module, const ho
     return host::prepare_aot(bytes, options, metrics, timeout_ms);
 }
 int run(const std::filesystem::path& module,
-    const Limits& config, const Arguments& arguments, const std::vector<char>& environment)
+    const Limits& config, const Arguments& arguments, const std::vector<char>& environment, bool native)
 {
     host::RunMetrics metrics;
-    const auto compiled = prepare_module(module, config.aot, metrics, config.timeout_ms);
+    const auto compiled = native ? host::CompiledGuest{64, {}, false} : prepare_module(module, config.aot, metrics, config.timeout_ms);
     Limits family = config;
     family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
@@ -50,7 +50,7 @@ int run(const std::filesystem::path& module,
     family.memory_bytes = family.process->resources.memory;
     family.handles = family.process->resources.handles;
     auto worker = std::make_shared<host::Worker>(config.timeout_ms, compiled.address_bits, family.process->cancellation,
-        family.processes->host_group());
+        family.processes->host_group(), native ? module : std::filesystem::path{});
     family.processes->attach(family.process, worker);
     try {
         const auto code = run_prepared(compiled, family, arguments, environment, *worker, &metrics);
@@ -100,7 +100,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     const auto& completion_event = worker.async_event(startup.async_event);
     startup.process_id = config.process->id;
     if (!(worker.send(&startup, sizeof(startup)) &&
-        worker.send(compiled.artifact.data(), startup.artifact_bytes) &&
+        (!startup.artifact_bytes || worker.send(compiled.artifact.data(), startup.artifact_bytes)) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
         worker.send(environment.data(), startup.environment_bytes) &&
         worker.send(namespace_data.data(), startup.namespace_bytes) &&
@@ -118,8 +118,12 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         wani::Request request{};
         const bool received = worker.receive(&request, sizeof(request));
         check(!worker.expired(), "Session deadline exceeded");
-        if (!received)
-            throw std::runtime_error("Worker disconnected before completion (exit " + std::to_string(worker.wait()) + ")");
+        if (!received) {
+            const auto exit = worker.wait();
+            if (!startup.artifact_bytes && (exit == 0xc0000022u || exit == 0xc0000135u))
+                throw std::runtime_error("Native loader failed. Check the SDK DLL and its LPAC read and execute grant.");
+            throw std::runtime_error("Worker disconnected before completion (exit " + std::to_string(exit) + ")");
+        }
         check(sequence != UINT32_MAX && wani::valid_request(request, ++sequence), "Invalid worker request");
         if (wani::request_has_payload(request.operation))
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");

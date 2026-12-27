@@ -103,7 +103,7 @@ std::uint32_t finish(std::uint32_t status, std::uint32_t code)
     request.operation = wani::Operation::finish;
     request.handle = status;
     request.offset = code;
-    while (diagnostic[request.length]) ++request.length;
+    while (request.length < sizeof(diagnostic) && diagnostic[request.length]) ++request.length;
     memcpy(channel.payload, diagnostic, request.length);
     wani::Response response{};
     return exchange(request, response) ? status : 10;

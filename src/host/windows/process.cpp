@@ -680,7 +680,7 @@ struct Worker::State {
     std::shared_ptr<Cancellation> cancellation;
     ULONGLONG deadline_at;
     explicit State(std::uint32_t timeout_ms, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancel,
-        const std::shared_ptr<ProcessGroup>& group)
+        const std::shared_ptr<ProcessGroup>& group, const std::filesystem::path& native_image)
         : cancellation(std::move(cancel)), deadline_at(GetTickCount64() + timeout_ms)
     {
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), nullptr, FALSE};
@@ -694,8 +694,10 @@ struct Worker::State {
         response_write.reset(second);
         check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
         job = limited_job(512 * 1024 * 1024);
-        child.emplace(launch(sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe").wstring(),
-            response_read.get(), request_write.get(), job.get(), address_bits == 32, group ? group->native_handle() : nullptr));
+        const auto image = native_image.empty() ?
+            sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe") : native_image;
+        child.emplace(launch(image.wstring(), response_read.get(), request_write.get(), job.get(),
+            address_bits == 32 || !native_image.empty(), group ? group->native_handle() : nullptr));
         console.transfer(child->process.get(), console_handles);
         request_write.reset();
         response_read.reset();
@@ -706,8 +708,8 @@ struct Worker::State {
 };
 
 Worker::Worker(std::uint32_t timeout_ms, std::uint32_t address_bits, std::shared_ptr<Cancellation> cancellation,
-    std::shared_ptr<ProcessGroup> group)
-    : state_(std::make_unique<State>(timeout_ms, address_bits, std::move(cancellation), group)) {}
+    std::shared_ptr<ProcessGroup> group, const std::filesystem::path& native_image)
+    : state_(std::make_unique<State>(timeout_ms, address_bits, std::move(cancellation), group, native_image)) {}
 Worker::~Worker() = default;
 void Worker::bind_service_thread()
 {

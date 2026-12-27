@@ -41,7 +41,7 @@ struct Arguments {
     std::uint32_t count = 0;
 };
 int run(const std::filesystem::path& module, const Limits& config, const Arguments& arguments,
-    const std::vector<char>& environment);
+    const std::vector<char>& environment, bool native = false);
 int run_prepared(const host::CompiledGuest& compiled, const Limits& config, const Arguments& arguments,
     const std::vector<char>& environment, host::Worker& worker, const host::RunMetrics* initial_metrics = nullptr,
     std::uint64_t* unused_write = nullptr, std::unique_ptr<Files> inherited_files = nullptr,

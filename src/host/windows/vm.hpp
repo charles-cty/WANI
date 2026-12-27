@@ -10,7 +10,7 @@ namespace wani::host {
 constexpr std::size_t host_page_bytes = WANI_VM_PAGE_BYTES;
 constexpr std::size_t host_allocation_granularity = WANI_VM_ALLOCATION_GRANULARITY;
 
-enum class GuestAddressWidth { wasm32, wasm64 };
+enum class GuestAddressWidth { wasm32, wasm64, native64 };
 
 struct VmRegion {
     MEMORY_BASIC_INFORMATION pages;
