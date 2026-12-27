@@ -3,7 +3,8 @@ param(
     [string]$WineDirectory,
     [Parameter(Mandatory)][string]$WasiSdkDirectory,
     [switch]$SkipTests,
-    [string]$ClangExecutable = $env:WANI_CLANG
+    [string]$ClangExecutable = $env:WANI_CLANG,
+    [string]$NativeSdkDirectory
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,10 @@ if (!$installation) { throw 'Visual Studio with the x64 C++ tools is required.' 
 Set-Location -LiteralPath $source
 $configure = @('-S', $source, '-B', $BuildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
     "-DWASI_SDK_DIR=$WasiSdkDirectory", "-DWANI_WINE_DIR=$WineDirectory", '-DBUILD_TESTING=ON')
+if ($NativeSdkDirectory) {
+    $nativeSdk = (Resolve-Path -LiteralPath $NativeSdkDirectory).Path
+    $configure += "-DWANI_NATIVE_SDK=$nativeSdk"
+}
 if ($ClangExecutable) { $configure += "-DWANI_CLANG_EXECUTABLE=$ClangExecutable" }
 cmake.exe @configure
 cmake.exe --build $BuildDirectory -j 4

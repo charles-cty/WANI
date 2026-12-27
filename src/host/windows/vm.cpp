@@ -897,8 +897,18 @@ NTSTATUS GuestVm::query(std::uintptr_t address, VmRegion& result)
     const auto* region = containing(address);
     if (!region) {
         VmRegion info{};
-        if (read_pages(address, info.pages) < 0 || info.pages.State != MEM_FREE)
-            return STATUS_MEMORY_NOT_ALLOCATED;
+        if (read_pages(address, info.pages) < 0) return STATUS_MEMORY_NOT_ALLOCATED;
+        if (info.pages.State != MEM_FREE) {
+            if (width_ != GuestAddressWidth::native64) return STATUS_MEMORY_NOT_ALLOCATED;
+            // Stack and image pages belong to the loader. They have no PAL reservation.
+            auto cursor = reinterpret_cast<std::uintptr_t>(info.pages.AllocationBase);
+            MEMORY_BASIC_INFORMATION span{};
+            while (read_pages(cursor, span) >= 0 && span.AllocationBase == info.pages.AllocationBase) {
+                info.allocation_bytes += span.RegionSize;
+                if (span.State == MEM_COMMIT) info.charged_bytes += span.RegionSize;
+                cursor += span.RegionSize;
+            }
+        }
         result = info;
         return STATUS_SUCCESS;
     }

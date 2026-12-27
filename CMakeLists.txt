@@ -238,7 +238,7 @@ if(WASI_SDK_DIR)
     file(GLOB WANI_WINE_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/wine/*.patch")
     set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
     file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
-    set(WANI_WIN32_APPLICATIONS uppercase win32-tests win32-policy commandline streams
+    set(WANI_WIN32_APPLICATIONS uppercase native-sdk win32-tests win32-policy commandline streams
         file-operations nt-files nt-compat directory nt-directory directory-policy scan crt control-events)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
@@ -258,7 +258,7 @@ if(WASI_SDK_DIR)
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1
                 src/common/guest_abi.h src/common/pal_binding.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
-                tests/file-operations.c tests/nt-files.c tests/nt-compat.c
+                tests/file-operations.c tests/nt-files.c tests/nt-compat.c tests/native-sdk.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
                 tests/crt.c tests/control-events.c tests/pe-auto.c tests/pe-format.c tests/pe-scan.c tests/pe-buffer.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
@@ -350,7 +350,13 @@ if(WASI_SDK_DIR)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/win32.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Runtime "$<TARGET_FILE:wani>")
         set_tests_properties(win32_application PROPERTIES TIMEOUT 90)
+        if(WANI_NATIVE_SDK)
+            add_test(NAME execution_targets COMMAND "${PWSH_EXECUTABLE}" -File
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/execution-targets.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+            set_tests_properties(execution_targets PROPERTIES TIMEOUT 180)
+        endif()
         foreach(width IN ITEMS 32 64)
+            add_test(NAME sdk_wasm${width} COMMAND wani run "${CMAKE_CURRENT_BINARY_DIR}/win${width}/native-sdk.wasm" -- x)
             add_test(NAME nt_compat_wasm${width} COMMAND wani run "${CMAKE_CURRENT_BINARY_DIR}/win${width}/nt-compat.wasm")
             set_tests_properties(nt_compat_wasm${width} PROPERTIES TIMEOUT 45)
         endforeach()

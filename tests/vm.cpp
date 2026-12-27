@@ -62,6 +62,37 @@ DWORD invalid_host_output(void* output, const void* guest)
     }
 }
 
+void execution_memory()
+{
+    GuestVm native(GuestAddressWidth::native64, page);
+    GuestVm wasm(GuestAddressWidth::wasm64, page);
+    expect(native.initialize(), 0, "Initialize native VM");
+    expect(wasm.initialize(), 0, "Initialize Wasm VM");
+    unsigned char byte = 17, value = 0;
+    const auto address = reinterpret_cast<std::uintptr_t>(&byte);
+    expect(native.read(address, &value, 1), 0, "Read native stack");
+    require(value == byte, "Native stack read lost data");
+    VmRegion info{};
+    expect(native.query(address, info), 0, "Query native stack");
+    require(info.pages.State == MEM_COMMIT && info.allocation_bytes >= info.charged_bytes &&
+        info.charged_bytes >= page, "Invalid native stack extent");
+    expect(wasm.query(address, info), STATUS_MEMORY_NOT_ALLOCATED, "Hide native stack from Wasm");
+    expect(wasm.read(address, &value, 1), STATUS_ACCESS_VIOLATION, "Reject stack outside wasm64 VM");
+    require(!native.can_access(0, 1, false) && !native.can_access(UINTPTR_MAX, 2, true),
+        "Native access accepted a null or wrapping range");
+
+    auto buffer = VirtualAlloc(nullptr, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    require(buffer != nullptr, "Cannot allocate native test pages");
+    const auto base = reinterpret_cast<std::uintptr_t>(buffer);
+    DWORD previous;
+    require(VirtualProtect(reinterpret_cast<void*>(base + page), page, PAGE_READONLY, &previous) != 0,
+        "Cannot change native protection");
+    require(native.can_access(base + page - 1, 2, false) && !native.can_access(base + page - 1, 2, true),
+        "Native access did not check the second page");
+    require(!wasm.can_access(base, 1, false), "Wasm VM accepted an unmanaged allocation");
+    VirtualFree(buffer, 0, MEM_RELEASE);
+}
+
 void guarded_access()
 {
     using namespace wani::host;
@@ -622,6 +653,7 @@ int main()
         bulk_boundaries();
         linear_bulk_access();
         translated_code_permissions();
+        execution_memory();
         guarded_access();
         offered_backing();
         offer_boundaries();
