@@ -11,6 +11,8 @@
 namespace wani::host {
 bool equal_path(std::string_view left, std::string_view right);
 std::string directory_name(const std::uint16_t* name, std::uint32_t units);
+std::vector<std::uint16_t> directory_pattern(std::string_view name);
+bool directory_match(const std::vector<std::uint16_t>& pattern, std::string_view name);
 // The broker checks rights, limits, offsets, and query arguments before calling
 // I/O methods. The backend owns secure opening and native object state.
 class File {

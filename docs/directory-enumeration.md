@@ -30,6 +30,10 @@ directory is rejected. Entries named `.` and `..` can be returned by NT; using
 them to open a path remains forbidden. Enumeration reports live filesystem
 state, not a transactional snapshot. Concurrent file additions and removals
 follow host NT behavior.
+The broker adds mount points and missing namespace ancestors to these results,
+including when no matching host directory exists. Mounted entries replace
+same-name host entries. Virtual entries share the search's captured mask and
+cursor rules, including independent searches and duplicate handles.
 
 ## NT records and cursor semantics
 

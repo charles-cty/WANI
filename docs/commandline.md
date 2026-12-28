@@ -21,8 +21,8 @@ For native PE execution, a mapped program path uses Windows backslashes.
 Use `--mount GUEST HOST` for a writable directory mount, or `--mount-ro GUEST HOST`
 for a read-only mount. Repeat the option to build the session namespace.
 `--cwd GUEST` selects the initial absolute guest directory, default `C:\`.
-Nested mount points must be existing directories in their parent mount. The
-last mount at a point wins; more specific mounts own their subtrees. Missing
+The mount table supplies missing mount points and intermediate directories.
+The last mount at a point wins; more specific mounts own their subtrees. Missing
 entries do not fall through. See [mount semantics](namespace.md).
 
 SDK startup uses the internal `startup_read` service with the argument selector to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Wasm supports both standard C main forms through Clang's entry symbols,

@@ -14,6 +14,10 @@ bool writable_file(std::uint32_t mode)
 {
     return mode == WANI_CREATE_NEW || mode == WANI_CREATE_READ_WRITE;
 }
+bool missing_directory(std::uint32_t status)
+{
+    return status == 0xc0000034 || status == 0xc000003a || status == 0xc0000103;
+}
 
 template<typename Record>
 FileResult query_record(void* buffer, const host::File& file, FileResult (host::File::*query)(Record&) const)
@@ -94,24 +98,22 @@ Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t
     if (!max_handles) throw std::invalid_argument("Handle limit must be positive");
     for (auto& mount : mounts_) {
         mount.path = guest_path(mount.path);
-        mounted_.push_back({std::make_shared<host::File>(host::File::mount_root(mount.source)), {}});
+        mounted_.push_back({std::make_shared<host::File>(host::File::mount_root(mount.source))});
     }
-    // Pin each visible mount point in its parent provider. The underlying entry
-    // must be a directory, so traversal and enumeration agree with opening.
-    for (std::size_t index = 0; index < mounts_.size(); ++index) {
-        const auto& path = mounts_[index].path;
-        if (path.size() == 3 || select_mount(mounts_, path) != index) continue;
-        const auto slash = path.find_last_of('/');
-        const auto parent_path = path.substr(0, slash < 3 ? 3 : slash);
-        const auto parent = select_mount(mounts_, parent_path);
-        if (parent == mounts_.size()) throw std::invalid_argument("A nested mount requires a mounted parent directory");
-        const auto relative = path_relative(mounts_[parent].path, path);
-        auto anchor = std::make_shared<host::File>();
-        constexpr auto anchor_mode = WANI_OPEN_DIRECTORY_METADATA | WANI_OPEN_SHARING |
-            WANI_OPEN_SHARE_READ | WANI_OPEN_SHARE_WRITE;
-        if (host::File::open_at(mounted_[parent].root, relative, anchor_mode, *anchor))
-            throw std::invalid_argument("A mount point must name an existing directory in its parent mount");
-        mounted_[index].anchor = std::move(anchor);
+    for (const auto& mount : mounts_) {
+        const auto root = mount.path.substr(0, 3);
+        const auto selected = select_mount(mounts_, root);
+        if (selected == mounts_.size()) throw std::invalid_argument("A nested mount requires a mounted drive root");
+        for (std::size_t end = 3; end <= mount.path.size();) {
+            const auto path = mount.path.substr(0, end);
+            const auto slash_at = path.find_last_of('/');
+            if (path.size() > 3 && host::directory_pattern(path.substr(slash_at + 1)).size() > 255)
+                throw std::invalid_argument("Mount path component exceeds its length limit");
+            if (namespace_node(path) == namespace_nodes_.size()) namespace_nodes_.push_back(path);
+            const auto slash = mount.path.find('/', end == 3 ? 3 : end + 1);
+            if (end == mount.path.size()) break;
+            end = slash == mount.path.npos ? mount.path.size() : slash;
+        }
     }
     auto inherit = [&](int stream, bool enabled) {
         if (!enabled) return 0u;
@@ -134,6 +136,73 @@ Files::~Files()
 {
     drain();
     while (!files_.empty()) close(files_.begin()->first);
+}
+
+std::size_t Files::namespace_node(std::string_view path) const
+{
+    for (std::size_t index = 0; index < namespace_nodes_.size(); ++index)
+        if (host::equal_path(namespace_nodes_[index], path)) return index;
+    return namespace_nodes_.size();
+}
+
+std::vector<std::string> Files::namespace_children(std::string_view path) const
+{
+    std::vector<std::string> children;
+    for (const auto& node : namespace_nodes_) {
+        if (!path_contains(path, node) || host::equal_path(path, node)) continue;
+        const auto relative = path_relative(path, node);
+        if (relative.find('/') == relative.npos) children.emplace_back(relative);
+    }
+    return children;
+}
+
+FileResult Files::virtual_metadata(std::string_view path, std::uint32_t kind, void* result) const
+{
+    const auto node = namespace_node(path);
+    const auto mount = select_mount(mounts_, path);
+    if (node == namespace_nodes_.size() || mount == mounts_.size()) return {0xc0000034};
+    wani_file_stat facts{};
+    if (const auto queried = mounted_[mount].root->stat(facts); queried.status) return queried;
+    facts.info.size = facts.info.allocation_size = 0;
+    facts.info.attributes = 0x10;
+    facts.info.links = 1;
+    facts.index = UINT64_MAX - node;
+    std::memcpy(facts.identity.file, &facts.index, sizeof(facts.index));
+    const std::uint64_t tag = UINT64_C(0x57414e494e534449);
+    std::memcpy(facts.identity.file + sizeof(facts.index), &tag, sizeof(tag));
+    switch (kind) {
+    case WANI_FILE_BASIC: std::memcpy(result, &facts.info, sizeof(facts.info)); break;
+    case WANI_FILE_IDENTITY: std::memcpy(result, &facts.identity, sizeof(facts.identity)); break;
+    case WANI_FILE_INDEX: std::memcpy(result, &facts.index, sizeof(facts.index)); break;
+    case WANI_FILE_STAT: std::memcpy(result, &facts, sizeof(facts)); break;
+    case WANI_FILE_LINKS: {
+        const wani_file_links links{1, 1, 0, 1, 0};
+        std::memcpy(result, &links, sizeof(links));
+        break;
+    }
+    case WANI_FILE_CASE_SENSITIVITY: {
+        const std::uint32_t flags = 0;
+        std::memcpy(result, &flags, sizeof(flags));
+        break;
+    }
+    case WANI_FILE_ALIGNMENT:
+    case WANI_FILE_COMPRESSION:
+        return query_file_storage(*mounted_[mount].root, kind, result);
+    case WANI_FILE_SUMMARY:
+    case WANI_FILE_SUMMARY_WITH_VOLUME: {
+        wani_file_summary summary{};
+        summary.info = facts.info;
+        summary.index = facts.index;
+        wani_file_storage storage{};
+        if (const auto queried = mounted_[mount].root->storage(WANI_FILE_ALIGNMENT, storage); queried.status) return queried;
+        summary.alignment_bytes = storage.alignment_bytes;
+        if (kind == WANI_FILE_SUMMARY_WITH_VOLUME) mounted_[mount].root->volume_serial(summary.serial);
+        std::memcpy(result, &summary, sizeof(summary));
+        break;
+    }
+    default: return {WANI_STATUS_INVALID_PARAMETER};
+    }
+    return {};
 }
 
 std::unique_lock<std::recursive_timed_mutex> Files::lock_open(const std::shared_ptr<OpenFile>& file) const
@@ -368,7 +437,7 @@ FileResult Files::resolve(std::uint32_t directory, std::string_view path, Resolv
     result.mount = select_mount(mounts_, result.path);
     if (result.mount == mounts_.size()) return {0xc000003a};
     const auto& mount = mounts_[result.mount];
-    if (parent && parent->mount == result.mount && path_contains(parent->opened->path, result.path)) {
+    if (parent && !parent->opened->virtual_directory && parent->mount == result.mount && path_contains(parent->opened->path, result.path)) {
         result.relative = path_relative(parent->opened->path, result.path);
         result.directory = std::shared_ptr<const host::File>(parent->opened, &parent->opened->file);
     } else {
@@ -392,16 +461,37 @@ FileResult Files::open(std::uint32_t directory, std::string_view path, std::uint
     const bool create = writable_file(mode) || mode == WANI_CREATE_DIRECTORY ||
         mode == WANI_OPEN_WRITE_METADATA || mode == WANI_OPEN_DIRECTORY_WRITE_METADATA;
     const bool remove = mode == WANI_OPEN_DELETE_FILE || mode == WANI_OPEN_DELETE_DIRECTORY || mode == WANI_OPEN_DELETE_PATH;
+    const bool node = namespace_node(resolved.path) != namespace_nodes_.size();
+    if (node && mode == WANI_CREATE_DIRECTORY) return {0xc0000035};
+    if (node && (remove || (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE))))
+        return {WANI_STATUS_ACCESS_DENIED};
     if (!mounts_[resolved.mount].writable && (create || remove || (open_mode & WANI_DISPOSITION_MASK)))
         return {WANI_STATUS_ACCESS_DENIED};
     if (size() >= max_handles_ || next_id_ >= WANI_LOCAL_HANDLE_BASE) return {WANI_STATUS_TOO_MANY_OPENED_FILES};
     host::File file;
     bool created = false;
-    const auto status = host::File::open_at(std::move(resolved.directory), resolved.relative, open_mode, file, &created);
+    bool virtual_directory = false;
+    if (node && !host::equal_path(resolved.path, mounts_[resolved.mount].path)) {
+        host::File existing;
+        const auto queried = resolved.directory->open_metadata(resolved.relative, existing);
+        if (queried && !missing_directory(queried)) return {queried};
+        virtual_directory = missing_directory(queried);
+        if (!queried) {
+            wani_file_info info{};
+            if (const auto status = existing.information(info); status.status) return status;
+            virtual_directory = !(info.attributes & 0x10);
+        }
+    }
+    if (virtual_directory && (create || (open_mode & WANI_DISPOSITION_MASK))) return {WANI_STATUS_ACCESS_DENIED};
+    if (virtual_directory && mode != WANI_OPEN_DIRECTORY && mode != WANI_OPEN_DIRECTORY_METADATA && mode != WANI_OPEN_METADATA)
+        return {0xc00000ba};
+    const auto status = virtual_directory ? 0u : host::File::open_at(resolved.directory, resolved.relative, open_mode, file, &created);
     if (status) return {status};
     const auto id = next_id_++;
-    files_.emplace(id, File{std::make_shared<OpenFile>(shared_, std::move(file), std::move(resolved.path)), resolved.mount,
-        mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : mode,
+    auto object = std::make_shared<OpenFile>(shared_, std::move(file), std::move(resolved.path));
+    object->virtual_directory = virtual_directory;
+    files_.emplace(id, File{std::move(object), resolved.mount,
+        mode == WANI_CREATE_DIRECTORY ? WANI_OPEN_DIRECTORY : virtual_directory && mode == WANI_OPEN_METADATA ? WANI_OPEN_DIRECTORY_METADATA : mode,
         remove || (open_mode & (WANI_CREATE_DELETE_ACCESS | WANI_CREATE_DELETE_ON_CLOSE)) != 0,
         (open_mode & WANI_CREATE_APPEND_ONLY) != 0});
     return {WANI_STATUS_SUCCESS, id | (created && (open_mode & WANI_DISPOSITION_MASK) ? WANI_OPEN_CREATED : 0)};
@@ -564,6 +654,8 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
         return {};
     }
     const auto& file = found->second.opened->file;
+    if (found->second.opened->virtual_directory)
+        return virtual_metadata(found->second.opened->path, kind, buffer);
     return query_metadata(file, kind, buffer);
 }
 
@@ -574,7 +666,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
-    const auto& file = found->second.opened->file;
+    const auto& file = found->second.opened->virtual_directory ? *mounted_[found->second.mount].root : found->second.opened->file;
     switch (kind) {
     case WANI_VOLUME_WRITABLE: {
         const std::uint32_t writable = mounts_[found->second.mount].writable;
@@ -596,7 +688,17 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
     Resolved resolved;
     if (const auto status = resolve(directory, path, resolved); status.status) return status;
     if (resolved.trailing_separator && !resolved.relative.empty()) resolved.relative += '/';
-    return query_path(*resolved.directory, resolved.relative, kind, result);
+    const auto queried = query_path(*resolved.directory, resolved.relative, kind, result);
+    if (namespace_node(resolved.path) != namespace_nodes_.size()) {
+        if (missing_directory(queried.status)) return virtual_metadata(resolved.path, kind, result);
+        if (!queried.status) {
+            wani_file_info info{};
+            const auto checked = query_path(*resolved.directory, resolved.relative, WANI_FILE_BASIC, &info);
+            if (checked.status) return checked;
+            if (!(info.attributes & 0x10)) return virtual_metadata(resolved.path, kind, result);
+        }
+    }
+    return queried;
 }
 
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
@@ -607,6 +709,15 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
     auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second;
+    if (file.opened->virtual_directory) {
+        auto path = file.opened->path.substr(2);
+        std::replace(path.begin(), path.end(), '/', '\\');
+        const auto name = host::directory_pattern(path);
+        const auto bytes = static_cast<std::uint32_t>(name.size() * 2);
+        const auto copied = (std::min)(bytes, capacity);
+        if (copied) std::memcpy(buffer, name.data(), copied);
+        return {copied == bytes ? 0u : WANI_STATUS_BUFFER_OVERFLOW, bytes};
+    }
     return file.opened->file.normalized_name(*mounted_[file.mount].root, mounts_[file.mount].path.substr(2), buffer, capacity);
 }
 
@@ -754,6 +865,7 @@ FileResult Files::set_delete_pending(std::uint32_t id, std::uint32_t mode)
     auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
+    if (namespace_node(found->second.opened->path) != namespace_nodes_.size()) return {WANI_STATUS_ACCESS_DENIED};
     return found->second.opened->file.set_delete_pending(mode);
 }
 
@@ -765,9 +877,11 @@ FileResult Files::rename(std::uint32_t id, std::string_view path, bool replace)
     auto object_lock = lock_open(found->second.opened);
     if (found->second.opened->stream >= 0) return {0xc0000010};
     if (!found->second.delete_access) return {WANI_STATUS_ACCESS_DENIED};
+    if (namespace_node(found->second.opened->path) != namespace_nodes_.size()) return {WANI_STATUS_ACCESS_DENIED};
     Resolved resolved;
     if (const auto status = resolve(0, path, resolved); status.status) return status;
     if (resolved.mount != found->second.mount) return {0xc00000d4}; // STATUS_NOT_SAME_DEVICE
+    if (namespace_node(resolved.path) != namespace_nodes_.size()) return {WANI_STATUS_ACCESS_DENIED};
     if (resolved.path == mounts_[resolved.mount].path) return {WANI_STATUS_ACCESS_DENIED};
     const auto result = found->second.opened->file.rename(*mounted_[resolved.mount].root, resolved.relative, replace);
     if (!result.status) {
@@ -813,35 +927,90 @@ FileResult Files::query_directory(std::uint32_t id, std::uint32_t options,
         if (character < 32 || character == '/' || character == '\\' || character == ':')
             return {WANI_STATUS_INVALID_PARAMETER};
     }
-    auto& entry = found->second;
-    const auto result = entry.opened->file.query_directory(options, mask, mask_bytes, buffer, capacity);
-    if (result.status) return result;
-    for (std::uint32_t offset = 0; offset < result.value;) {
-        auto* record = reinterpret_cast<wani_directory_entry*>(static_cast<unsigned char*>(buffer) + offset);
-        const auto name = host::directory_name(reinterpret_cast<const std::uint16_t*>(record + 1), record->name_bytes / 2);
-        if (name != "." && name != "..") {
-            const auto& directory = entry.opened->path;
-            const auto path = directory + (directory.back() == '/' ? "" : "/") + name;
-            const auto mount = select_mount(mounts_, path);
-            if (mount != mounts_.size() && host::equal_path(mounts_[mount].path, path)) {
-                wani_file_stat facts{};
-                if (const auto queried = mounted_[mount].root->stat(facts); queried.status) return queried;
-                record->creation_time = facts.info.creation_time;
-                record->access_time = facts.info.access_time;
-                record->write_time = facts.info.write_time;
-                record->change_time = facts.info.change_time;
-                record->size = facts.info.size;
-                record->allocation_size = facts.info.allocation_size;
-                record->index = facts.index;
-                std::memcpy(record->id, facts.identity.file, sizeof(record->id));
-                record->attributes = facts.info.attributes;
-                record->reparse_tag = 0;
-                record->short_name_bytes = 0;
-                std::memset(record->short_name, 0, sizeof(record->short_name));
-            }
+    return merged_directory(found->second, options, mask, mask_bytes, buffer, capacity);
+}
+
+FileResult Files::merged_directory(File& entry, std::uint32_t options, const void* mask,
+    std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity)
+{
+    auto& opened = *entry.opened;
+    const auto children = namespace_children(opened.path);
+    if (children.empty() && !opened.virtual_directory)
+        return opened.file.query_directory(options, mask, mask_bytes, buffer, capacity);
+    const bool peek = (options & (WANI_DIRECTORY_PEEK | WANI_DIRECTORY_PEEK_NEXT)) != 0;
+    auto& search = peek ? opened.peek : opened.search;
+    if ((options & WANI_DIRECTORY_PEEK_NEXT) && !search.initialized) return {WANI_STATUS_INVALID_PARAMETER};
+    if (!search.initialized || (options & (WANI_DIRECTORY_RESTART | WANI_DIRECTORY_PEEK))) {
+        if (mask_bytes || !search.initialized || (options & WANI_DIRECTORY_PEEK)) {
+            search.mask.resize(mask_bytes / 2);
+            if (mask_bytes) std::memcpy(search.mask.data(), mask, mask_bytes);
         }
-        offset += wani_directory_entry_bytes(record->name_bytes);
+        search.next = 0;
+        search.native_started = search.returned = search.exhausted = false;
+        search.initialized = true;
     }
-    return result;
+    const auto join = [&](std::string_view name) {
+        return opened.path + (opened.path.back() == '/' ? "" : "/") + std::string(name);
+    };
+    auto output = static_cast<unsigned char*>(buffer);
+    std::uint32_t bytes = 0;
+    auto next = search.next;
+    for (; next < children.size(); ++next) {
+        const auto& name = children[next];
+        if (!host::directory_match(search.mask, name)) continue;
+        const auto wide = host::directory_pattern(name);
+        const auto name_bytes = static_cast<std::uint32_t>(wide.size() * 2);
+        const auto size = wani_directory_entry_bytes(name_bytes);
+        if (size > capacity - bytes) break;
+        wani_file_stat facts{};
+        if (const auto queried = path_information(0, join(name), WANI_FILE_STAT, &facts); queried.status) return queried;
+        wani_directory_entry record{};
+        record.creation_time = facts.info.creation_time;
+        record.access_time = facts.info.access_time;
+        record.write_time = facts.info.write_time;
+        record.change_time = facts.info.change_time;
+        record.size = facts.info.size;
+        record.allocation_size = facts.info.allocation_size;
+        record.index = facts.index;
+        std::memcpy(record.id, facts.identity.file, sizeof(record.id));
+        record.attributes = facts.info.attributes;
+        record.name_bytes = static_cast<std::uint16_t>(name_bytes);
+        std::memcpy(output + bytes, &record, sizeof(record));
+        std::memcpy(output + bytes + sizeof(record), wide.data(), name_bytes);
+        std::memset(output + bytes + sizeof(record) + name_bytes, 0, size - sizeof(record) - name_bytes);
+        bytes += size;
+    }
+    search.next = next;
+    if (bytes) { search.returned = true; return {0, bytes}; }
+    if (opened.virtual_directory) {
+        const auto status = search.returned || search.exhausted ? 0x80000006u : 0xc000000fu;
+        search.exhausted = true;
+        return {status};
+    }
+    for (;;) {
+        const auto flags = search.native_started ? (peek ? WANI_DIRECTORY_PEEK_NEXT : 0u) :
+            (peek ? WANI_DIRECTORY_PEEK : WANI_DIRECTORY_RESTART);
+        const auto result = opened.file.query_directory(flags,
+            search.native_started ? nullptr : search.mask.data(),
+            search.native_started ? 0 : static_cast<std::uint32_t>(search.mask.size() * 2), buffer, capacity);
+        search.native_started = true;
+        if (result.status) {
+            if (result.status == 0xc000000f && search.returned) return {0x80000006u};
+            return result;
+        }
+        bytes = 0;
+        for (std::uint32_t offset = 0; offset < result.value;) {
+            wani_directory_entry record;
+            std::memcpy(&record, output + offset, sizeof(record));
+            const auto name = host::directory_name(reinterpret_cast<const std::uint16_t*>(output + offset + sizeof(record)), record.name_bytes / 2);
+            const auto size = wani_directory_entry_bytes(record.name_bytes);
+            const bool hidden = std::any_of(children.begin(), children.end(), [&](const auto& child) {
+                return host::equal_path(child, name);
+            });
+            if (!hidden) { std::memmove(output + bytes, output + offset, size); bytes += size; }
+            offset += size;
+        }
+        if (bytes) { search.returned = true; return {0, bytes}; }
+    }
 }
 }

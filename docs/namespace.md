@@ -9,17 +9,24 @@ meaning, and no drive letters are reserved.
 .\wani.exe run program.wasm --mount-ro 'C:\' C:\Apps\Base --mount 'C:\work' C:\Jobs\Current --cwd 'C:\work' -- argument
 ```
 
-The base directory must contain a `work` directory. Nested mount points must
-name existing directories in their parent mount. The broker retains metadata
-handles to these points and their ancestors for the session. This keeps lookup
-and directory enumeration consistent while preventing host namespace changes
-from replacing an ancestor. Every exposed drive starts with a root mount.
+The mount table provides `work` as a directory. The base directory does not
+need a matching entry. Missing intermediate directories are also visible as
+virtual directories, so a mount at `C:\tools\sdk` can be reached when `tools`
+does not exist in the base directory. Mount setup creates no host directories.
+Every exposed drive starts with a root mount.
 
 Lookup uses path components and case-insensitive Windows ordinal comparison.
 A more specific mount owns its complete subtree. At the same point, the last
 mount wins. Missing entries return the selected provider's error. Lookup never
 retries a hidden provider, including after access denial. Directory enumeration
 reports the mounted root's metadata and identity at each mount point.
+The broker merges namespace entries with the backing directory, removes hidden
+duplicates, and applies the search mask to virtual entries with Windows ordinal
+case and DOS wildcard rules. A virtual directory has a session-local identity.
+An intermediate namespace directory can retain unrelated backing children.
+Mount points and their namespace ancestors cannot be deleted or renamed.
+Creating ordinary children requires a writable backing directory; a purely
+virtual intermediate directory provides traversal and listing only.
 
 Mounts are fixed when the session starts. Open handles retain their object and
 access rights. Duplicate handles share open state; reopening a file creates

@@ -112,6 +112,162 @@ void file_view(const std::filesystem::path& root)
     }
     require(found && !std::memcmp(opened.identity.file, listed.identity.file, 16), "Enumeration exposed the hidden mount-point identity");
 }
+
+struct Listed {
+    std::string name;
+    wani_directory_entry facts;
+};
+std::vector<Listed> list(wani::Files& files, std::uint32_t directory, std::uint32_t options = WANI_DIRECTORY_RESTART,
+    std::wstring_view mask = {})
+{
+    std::vector<Listed> result;
+    alignas(8) unsigned char buffer[WANI_DIRECTORY_MIN_BATCH_BYTES];
+    for (;;) {
+        const auto batch = files.query_directory(directory, options, mask.data(), static_cast<std::uint32_t>(mask.size() * 2), buffer, sizeof(buffer));
+        if (batch.status == 0x80000006 || batch.status == 0xc000000f) break;
+        require(!batch.status && batch.value, "Cannot enumerate namespace directory");
+        for (std::uint32_t offset = 0; offset < batch.value;) {
+            wani_directory_entry facts;
+            std::memcpy(&facts, buffer + offset, sizeof(facts));
+            result.push_back({wani::host::directory_name(reinterpret_cast<const std::uint16_t*>(buffer + offset + sizeof(facts)), facts.name_bytes / 2), facts});
+            offset += wani_directory_entry_bytes(facts.name_bytes);
+        }
+        options = options & (WANI_DIRECTORY_PEEK | WANI_DIRECTORY_PEEK_NEXT) ? WANI_DIRECTORY_PEEK_NEXT : 0;
+        mask = {};
+    }
+    return result;
+}
+
+void virtual_mounts(const std::filesystem::path& root)
+{
+    namespace fs = std::filesystem;
+    const auto base = root / "virtual-base", target = root / "virtual-target", replaced = root / "virtual-replaced";
+    fs::create_directories(base / "existing");
+    fs::create_directories(base / "oracle");
+    fs::create_directories(target);
+    fs::create_directories(replaced);
+    std::ofstream(target / "value") << 'V';
+    std::ofstream(replaced / "value") << 'R';
+    std::ofstream(base / "collision") << "hidden file";
+    std::ofstream(base / "plain.txt") << "plain";
+    std::ofstream(base / "existing" / "sibling.txt") << "sibling";
+    std::vector<wani::Mount> mounts{{"C:/", base, true}, {"C:/Windows", target, false},
+        {"C:/missing/deep", target, false}, {"C:/collision/child", target, false},
+        {"C:/existing/nested", target, false}, {"C:/WINDOWS", replaced, true},
+        {u8"C:/\u03a9", target, false}};
+    for (unsigned index = 0; index < 20; ++index) {
+        mounts.push_back({"C:/mount" + std::to_string(index), target, false});
+        fs::create_directory(base / "oracle" / ("mount" + std::to_string(index)));
+    }
+    wani::Files files(mounts, 64, 1024);
+    require(!fs::exists(base / "Windows") && !fs::exists(base / "missing"), "Mount setup changed host directories");
+    const auto parent = files.open(0, "C:/", WANI_OPEN_DIRECTORY);
+    require(!parent.status, "Cannot open namespace root");
+    const auto windows = files.open(parent.value, "windows", WANI_OPEN_DIRECTORY);
+    require(!windows.status, "Cannot open missing mount point");
+    const auto value = files.open(windows.value, "value", WANI_OPEN_READ);
+    char byte;
+    require(!value.status && files.read(value.value, 0, &byte, 1).value == 1 && byte == 'R', "Last mount did not replace missing point");
+    const auto missing = files.open(parent.value, "missing", WANI_OPEN_DIRECTORY);
+    require(!missing.status, "Missing intermediate directory is unavailable");
+    const auto deep = files.open(missing.value, "deep", WANI_OPEN_DIRECTORY);
+    require(!deep.status && !files.open(deep.value, "value", WANI_OPEN_READ).status, "Handle-relative traversal missed deep mount");
+    const auto collision = files.open(0, "C:/collision", WANI_OPEN_DIRECTORY);
+    require(!collision.status && files.open(0, "C:/collision", WANI_OPEN_READ).status == 0xc00000ba,
+        "Namespace directory exposed the hidden file");
+    require(!files.open(collision.value, "child/value", WANI_OPEN_READ).status, "File collision blocked deeper mount");
+    wani_file_stat info{};
+    require(!files.path_information(0, "C:/missing", WANI_FILE_STAT, &info).status && (info.info.attributes & 0x10),
+        "Virtual directory has no metadata");
+    wani_file_stat opened{};
+    require(!files.query_file(missing.value, WANI_FILE_STAT, &opened).status &&
+        !std::memcmp(&info.identity, &opened.identity, sizeof(info.identity)), "Path and handle identities differ");
+    wchar_t normalized[64];
+    const auto named = files.normalized_name(missing.value, normalized, sizeof(normalized));
+    require(!named.status && std::wstring_view(normalized, named.value / 2) == L"\\missing", "Virtual directory name differs");
+    const auto partial_name = files.normalized_name(missing.value, normalized, 2);
+    require(partial_name.status == WANI_STATUS_BUFFER_OVERFLOW && partial_name.value == named.value && normalized[0] == L'\\',
+        "Short virtual name query differs from native name query");
+    const auto children = list(files, parent.value);
+    unsigned mount_count = 0, windows_count = 0, collision_count = 0;
+    for (const auto& child : children) {
+        if (child.name.find("mount") == 0) ++mount_count;
+        if (wani::host::equal_path(child.name, "windows")) {
+            ++windows_count;
+            wani_file_stat expected{};
+            require(!files.query_file(windows.value, WANI_FILE_STAT, &expected).status &&
+                !std::memcmp(child.facts.id, expected.identity.file, 16), "Mount enumeration reports a different identity");
+        }
+        if (child.name == "collision") {
+            ++collision_count;
+            require(child.facts.attributes & 0x10, "Enumeration leaked a hidden file");
+        }
+    }
+    require(mount_count == 20 && windows_count == 1 && collision_count == 1, "Merged pagination lost or duplicated mount entries");
+    const auto exact = list(files, parent.value, WANI_DIRECTORY_RESTART, L"wInDoWs");
+    require(exact.size() == 1, "Exact mask missed mount name");
+    const auto wildcard = list(files, parent.value, WANI_DIRECTORY_RESTART, L"mount?");
+    require(wildcard.size() == 10, "Wildcard matching differs for mount names");
+    const auto unicode = list(files, parent.value, WANI_DIRECTORY_RESTART, L"\x03c9");
+    require(unicode.size() == 1, "Unicode case matching missed mount name");
+    const auto oracle = files.open(0, "C:/oracle", WANI_OPEN_DIRECTORY);
+    require(!oracle.status, "Cannot open native wildcard reference directory");
+    for (const auto* mask : {L"mount*", L"mount?", L"mount>", L"mount\"", L"*.*", L"MOUNT<", L"*.txt"}) {
+        std::vector<std::string> actual, expected;
+        for (const auto& item : list(files, parent.value, WANI_DIRECTORY_RESTART, mask))
+            if (item.name.find("mount") == 0) actual.push_back(item.name);
+        for (const auto& item : list(files, oracle.value, WANI_DIRECTORY_RESTART, mask)) expected.push_back(item.name);
+        expected.erase(std::remove_if(expected.begin(), expected.end(), [](const auto& name) {
+            return name == "." || name == "..";
+        }), expected.end());
+        std::sort(actual.begin(), actual.end());
+        std::sort(expected.begin(), expected.end());
+        require(actual == expected, "Virtual wildcard results differ from native NT results");
+    }
+    const auto peek = list(files, parent.value, WANI_DIRECTORY_PEEK, L"Windows");
+    require(peek.size() == 1 && list(files, parent.value, 0).empty(), "Peek changed the ordinary cursor");
+    const auto only = list(files, missing.value);
+    require(only.size() == 1 && only[0].name == "deep", "Virtual intermediate enumeration differs");
+    const auto duplicate = files.duplicate(missing.value);
+    require(!duplicate.status && list(files, duplicate.value, 0).empty(), "Duplicate did not share virtual cursor");
+    require(list(files, duplicate.value).size() == 1, "Virtual directory restart failed");
+    const auto independent = files.open(0, "C:/missing", WANI_OPEN_DIRECTORY);
+    require(!independent.status && list(files, independent.value, 0).size() == 1,
+        "Independent virtual open shared the previous cursor");
+    alignas(8) unsigned char batch[WANI_DIRECTORY_MIN_BATCH_BYTES];
+    const auto unmatched = files.query_directory(missing.value, WANI_DIRECTORY_RESTART, L"absent", 12, batch, sizeof(batch));
+    require(unmatched.status == 0xc000000f && files.query_directory(missing.value, 0, nullptr, 0, batch, sizeof(batch)).status == 0x80000006,
+        "Virtual no-match and end statuses differ from NT");
+    const auto first = files.query_directory(parent.value, WANI_DIRECTORY_RESTART, L"mount*", 12, batch, sizeof(batch));
+    require(!first.status && first.value, "Cannot start paged mount search");
+    unsigned first_count = 0;
+    for (std::uint32_t offset = 0; offset < first.value; ++first_count) {
+        wani_directory_entry record;
+        std::memcpy(&record, batch + offset, sizeof(record));
+        offset += wani_directory_entry_bytes(record.name_bytes);
+    }
+    require(list(files, parent.value, WANI_DIRECTORY_PEEK, L"Windows").size() == 1,
+        "Independent search missed the mount");
+    require(list(files, parent.value, 0, L"plain.txt").size() + first_count == 20,
+        "Peek or a later mask changed the ordinary search");
+    const auto existing = files.open(0, "C:/existing", WANI_OPEN_DIRECTORY);
+    const auto existing_children = list(files, existing.value);
+    require(std::any_of(existing_children.begin(), existing_children.end(), [](const auto& child) { return child.name == "nested"; }) &&
+        std::any_of(existing_children.begin(), existing_children.end(), [](const auto& child) { return child.name == "sibling.txt"; }),
+        "Mount hid unrelated lower children");
+    require(files.open(0, "C:/missing", WANI_CREATE_DIRECTORY).status == 0xc0000035 && !fs::exists(base / "missing"),
+        "CreateDirectory materialized a virtual directory");
+    require(files.open(0, "C:/Windows", WANI_OPEN_DELETE_DIRECTORY).status == WANI_STATUS_ACCESS_DENIED &&
+        files.open(0, "C:/existing", WANI_OPEN_DELETE_DIRECTORY).status == WANI_STATUS_ACCESS_DENIED,
+        "Namespace ancestor accepted removal");
+    require(files.open(missing.value, "../plain.txt", WANI_OPEN_READ).status == WANI_STATUS_ACCESS_DENIED,
+        "Relative lookup escaped virtual directory");
+    const auto source = files.open(0, "C:/plain.txt", WANI_OPEN_DELETE_FILE);
+    require(!source.status && files.rename(source.value, "C:/collision", true).status == WANI_STATUS_ACCESS_DENIED,
+        "Rename replaced a namespace directory");
+    require(files.open(0, "C:/missing/not-mounted", WANI_OPEN_READ).status != 0, "Virtual parent granted an unrelated child");
+    require(!fs::exists(base / "Windows") && !fs::exists(base / "missing"), "Namespace operations created host placeholders");
+}
 }
 int main()
 {
@@ -119,6 +275,7 @@ int main()
     try {
         routing_properties();
         file_view(root);
+        virtual_mounts(root);
         std::filesystem::remove_all(root);
         return 0;
     } catch (const std::exception& error) {

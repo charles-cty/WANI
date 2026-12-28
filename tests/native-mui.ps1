@@ -18,7 +18,6 @@ try {
     # Windows places the command processor's messages in a separate MUI file.
     [IO.File]::WriteAllText("$root\listing\marker.txt", 'mui')
     $windows = [Environment]::GetFolderPath('Windows')
-    New-Item -ItemType Directory -Path "$root\Windows" | Out-Null
     $base = @('run-pe', $env:ComSpec, '--mount-ro', 'C:\', $root, '--cwd', 'C:\listing')
     foreach ($command in @('ver', 'dir')) {
         $result = Invoke-TestProcess "$build\wani.exe" ($base + @('--mount-ro', 'C:\Windows', $windows,
@@ -31,6 +30,7 @@ try {
             throw "Command processor MUI failed: $($result.ExitCode). $text $($result.Stderr)"
         }
     }
+    if (Test-Path -LiteralPath "$root\Windows") { throw 'Nested mount created a host placeholder' }
     # Reading the selected EXE does not grant access to host resource files.
     $result = Invoke-TestProcess "$build\wani.exe" ($base + @('--', '/d', '/c', 'ver')) $root -CaptureOutput
     if ([Text.Encoding]::UTF8.GetString($result.Stdout) -notmatch 'Message 0x2350 not found') {

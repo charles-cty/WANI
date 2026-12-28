@@ -87,8 +87,8 @@ paths remain outside the current contract.
 
 Satellite reads use the guest file API and require a mount. Selecting the main
 EXE does not grant access to its MUI files. To use the host command processor's
-installed resources, first create `C:\My\Temp\Windows`, then add this nested
-read-only mount:
+installed resources, add this nested read-only mount. The mount table provides
+`C:\Windows` without creating a directory in `C:\My\Temp`:
 
 ```bat
 .\build\wani.exe run-pe %comspec% --mount-ro C:\ C:\My\Temp --mount-ro C:\Windows C:\Windows --timeout-ms 3600000 -- /d

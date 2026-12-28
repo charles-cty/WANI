@@ -33,6 +33,8 @@ extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryDirectoryFileEx(HANDLE, H
     PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, FILE_INFORMATION_CLASS, ULONG, PUNICODE_STRING);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtCreateSection(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
     PLARGE_INTEGER, ULONG, ULONG, HANDLE);
+extern "C" __declspec(dllimport) BOOLEAN NTAPI RtlIsNameInExpression(PUNICODE_STRING, PUNICODE_STRING, BOOLEAN, PWCH);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI RtlUpcaseUnicodeString(PUNICODE_STRING, const UNICODE_STRING*, BOOLEAN);
 
 namespace wani::host {
 namespace {
@@ -81,6 +83,26 @@ std::string directory_name(const std::uint16_t* name, std::uint32_t units)
     if (!bytes) throw std::runtime_error("Invalid directory name");
     std::string result(bytes, '\0');
     WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, static_cast<int>(units), result.data(), bytes, nullptr, nullptr);
+    return result;
+}
+std::vector<std::uint16_t> directory_pattern(std::string_view name)
+{
+    const auto wide = wide_path(name);
+    return {wide.begin(), wide.end()};
+}
+bool directory_match(const std::vector<std::uint16_t>& pattern, std::string_view name)
+{
+    if (pattern.empty()) return true;
+    auto wide = wide_path(name);
+    UNICODE_STRING expression{}, upper{}, candidate{};
+    expression.Buffer = reinterpret_cast<PWCH>(const_cast<std::uint16_t*>(pattern.data()));
+    expression.Length = expression.MaximumLength = static_cast<USHORT>(pattern.size() * 2);
+    candidate.Buffer = wide.data();
+    candidate.Length = candidate.MaximumLength = static_cast<USHORT>(wide.size() * 2);
+    if (RtlUpcaseUnicodeString(&upper, &expression, TRUE) < 0)
+        throw std::runtime_error("Cannot allocate directory search expression");
+    const bool result = RtlIsNameInExpression(&upper, &candidate, TRUE, nullptr) != 0;
+    RtlFreeUnicodeString(&upper);
     return result;
 }
 namespace {

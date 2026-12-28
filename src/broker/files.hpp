@@ -97,6 +97,11 @@ private:
     std::shared_ptr<SharedState> shared_;
     mutable std::recursive_mutex mutex_;
     FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);
+    struct DirectorySearch {
+        std::vector<std::uint16_t> mask;
+        std::size_t next = 0;
+        bool initialized = false, native_started = false, returned = false, exhausted = false;
+    };
     struct OpenFile {
         explicit OpenFile(std::shared_ptr<SharedState> owner) : state(std::move(owner)) {}
         OpenFile(std::shared_ptr<SharedState> owner, host::File value, std::string name)
@@ -114,6 +119,8 @@ private:
         std::string path;
         std::uint32_t locks = 0;
         int stream = -1;
+        bool virtual_directory = false;
+        DirectorySearch search, peek;
         std::uint64_t position = 0;
     };
     struct Pending {
@@ -135,7 +142,6 @@ private:
     };
     struct Mounted {
         std::shared_ptr<host::File> root;
-        std::shared_ptr<host::File> anchor;
     };
     struct Resolved {
         std::size_t mount;
@@ -145,7 +151,13 @@ private:
         bool trailing_separator;
     };
     FileResult resolve(std::uint32_t directory, std::string_view path, Resolved& result) const;
+    std::size_t namespace_node(std::string_view path) const;
+    std::vector<std::string> namespace_children(std::string_view path) const;
+    FileResult virtual_metadata(std::string_view path, std::uint32_t kind, void* result) const;
+    FileResult merged_directory(File& entry, std::uint32_t options, const void* mask,
+        std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::vector<Mount> mounts_;
+    std::vector<std::string> namespace_nodes_;
     std::vector<Mounted> mounted_;
     std::unordered_map<std::uint32_t, File> files_;
     std::uint32_t max_handles_;
