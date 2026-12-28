@@ -189,3 +189,6 @@ The native CRT `_exit` path terminates through NT and discards buffered output.
 Normal exit retains DLL detach notifications.
 Native CRT console events dispatch both SIGINT and SIGBREAK. Kernelbase also
 initializes the NT process creation record before passing it to the adapter.
+`native/0006-drive-device-types.patch` accepts disk and optical device types
+in `GetDriveTypeW`. Remote and removable-media characteristics retain their
+existing priority. The NT adapter reads these values from the backing volume.

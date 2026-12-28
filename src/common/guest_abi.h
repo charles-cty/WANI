@@ -140,6 +140,7 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 #define WANI_VOLUME_SECTORS 6u
 #define WANI_VOLUME_ATTRIBUTES 7u
 #define WANI_VOLUME_WRITABLE 8u
+#define WANI_VOLUME_DEVICE 9u
 #define WANI_ANSI_TO_UTF16 1u
 #define WANI_OEM_TO_UTF16 2u
 #define WANI_UTF16_TO_ANSI 3u
@@ -382,6 +383,9 @@ typedef struct wani_volume_sectors {
     uint32_t logical_bytes, atomic_bytes, performance_bytes, filesystem_atomic_bytes;
     uint32_t flags, sector_offset, partition_offset;
 } wani_volume_sectors;
+typedef struct wani_volume_device {
+    uint32_t type, characteristics;
+} wani_volume_device;
 /* The volume serial query is required. The filesystem query has its own status. */
 typedef struct wani_volume_attributes {
     uint32_t serial, filesystem_status;

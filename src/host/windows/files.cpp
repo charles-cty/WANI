@@ -560,6 +560,16 @@ FileResult File::filesystem(wani_filesystem_info& result) const
     return {};
 }
 
+FileResult File::volume_device(wani_volume_device& result) const
+{
+    wani_volume_device device{};
+    IO_STATUS_BLOCK io{};
+    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+        &device, sizeof(device), 4);
+    if (!status) result = device;
+    return {static_cast<std::uint32_t>(status)};
+}
+
 FileResult File::volume_space(wani_volume_space& result) const
 {
     DISK_SPACE_INFORMATION capacity{};

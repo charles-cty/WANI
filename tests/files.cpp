@@ -849,6 +849,10 @@ int main()
         request.length = 0;
         request.flags = WANI_VOLUME_ATTRIBUTES;
         require(wani::valid_request(request, 1), "Volume attributes selector rejected");
+        request.flags = WANI_VOLUME_DEVICE;
+        require(wani::valid_request(request, 1) &&
+            wani::metadata_size(request.operation, request.flags, WANI_QUERY_VOLUME) == sizeof(wani_volume_device),
+            "Volume device selector rejected");
         request.flags = UINT32_MAX;
         require(!wani::valid_request(request, 1), "Unknown volume selector accepted");
         request.operation = wani::Operation::file_section;

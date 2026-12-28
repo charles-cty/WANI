@@ -271,7 +271,7 @@ static int check_filesystem(HANDLE handle)
     CHECK(device.type == UINT32_MAX && device.characteristics == UINT32_MAX);
     CHECK(QueryVolume(handle, &io, &device, sizeof(device), 4) == 0 && io.Information == sizeof(device));
 #ifdef __wasm__
-    CHECK(device.type == 7 /* FILE_DEVICE_DISK */ && device.characteristics == 0);
+    CHECK(device.type == 7 /* FILE_DEVICE_DISK */);
 #endif
 
     FILE_STORAGE_INFO sectors = {0}, storage = {0};
@@ -439,7 +439,6 @@ static int check_volume_paths(HANDLE file)
     CHECK(drive_type >= DRIVE_REMOVABLE && drive_type <= DRIVE_RAMDISK);
     CHECK(GetDriveTypeA(narrow) == drive_type && GetDriveTypeW(NULL) == drive_type);
 #ifdef __wasm__
-    CHECK(drive_type == DRIVE_FIXED);
     CHECK(GetDriveTypeW(L"I:") == drive_type && GetDriveTypeA("o:\\") == drive_type);
     CHECK(GetDriveTypeW(L"X:\\") == DRIVE_NO_ROOT_DIR);
     CHECK(GetDriveTypeW(L"I:\\missing\\") == DRIVE_NO_ROOT_DIR);

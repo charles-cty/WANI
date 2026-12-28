@@ -398,7 +398,13 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     if (kind != FileFsDeviceInformation) return io->Status = STATUS_INVALID_INFO_CLASS;
     if (length < sizeof(FILE_FS_DEVICE_INFORMATION)) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
     FILE_FS_DEVICE_INFORMATION device = {wani_nt_guest_disk_type, 0};
-    if (stream >= 0) {
+    if (stream < 0) {
+        wani_volume_device host;
+        const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_DEVICE, &host);
+        if (status) return io->Status = status;
+        device.DeviceType = host.type;
+        device.Characteristics = host.characteristics;
+    } else {
         uint32_t stream_kind;
         const NTSTATUS status = (NTSTATUS)wani_io_query(wani_nt_stream_id(handle), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &stream_kind);
         if (status) return io->Status = status;

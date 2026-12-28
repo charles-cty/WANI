@@ -677,6 +677,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
     case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
+    case WANI_VOLUME_DEVICE: return query_record(buffer, file, &host::File::volume_device);
     case WANI_VOLUME_ATTRIBUTES: return query_volume_attributes(file, buffer);
     }
     return {WANI_STATUS_INVALID_PARAMETER};
