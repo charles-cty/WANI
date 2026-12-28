@@ -10,6 +10,7 @@ extern void* wani_native_tls_base(void);
 #undef WANI_TEB_FIELD
 
 void* wani_native_guest_teb(void) { return NtCurrentTeb(); }
+void wani_native_api_set(void* schema) { NtCurrentTeb()->Peb->ApiSetMap = schema; }
 BOOL wani_native_image_base(void* base, const WCHAR* image)
 {
     PEB* peb = NtCurrentTeb()->Peb;
@@ -38,7 +39,21 @@ void wani_runtime_stack(TEB* teb, void** modules)
     modules[0] = wani_native_tls_base();
 }
 
-void wani_runtime_init(void) { wani_crt_initialize(); }
+void wani_runtime_init(void)
+{
+    static RTL_BITMAP tls_bitmap, expansion_bitmap;
+    PEB* peb = NtCurrentTeb()->Peb;
+    RtlInitializeBitMap(&tls_bitmap, peb->TlsBitmapBits, 64);
+    RtlInitializeBitMap(&expansion_bitmap, peb->TlsExpansionBitmapBits, 1024);
+    peb->TlsBitmap = &tls_bitmap;
+    peb->TlsExpansionBitmap = &expansion_bitmap;
+    wani_crt_initialize();
+}
+void wani_native_runtime_ready(void)
+{
+    extern void locale_init(void);
+    locale_init();
+}
 void wani_runtime_ready(void) {}
 void wani_runtime_detach(void) { wani_crt_thread_detach(); }
 

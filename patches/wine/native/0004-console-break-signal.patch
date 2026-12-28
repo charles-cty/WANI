@@ -1,0 +1,31 @@
+Subject: [PATCH] msvcrt: deliver native console break events as SIGBREAK
+
+Use the registered CRT signal handler for both console event types.
+
+--- a/dlls/msvcrt/except.c
++++ b/dlls/msvcrt/except.c
+@@ -522,12 +522,24 @@
+     switch (ctrlType)
+     {
+     case CTRL_C_EVENT:
++#ifdef WANI_NATIVE_PE
++    case CTRL_BREAK_EVENT:
++        {
++            int number = ctrlType == CTRL_C_EVENT ? SIGINT : SIGBREAK;
++            if (sighandlers[number])
++            {
++                if (sighandlers[number] != SIG_IGN) sighandlers[number](number);
++                ret = TRUE;
++            }
++        }
++#else
+         if (sighandlers[SIGINT])
+         {
+             if (sighandlers[SIGINT] != SIG_IGN)
+                 sighandlers[SIGINT](SIGINT);
+             ret = TRUE;
+         }
++#endif
+         break;
+     }
+     return ret;

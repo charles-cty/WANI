@@ -18,8 +18,8 @@ environment; the guest environment is a separate startup block.
 
 ## Shared state and backend responsibilities
 
-The SDK uses the same Wine/WANI process state and CRT algorithms on Wasm
-and native x64. Each backend supplies instruction execution, memory access,
+The backends share WANI NT services and broker policy. Wasm uses a static CRT;
+native x64 uses Wine CRT DLLs. Each backend supplies instruction execution, memory access,
 TLS storage and register-context transitions.
 
 | State | Owner | Backend responsibility |
@@ -27,7 +27,7 @@ TLS storage and register-context transitions.
 | Image identity, image queries and PEB loader entries | `guest/image.c` | Map each image and register it once |
 | Current directory | `guest/nt-namespace.c` | Use the directory buffer referenced by the process parameters |
 | Thread handles and cleanup | Guest handle and thread services | Retain execution records until the thread completes and its handles close |
-| CRT state | Shared Wine sources and guest hooks | Initialize TLS and deliver callbacks with the guest context active |
+| CRT state | Static Wine CRT on Wasm; Wine PE CRT DLLs on native x64 | Initialize TLS and deliver callbacks with the guest context active |
 | Process rights, inheritance, quotas and cancellation | Broker process registry | Prepare the image and select the worker |
 
 The native loader owns mapping and static TLS metadata. Public module records
@@ -42,17 +42,16 @@ entry return runs CRT exit callbacks with the guest TEB and static TLS active,
 then sends DLL process-detach notifications. The native TEB fields are listed
 in `src/common/native_teb.inc`; the guest build checks their offsets and sizes.
 
-`sdk/build-plan.py` selects the Wine, CRT, math and guest source units for all
-SDK builds. Backend entry and register-context units remain separate. Native
-export discovery uses compiled symbols, public declarations, the pinned Wine
-specifications and the shared PE policy. `native-capabilities.json` records
-available exports and exports with unresolved dependencies.
+`sdk/build-plan.py` selects the shared static SDK and NT adapter units.
+The native package builds complete Wine PE modules through Wine's own build
+system. The NT adapter links into the packaged `ntdll.dll`; the worker reads
+real exports and the packaged API-set schema. Wasm retains its static SDK
+and PE execution adapters.
 
-CMake rebuilds the native SDK when its inputs change. Its source identity
-covers guest code, ABI declarations, source lists, interface policy, Wine
-patches and build generators. Build-time and worker-startup checks require
-a matching SDK identity. See the [native SDK guide](native-sdk.md#build) for
-the build tools and the [process contract](broker-processes.md) for budgets.
+The native package source identity covers guest code, ABI declarations,
+source lists, Wine patches and build generators. CMake and worker startup
+require matching package and PAL identities. See the
+[native package guide](native-sdk.md#build) for the build steps.
 
 ## Internal guest ABI
 
@@ -164,8 +163,9 @@ Capacity zero queries the record size. An insufficient nonzero capacity
 preserves both outputs. The information record is written after the data.
 The worker checks startup limits and each destination range.
 
-Standard streams use ordinary I/O handles. `--stdin` permits inherited disk or
-pipe input; `--console-input` permits console input. Terminal operations use
+Standard streams use ordinary I/O handles and are inherited by default. Input
+can be a disk file, pipe or console. `--no-stdin`, `--no-stdout` and `--no-stderr`
+disable individual inherited streams. Terminal operations use
 these same IDs. `terminal_write` uses ANSI or UTF-16 text and counts bytes.
 `terminal_read` also accepts ANSI or UTF-16 console input records. Text byte
 lengths must match their character width; input record lengths must be multiples

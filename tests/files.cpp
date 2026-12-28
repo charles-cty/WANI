@@ -350,7 +350,7 @@ static void inheritance_tests(const fs::path& root)
     require(limited.inherit_from(parent, {output.value, hidden.value}).status == WANI_STATUS_TOO_MANY_OPENED_FILES &&
         limited.read(hidden.value, 0, &byte, 1).status == WANI_STATUS_INVALID_HANDLE,
         "Failed inheritance changed the child grant table");
-    wani::Files absent_input(mounts, 8, 8, false, false), redirected_input(mounts, 8, 8, true, false);
+    wani::Files absent_input(mounts, 8, 8, {false, true, true}), redirected_input(mounts, 8, 8);
     const auto low_file = absent_input.open(0, "I:/positions", WANI_OPEN_READ);
     require(!low_file.status && !redirected_input.inherit_from(absent_input, {low_file.value}).status,
         "Cannot inherit low-ID file across different startup stream grants");

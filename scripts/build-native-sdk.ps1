@@ -1,15 +1,21 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$WineDirectory,
-    [string]$LlvmDirectory
+    [Parameter(Mandatory)][string]$WineDirectory
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = 'Standard'
 $PSNativeCommandUseErrorActionPreference = $true
+Get-Command wsl.exe -ErrorAction Stop | Out-Null
 $source = Split-Path $PSScriptRoot -Parent
-if (!$LlvmDirectory) {
-    $LlvmDirectory = Split-Path (Get-Command llvm-link.exe -CommandType Application -ErrorAction Stop).Source -Parent
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$output = (Resolve-Path -LiteralPath $OutputDirectory).Path
+$wine = (Resolve-Path -LiteralPath $WineDirectory).Path
+function ConvertTo-WslPath([string]$Path) {
+    if ($Path -match '^\\\\wsl(?:\.localhost|\$)\\[^\\]+(\\.*)$') {
+        return $Matches[1].Replace('\', '/')
+    }
+    return (& wsl.exe --exec wslpath -a -u $Path).Trim()
 }
-& "$PSScriptRoot\prepare-wine.ps1" -WineDirectory $WineDirectory -OutputDirectory "$OutputDirectory\generated" -Win64
-& uv.exe run --no-project python "$source\sdk\embed-nls.py" "$WineDirectory\nls" "$OutputDirectory\generated\wani-nls-data.h"
-& uv.exe run --no-project python "$source\sdk\build-native.py" --output $OutputDirectory --llvm-bin $LlvmDirectory --wine $WineDirectory
+$script = ConvertTo-WslPath "$source\scripts\build-native-sdk-wsl.sh"
+& wsl.exe --exec bash $script (ConvertTo-WslPath $source) (ConvertTo-WslPath $output) (ConvertTo-WslPath $wine)

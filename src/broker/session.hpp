@@ -23,8 +23,7 @@ struct Limits {
     std::uint64_t host_memory_bytes = 8ull * 1024 * 1024 * 1024;
     std::uint64_t gas = 10000000000;
     std::uint64_t write_bytes = 64 * 1024 * 1024;
-    bool stdin_enabled = false;
-    bool console_input_enabled = false;
+    StandardStreams streams;
     std::filesystem::path translator;
     std::filesystem::path translation_model;
     std::filesystem::path translation_cache;

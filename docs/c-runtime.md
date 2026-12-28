@@ -1,7 +1,7 @@
 # Guest C runtime
 
-The SDK builds Wine's CRT C implementation for wasm32, wasm64 and native x64.
-All backends use the shared Win32 and NT guest adapters.
+The Wasm SDK builds Wine's CRT C implementation as a static library.
+Native x64 uses complete Wine PE CRT DLLs. Both paths use WANI NT services.
 `sdk/crt-sources.txt` selects the C translation units from the pinned Wine checkout. The build also compiles Wine's
 musl math dependencies and NT bitmap operations. It applies source patches to
 build-tree copies; the Wine submodule remains unchanged.
@@ -16,11 +16,10 @@ directly and does not link WASI libc or its system calls.
 Manual links export `__wasm_call_ctors`; SDK initialization calls it after CRT
 attachment. `compile-win32.ps1` sets this option.
 
-The native SDK builds the same source lists into `wani-win32.dll`. Export
-discovery uses compiled symbols, public declarations and pinned Wine export
-specifications. `native-capabilities.json` identifies available bindings and
-unresolved dependencies. Existing x64 PE imports resolve through built-in
-UCRT, MSVCRT and VCRuntime module images. See the
+The native package uses Wine's complete CRT module builds and real PE export
+tables. UCRT, MSVCRT and VCRuntime remain separate DLLs. WANI's NT adapter has
+private bootstrap CRT state. Wine's `.spec` files and linker own the module
+interfaces, including data exports and forwarding. See the
 [native SDK](native-sdk.md) and [native PE](native-pe.md) guides.
 
 ## Initialization and lifetime
@@ -33,8 +32,8 @@ that state. Custom entries use the same initialization path.
 The standard C entry runs exit callbacks, flushes streams and exits the process
 when main returns. Remaining guest threads terminate with that process.
 Wasm constructors run after CRT attachment and before the call to main.
-The native SDK startup runs application constructors before main. Native PE
-startup uses the application's entry point and static TLS callbacks.
+Native startup uses the application's entry point and static TLS callbacks.
+An application's CRT startup runs its constructors before main.
 `exit` also runs callbacks and flushes streams. `_exit` ends the process directly.
 Wine creates thread data lazily and preserves the SDK's LastError field.
 Returning from a guest thread or calling `ExitThread` sends backend DLL/TLS
@@ -50,8 +49,7 @@ creation and process-creation limits follow the underlying SDK interfaces.
 Memory, string, conversion, sorting, formatting, scanning, environment, locale,
 time, math, allocation and stream implementations come from the compiled Wine
 sources. Wasm application links report unresolved dependencies as link errors.
-Native export discovery publishes functions whose dependencies resolve and
-records unavailable functions in its capability report.
+Native module interfaces come from Wine's complete PE export tables.
 
 CRT allocation uses the existing guest process heap. Standard streams and file
 descriptors use the existing guest handles. File I/O retains mount, access,
@@ -63,14 +61,14 @@ conversion use a bounded broker text service. Its records contain fixed-width
 fields and counted data. The worker validates guest memory; the broker validates
 record lengths, alignment requirements and locale termination before calling
 Windows. Locale enumeration invokes application callbacks in the guest.
-The wasm64 worker remains NT-only. The native SDK DLL keeps host and guest
-CRT symbols separate and restores the host TEB before PAL calls.
+The wasm64 worker remains NT-only. The native PAL restores the host TEB before
+host runtime calls. Each Wine CRT DLL owns its guest CRT state.
 
 The C ABI follows the selected compiler data model with Windows interface
 types from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Wasm traps retain
 the engine's trap behavior. Native x64 C SEH uses function tables and the
 native register-context adapter; C++ unwinding remains unsupported. Explicit
-`signal` and `raise` use the Wine-derived C signal adapter in `guest/crt-signals.c`.
+`signal` and `raise` use `guest/crt-signals.c` on Wasm and Wine's CRT DLLs on native x64.
 Ctrl+C and Ctrl+Break enter through the guest console handler and dispatch
 SIGINT and SIGBREAK on independent guest threads. Disposition changes use
 atomic operations. Console delivery preserves the installed handler; explicit
@@ -81,7 +79,9 @@ same table base for Wasm modules.
 Wine's `except.c` is outside the shared source manifest. The guest signal
 adapter supplies per-thread exception state and termination handlers. Native
 C SEH uses `guest/native-exceptions.c` and the Windows execution adapter.
-Architecture-specific `setjmp`/`longjmp` implementations remain unavailable.
+Native x64 CRT `setjmp`/`longjmp` use the packaged Wine implementations.
+Frame-aware jumps use the native unwinder and run C SEH `finally` handlers.
+The Wasm SDKs do not provide `setjmp`/`longjmp`.
 Wine's numeric conversion and formatting retain Windows CRT precision.
 The adapter consumes and stores the compiler's `long double` representation for
 `%L` conversions, with Wine's double-precision conversion algorithms.
@@ -203,6 +203,6 @@ Unicode case mapping, invalid UTF-8 and malformed request records.
 
 Run the normal Windows build and CTest suites as described in
 [verification](verification.md). Both `scripts/build-sdk.sh` and the Windows SDK
-build require Zig on PATH for compiler-rt. Native builds use LLVM and the
-shared CRT source plan without the Wasm compiler-rt archive. The Windows SDK build accepts
+build require Zig on PATH for compiler-rt. Native builds use LLVM, MinGW-w64
+and Wine's module build system. The Windows Wasm SDK build accepts
 `-ZigExecutable` to select its executable.

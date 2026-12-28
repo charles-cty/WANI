@@ -106,16 +106,18 @@ int wmain(int argc, wchar_t** argv)
     if (native || native_pe) SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (!compile_only && !native && !native_pe && (argc < 3 || std::wstring_view(argv[1]) != L"run")) {
         std::cerr << "Usage: wani run <module.wasm|package-directory> [--mount GUEST HOST | --mount-ro GUEST HOST] [--cwd GUEST] [options] [-- arguments...]\n"
-            "       wani run-native <sdk-application.exe> [options] [-- arguments...]\n"
+            "       wani run-native <x64-application.exe> [options] [-- arguments...]\n"
             "       wani run-pe <x64-application.exe> [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
-            "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --stdin --console-input --env NAME=VALUE\n"
+            "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --env NAME=VALUE\n"
+            "         --no-stdin --no-stdout --no-stderr\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH\n"
             "         --translator PATH --translation-model PATH --translation-cache PATH --registry-hive PATH\n";
         return 2;
     }
     try {
         wani::Limits limits;
+        if (native || native_pe) limits.memory_bytes = 64 * 1024 * 1024;
         wani::Arguments arguments;
         std::vector<const wchar_t*> environment;
         append(arguments, argv[2]);
@@ -155,12 +157,16 @@ int wmain(int argc, wchar_t** argv)
                 limits.current_directory = wani::guest_path(encoded.data());
                 continue;
             }
-            if (name == L"--stdin") {
-                limits.stdin_enabled = true;
+            if (name == L"--no-stdin") {
+                limits.streams.input = false;
                 continue;
             }
-            if (name == L"--console-input") {
-                limits.console_input_enabled = true;
+            if (name == L"--no-stdout") {
+                limits.streams.output = false;
+                continue;
+            }
+            if (name == L"--no-stderr") {
+                limits.streams.error = false;
                 continue;
             }
             check(index < argc, "Missing option value");
@@ -189,9 +195,7 @@ int wmain(int argc, wchar_t** argv)
         auto module = std::filesystem::absolute(argv[2]);
         if (native) {
             check(std::filesystem::is_regular_file(module) && !_wcsicmp(module.extension().c_str(), L".exe"),
-                "run-native requires an SDK executable");
-            check(std::filesystem::is_regular_file(module.parent_path() / L"wani-win32.dll"),
-                "Place the SDK build of wani-win32.dll next to the executable");
+                "run-native requires an x64 PE executable");
         } else if (native_pe) {
             check(std::filesystem::is_regular_file(module), "run-pe requires an x64 PE executable");
         } else if (std::filesystem::is_directory(module)) module = package(module, limits);

@@ -34,6 +34,6 @@ try {
     [IO.File]::WriteAllBytes("$root\input.bin", $inputBytes)
     foreach ($width in @(32,64)) {
         "INHERIT-INPUT`t$width"
-        & "$build\win32\console-native.exe" --disk-input "$build\wani.exe" "$root\input.bin" run "$root\inherit$width.wasm" --stdin --mount 'C:\' $root --cwd 'C:\' --memory-mib 64 --gas 50000000000 --timeout-ms 30000 -- "C:\inherit$width.wasm" list stdin
+        & "$build\win32\console-native.exe" --disk-input "$build\wani.exe" "$root\input.bin" run "$root\inherit$width.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 64 --gas 50000000000 --timeout-ms 30000 -- "C:\inherit$width.wasm" list stdin
     }
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

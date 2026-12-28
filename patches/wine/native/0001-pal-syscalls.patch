@@ -1,0 +1,44 @@
+Subject: [PATCH] Reject calls without a WANI platform implementation
+
+The native runtime links strong WANI NT definitions with Wine's user-mode
+RTL code. Remaining NT entries return STATUS_NOT_IMPLEMENTED. They never
+issue host syscalls or enter Wine's Unix dispatcher. Win32u raises
+STATUS_NOT_IMPLEMENTED before any GUI platform call.
+
+--- a/dlls/ntdll/signal_x86_64.c
++++ b/dlls/ntdll/signal_x86_64.c
+@@ -42,6 +42,10 @@
+ /*******************************************************************
+  *         syscalls
+  */
++#ifdef WANI_NATIVE_PE
++#define SYSCALL_ENTRY(id,name,args) __ASM_GLOBAL_FUNC( name, "movl $0xc0000002,%eax; ret" )
++#else
+ #define SYSCALL_ENTRY(id,name,args) __ASM_SYSCALL_FUNC( id, name )
++#endif
+ ALL_SYSCALLS
+ #undef SYSCALL_ENTRY
+
+--- a/dlls/win32u/main.c
++++ b/dlls/win32u/main.c
+@@ -2572,7 +2572,9 @@
+ 
+ #else /*  __arm64ec__ */
+ 
+-#ifdef _WIN64
++#if defined(WANI_NATIVE_PE) && defined(__x86_64__)
++#define SYSCALL_ENTRY(id,name,args) __ASM_GLOBAL_FUNC( name, "movl $0xc0000002,%ecx; jmp " __ASM_NAME("RtlRaiseStatus") )
++#elif defined(_WIN64)
+ #define SYSCALL_ENTRY(id,name,args) __ASM_SYSCALL_FUNC( id, name )
+ #else
+ #define SYSCALL_ENTRY(id,name,args) __ASM_SYSCALL_FUNC( id, name, args )
+@@ -2596,6 +2598,9 @@
+     {
+     case DLL_PROCESS_ATTACH:
+         LdrDisableThreadCalloutsForDll( inst );
++#ifdef WANI_NATIVE_PE
++        break;  /* GUI services have no WANI platform implementation. */
++#endif
+         if (__wine_syscall_dispatcher) break;  /* already set through Wow64Transition */
+         LdrGetDllHandle( NULL, 0, &ntdll_name, &ntdll );
+         dispatcher_ptr = RtlFindExportedRoutineByName( ntdll, "__wine_syscall_dispatcher" );

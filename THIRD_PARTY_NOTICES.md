@@ -17,6 +17,15 @@ The guest library also compiles the complete `dlls/bcryptprimitives/main.c` tran
 The guest C runtime compiles Wine's UCRT C implementation from `dlls/msvcrt`
 and `dlls/ucrtbase`, and the NT bitmap implementation. These files retain their
 LGPL-2.1-or-later notices. The source manifest is `sdk/crt-sources.txt`.
+The native package builds complete Wine PE DLLs from the pinned revision,
+including their resources, CRT, NLS and RTL code. Their source files retain
+their individual notices. Wine's `libs/winecrt0/setjmp.c`, copyright 1999,
+2010 Alexandre Julliard, uses LGPL-2.1-or-later with its additional linking
+permission.
+The native ntdll module also links Wine's SymCrypt and zlib copies. Their
+notices are `third_party/wine/libs/symcrypt/LICENSE.txt` and
+`third_party/wine/libs/zlib/LICENSE`. The native package includes these notices
+in `licenses` with the Wine and musl notices.
 The math implementation also uses the pinned Wine `libs/musl` sources under
 their MIT and file-specific notices; see `third_party/wine/libs/musl/COPYRIGHT`.
 

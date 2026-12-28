@@ -43,8 +43,14 @@ static BOOL dispatch_console(DWORD event)
 
 static DWORD WINAPI console_event_thread(void* context)
 {
+#ifdef WANI_NATIVE_PE
+    DWORD (WINAPI* routine)(void*) = (void*)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CtrlRoutine");
+    if (!routine) ExitProcess(ERROR_PROC_NOT_FOUND);
+    return routine(context);
+#else
     if (!dispatch_console((DWORD)(uintptr_t)context)) ExitProcess((DWORD)STATUS_CONTROL_C_EXIT);
     return 0;
+#endif
 }
 
 static DWORD WINAPI console_dispatcher(void* context)
@@ -65,6 +71,16 @@ static DWORD WINAPI console_dispatcher(void* context)
     }
     return 0;
 }
+
+#ifdef WANI_NATIVE_PE
+NTSTATUS WINAPI wani_native_console_start(void)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_console();
+    if (console_closing) return STATUS_SHUTDOWN_IN_PROGRESS;
+    if (control_thread) return STATUS_SUCCESS;
+    return (NTSTATUS)wani_event_start((wani_thread_entry)(uintptr_t)console_dispatcher, &control_thread);
+}
+#endif
 
 BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE function, BOOL add)
 {

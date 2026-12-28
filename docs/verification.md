@@ -49,8 +49,9 @@ running thread handles, verifies that they still occupy execution slots,
 and checks quota recovery after completion. `native_pe` checks module and
 image queries, PEB current directory state, TLS/FLS cleanup, exit callbacks,
 C SEH filters and `finally`, and suspended native child startup.
-`sdk_architecture` checks source-plan parity, dependency closure and SDK
-identity changes. A Windows reference run supplies expected behavior; it
+`sdk_architecture` checks source-plan parity, real Wine PE package files and
+SDK identity changes. Native PE fixtures check data exports, multi-level
+forwarders and UCRT register save and restore. A Windows reference run supplies expected behavior; it
 counts separately from WANI native execution.
 
 ## Device controls, image queries and NT bindings

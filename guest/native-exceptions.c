@@ -2,6 +2,12 @@
 #include "wine-host.h"
 
 /* Native register contexts use the host unwinder with guest callbacks. */
+void WINAPI RtlRaiseException(EXCEPTION_RECORD* record)
+{
+    extern void wani_native_raise_record(EXCEPTION_RECORD*);
+    wani_native_raise_record(record);
+}
+
 void WINAPI RtlCaptureContext(CONTEXT* context)
 {
     extern void wani_native_capture_context(CONTEXT*);

@@ -1,0 +1,15 @@
+Subject: [PATCH] kernelbase: initialize the NT process creation record
+
+The WANI NT adapter validates the input size and initial state.
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -261,7 +261,7 @@
+                                    const struct _PROC_THREAD_ATTRIBUTE_LIST *attrs )
+ {
+     OBJECT_ATTRIBUTES process_attr, thread_attr;
+-    PS_CREATE_INFO create_info;
++    PS_CREATE_INFO create_info = { .Size = sizeof(create_info), .State = PsCreateInitialState };
+     ULONG_PTR buffer[offsetof( PS_ATTRIBUTE_LIST, Attributes[9] ) / sizeof(ULONG_PTR)];
+     PS_ATTRIBUTE_LIST *attr = (PS_ATTRIBUTE_LIST *)buffer;
+     UNICODE_STRING nameW;

@@ -1,0 +1,16 @@
+# WANI bootstrap ABI, appended to Wine's ntdll specification.
+@ cdecl wani_native_main(ptr)
+@ cdecl wani_thread_start(ptr ptr)
+@ cdecl wani_native_guest_teb()
+@ cdecl wani_native_api_set(ptr)
+@ cdecl wani_native_runtime_ready()
+@ cdecl wani_native_image_base(ptr ptr)
+@ cdecl wani_native_register_module(ptr long ptr)
+@ cdecl wani_finish_guest()
+@ cdecl wani_native_sdk_identity()
+@ stdcall wani_native_console_start()
+@ stdcall wani_native_CreateFileW(ptr long long ptr long long ptr) guest_CreateFileW
+@ stdcall wani_native_ReadFile(ptr ptr long ptr ptr) guest_ReadFile
+@ stdcall wani_native_CloseHandle(ptr) guest_CloseHandle
+@ stdcall wani_native_GetFileSizeEx(ptr ptr) guest_GetFileSizeEx
+@ stdcall wani_native_GetLastError() guest_GetLastError

@@ -11,6 +11,14 @@ static _Thread_local void* expansion[tls_expansion_slots];
 
 DWORD WINAPI TlsAlloc(void)
 {
+#ifdef WANI_NATIVE_PE
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int peb_lock = 0;
+    const DWORD index = RtlFindClearBitsAndSet(NtCurrentTeb()->Peb->TlsBitmap, 1, 1);
+    if (index != TLS_OUT_OF_INDEXES) NtCurrentTeb()->TlsSlots[index] = NULL;
+    else SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return index;
+#else
     wani_mutex_lock(&tls_lock);
     __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &tls_lock;
     for (DWORD index = 0; index < tls_slots; ++index) {
@@ -22,10 +30,22 @@ DWORD WINAPI TlsAlloc(void)
     }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return TLS_OUT_OF_INDEXES;
+#endif
 }
 
 BOOL WINAPI TlsFree(DWORD index)
 {
+#ifdef WANI_NATIVE_PE
+    RtlAcquirePebLock();
+    __attribute__((cleanup(wani_peb_unlock))) int peb_lock = 0;
+    if (index < 64 && RtlAreBitsSet(NtCurrentTeb()->Peb->TlsBitmap, index, 1)) {
+        RtlClearBits(NtCurrentTeb()->Peb->TlsBitmap, index, 1);
+        NtCurrentTeb()->TlsSlots[index] = NULL;
+        return TRUE;
+    }
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+#else
     if (index < tls_slots) {
         wani_mutex_lock(&tls_lock);
         __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &tls_lock;
@@ -37,6 +57,7 @@ BOOL WINAPI TlsFree(DWORD index)
     }
     SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
+#endif
 }
 
 static void** tls_slot(DWORD index, BOOL create)
@@ -67,9 +88,13 @@ void* WINAPI TlsGetValue(DWORD index)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    const uint64_t generation = __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE);
     SetLastError(ERROR_SUCCESS);
+#ifdef WANI_NATIVE_PE
+    return *tls_slot(index, FALSE);
+#else
+    const uint64_t generation = __atomic_load_n(&tls_generations[index], __ATOMIC_ACQUIRE);
     return thread_generations[index] == generation ? *tls_slot(index, FALSE) : NULL;
+#endif
 }
 
 DWORD WINAPI GetCurrentThreadId(void)
@@ -102,6 +127,10 @@ static void finish_thread(void)
     wani_runtime_detach();
     wani_thread_detach();
     RtlFreeThreadActivationContextStack();
+#ifdef WANI_NATIVE_PE
+    extern void* wani_native_thread_environment(uint32_t);
+    RtlFreeHeap(GetProcessHeap(), 0, wani_native_thread_environment(0));
+#endif
 }
 
 uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument)
@@ -143,23 +172,61 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE* result, ACCESS_MASK access, OBJECT_ATTR
 
     CLIENT_ID* client = NULL;
     SIZE_T* returned = NULL;
+    TEB** requested_teb = NULL;
+    SIZE_T* teb_returned = NULL;
     if (list && list->TotalLength != offsetof(PS_ATTRIBUTE_LIST, Attributes)) {
-        if (list->TotalLength != sizeof(*list)) return STATUS_INVALID_PARAMETER;
-        const PS_ATTRIBUTE* item = &list->Attributes[0];
-        if (item->Attribute != PS_ATTRIBUTE_CLIENT_ID) return STATUS_NOT_SUPPORTED;
-        if (item->Size != sizeof(*client)) return STATUS_INVALID_PARAMETER;
-        if (!item->ValuePtr) return STATUS_ACCESS_VIOLATION;
-        client = item->ValuePtr;
-        returned = item->ReturnLength;
+        const SIZE_T header = offsetof(PS_ATTRIBUTE_LIST, Attributes);
+        if (list->TotalLength < header || (list->TotalLength - header) % sizeof(PS_ATTRIBUTE)) return STATUS_INVALID_PARAMETER;
+        const SIZE_T count = (list->TotalLength - header) / sizeof(PS_ATTRIBUTE);
+        if (count > 2) return STATUS_NOT_SUPPORTED;
+        for (SIZE_T i = 0; i < count; ++i) {
+            const PS_ATTRIBUTE* item = &list->Attributes[i];
+            if (!item->ValuePtr) return STATUS_ACCESS_VIOLATION;
+            if (item->Attribute == PS_ATTRIBUTE_CLIENT_ID && !client) {
+                if (item->Size != sizeof(*client)) return STATUS_INVALID_PARAMETER;
+                client = item->ValuePtr;
+                returned = item->ReturnLength;
+            }
+#ifdef WANI_NATIVE_PE
+            else if (item->Attribute == PS_ATTRIBUTE_TEB_ADDRESS && !requested_teb) {
+                if (item->Size != sizeof(*requested_teb)) return STATUS_INVALID_PARAMETER;
+                requested_teb = item->ValuePtr;
+                teb_returned = item->ReturnLength;
+            }
+#endif
+            else return STATUS_NOT_SUPPORTED;
+        }
     }
 
     const NTSTATUS permission = wani_check_process_access(process, PROCESS_CREATE_THREAD);
     if (permission) return permission;
-    const ThreadCreate options = {(wani_thread_entry)(uintptr_t)entry, (uintptr_t)argument, !!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)};
+    TEB* new_teb = NULL;
+#ifdef WANI_NATIVE_PE
+    if (requested_teb) {
+        new_teb = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TEB) + sizeof(ACTIVATION_CONTEXT_STACK));
+        if (!new_teb) return STATUS_NO_MEMORY;
+        new_teb->ActivationContextStackPointer = (ACTIVATION_CONTEXT_STACK*)(new_teb + 1);
+        InitializeListHead(&new_teb->ActivationContextStackPointer->FrameListCache);
+    }
+#endif
+    const ThreadCreate options = {(wani_thread_entry)(uintptr_t)entry, (uintptr_t)argument,
+        requested_teb || !!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)};
     uint32_t thread;
     const NTSTATUS status = wani_create_object(WANI_OBJECT_THREAD, 0, access, 0,
         create_thread_object, &options, &thread, result);
-    if (status) return status;
+    if (status) { RtlFreeHeap(GetProcessHeap(), 0, new_teb); return status; }
+#ifdef WANI_NATIVE_PE
+    if (requested_teb) {
+        extern void wani_native_set_thread_environment(uint32_t, void*);
+        wani_native_set_thread_environment(thread, new_teb);
+        *requested_teb = new_teb;
+        if (teb_returned) *teb_returned = sizeof(*requested_teb);
+        if (!(flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED)) {
+            uint32_t previous;
+            wani_thread_resume(thread, &previous);
+        }
+    }
+#endif
     if (client) *client = (CLIENT_ID){NtCurrentTeb()->ClientId.UniqueProcess, ULongToHandle(thread)};
     if (returned) *returned = sizeof(*client);
     return STATUS_SUCCESS;

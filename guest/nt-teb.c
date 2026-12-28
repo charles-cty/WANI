@@ -16,26 +16,30 @@ PEB wani_nt_process_environment = {
 };
 TEB* WINAPI NtCurrentTeb(void)
 {
+    TEB* teb = &thread_environment;
 #ifdef WANI_NATIVE_PE
     extern void* wani_native_current_teb(void);
+    extern void* wani_native_thread_environment(uint32_t);
     TEB* native = wani_native_current_teb();
     if (native) return native;
+    native = wani_native_thread_environment(0);
+    if (native) teb = native;
 #endif
-    if (!thread_environment.ClientId.UniqueProcess) {
+    if (!teb->Tib.Self) {
         uint32_t id;
         if (wani_process_id(&id)) __builtin_trap();
-        thread_environment.ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
+        teb->ClientId.UniqueProcess = (HANDLE)(uintptr_t)id;
         if (wani_thread_id(&id)) __builtin_trap();
-        thread_environment.ClientId.UniqueThread = (HANDLE)(uintptr_t)id;
-        thread_environment.Peb = &wani_nt_process_environment;
-        thread_environment.Tib.Self = &thread_environment.Tib;
-        wani_runtime_stack(&thread_environment, tls_modules);
-        thread_environment.ThreadLocalStoragePointer = tls_modules;
-        thread_environment.ActivationContextStackPointer = &activation_stack;
-        thread_environment.StaticUnicodeString.Buffer = thread_environment.StaticUnicodeBuffer;
-        thread_environment.StaticUnicodeString.MaximumLength = sizeof(thread_environment.StaticUnicodeBuffer);
+        teb->ClientId.UniqueThread = (HANDLE)(uintptr_t)id;
+        teb->Peb = &wani_nt_process_environment;
+        teb->Tib.Self = &teb->Tib;
+        wani_runtime_stack(teb, tls_modules);
+        teb->ThreadLocalStoragePointer = tls_modules;
+        if (!teb->ActivationContextStackPointer) teb->ActivationContextStackPointer = &activation_stack;
+        teb->StaticUnicodeString.Buffer = teb->StaticUnicodeBuffer;
+        teb->StaticUnicodeString.MaximumLength = sizeof(teb->StaticUnicodeBuffer);
     }
-    return &thread_environment;
+    return teb;
 }
 _Static_assert(sizeof(WCHAR) == 2 && sizeof(LONG) == 4 && sizeof(SIZE_T) == sizeof(void*), "Guest Windows data model");
 _Static_assert(offsetof(TEB, ClientId) == 8 * sizeof(void*), "WINE process identifier layout");

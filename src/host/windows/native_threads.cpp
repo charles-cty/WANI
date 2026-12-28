@@ -8,13 +8,11 @@
 #include "native_context.hpp"
 #include "native_pe.hpp"
 
-extern "C" uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument);
 
-extern "C" unsigned long _tls_index;
+
 extern "C" void* wani_native_tls_base()
 {
-    auto modules = reinterpret_cast<void**>(__readgsqword(0x58));
-    return modules[_tls_index];
+    return wani::host::native::pe_tls_base();
 }
 
 namespace {
@@ -24,6 +22,7 @@ struct Thread {
     wani_thread_entry function;
     uintptr_t argument;
     bool closed;
+    void* environment = nullptr;
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
@@ -57,7 +56,7 @@ DWORD WINAPI start(void* context)
     uint32_t result;
     {
         const wani::host::native::GuestScope guest;
-        result = wani_thread_start(function, argument);
+        result = wani::host::native::pe_start_thread(function, argument);
     }
     wani::host::native::pe_thread_leave();
     return result;
@@ -207,3 +206,22 @@ extern "C" void wani_thread_exit(uint32_t code)
     ExitThread(code);
 }
 extern "C" uint32_t wani_process_exit_prepare() { return STATUS_NOT_SUPPORTED; }
+
+extern "C" void* wani_native_thread_environment(uint32_t id)
+{
+    const wani::host::native::HostScope host;
+    Guard guard;
+    if (!id) id = current_id;
+    if (id == 1) return primary.environment;
+    for (const auto& thread : threads)
+        if (thread.handle && thread.id == id) return thread.environment;
+    return nullptr;
+}
+extern "C" void wani_native_set_thread_environment(uint32_t id, void* environment)
+{
+    const wani::host::native::HostScope host;
+    Guard guard;
+    auto* thread = find(id);
+    if (!thread) __fastfail(7);
+    thread->environment = environment;
+}

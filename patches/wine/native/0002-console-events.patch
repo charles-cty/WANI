@@ -1,0 +1,62 @@
+Subject: [PATCH] kernelbase: connect console events to the WANI NT adapter
+
+Wine retains console handler ownership. The native NT adapter supplies
+the broker event source. Snapshot callbacks to allow registration changes
+during dispatch, and apply the ignore flag only to CTRL_C_EVENT.
+
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -544,6 +544,10 @@
+ {
+     DWORD_PTR event = (DWORD_PTR)arg;
+     struct ctrl_handler *handler;
++#ifdef WANI_NATIVE_PE
++    PHANDLER_ROUTINE *snapshot;
++    SIZE_T count = 0, index = 0;
++#endif
+ 
+     if (event == CTRL_C_EVENT)
+     {
+@@ -564,14 +568,25 @@
+         if (caught_by_dbg) return 0;
+     }
+ 
+-    if (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1) return 0;
++    if (event == CTRL_C_EVENT && (NtCurrentTeb()->Peb->ProcessParameters->ConsoleFlags & 1)) return 0;
+ 
+     RtlEnterCriticalSection( &console_section );
++#ifdef WANI_NATIVE_PE
++    /* A callback can change the handler list. Retain this event's order. */
++    for (handler = ctrl_handlers; handler; handler = handler->next) ++count;
++    snapshot = RtlAllocateHeap( GetProcessHeap(), 0, count * sizeof(*snapshot) );
++    if (!snapshot) RtlRaiseStatus( STATUS_NO_MEMORY );
++    for (handler = ctrl_handlers; handler; handler = handler->next) snapshot[index++] = handler->func;
++    RtlLeaveCriticalSection( &console_section );
++    for (index = 0; index < count; ++index) if (snapshot[index]( event )) break;
++    RtlFreeHeap( GetProcessHeap(), 0, snapshot );
++#else
+     for (handler = ctrl_handlers; handler; handler = handler->next)
+     {
+         if (handler->func( event )) break;
+     }
+     RtlLeaveCriticalSection( &console_section );
++#endif
+     return 1;
+ }
+ 
+@@ -1497,6 +1512,15 @@
+ 
+     TRACE( "(%p,%d)\n", func, add );
+ 
++#ifdef WANI_NATIVE_PE
++    /* The PAL event source enters Wine's CtrlRoutine on a guest thread. */
++    {
++        NTSTATUS (WINAPI *start)(void) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++                                                               "wani_native_console_start" );
++        if (!start) { SetLastError( ERROR_PROC_NOT_FOUND ); return FALSE; }
++        if (!set_ntstatus( start() )) return FALSE;
++    }
++#endif
+     RtlEnterCriticalSection( &console_section );
+ 
+     if (!func)

@@ -26,7 +26,7 @@ private:
     struct State;
     std::unique_ptr<State> state_;
 };
-enum class ExecutionBackend { wasm, native_sdk, native_pe };
+enum class ExecutionBackend { wasm, native_pe };
 struct CompiledGuest {
     std::uint32_t address_bits;
     std::vector<unsigned char> artifact;

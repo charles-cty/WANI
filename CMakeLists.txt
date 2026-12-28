@@ -66,29 +66,19 @@ if(WANI_NATIVE_SDK)
     find_program(WANI_NATIVE_PYTHON python REQUIRED)
     find_program(WANI_NATIVE_PWSH pwsh REQUIRED)
     set(WANI_NATIVE_WINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wine" CACHE PATH "Pinned Wine source for the native SDK")
-    file(GLOB_RECURSE WANI_NATIVE_INPUTS CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/guest/*" "${CMAKE_CURRENT_SOURCE_DIR}/src/common/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/sdk/*.py" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/*.txt"
-        "${CMAKE_CURRENT_SOURCE_DIR}/sdk/*.def" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/pe/*.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/sdk/pe/*.inc" "${CMAKE_CURRENT_SOURCE_DIR}/patches/wine/*.patch")
-    add_custom_command(OUTPUT "${WANI_NATIVE_SDK}/win32.obj" "${WANI_NATIVE_SDK}/wani-win32.def"
-        "${WANI_NATIVE_SDK}/native-bindings.inc" "${WANI_NATIVE_SDK}/native-abi.h" "${WANI_NATIVE_SDK}/native-identity.txt"
-        COMMAND "${WANI_NATIVE_PWSH}" -File "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-native-sdk.ps1"
-            -OutputDirectory "${WANI_NATIVE_SDK}" -WineDirectory "${WANI_NATIVE_WINE_DIR}"
-        DEPENDS ${WANI_NATIVE_INPUTS} src/worker/services.inc sdk/pe/policy.json
-            scripts/build-native-sdk.ps1 scripts/build-native-sdk.sh scripts/prepare-wine.ps1
-            scripts/prepare-wine.sh sdk/native-identity.py VERBATIM)
-    add_custom_target(wani_native_sdk_build DEPENDS "${WANI_NATIVE_SDK}/win32.obj" "${WANI_NATIVE_SDK}/native-abi.h")
+    if(NOT EXISTS "${WANI_NATIVE_SDK}/wine/ntdll.dll" OR NOT EXISTS "${WANI_NATIVE_SDK}/native-pal.def")
+        message(FATAL_ERROR "Build the Wine PE runtime with scripts/build-native-sdk.sh before configuring WANI")
+    endif()
     add_custom_target(wani_native_sdk_identity
         COMMAND "${WANI_NATIVE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/native-identity.py"
-            --source "${CMAKE_CURRENT_SOURCE_DIR}" --sdk "${WANI_NATIVE_SDK}"
-        DEPENDS wani_native_sdk_build VERBATIM)
+            --source "${CMAKE_CURRENT_SOURCE_DIR}" --sdk "${WANI_NATIVE_SDK}" VERBATIM)
     add_library(wani-win32 SHARED "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib" ${WANI_WORKER_SOURCES} src/worker/native.cpp
         src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/native_threads.cpp
         src/host/windows/native_context.cpp src/host/windows/native_pe.cpp
         src/host/windows/vm.cpp src/host/windows/memory_access.cpp
-        "${WANI_NATIVE_SDK}/win32.obj" "${WANI_NATIVE_SDK}/wani-win32.def")
+        "${WANI_NATIVE_SDK}/native-pal.def")
     add_dependencies(wani-win32 wani_native_sdk_identity)
+    set_target_properties(wani-win32 PROPERTIES OUTPUT_NAME wani-pal)
     target_include_directories(wani-win32 PRIVATE src "${WANI_NATIVE_SDK}")
     target_compile_definitions(wani-win32 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME
         "WANI_NOINLINE=__declspec(noinline)")
@@ -99,7 +89,10 @@ if(WANI_NATIVE_SDK)
     # A private LPAC DLL must load without activation context probes outside its grant.
     target_link_options(wani-win32 PRIVATE /MANIFEST:NO)
     add_custom_command(TARGET wani-win32 POST_BUILD
-        COMMAND icacls.exe "$<TARGET_FILE:wani-win32>" /grant "*S-1-15-2-2:(RX)" VERBATIM)
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${WANI_NATIVE_SDK}/wine" "${CMAKE_CURRENT_BINARY_DIR}/wine"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${WANI_NATIVE_SDK}/licenses" "${CMAKE_CURRENT_BINARY_DIR}/licenses"
+        COMMAND icacls.exe "$<TARGET_FILE:wani-win32>" /grant "*S-1-15-2-2:(RX)"
+        COMMAND icacls.exe "${CMAKE_CURRENT_BINARY_DIR}/wine" /grant "*S-1-15-2-2:(OI)(CI)(RX)" /T VERBATIM)
 
     add_subdirectory(sdk/native)
 endif()
@@ -309,6 +302,11 @@ if(WASI_SDK_DIR)
         add_executable(console-native tests/console.cpp)
         target_include_directories(console-native PRIVATE src)
         target_compile_options(console-native PRIVATE /EHsc)
+        if(WANI_NATIVE_SDK)
+            add_test(NAME native_pe_console COMMAND console-native --shell
+                "$<TARGET_FILE:wani>" "$ENV{ComSpec}")
+            set_tests_properties(native_pe_console PROPERTIES TIMEOUT 15)
+        endif()
         add_executable(file-operations-native tests/file-operations.c)
         target_link_libraries(file-operations-native PRIVATE mincore ntdll)
         add_executable(nt-files-native tests/nt-files.c)
@@ -405,6 +403,9 @@ if(WASI_SDK_DIR)
         add_test(NAME streams COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/streams.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
         set_tests_properties(streams PROPERTIES TIMEOUT 50)
+        add_test(NAME standard_streams COMMAND "${PWSH_EXECUTABLE}" -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/standard-streams.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(standard_streams PROPERTIES TIMEOUT 180)
         add_test(NAME guest_sdk COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")

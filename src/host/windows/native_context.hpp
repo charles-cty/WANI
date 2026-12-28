@@ -3,8 +3,7 @@
 #include <cstdint>
 
 namespace wani::host::native {
-// Only the PE execution target changes the active TEB view. SDK-linked programs
-// retain their existing thread contract.
+// Guest PE execution uses the guest TEB view. PAL services use the host view.
 class HostScope {
 public:
     HostScope();

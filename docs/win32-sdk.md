@@ -245,7 +245,7 @@ A zero section size uses the file's current length. A
 nonzero section size selects a prefix within the file. The section and its
 views can outlive the guest file handle.
 
-A disk stdin handle granted by `--stdin` supports these read-only and
+An inherited disk stdin handle supports these read-only and
 copy-on-write mapping modes.
 
 For shared writable file views, open the file with both read and write access

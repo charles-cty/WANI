@@ -4,6 +4,7 @@
 #include <wincon.h>
 #include <winternl.h>
 #include <conio.h>
+#include <string.h>
 static unsigned char block[65536];
 
 static int check_disk_input(HANDLE input)
@@ -61,6 +62,41 @@ int main(int argc, char** argv)
     HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD count = 0;
+    if (!strcmp(argv[1], "null-input")) {
+        const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+        if (!input || GetFileType(input) != FILE_TYPE_CHAR) return 174;
+        if (!ReadFile(input, block, sizeof(block), &count, NULL) || count) return 175;
+        return 0;
+    }
+    if (!strncmp(argv[1], "standard-", 9)) {
+        const unsigned disabled = (unsigned)(argv[1][9] - '0');
+        if (disabled > 7 || argv[1][10]) return 166;
+        const HANDLE handles[] = {GetStdHandle(STD_INPUT_HANDLE), output, error};
+        STARTUPINFOW startup;
+        GetStartupInfoW(&startup);
+        if (!(startup.dwFlags & STARTF_USESTDHANDLES) || startup.hStdInput != handles[0] ||
+            startup.hStdOutput != output || startup.hStdError != error) return 167;
+        for (unsigned slot = 0; slot < 3; ++slot) {
+            if (disabled & (1u << slot)) {
+                if (handles[slot] != NULL || GetFileType(handles[slot]) != FILE_TYPE_UNKNOWN ||
+                    GetLastError() != ERROR_INVALID_HANDLE) return 168;
+                const BOOL success = slot ? WriteFile(handles[slot], "X", 1, &count, NULL) :
+                    ReadFile(handles[slot], block, 1, &count, NULL);
+                if (success || GetLastError() != ERROR_INVALID_HANDLE) return 169;
+            } else {
+                if (!handles[slot] || GetFileType(handles[slot]) != FILE_TYPE_PIPE) return 170;
+                if (!slot) {
+                    if (!ReadFile(handles[slot], block, sizeof(block), &count, NULL) || count != 2 ||
+                        memcmp(block, "in", 2)) return 171;
+                    if (!ReadFile(handles[slot], block, sizeof(block), &count, NULL) || count) return 172;
+                } else {
+                    const char* text = slot == 1 ? "out" : "err";
+                    if (!WriteFile(handles[slot], text, 3, &count, NULL) || count != 3) return 173;
+                }
+            }
+        }
+        return 0;
+    }
     if (argv[1][0] == 'f') return check_disk_input(GetStdHandle(STD_INPUT_HANDLE));
     if (argv[1][0] == 't') {
         if (GetStdHandle(STD_INPUT_HANDLE) || GetConsoleCP() || GetLastError() != ERROR_INVALID_HANDLE) return 57;

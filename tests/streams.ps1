@@ -11,8 +11,7 @@ try {
         $start.RedirectStandardError = $true
         $start.RedirectStandardInput = $mode -in @('input', 'wait-input', 'ungranted')
         foreach ($argument in @('run', "$BuildDirectory\win32\streams.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')) { $start.ArgumentList.Add($argument) }
-        if ($mode -in @('input', 'wait-input')) { $start.ArgumentList.Add('--stdin') }
-        if ($mode -eq 'ungranted') { $start.ArgumentList.Add('--console-input') }
+        if ($mode -eq 'ungranted') { $start.ArgumentList.Add('--no-stdin') }
         $timeout = switch ($mode) {
             'blocked' { '100' }
             'wait-input' { '1000' }
@@ -58,10 +57,10 @@ try {
     foreach ($width in 32, 64) {
         $guest = "$BuildDirectory\win$width\streams.wasm"
         $arguments = @('--disk-input', "$BuildDirectory\wani.exe", $disk, 'run', $guest, '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')
-        & $launcher @arguments --stdin -- file
+        & $launcher @arguments -- file
         if ($LASTEXITCODE) { throw "wasm$width disk input check failed: $LASTEXITCODE" }
-        & $launcher @arguments -- ungranted
-        if ($LASTEXITCODE) { throw "wasm$width received disk input without a grant: $LASTEXITCODE" }
+        & $launcher @arguments --no-stdin -- ungranted
+        if ($LASTEXITCODE) { throw "wasm$width received disabled disk input: $LASTEXITCODE" }
     }
     foreach ($width in 32, 64) {
         $consoleArguments = @("$BuildDirectory\wani.exe", "$BuildDirectory\win$width\streams.wasm", "$root\input", "$root\output")

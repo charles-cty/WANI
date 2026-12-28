@@ -213,6 +213,13 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
     if (!io) return STATUS_ACCESS_VIOLATION;
     io->Information = 0;
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    if ((code >> 16) == FILE_DEVICE_CONSOLE && wani_nt_find_stream(handle)) {
+        extern NTSTATUS wani_nt_console_ioctl(HANDLE, ULONG, const void*, ULONG, void*, ULONG, ULONG_PTR*);
+        if (event || apc || context) return io->Status = STATUS_NOT_SUPPORTED;
+        RtlLeaveCriticalSection(lock);
+        lock = NULL;
+        return io->Status = wani_nt_console_ioctl(handle, code, input, input_length, output, output_length, &io->Information);
+    }
     const unsigned slot = wani_nt_find_handle(handle);
     if (slot == ARRAYSIZE(wani_nt_handles))
         return io->Status = wani_nt_find_stream(handle) ? STATUS_INVALID_DEVICE_REQUEST : STATUS_INVALID_HANDLE;

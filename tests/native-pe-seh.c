@@ -22,5 +22,12 @@ int pe_start(void)
         ++handled;
         if ((DWORD)__readgsqword(0x48) != GetCurrentThreadId()) return 84;
     }
+    HMODULE gui = LoadLibraryW(L"win32u.dll");
+    SHORT (WINAPI* key_state)(int) = gui ? (void*)GetProcAddress(gui, "NtUserGetKeyState") : NULL;
+    if (!key_state) return 85;
+    __try { key_state(0); return 86; }
+    __except(GetExceptionCode() == (DWORD)0xc0000002 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        if ((DWORD)__readgsqword(0x48) != GetCurrentThreadId()) return 87;
+    }
     return handled == 3 ? 0 : 83;
 }

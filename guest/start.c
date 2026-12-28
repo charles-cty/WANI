@@ -23,6 +23,10 @@ DWORD WINAPI GetCurrentProcessId(void)
 
 void WINAPI RtlExitUserProcess(ULONG status)
 {
+#ifdef WANI_NATIVE_PE
+    extern void wani_native_shutdown_process(void);
+    wani_native_shutdown_process();
+#endif
     wani_process_exit(status);
 }
 

@@ -36,9 +36,14 @@ static NTSTATUS map_nls(const BYTE* data, SIZE_T bytes, void** address, SIZE_T* 
 
 NTSTATUS WINAPI NtGetNlsSectionPtr(ULONG type, ULONG id, void* context, void** address, SIZE_T* size)
 {
-    enum { code_page = 11, normalization = 12, case_mapping = 14 };
+    enum { sort_keys = 9, upcase = 10, code_page = 11, normalization = 12, case_mapping = 14 };
     if (context) return STATUS_INVALID_PARAMETER_3;
     switch (type) {
+#ifdef WANI_NATIVE_PE
+    case sort_keys:
+        return map_nls(sortdefault_data, sizeof(sortdefault_data), address, size);
+#endif
+    case upcase:
     case case_mapping:
         return map_nls(l_intl_data, sizeof(l_intl_data), address, size);
     case code_page:
@@ -46,6 +51,7 @@ NTSTATUS WINAPI NtGetNlsSectionPtr(ULONG type, ULONG id, void* context, void** a
         case WANI_ANSI_CODE_PAGE: return map_nls(c_1252_data, sizeof(c_1252_data), address, size);
         case WANI_OEM_CODE_PAGE: return map_nls(c_437_data, sizeof(c_437_data), address, size);
         case 936: return map_nls(c_936_data, sizeof(c_936_data), address, size);
+        case 20127: return map_nls(c_20127_data, sizeof(c_20127_data), address, size);
         default: return STATUS_OBJECT_NAME_NOT_FOUND;
         }
     case normalization:
@@ -82,6 +88,10 @@ NTSTATUS WINAPI NtQueryInstallUILanguage(LANGID* language)
     if (!language) return STATUS_ACCESS_VIOLATION;
     *language = LANGIDFROMLCID(WANI_DEFAULT_LOCALE);
     return STATUS_SUCCESS;
+}
+NTSTATUS WINAPI NtQueryDefaultUILanguage(LANGID* language)
+{
+    return NtQueryInstallUILanguage(language);
 }
 
 NTSTATUS WINAPI NtIsUILanguageComitted(void)

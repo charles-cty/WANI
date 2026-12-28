@@ -1,0 +1,5 @@
+LIBRARY ucrtbase.dll
+EXPORTS
+__intrinsic_setjmp
+__intrinsic_setjmpex
+longjmp

@@ -122,11 +122,12 @@ static int check_startup_info(void)
     GetStartupInfoA(&narrow);
     if (wide.cb != sizeof(wide) || narrow.cb != sizeof(narrow) ||
         !(wide.dwFlags & STARTF_USESTDHANDLES) || narrow.dwFlags != wide.dwFlags) return 28;
-    if (wide.hStdOutput != GetStdHandle(STD_OUTPUT_HANDLE) || wide.hStdError != GetStdHandle(STD_ERROR_HANDLE) ||
+    if (wide.hStdInput != GetStdHandle(STD_INPUT_HANDLE) ||
+        wide.hStdOutput != GetStdHandle(STD_OUTPUT_HANDLE) || wide.hStdError != GetStdHandle(STD_ERROR_HANDLE) ||
         narrow.hStdInput != wide.hStdInput || narrow.hStdOutput != wide.hStdOutput ||
         narrow.hStdError != wide.hStdError) return 29;
 #ifdef __wasm__
-    if (wide.hStdInput || wide.lpDesktop || wide.lpTitle || narrow.lpDesktop || narrow.lpTitle) return 30;
+    if (wide.lpDesktop || wide.lpTitle || narrow.lpDesktop || narrow.lpTitle) return 30;
 #endif
     return 0;
 }

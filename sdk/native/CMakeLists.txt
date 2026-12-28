@@ -1,13 +1,12 @@
-# Keep the host import libraries out of application links.
+# Applications are ordinary PE images; the worker binds their imports to Wine.
 set(CMAKE_C_STANDARD_LIBRARIES "")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 function(wani_native_application target source)
-    add_executable(${target} "${PROJECT_SOURCE_DIR}/${source}" start.c)
-    set_target_properties(${target} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-    target_compile_options(${target} PRIVATE /O2 /GS- /Zl /utf-8)
-    target_link_libraries(${target} PRIVATE wani-win32 "${PROJECT_BINARY_DIR}/ntdll_crt.lib")
-    target_link_options(${target} PRIVATE /NODEFAULTLIB /ENTRY:wani_start /SUBSYSTEM:CONSOLE
-        /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
+    add_executable(${target} "${PROJECT_SOURCE_DIR}/${source}")
+    set_target_properties(${target} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+    target_compile_options(${target} PRIVATE /O2 /GS- /utf-8)
+    target_link_libraries(${target} PRIVATE mincore ntdll shlwapi)
+    target_link_options(${target} PRIVATE /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 endfunction()
 
 wani_native_application(uppercase-wani examples/win32/uppercase.c)
@@ -17,11 +16,8 @@ target_compile_options(wani-worker-pe PRIVATE /GS- /Zl)
 target_link_options(wani-worker-pe PRIVATE /NODEFAULTLIB /ENTRY:wani_pe_start /MANIFEST:NO
     /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 if(BUILD_TESTING)
-    find_program(WANI_NATIVE_LLVM_LINK llvm-link REQUIRED)
-    get_filename_component(WANI_NATIVE_LLVM_DIRECTORY "${WANI_NATIVE_LLVM_LINK}" DIRECTORY)
     add_test(NAME sdk_architecture COMMAND "${WANI_NATIVE_PYTHON}"
-        "${PROJECT_SOURCE_DIR}/tests/sdk-architecture.py" --generated "${WANI_NATIVE_SDK}/generated"
-        --clang "${WANI_NATIVE_LLVM_DIRECTORY}/clang.exe" --disassembler "${WANI_NATIVE_LLVM_DIRECTORY}/llvm-dis.exe")
+        "${PROJECT_SOURCE_DIR}/tests/sdk-architecture.py" --generated "${WANI_NATIVE_SDK}/generated")
     add_test(NAME native_crt COMMAND "${WANI_NATIVE_PWSH}" -File "${PROJECT_SOURCE_DIR}/tests/crt.ps1"
         -BuildDirectory "${PROJECT_BINARY_DIR}" -Backends "wani-native,wani-native-pe")
     set_tests_properties(native_crt PROPERTIES TIMEOUT 180)
@@ -62,8 +58,27 @@ if(BUILD_TESTING)
     target_compile_options(native-pe-seh PRIVATE /GS- /Zl)
     target_link_options(native-pe-seh PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
     target_link_libraries(native-pe-seh PRIVATE mincore "${PROJECT_BINARY_DIR}/ntdll_crt.lib")
+    add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/native-pe-setjmp.lib"
+        COMMAND lib.exe /nologo /machine:x64 "/def:${PROJECT_SOURCE_DIR}/tests/native-pe-setjmp.def"
+            "/out:${PROJECT_BINARY_DIR}/native-pe-setjmp.lib"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tests/native-pe-setjmp.def" VERBATIM)
+    add_executable(native-pe-setjmp "${PROJECT_SOURCE_DIR}/tests/native-pe-setjmp.c"
+        "${PROJECT_BINARY_DIR}/native-pe-setjmp.lib")
+    target_compile_options(native-pe-setjmp PRIVATE /O2 /GS- /Zl)
+    target_link_options(native-pe-setjmp PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
+    target_link_libraries(native-pe-setjmp PRIVATE mincore "${PROJECT_BINARY_DIR}/ntdll_crt.lib"
+        "${PROJECT_BINARY_DIR}/native-pe-setjmp.lib")
+    add_executable(native-pe-runtime "${PROJECT_SOURCE_DIR}/tests/native-pe-runtime.c")
+    target_compile_options(native-pe-runtime PRIVATE /O2 /GS- /Zl /wd4055 /wd4054)
+    target_link_options(native-pe-runtime PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
+    target_link_libraries(native-pe-runtime PRIVATE mincore)
     add_executable(native-pe-missing "${PROJECT_SOURCE_DIR}/tests/native-pe-missing.c")
     target_compile_options(native-pe-missing PRIVATE /GS- /Zl)
     target_link_options(native-pe-missing PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
-    target_link_libraries(native-pe-missing PRIVATE user32)
+    add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/native-pe-missing.lib"
+        COMMAND lib.exe /nologo /machine:x64 "/def:${PROJECT_SOURCE_DIR}/tests/native-pe-missing.def"
+            "/out:${PROJECT_BINARY_DIR}/native-pe-missing.lib"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tests/native-pe-missing.def" VERBATIM)
+    target_sources(native-pe-missing PRIVATE "${PROJECT_BINARY_DIR}/native-pe-missing.lib")
+    target_link_libraries(native-pe-missing PRIVATE "${PROJECT_BINARY_DIR}/native-pe-missing.lib")
 endif()

@@ -86,9 +86,9 @@ FileResult query_path(const host::File& directory, std::string_view path, std::u
 }
 }
 
-Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t write_budget, bool redirected, bool console,
+Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t write_budget, StandardStreams streams,
     std::shared_ptr<host::Cancellation> cancellation)
-    : shared_(std::make_shared<SharedState>(max_handles)), cancellation_(std::move(cancellation)), mounts_(std::move(mounts)), max_handles_(max_handles), redirected_(redirected), console_(console), stream_budget_(write_budget),
+    : shared_(std::make_shared<SharedState>(max_handles)), cancellation_(std::move(cancellation)), mounts_(std::move(mounts)), max_handles_(max_handles), stream_budget_(write_budget),
       write_budget_(write_budget), max_file_bytes_(write_budget)
 {
     if (!max_handles) throw std::invalid_argument("Handle limit must be positive");
@@ -113,20 +113,21 @@ Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t
             throw std::invalid_argument("A mount point must name an existing directory in its parent mount");
         mounted_[index].anchor = std::move(anchor);
     }
-    auto inherit = [&](int stream) {
-        const auto kind = stream ? host::stream_kind(stream) : host::stdin_kind(redirected_, console_);
+    auto inherit = [&](int stream, bool enabled) {
+        if (!enabled) return 0u;
+        const auto kind = host::stream_kind(stream);
         if (kind.status) return 0u;
         auto object = std::make_shared<OpenFile>(shared_);
         object->stream = stream;
         if (!stream && kind.value == WANI_STREAM_DISK &&
-            host::stdin_file_position(redirected_, &object->position).status)
+            host::stdin_file_position(&object->position).status)
             throw std::runtime_error("Cannot read inherited input position");
         const auto id = next_id_++;
         files_.emplace(id, File{std::move(object), 0, stream ? WANI_CREATE_NEW : WANI_OPEN_READ, false});
         ++inherited_count_;
         return id;
     };
-    standard_ = {inherit(0), inherit(1), inherit(2)};
+    standard_ = {inherit(0, streams.input), inherit(1, streams.output), inherit(2, streams.error)};
 }
 
 Files::~Files()
@@ -186,15 +187,15 @@ FileResult Files::io_read(std::uint32_t id, std::uint32_t mode, std::uint64_t of
     auto& opened = *found->second.opened;
     if (opened.stream >= 0) {
         if (opened.stream != 0) return {WANI_STATUS_ACCESS_DENIED};
-        if (const auto kind = host::stdin_kind(redirected_, console_); !kind.status && kind.value == WANI_STREAM_DISK) {
+        if (const auto kind = host::stream_kind(0); !kind.status && kind.value == WANI_STREAM_DISK) {
             const auto position = mode == WANI_IO_SEQUENTIAL ? opened.position : offset;
-            const auto result = host::read_stdin_at(redirected_, position, buffer, length);
+            const auto result = host::read_stdin_at(position, buffer, length);
             if (!result.status && result.value && mode != WANI_IO_AT) opened.position = position + result.value;
             return result;
         }
         if (mode != WANI_IO_SEQUENTIAL) return {0xc0000010};
-        if (!length) return host::read_stdin(buffer, length, WANI_STREAM_BYTES, redirected_, console_);
-        if (!input_read_) input_read_ = std::make_unique<host::InputRead>(length, WANI_STREAM_BYTES, redirected_, console_);
+        if (!length) return host::read_stdin(buffer, length, WANI_STREAM_BYTES);
+        if (!input_read_) input_read_ = std::make_unique<host::InputRead>(length, WANI_STREAM_BYTES);
         const auto result = input_read_->poll(buffer, length, WANI_STREAM_BYTES);
         if (result.status != 0x103u && result.status != 0x80000011u) input_read_.reset();
         return result;
@@ -241,7 +242,7 @@ FileResult Files::seek(std::uint32_t id, std::uint64_t position)
     auto object_lock = lock_open(found->second.opened);
     if (position > INT64_MAX) return {WANI_STATUS_INVALID_PARAMETER};
     if (found->second.opened->stream >= 0) {
-        const auto kind = host::stdin_kind(redirected_, console_);
+        const auto kind = host::stream_kind(0);
         if (found->second.opened->stream != 0 || kind.status || kind.value != WANI_STREAM_DISK) return {0xc0000010};
     }
     found->second.opened->position = position;
@@ -263,8 +264,8 @@ FileResult Files::terminal_read(std::uint32_t id, std::uint32_t encoding, void* 
     if (found == files_.end()) return {WANI_STATUS_INVALID_HANDLE};
     auto object_lock = lock_open(found->second.opened);
     if (!encoding || found->second.opened->stream != 0) return {0xc0000010};
-    if (!length) return host::read_stdin(buffer, length, encoding, redirected_, console_);
-    if (!input_read_) input_read_ = std::make_unique<host::InputRead>(length, encoding, redirected_, console_);
+    if (!length) return host::read_stdin(buffer, length, encoding);
+    if (!input_read_) input_read_ = std::make_unique<host::InputRead>(length, encoding);
     const auto result = input_read_->poll(buffer, length, encoding);
     if (result.status != 0x103u && result.status != 0x80000011u) input_read_.reset();
     return result;
@@ -326,10 +327,10 @@ FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t ki
     }
     if (stream >= 0) {
         if (stream == 0 && domain == WANI_QUERY_FILE) {
-            if (kind == WANI_FILE_STANDARD) return host::stdin_file_standard(redirected_, buffer);
+            if (kind == WANI_FILE_STANDARD) return host::stdin_file_standard(buffer);
             if (kind == WANI_FILE_POSITION) {
                 auto object_lock = lock_open(found->second.opened);
-                const auto type = host::stdin_kind(redirected_, console_);
+                const auto type = host::stream_kind(0);
                 if (type.status || type.value != WANI_STREAM_DISK) return {0xc0000010};
                 std::memcpy(buffer, &found->second.opened->position, sizeof(std::uint64_t));
                 return {};
@@ -434,7 +435,7 @@ FileResult Files::section(std::uint32_t id, std::uint64_t requested, std::uint32
         !mounts_[entry.mount].writable)) return {WANI_STATUS_ACCESS_DENIED};
     if (entry.opened->stream >= 0) {
         if (entry.opened->stream != 0 || writable) return {WANI_STATUS_ACCESS_DENIED};
-        return host::stdin_read_only_section(redirected_, requested, available, section);
+        return host::stdin_read_only_section(requested, available, section);
     }
     const auto& file = entry.opened->file;
     wani_file_info info{};

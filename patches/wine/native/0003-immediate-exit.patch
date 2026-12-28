@@ -1,0 +1,29 @@
+Subject: [PATCH] msvcrt: terminate immediate exits without DLL detach
+
+The native _exit contract discards buffered output. Terminate through NT
+to avoid the CRT process-detach flush. Normal exit keeps DLL notifications.
+
+--- a/dlls/msvcrt/exit.c
++++ b/dlls/msvcrt/exit.c
+@@ -24,6 +24,9 @@
+ #include "msvcrt.h"
+ #include "mtdll.h"
+ #include "winuser.h"
++#ifdef WANI_NATIVE_PE
++#include "winternl.h"
++#endif
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
+@@ -187,7 +190,11 @@
+ void CDECL _exit(int exitcode)
+ {
+   TRACE("(%d)\n", exitcode);
++#ifdef WANI_NATIVE_PE
++  NtTerminateProcess( GetCurrentProcess(), exitcode );
++#else
+   ExitProcess(exitcode);
++#endif
+ }
+ 
+ /* Print out an error message with an option to debug */

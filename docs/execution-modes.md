@@ -1,8 +1,8 @@
 # Execution modes
 
-Use `run-native` for an x64 executable linked with the [native SDK](native-sdk.md).
-Use `run-pe` for an existing x64 PE image with the
-[native PE loader](native-pe.md). Both paths retain the LPAC process boundary.
+Use `run-native` or `run-pe` for an x64 executable with the
+[native runtime package](native-sdk.md) and [native PE loader](native-pe.md).
+Both paths retain the LPAC process boundary.
 The following two modes apply to `run`. The Wasm module's memory address width
 selects its execution mode. There is no mode override or fallback.
 
@@ -23,14 +23,13 @@ semantics to native addresses. See
 Both workers run in an LPAC with zero capabilities and use the same broker
 protocol and resource grants. The standard worker loads the Windows libraries
 required by upstream Wasmtime. The wasm64 worker imports only `ntdll.dll`.
-The native SDK DLL uses the host Windows runtime for execution services;
-guest calls remain bound to Wine/WANI implementations.
+The native PAL DLL uses the host Windows runtime for execution services.
+Guest API calls use the packaged Wine DLLs and WANI NT adapter.
 
 ## Native x64 execution
 
-`run-native` starts an SDK-linked EXE. `run-pe` maps an existing PE32+ x64
-image and resolves its imports through built-in Wine/WANI modules before
-application DLLs. Both paths use the shared CRT, NT services, process registry
+`run-native` and `run-pe` map a PE32+ x64 image through the PE worker.
+Imports resolve through packaged Wine PE DLLs before application DLLs. Both paths use Wine CRT DLLs, shared NT services, process registry
 and broker authority. Native instruction execution uses memory, handle,
 write, worker and deadline limits; Wasm fuel applies only to `run`.
 

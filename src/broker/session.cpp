@@ -41,7 +41,9 @@ int run(const std::filesystem::path& module,
     const Limits& config, const Arguments& arguments, const std::vector<char>& environment, bool native, bool native_pe)
 {
     host::RunMetrics metrics;
-    auto compiled = native || native_pe ? host::CompiledGuest{64, {}, true, native_pe ? host::ExecutionBackend::native_pe : host::ExecutionBackend::native_sdk} : prepare_module(module, config.aot, metrics, config.timeout_ms);
+    native_pe = native_pe || native;
+    auto compiled = native_pe ? host::CompiledGuest{64, {}, true, host::ExecutionBackend::native_pe} :
+        prepare_module(module, config.aot, metrics, config.timeout_ms);
     if (native_pe) {
         std::ifstream file(module, std::ios::binary | std::ios::ate);
         check(static_cast<bool>(file), "Cannot open native PE image");
@@ -61,7 +63,7 @@ int run(const std::filesystem::path& module,
     family.memory_bytes = family.process->resources.memory;
     family.handles = family.process->resources.handles;
     auto worker = std::make_shared<host::Worker>(config.timeout_ms, compiled.address_bits, family.process->cancellation,
-        family.processes->host_group(), native_pe ? std::filesystem::path{L"wani-worker-pe.exe"} : native ? module : std::filesystem::path{});
+        family.processes->host_group(), native_pe ? std::filesystem::path{L"wani-worker-pe.exe"} : std::filesystem::path{});
     family.processes->attach(family.process, worker);
     try {
         const auto code = run_prepared(compiled, family, arguments, environment, *worker, &metrics);
@@ -90,7 +92,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     const auto worker_start = std::chrono::steady_clock::now();
     if (!inherited_files) inherited_files = std::make_unique<Files>(config.mounts,
         (std::max)(1u, config.handles), config.write_bytes - config.processes->unused_write(config.process->id),
-        config.stdin_enabled, config.console_input_enabled, config.process->cancellation);
+        config.streams, config.process->cancellation);
     auto& files = *inherited_files;
     if (!inherited_objects) inherited_objects = std::make_unique<ObjectSession>(config.processes->objects(), config.process->id, config.handles);
     auto& objects = *inherited_objects;

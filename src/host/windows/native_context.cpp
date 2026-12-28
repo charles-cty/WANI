@@ -71,6 +71,11 @@ extern "C" void wani_native_raise_exception(DWORD code, DWORD flags, DWORD count
     const wani::host::native::HostScope host;
     RaiseException(code, flags, count, arguments);
 }
+extern "C" void wani_native_raise_record(EXCEPTION_RECORD* record)
+{
+    const wani::host::native::HostScope host;
+    RtlRaiseException(record);
+}
 extern "C" __declspec(noreturn) void wani_native_raise_status(LONG status)
 {
     wani_native_raise_exception(status, EXCEPTION_NONCONTINUABLE, 0, nullptr);
@@ -94,4 +99,10 @@ extern "C" void wani_native_unwind(void* frame, void* target, EXCEPTION_RECORD* 
 {
     const wani::host::native::HostScope host;
     RtlUnwindEx(frame, target, record, result, context, history);
+}
+extern "C" LONG NTAPI NtContinue(CONTEXT*, BOOLEAN);
+extern "C" LONG wani_native_continue(CONTEXT* context, BOOLEAN alertable)
+{
+    // Context restoration continues guest execution with the guest TEB active.
+    return NtContinue(context, alertable);
 }

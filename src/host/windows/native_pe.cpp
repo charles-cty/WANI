@@ -7,6 +7,8 @@
 #include <condition_variable>
 #include "native_context.hpp"
 #include "vm.hpp"
+#include "native-abi.h"
+#include <filesystem>
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
@@ -18,22 +20,17 @@
 #include <vector>
 
 extern "C" {
-struct NativeExport { const char* module; const char* name; unsigned ordinal; std::uintptr_t address; };
-struct NativeApiSet { const char* contract; const char* module; };
-extern const NativeExport wani_native_exports[];
-extern const NativeApiSet wani_native_api_sets[];
-extern const char* const wani_native_modules[];
 extern unsigned long _tls_index;
-void* wani_native_guest_teb();
-void guest_wani_finish_guest();
-BOOL wani_native_image_base(void*, const wchar_t*);
-ULONG wani_native_register_module(void*, ULONG, const wchar_t*);
+void* (*wani_native_guest_teb)();
+void (*guest_wani_finish_guest)();
+BOOL (*wani_native_image_base)(void*, const wchar_t*);
+ULONG (*wani_native_register_module)(void*, ULONG, const wchar_t*);
 __declspec(noreturn) void wani_control_failure(const unsigned char*, std::size_t);
-HANDLE guest_CreateFileW(const wchar_t*, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
-BOOL guest_ReadFile(HANDLE, void*, DWORD, DWORD*, OVERLAPPED*);
-BOOL guest_CloseHandle(HANDLE);
-BOOL guest_GetFileSizeEx(HANDLE, LARGE_INTEGER*);
-DWORD guest_GetLastError();
+HANDLE (WINAPI *guest_CreateFileW)(const wchar_t*, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+BOOL (WINAPI *guest_ReadFile)(HANDLE, void*, DWORD, DWORD*, OVERLAPPED*);
+BOOL (WINAPI *guest_CloseHandle)(HANDLE);
+BOOL (WINAPI *guest_GetFileSizeEx)(HANDLE, LARGE_INTEGER*);
+DWORD (WINAPI *guest_GetLastError)();
 }
 
 namespace wani::host::native {
@@ -42,6 +39,10 @@ bool enabled = false;
 GuestVm* memory;
 const unsigned char* input;
 std::size_t input_bytes;
+std::filesystem::path runtime_directory;
+std::vector<std::pair<std::wstring, std::string>> api_sets;
+std::uint32_t (*runtime_main)(int (*)(int, char**));
+void (*runtime_ready)();
 std::recursive_mutex loader_lock;
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error("Native PE: " + message); }
@@ -88,8 +89,9 @@ std::string canonical(std::string name)
     if (name.compare(0, 4, "api-") && name.compare(0, 4, "ext-")) return name;
     const auto suffix = name.rfind('-');
     const auto contract = name.substr(0, suffix);
-    for (const auto* item = wani_native_api_sets; item->contract; ++item)
-        if (contract == item->contract) return item->module;
+    const auto wide_contract = wide(contract);
+    for (const auto& item : api_sets)
+        if (wide_contract == item.first) return item.second;
     fail("Unknown API-set " + name);
 }
 
@@ -100,6 +102,7 @@ struct Module {
     DWORD size = 0, entry = 0;
     IMAGE_DATA_DIRECTORY directories[IMAGE_NUMBEROF_DIRECTORY_ENTRIES]{};
     bool builtin = false, dll = false, ready = false, initializing = false, initialized = false, failed = false;
+    bool thread_callouts = true;
     DWORD tls_index = MAXDWORD;
     std::vector<unsigned char> tls_data;
     std::size_t tls_zero = 0;
@@ -122,12 +125,15 @@ struct Module {
 std::vector<std::unique_ptr<Module>> modules;
 std::vector<Module*> initialized_modules;
 Module* application;
+Module* nt_runtime;
+std::uint32_t (*runtime_thread_start)(std::uintptr_t, std::uintptr_t);
 std::wstring application_directory;
 DWORD next_tls;
 unsigned active_threads = 1;
 bool exiting = false, pe_ready = false;
 std::condition_variable_any ready_condition;
 thread_local void** thread_tls;
+thread_local void** bootstrap_host_tls;
 thread_local std::vector<std::uintptr_t> tls_storage;
 
 void protect(Module& module, std::size_t rva, std::size_t bytes, ULONG protection)
@@ -149,107 +155,41 @@ Module* handle(std::uintptr_t value)
     for (auto& module : modules) if (reinterpret_cast<std::uintptr_t>(module->base) == value) return module.get();
     return nullptr;
 }
-Module* builtin(const std::string& name)
+// The PAL is already loaded by Windows. Every Wine module is a real PE file.
+Module* platform_module(const std::string& name)
 {
-    std::vector<const NativeExport*> exports;
-    for (auto* item = wani_native_exports; item->module; ++item)
-        if (name == item->module) exports.push_back(item);
-    bool known = !exports.empty();
-    for (const auto* item = wani_native_modules; *item; ++item) known = known || name == *item;
-    if (!known) return nullptr;
-    std::sort(exports.begin(), exports.end(), [](auto* a, auto* b) { return strcmp(a->name, b->name) < 0; });
+    if (name != "wani-pal.dll") return nullptr;
+    HMODULE image = nullptr;
+    check(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<const wchar_t*>(&select_pe_target), &image) != 0, "Cannot locate the PAL image");
     auto storage = std::make_unique<Module>();
     auto& module = *storage;
     module.name = name;
-    module.path = L"C:\\Windows\\System32\\" + wide(name);
-    check(exports.size() <= UINT16_MAX, "Too many Wine exports");
-    DWORD maximum = static_cast<DWORD>(exports.size());
-    std::size_t strings = name.size() + 1;
-    for (auto* item : exports) {
-        maximum = (std::max)(maximum, static_cast<DWORD>(item->ordinal));
-        strings += strlen(item->name) + 1;
-    }
-    check(maximum <= UINT16_MAX, "Wine export ordinal exceeds the PE limit");
-    const auto table_bytes = 4096 + sizeof(IMAGE_EXPORT_DIRECTORY) + maximum * sizeof(DWORD) +
-        exports.size() * (sizeof(DWORD) + sizeof(WORD)) + strings;
-    const DWORD code_base = static_cast<DWORD>((table_bytes + 4095) & ~std::size_t{4095});
-    const DWORD code_bytes = static_cast<DWORD>((exports.size() * 16 + 4095) & ~std::size_t{4095});
-    module.size = code_base + code_bytes;
-    std::uintptr_t address = 0;
-    check(memory->reserve(address, module.size, PAGE_READWRITE, true) >= 0, "Cannot allocate a Wine module image");
-    module.base = reinterpret_cast<unsigned char*>(address);
-    module.builtin = module.dll = module.ready = true;
-    auto* dos = module.at<IMAGE_DOS_HEADER>(0);
-    dos->e_magic = IMAGE_DOS_SIGNATURE;
-    dos->e_lfanew = 0x80;
-    auto* nt = module.at<IMAGE_NT_HEADERS64>(0x80);
-    nt->Signature = IMAGE_NT_SIGNATURE;
-    nt->FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
-    nt->FileHeader.Characteristics = IMAGE_FILE_DLL | IMAGE_FILE_EXECUTABLE_IMAGE;
-    nt->FileHeader.SizeOfOptionalHeader = sizeof(nt->OptionalHeader);
-    nt->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
-    nt->OptionalHeader.ImageBase = address;
-    nt->OptionalHeader.SizeOfImage = module.size;
-    nt->OptionalHeader.SizeOfHeaders = 4096;
-    nt->OptionalHeader.SectionAlignment = 4096;
-    nt->OptionalHeader.FileAlignment = 512;
-    nt->OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
-    auto* directory = module.at<IMAGE_EXPORT_DIRECTORY>(4096);
-    DWORD cursor = 4096 + sizeof(*directory);
-    directory->Base = 1;
-    std::vector<bool> reserved_ordinals(maximum);
-    for (auto* item : exports) if (item->ordinal) {
-        check(!reserved_ordinals[item->ordinal - 1], "Conflicting Wine export ordinal");
-        reserved_ordinals[item->ordinal - 1] = true;
-    }
-    directory->NumberOfFunctions = maximum;
-    directory->NumberOfNames = static_cast<DWORD>(exports.size());
-    directory->AddressOfFunctions = cursor;
-    auto* functions = module.at<DWORD>(cursor, maximum);
-    cursor += maximum * sizeof(DWORD);
-    directory->AddressOfNames = cursor;
-    auto* names = module.at<DWORD>(cursor, exports.size());
-    cursor += static_cast<DWORD>(exports.size() * sizeof(DWORD));
-    directory->AddressOfNameOrdinals = cursor;
-    auto* ordinals = module.at<WORD>(cursor, exports.size());
-    cursor += static_cast<DWORD>(exports.size() * sizeof(WORD));
-    directory->Name = cursor;
-    memcpy(module.at<char>(cursor, name.size() + 1), name.c_str(), name.size() + 1);
-    cursor += static_cast<DWORD>(name.size() + 1);
-    // Generated entry thunks retain the application's instruction bytes.
-    DWORD slot = 0;
-    for (unsigned i = 0; i < exports.size(); ++i) {
-        const auto* item = exports[i];
-        if (item->ordinal) slot = item->ordinal - 1;
-        else {
-            slot = 0;
-            while (slot < maximum && (functions[slot] || reserved_ordinals[slot])) ++slot;
-        }
-        check(slot < maximum && !functions[slot], "Conflicting Wine export ordinal");
-        const DWORD thunk = code_base + i * 16;
-        auto* code = module.at<unsigned char>(thunk, 16);
-        code[0] = 0xff; code[1] = 0x25; // jmp qword ptr [rip]
-        const auto target = item->address;
-        memcpy(code + 6, &target, sizeof(target));
-        functions[slot] = thunk;
-        names[i] = cursor;
-        ordinals[i] = static_cast<WORD>(slot);
-        const auto length = strlen(item->name) + 1;
-        check(cursor + length <= code_base, "Wine export table is too large");
-        memcpy(module.at<char>(cursor, length), item->name, length);
-        cursor += static_cast<DWORD>(length);
-    }
-    module.directories[IMAGE_DIRECTORY_ENTRY_EXPORT] = {4096, cursor - 4096};
-    nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT] = module.directories[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    protect(module, 0, code_base, PAGE_READONLY);
-    protect(module, code_base, code_bytes, PAGE_EXECUTE_READ);
-    FlushInstructionCache(GetCurrentProcess(), module.base, module.size);
-    auto* result = &module;
+    module.base = reinterpret_cast<unsigned char*>(image);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(module.base + dos->e_lfanew);
+    module.size = nt->OptionalHeader.SizeOfImage;
+    module.directories[IMAGE_DIRECTORY_ENTRY_EXPORT] = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    module.builtin = module.dll = module.ready = module.initialized = true;
+    auto* result = storage.get();
     modules.push_back(std::move(storage));
-    ULONG registered;
-    { const GuestScope guest; registered = wani_native_register_module(module.base, module.size, module.path.c_str()); }
-    check(registered == 0, "Cannot register a Wine module");
     return result;
+}
+
+std::vector<unsigned char> read_runtime(const std::filesystem::path& path)
+{
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(file != INVALID_HANDLE_VALUE, "Cannot open the packaged Wine DLL");
+    LARGE_INTEGER length{};
+    if (!GetFileSizeEx(file, &length) || length.QuadPart <= 0 || length.QuadPart > WANI_MAX_MEMORY_BYTES) {
+        CloseHandle(file); fail("Invalid packaged Wine DLL size");
+    }
+    std::vector<unsigned char> bytes(static_cast<std::size_t>(length.QuadPart));
+    DWORD actual = 0;
+    const BOOL read = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &actual, nullptr);
+    CloseHandle(file);
+    check(read && actual == bytes.size(), "Cannot read the packaged Wine DLL");
+    return bytes;
 }
 
 std::vector<unsigned char> read_file(const std::wstring& path)
@@ -347,7 +287,7 @@ void imports(Module& module, DWORD lookup, DWORD destination, Module& dependency
             symbol = text.c_str();
         }
         const auto address = resolve(dependency, symbol);
-        if (!address) fail("Missing Wine/WANI export " + dependency.name + "!" +
+        if (!address) fail("Missing PE export " + dependency.name + "!" +
             (text.empty() ? "#" + std::to_string(reinterpret_cast<std::uintptr_t>(symbol)) : text));
         *output = address;
     }
@@ -418,7 +358,7 @@ Module* map_image(const std::wstring& path, const unsigned char* data, std::size
         ~FailureGuard() { if (!module.ready) module.failed = true; }
     } failure{module};
     ULONG registered;
-    { const GuestScope guest; registered = wani_native_register_module(module.base, module.size, module.path.c_str()); }
+    { const GuestScope guest; registered = wani_native_register_module ? wani_native_register_module(module.base, module.size, module.path.c_str()) : 0; }
     check(registered == 0, "Cannot register a guest image");
     memcpy(module.base, data, optional.SizeOfHeaders);
     for (const auto& section : sections)
@@ -458,21 +398,8 @@ Module* map_image(const std::wstring& path, const unsigned char* data, std::size
         }
         check(terminated, "Unterminated import directory");
     }
-    directory = module.directories[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
-    if (directory.Size) {
-        struct Delay { DWORD flags, name, handle, iat, names, bound, unload, stamp; };
-        bool terminated = false;
-        for (std::size_t offset = 0; range(offset, sizeof(Delay), directory.Size); offset += sizeof(Delay)) {
-            const auto* item = module.at<Delay>(std::size_t{directory.VirtualAddress} + offset);
-            if (!item->name) { terminated = true; break; }
-            check(item->flags == 1, "Delay imports must use RVAs");
-            auto* dependency = load(wide(module.text(item->name)));
-            module.dependencies.push_back(dependency);
-            imports(module, item->names, item->iat, *dependency);
-            if (item->handle) *module.at<ULONGLONG>(item->handle) = reinterpret_cast<ULONGLONG>(dependency->base);
-        }
-        check(terminated, "Unterminated delay import directory");
-    }
+    // Keep delay IAT thunks intact. The module's delay helper resolves optional
+    // dependencies when the application first calls them.
     directory = module.directories[IMAGE_DIRECTORY_ENTRY_TLS];
     if (directory.Size) {
         check(directory.Size >= sizeof(IMAGE_TLS_DIRECTORY64), "Truncated TLS directory");
@@ -536,9 +463,15 @@ Module* load(const std::wstring& requested, bool main)
         check(!existing->failed, "A previous load of this image failed");
         return existing;
     }
-    // Built-in Wine/WANI modules have priority over application copies, including
-    // explicit System32 paths. The host loader never resolves a guest import.
-    if (!main) if (auto* module = builtin(name)) return module;
+    if (!main) {
+        if (auto* module = platform_module(name)) return module;
+        const auto packaged = runtime_directory / wide(name);
+        const DWORD attributes = GetFileAttributesW(packaged.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            auto bytes = read_runtime(packaged);
+            return map_image(L"C:\\Windows\\System32\\" + wide(name), bytes.data(), bytes.size(), false);
+        }
+    }
     const bool path = requested.find_first_of(L"/\\:") != requested.npos;
     const auto image = path ? requested : application_directory + wide(name);
     auto bytes = read_file(image);
@@ -570,21 +503,30 @@ void initialize(Module& module)
     if (module.dll && module.entry) {
         const auto entry = reinterpret_cast<BOOL (WINAPI*)(HINSTANCE, DWORD, void*)>(module.base + module.entry);
         BOOL initialized;
-        { const GuestScope guest; initialized = entry(reinterpret_cast<HINSTANCE>(module.base), DLL_PROCESS_ATTACH, nullptr); }
-        if (!initialized) { module.failed = true; fail("Guest DLL initialization failed"); }
+        DWORD error;
+        { const GuestScope guest; initialized = entry(reinterpret_cast<HINSTANCE>(module.base), DLL_PROCESS_ATTACH, nullptr); error = guest_GetLastError(); }
+        if (!initialized) { module.failed = true; fail("Guest DLL initialization failed: " + module.name + " (error " + std::to_string(error) + ")"); }
     }
     module.initialized = true;
     module.initializing = false;
     initialized_modules.push_back(&module);
 }
 
-extern "C" NTSTATUS NTAPI wani_native_ldr_load(wchar_t*, ULONG*, UNICODE_STRING* name, HMODULE* result)
+extern "C" NTSTATUS NTAPI wani_native_ldr_load(wchar_t* search, ULONG*, UNICODE_STRING* name, HMODULE* result)
 {
     const HostScope host;
     if (!name || !result || (name->Length & 1) || !name->Buffer) return static_cast<NTSTATUS>(0xc000000du);
     try {
         std::lock_guard<std::recursive_mutex> lock(loader_lock);
-        auto* module = load(std::wstring(name->Buffer, name->Length / sizeof(wchar_t)));
+        const auto flags = reinterpret_cast<std::uintptr_t>(search);
+        const auto requested = std::wstring(name->Buffer, name->Length / sizeof(wchar_t));
+        if ((flags & 1) && (flags & LOAD_LIBRARY_SEARCH_SYSTEM32) &&
+            !(flags & (LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                       LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) &&
+            requested.find_first_of(L"/\\:") == requested.npos && !find(canonical(module_name(requested))) &&
+            !std::filesystem::is_regular_file(runtime_directory / wide(canonical(module_name(requested)))))
+            return static_cast<NTSTATUS>(0xc0000135u);
+        auto* module = load(requested);
         initialize(*module);
         *result = reinterpret_cast<HMODULE>(module->base);
         return 0;
@@ -598,7 +540,7 @@ extern "C" NTSTATUS NTAPI wani_native_ldr_get(wchar_t*, ULONG*, UNICODE_STRING* 
         std::lock_guard<std::recursive_mutex> lock(loader_lock);
         const std::wstring path(name->Buffer, name->Length / sizeof(wchar_t));
         auto* module = find(canonical(module_name(path)));
-        if (!module) module = builtin(canonical(module_name(path)));
+
         if (!module) return static_cast<NTSTATUS>(0xc0000135u);
         *result = reinterpret_cast<HMODULE>(module->base);
         return 0;
@@ -623,10 +565,114 @@ extern "C" NTSTATUS NTAPI wani_native_ldr_unload(HMODULE image)
     std::lock_guard<std::recursive_mutex> lock(loader_lock);
     return handle(reinterpret_cast<std::uintptr_t>(image)) ? 0 : static_cast<NTSTATUS>(0xc0000008u);
 }
+extern "C" NTSTATUS NTAPI wani_native_ldr_disable(HMODULE image)
+{
+    const HostScope host;
+    std::lock_guard<std::recursive_mutex> lock(loader_lock);
+    auto* module = handle(reinterpret_cast<std::uintptr_t>(image));
+    if (!module) return static_cast<NTSTATUS>(0xc0000008u);
+    module->thread_callouts = false;
+    return 0;
+}
 }
 
 bool pe_target() { return enabled; }
 void select_pe_target() { enabled = true; }
+void* pe_tls_base()
+{
+    return nt_runtime && thread_tls ? thread_tls[nt_runtime->tls_index] : nullptr;
+}
+std::uint32_t pe_start_thread(std::uintptr_t function, std::uintptr_t argument)
+{
+    return runtime_thread_start(function, argument);
+}
+
+int pe_run()
+{
+    try {
+        wchar_t executable[32768];
+        const DWORD length = GetModuleFileNameW(nullptr, executable, ARRAYSIZE(executable));
+        check(length && length < ARRAYSIZE(executable), "Cannot locate the packaged Wine runtime");
+        runtime_directory = std::filesystem::path(executable).parent_path() / L"wine";
+        next_tls = _tls_index + 1;
+        check(next_tls < 256, "Worker TLS index exceeds the native PE limit");
+
+        auto* schema = load(L"apisetschema.dll");
+        const auto* dos = schema->at<IMAGE_DOS_HEADER>(0);
+        const auto* nt = schema->at<IMAGE_NT_HEADERS64>(dos->e_lfanew);
+        const auto* sections = IMAGE_FIRST_SECTION(nt);
+        unsigned char* api_data = nullptr;
+        DWORD api_bytes = 0;
+        for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+            if (!memcmp(sections[i].Name, ".apiset", 7)) {
+                api_data = schema->at<unsigned char>(sections[i].VirtualAddress, sections[i].Misc.VirtualSize);
+                api_bytes = sections[i].Misc.VirtualSize;
+            }
+        check(api_data && api_bytes >= 28, "Packaged Wine API-set schema is missing");
+        const auto word = [&](std::size_t offset) {
+            check(range(offset, 4, api_bytes), "Invalid Wine API-set schema");
+            DWORD result; memcpy(&result, api_data + offset, 4); return result;
+        };
+        const auto text = [&](DWORD offset, DWORD bytes) {
+            check(!(bytes & 1) && range(offset, bytes, api_bytes), "Invalid Wine API-set string");
+            return std::wstring(reinterpret_cast<const wchar_t*>(api_data + offset), bytes / 2);
+        };
+        check(word(0) == 6 && word(4) <= api_bytes, "Unsupported Wine API-set schema version");
+        const DWORD count = word(12), entries = word(16);
+        check(range(entries, std::size_t{count} * 24, api_bytes), "Invalid Wine API-set entries");
+        for (DWORD i = 0; i < count; ++i) {
+            const std::size_t entry = entries + std::size_t{i} * 24;
+            const auto contract = text(word(entry + 4), word(entry + 12));
+            const DWORD values = word(entry + 16), value_count = word(entry + 20);
+            check(range(values, std::size_t{value_count} * 20, api_bytes), "Invalid Wine API-set values");
+            for (DWORD j = 0; j < value_count; ++j) {
+                const auto value = values + std::size_t{j} * 20;
+                if (!word(value + 8)) {
+                    api_sets.emplace_back(contract, lower(narrow(text(word(value + 12), word(value + 16)))));
+                    break;
+                }
+            }
+        }
+
+        nt_runtime = load(L"ntdll.dll");
+        const auto procedure = [&](const char* name) {
+            const auto address = resolve(*nt_runtime, name);
+            if (!address) fail(std::string("Missing Wine runtime bootstrap ") + name);
+            return address;
+        };
+        runtime_main = reinterpret_cast<decltype(runtime_main)>(procedure("wani_native_main"));
+        runtime_ready = reinterpret_cast<decltype(runtime_ready)>(procedure("wani_native_runtime_ready"));
+        runtime_thread_start = reinterpret_cast<decltype(runtime_thread_start)>(procedure("wani_thread_start"));
+        wani_native_guest_teb = reinterpret_cast<decltype(wani_native_guest_teb)>(procedure("wani_native_guest_teb"));
+        wani_native_image_base = reinterpret_cast<decltype(wani_native_image_base)>(procedure("wani_native_image_base"));
+        wani_native_register_module = reinterpret_cast<decltype(wani_native_register_module)>(procedure("wani_native_register_module"));
+        guest_wani_finish_guest = reinterpret_cast<decltype(guest_wani_finish_guest)>(procedure("wani_finish_guest"));
+        guest_CreateFileW = reinterpret_cast<decltype(guest_CreateFileW)>(procedure("wani_native_CreateFileW"));
+        guest_ReadFile = reinterpret_cast<decltype(guest_ReadFile)>(procedure("wani_native_ReadFile"));
+        guest_CloseHandle = reinterpret_cast<decltype(guest_CloseHandle)>(procedure("wani_native_CloseHandle"));
+        guest_GetFileSizeEx = reinterpret_cast<decltype(guest_GetFileSizeEx)>(procedure("wani_native_GetFileSizeEx"));
+        guest_GetLastError = reinterpret_cast<decltype(guest_GetLastError)>(procedure("wani_native_GetLastError"));
+        const auto identity = reinterpret_cast<const char* (*)()>(procedure("wani_native_sdk_identity"));
+        check(!strcmp(identity(), WANI_NATIVE_SDK_ID), "Wine runtime and PAL build identities differ");
+        std::uintptr_t vector = 0;
+        check(memory->reserve(vector, 4096, PAGE_READWRITE, true) >= 0, "Cannot allocate the static TLS vector");
+        thread_tls = reinterpret_cast<void**>(vector);
+        const auto* original = reinterpret_cast<void**>(__readgsqword(0x58));
+        for (DWORD i = 0; i <= _tls_index; ++i) thread_tls[i] = original[i];
+        for (auto& module : modules) if (!module->builtin) install_tls(*module);
+        // Bootstrap the manually mapped runtime's TLS before its first C call.
+        bootstrap_host_tls = reinterpret_cast<void**>(__readgsqword(0x58));
+        __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(thread_tls));
+        const auto set_api_set = reinterpret_cast<void (*)(void*)>(procedure("wani_native_api_set"));
+        set_api_set(api_data);
+        const auto result = runtime_main(pe_main);
+        __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(bootstrap_host_tls));
+        return result;
+    } catch (const std::exception& error) {
+        const HostScope host;
+        wani_control_failure(reinterpret_cast<const unsigned char*>(error.what()), strlen(error.what()));
+    }
+}
 void pe_input(GuestVm& vm, const unsigned char* bytes, std::size_t length)
 {
     memory = &vm; input = bytes; input_bytes = length;
@@ -643,7 +689,14 @@ void pe_thread_enter()
         const auto* original = reinterpret_cast<void**>(__readgsqword(0x58));
         for (DWORD i = 0; i <= _tls_index; ++i) thread_tls[i] = original[i];
         for (auto& module : modules) install_tls(*module);
-        prepare_thread(wani_native_guest_teb(), thread_tls);
+        auto* runtime_teb = [&] {
+            void** previous = reinterpret_cast<void**>(__readgsqword(0x58));
+            __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(thread_tls));
+            void* result = wani_native_guest_teb();
+            __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(previous));
+            return result;
+        }();
+        prepare_thread(runtime_teb, thread_tls);
         ++active_threads;
         const auto initialized = initialized_modules;
         for (auto* module : initialized) {
@@ -651,7 +704,7 @@ void pe_thread_enter()
                 const GuestScope guest;
                 callback(module->base, DLL_THREAD_ATTACH, nullptr);
             }
-            if (module->dll && !module->builtin && module->entry) {
+            if (module->dll && !module->builtin && module->thread_callouts && module->entry) {
                 const GuestScope guest;
                 reinterpret_cast<BOOL (WINAPI*)(HINSTANCE, DWORD, void*)>(module->base + module->entry)(
                     reinterpret_cast<HINSTANCE>(module->base), DLL_THREAD_ATTACH, nullptr);
@@ -669,7 +722,7 @@ void pe_thread_notifications()
     const auto initialized = initialized_modules;
     for (auto iterator = initialized.rbegin(); iterator != initialized.rend(); ++iterator) {
         auto& module = **iterator;
-        if (module.dll && !module.builtin && module.entry) {
+        if (module.dll && !module.builtin && module.thread_callouts && module.entry) {
             const GuestScope guest;
             reinterpret_cast<BOOL (WINAPI*)(HINSTANCE, DWORD, void*)>(module.base + module.entry)(
                 reinterpret_cast<HINSTANCE>(module.base), DLL_THREAD_DETACH, nullptr);
@@ -716,25 +769,29 @@ void pe_process_exit()
 int pe_main(int, char** arguments)
 {
     try {
-        const auto path = wide(arguments[0]);
+        void* runtime_teb = wani_native_guest_teb();
+        __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(bootstrap_host_tls));
+        prepare_thread(runtime_teb, thread_tls);
+        for (const auto& item : modules) if (!item->builtin) {
+            const GuestScope guest;
+            check(!wani_native_register_module(item->base, item->size, item->path.c_str()), "Cannot register the Wine runtime");
+        }
+        auto path = wide(arguments[0]);
+        std::replace(path.begin(), path.end(), L'/', L'\\');
         const auto separator = path.find_last_of(L"/\\");
         application_directory = separator == path.npos ? L"" : path.substr(0, separator + 1);
-        next_tls = _tls_index + 1;
-        check(next_tls < 256, "Worker TLS index exceeds the native PE limit");
         Module* module;
         {
             const std::lock_guard<std::recursive_mutex> lock(loader_lock);
             module = map_image(path, input, input_bytes, true);
         }
         check(module->entry != 0, "EXE has no entry point");
-        check(wani_native_image_base(module->base, path.c_str()) != 0, "Cannot initialize guest process parameters");
-        std::uintptr_t vector = 0;
-        check(memory->reserve(vector, 4096, PAGE_READWRITE, true) >= 0, "Cannot allocate the static TLS vector");
-        thread_tls = reinterpret_cast<void**>(vector);
-        auto* original_tls = reinterpret_cast<void**>(__readgsqword(0x58));
-        for (DWORD i = 0; i <= _tls_index; ++i) thread_tls[i] = original_tls[i];
+        {
+            const GuestScope guest;
+            check(wani_native_image_base(module->base, path.c_str()) != 0, "Cannot initialize guest process parameters");
+        }
         for (auto& item : modules) install_tls(*item);
-        prepare_thread(wani_native_guest_teb(), thread_tls);
+        { const GuestScope guest; runtime_ready(); }
         {
             const std::lock_guard<std::recursive_mutex> lock(loader_lock);
             pe_ready = true;
@@ -773,7 +830,7 @@ extern "C" std::uint32_t wani_native_module(unsigned operation, std::uintptr_t v
                 else {
                     const auto canonical_name = canonical(module_name(text));
                     module = find(canonical_name);
-                    if (!module) module = builtin(canonical_name);
+
                 }
             }
             if (!module) return ERROR_MOD_NOT_FOUND;
@@ -804,4 +861,9 @@ extern "C" std::uint32_t wani_native_module(unsigned operation, std::uintptr_t v
 extern "C" void wani_native_thread_notifications()
 {
     wani::host::native::pe_thread_notifications();
+}
+extern "C" void wani_native_shutdown_process()
+{
+    const wani::host::native::HostScope host;
+    wani::host::native::pe_process_exit();
 }

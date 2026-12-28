@@ -52,7 +52,9 @@ try {
         }
         Test-UppercaseTarget $mode $image '--mount' @() 0 $expected.Length
         Test-UppercaseTarget $mode $image '--mount-ro' @() 2 0
-        Test-UppercaseTarget $mode $image '--mount' @('--handles', '1') 2 0
+        # The complete native CRT retains a handle before the application's opens.
+        $handleFailure = if ($target -in @('wani-native', 'wani-native-pe')) { 1 } else { 2 }
+        Test-UppercaseTarget $mode $image '--mount' @('--handles', '1') $handleFailure 0
         Test-UppercaseTarget $mode $image '--mount' @('--write-mib', '1') 4 1MB
         if (![Linq.Enumerable]::SequenceEqual[byte]($data, [IO.File]::ReadAllBytes($inputFile))) {
             throw "$image changed the read-only input"
@@ -63,11 +65,8 @@ try {
     if (!$invalid.ExitCode -or $invalid.Stderr -notmatch 'requires a Wasm module') {
         throw 'Native execution accepted a Wasm fuel limit'
     }
-    Copy-Item -LiteralPath $image -Destination "$root\missing-sdk.exe"
-    $missing = Invoke-TestProcess $runtime @('run-native', "$root\missing-sdk.exe") $root
-    if (!$missing.ExitCode -or $missing.Stderr -notmatch 'wani-win32.dll') {
-        throw 'Missing SDK DLL diagnostic failed'
-    }
+    Copy-Item -LiteralPath $image -Destination "$root\copied-native.exe"
+    Test-UppercaseTarget 'run-native' "$root\copied-native.exe" '--mount' @() 0 $expected.Length
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

@@ -16,6 +16,8 @@ def units(root, generated, backend):
         add("wine-" + unit.replace("/", "-").removesuffix(".c"), generated / "dlls" / unit,
             ("-D__WINESRC__", "-include", str(root / "guest/wine-platform.h")))
     for name in (root / "sdk/guest-sources.txt").read_text().splitlines():
+        if backend == "native64" and name == "rtl-strings":
+            continue  # The native ntdll supplies Wine's complete RTL strings.
         flags = []
         if name.startswith("nt-") or name == "process":
             flags += ["-D__WINESRC__"]
@@ -28,6 +30,7 @@ def units(root, generated, backend):
         add("wasm-runtime", root / "guest/wasm-runtime.c")
     if backend == "native64":
         add("native-exceptions", root / "guest/native-exceptions.c")
+        add("native-loader", root / "guest/native-loader.c")
     for unit in (root / "sdk/crt-sources.txt").read_text().splitlines():
         flags = ["-D__WINESRC__", "-D_CORECRT_BUILD", "-D_MSVCR_VER=140", "-I", str(generated / "dlls/msvcrt"),
                  "-include", str(root / "guest/crt-platform.h")]

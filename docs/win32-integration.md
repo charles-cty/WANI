@@ -4,12 +4,13 @@
 
 A C application includes `windows.h`, calls supported Win32 APIs and supplies
 a standard `main`. The same source can build against the Windows SDK as a
-reference, the WANI Wasm SDK, or the WANI native SDK. Existing x64 PE images
-can use `run-pe` when their imports are available in the native catalog.
+reference or the WANI Wasm SDK. Native x64 PE images use `run-native` or
+`run-pe` with the packaged Wine DLLs and WANI NT adapter.
 
-All SDK builds use the shared Wine source plan, guest NT services and broker.
+The backends share guest NT services and the broker.
 The wasm32 worker uses upstream Wasmtime; the wasm64 worker uses the WANI
-native-address extension. Native x64 code calls the SDK in `wani-win32.dll`.
+native-address extension. Native x64 code calls Wine PE DLLs, whose NT calls
+use the WANI adapter and `wani-pal.dll`.
 The broker retains authority over paths, handles and resource budgets.
 
 The uppercase example uses `CreateFileW`, `ReadFile`, `WriteFile` and

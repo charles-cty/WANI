@@ -34,7 +34,9 @@ Set-Location -LiteralPath $source
 $configure = @('-S', $source, '-B', $BuildDirectory, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
     "-DWASI_SDK_DIR=$WasiSdkDirectory", "-DWANI_WINE_DIR=$WineDirectory", '-DBUILD_TESTING=ON')
 if ($NativeSdkDirectory) {
+    New-Item -ItemType Directory -Force -Path $NativeSdkDirectory | Out-Null
     $nativeSdk = (Resolve-Path -LiteralPath $NativeSdkDirectory).Path
+    & "$PSScriptRoot\build-native-sdk.ps1" -OutputDirectory $nativeSdk -WineDirectory $WineDirectory
     $configure += "-DWANI_NATIVE_SDK=$nativeSdk"
 }
 if ($ClangExecutable) { $configure += "-DWANI_CLANG_EXECUTABLE=$ClangExecutable" }

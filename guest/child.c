@@ -186,6 +186,49 @@ static void free_inheritance(unsigned char** data)
     RtlFreeHeap(GetProcessHeap(), 0, *data);
 }
 
+#ifdef WANI_NATIVE_PE
+static NTSTATUS child_image_info(const UNICODE_STRING* name, SECTION_IMAGE_INFORMATION* info)
+{
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, (UNICODE_STRING*)name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IO_STATUS_BLOCK io;
+    HANDLE file;
+    NTSTATUS status = NtOpenFile(&file, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (status) return status;
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS64 nt;
+    LARGE_INTEGER offset = {0};
+    status = NtReadFile(file, NULL, NULL, NULL, &io, &dos, sizeof(dos), &offset, NULL);
+    if (!status && (io.Information != sizeof(dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < sizeof(dos)))
+        status = STATUS_INVALID_IMAGE_FORMAT;
+    if (!status) {
+        offset.QuadPart = dos.e_lfanew;
+        status = NtReadFile(file, NULL, NULL, NULL, &io, &nt, sizeof(nt), &offset, NULL);
+        if (!status && (io.Information != sizeof(nt) || nt.Signature != IMAGE_NT_SIGNATURE ||
+            nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC))
+            status = STATUS_INVALID_IMAGE_FORMAT;
+    }
+    NtClose(file);
+    if (status) return status;
+    memset(info, 0, sizeof(*info));
+    info->TransferAddress = (void*)(uintptr_t)(nt.OptionalHeader.ImageBase + nt.OptionalHeader.AddressOfEntryPoint);
+    info->MaximumStackSize = nt.OptionalHeader.SizeOfStackReserve;
+    info->CommittedStackSize = nt.OptionalHeader.SizeOfStackCommit;
+    info->SubSystemType = nt.OptionalHeader.Subsystem;
+    info->MajorSubsystemVersion = nt.OptionalHeader.MajorSubsystemVersion;
+    info->MinorSubsystemVersion = nt.OptionalHeader.MinorSubsystemVersion;
+    info->MajorOperatingSystemVersion = nt.OptionalHeader.MajorOperatingSystemVersion;
+    info->MinorOperatingSystemVersion = nt.OptionalHeader.MinorOperatingSystemVersion;
+    info->ImageCharacteristics = nt.FileHeader.Characteristics;
+    info->DllCharacteristics = nt.OptionalHeader.DllCharacteristics;
+    info->Machine = nt.FileHeader.Machine;
+    info->ImageContainsCode = !!nt.OptionalHeader.SizeOfCode;
+    info->CheckSum = nt.OptionalHeader.CheckSum;
+    return STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK process_access,
     ACCESS_MASK thread_access, OBJECT_ATTRIBUTES* process_attributes, OBJECT_ATTRIBUTES* thread_attributes,
     ULONG process_flags, ULONG thread_flags, RTL_USER_PROCESS_PARAMETERS* parameters,
@@ -195,7 +238,12 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK
     if (information->Size != sizeof(*information) || information->State != PsCreateInitialState)
         return STATUS_INVALID_PARAMETER;
     if (!valid_attributes(process_attributes) || !valid_attributes(thread_attributes)) return STATUS_INVALID_PARAMETER;
-    if ((process_flags & ~PROCESS_CREATE_FLAGS_INHERIT_HANDLES) ||
+    const ULONG allowed_process_flags = PROCESS_CREATE_FLAGS_INHERIT_HANDLES
+#ifdef WANI_NATIVE_PE
+        | PROCESS_CREATE_FLAGS_SUSPENDED
+#endif
+        ;
+    if ((process_flags & ~allowed_process_flags) ||
         (thread_flags & ~THREAD_CREATE_FLAGS_CREATE_SUSPENDED)) return STATUS_NOT_SUPPORTED;
     if ((process_access & ~PROCESS_ALL_ACCESS) || (thread_access & ~THREAD_ALL_ACCESS)) return STATUS_ACCESS_DENIED;
     if (process_access & PROCESS_QUERY_INFORMATION) process_access |= PROCESS_QUERY_LIMITED_INFORMATION;
@@ -204,6 +252,10 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK
     const WCHAR* image_text = parameter_text(parameters, &image);
     CLIENT_ID* client = NULL;
     SIZE_T* client_size = NULL;
+#ifdef WANI_NATIVE_PE
+    SECTION_IMAGE_INFORMATION* image_info = NULL;
+    SIZE_T* image_info_size = NULL;
+#endif
     const HANDLE* handle_list = NULL;
     SIZE_T handle_count = 0;
     if (attributes) {
@@ -226,9 +278,27 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK
                     return STATUS_INVALID_PARAMETER;
                 handle_list = item->ValuePtr;
                 handle_count = item->Size / sizeof(HANDLE);
+#ifdef WANI_NATIVE_PE
+            } else if (item->Attribute == PS_ATTRIBUTE_IMAGE_INFO) {
+                if (image_info || item->Size != sizeof(*image_info) || !item->ValuePtr) return STATUS_INVALID_PARAMETER;
+                image_info = item->ValuePtr;
+                image_info_size = item->ReturnLength;
+#endif
             } else return STATUS_NOT_SUPPORTED;
         }
     }
+#ifdef WANI_NATIVE_PE
+    if (image_info) {
+        const UNICODE_STRING nt_image = {image.Length, image.Length, (WCHAR*)image_text};
+        const NTSTATUS status = child_image_info(&nt_image, image_info);
+        if (status) return status;
+        if (image_info_size) *image_info_size = sizeof(*image_info);
+    }
+    if (image.Length >= 4 * sizeof(WCHAR) && !memcmp(image_text, L"\\??\\", 4 * sizeof(WCHAR))) {
+        image_text += 4;
+        image.Length -= 4 * sizeof(WCHAR);
+    }
+#endif
     const UNICODE_STRING* strings[] = {&image, &parameters->CommandLine, &parameters->CurrentDirectory.DosPath};
     const WCHAR* values[] = {image_text, parameter_text(parameters, &parameters->CommandLine),
         parameter_text(parameters, &parameters->CurrentDirectory.DosPath)};

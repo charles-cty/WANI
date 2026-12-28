@@ -11,8 +11,6 @@ extern "C" void worker_main();
 extern "C" [[noreturn]] void wani_control_failure(const unsigned char*, std::size_t);
 using Application = int (*)(int, char**);
 extern "C" bool wani_native_init_threads();
-extern "C" const char* wani_native_sdk_identity();
-extern "C" std::uint32_t wani_native_main(Application);
 extern "C" __declspec(dllexport) void wani_run(Application);
 
 namespace {
@@ -23,7 +21,6 @@ template<class... Args>
 std::uint32_t invoke(wani::worker::pal::Handler& service, Args... values)
 {
     const wani::host::native::HostScope host;
-    if (&service == &wani::worker::pal::process_exit) wani::host::native::pe_process_exit();
     // Preserve the full pointer width when passing arguments to the common PAL.
     const std::uint64_t arguments[]{(std::uint64_t)values..., 0};
     std::uint32_t status = 0;
@@ -39,7 +36,7 @@ bool initialize_heap() { return true; }
 void destroy_heap() {}
 
 namespace wani::worker {
-bool initialize_engine() { return application && !strcmp(wani_native_sdk_identity(), WANI_NATIVE_SDK_ID) && wani_native_init_threads(); }
+bool initialize_engine() { return application && wani_native_init_threads(); }
 
 bool valid_program(const Startup& startup)
 {
@@ -54,7 +51,7 @@ std::uint32_t run_program(const Startup& startup, const unsigned char* bytes, st
     memory = &vm;
     wani::host::native::pe_input(vm, bytes, startup.artifact_bytes);
     // Keep the address space alive until the process exits, including for detached threads.
-    wani_process_exit(wani_native_main(application));
+    wani_process_exit(wani::host::native::pe_run());
 }
 
 }

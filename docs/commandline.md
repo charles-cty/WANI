@@ -1,7 +1,7 @@
 # Command-line application interface
 
-Use `run-pe` for [existing x64 PE images](native-pe.md), or `run-native` for
-[native SDK applications](native-sdk.md). Native execution retains mounts,
+Use `run-pe` or `run-native` for [x64 PE images](native-pe.md) with the
+[native runtime package](native-sdk.md). Native execution retains mounts,
 resource grants, worker limits and the session deadline. Fuel, AOT cache and
 translation options require the Wasm `run` command.
 
@@ -42,8 +42,8 @@ sets one nonempty value and one empty value. The first equals sign separates
 the name and value. Names must be nonempty and unique under case-insensitive
 comparison. Quotes used by the calling shell preserve spaces in the value.
 The startup block is limited to 32,767 UTF-8 bytes including terminators.
-Only explicit grants enter the guest. With zero grants the initial environment
-is empty.
+Only variables supplied with `--env` enter the guest's initial environment.
+Without this option, the initial environment is empty.
 
 Use `SetEnvironmentVariableW` and `GetEnvironmentVariableW` to update and
 query UTF-16 values. Names are
@@ -63,9 +63,15 @@ which can be released with `FreeEnvironmentStringsA`. Use
 
 `GetStdHandle(STD_OUTPUT_HANDLE)` and `GetStdHandle(STD_ERROR_HANDLE)` return guest-local stream handles. `WriteFile` routes writes through the broker. Redirected outputs preserve bytes and keep channels separate. No host standard handles enter guest memory. Closing a guest stream disables it locally. Writing to a closed pipe reports `ERROR_BROKEN_PIPE`. Console output uses the host console's byte encoding.
 
-Pass `--stdin` before `--` to grant access to the launcher's redirected standard
-input file or pipe. `GetStdHandle(STD_INPUT_HANDLE)` returns a guest-local handle
-when that grant is available and `NULL` otherwise. `ReadFile` reads bytes
+The guest inherits the launcher's available stdin, stdout and stderr by default.
+Pass `--no-stdin`, `--no-stdout` or `--no-stderr` before `--` to disable each
+stream independently. A disabled or unavailable stream has a `NULL` standard
+handle. These options also apply to child workers. They control guest streams;
+broker error messages still use the launcher's stderr.
+
+Standard input can be a redirected file, a pipe or a console.
+`GetStdHandle(STD_INPUT_HANDLE)` returns a guest-local handle when input is
+available and `NULL` otherwise. `ReadFile` reads bytes
 sequentially and reports EOF as a successful zero-byte read. A zero-length read
 consumes no input. Reads and writes remain subject to the session deadline.
 For disk input, `GetFileSize` and `GetFileSizeEx` report the file's full size
@@ -74,8 +80,7 @@ subsequent reads, and an explicit NT read offset selects the position for one
 read. `CreateFileMappingW` can create a read-only or copy-on-write section
 from the disk input handle. Pipes and consoles use sequential reads.
 
-Pass `--console-input` before `--` to grant access to the launcher's inherited
-console input handle. This grant is separate from `--stdin`. On this handle,
+Console input is available through the inherited standard input handle. On this handle,
 `GetConsoleMode` reports the native input mode, and `GetConsoleCP` reports its
 input code page. `ReadConsoleW` reads UTF-16, and `ReadConsoleA` and `ReadFile`
 read bytes in the native console input code page. Console reads use the
@@ -109,8 +114,8 @@ checks the handle. Slots that still refer to a closed inherited stream
 return null from `GetStdHandle`.
 
 `GetStartupInfoW` and `GetStartupInfoA` return `STARTF_USESTDHANDLES` and the
-guest's current standard-handle bindings. The input field starts null when
-the launcher granted no input. Closing a handle leaves its stored binding.
+guest's current standard-handle bindings. A field starts null when its stream
+is unavailable or disabled. Closing a handle leaves its stored binding.
 Desktop and window title fields are null.
 
 `GetErrorMode` and `SetErrorMode` read and update the guest process error
@@ -138,9 +143,10 @@ argument-count and byte limits, overflow rejection, and raw startup environment
 transfer. `commandline` compares ordinary C/Win32 source built natively and for
 WANI, including the command-line query, startup environment, standard-handle
 replacement, binary stdout, separate stderr, and exit code 37. `streams` checks
-binary stdin, EOF, the input grant, unbinding and restoring standard input,
+binary stdin, EOF, disabled input, unbinding and restoring standard input,
 shared output quotas, closure, broken pipes, and blocked reads and writes.
 The suite also checks console text, event counts, peek and read behavior,
 and blocked input deadlines through a Windows pseudoconsole. It verifies
-that the redirected-input grant alone
-cannot read a console and that console output calls reject redirected pipes.
+that disabled input cannot read a console and that console output calls reject
+redirected pipes. `standard_streams` checks default inheritance and all eight
+combinations of disabled streams on wasm32, wasm64 and configured native backends.

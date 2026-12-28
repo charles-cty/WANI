@@ -12,9 +12,21 @@ __declspec(dllimport) int __cdecl _crt_atexit(void (__cdecl*)(void));
 #ifdef WANI_TEST_DELAY
 FARPROC WINAPI __delayLoadHelper2(void* descriptor, FARPROC* slot)
 {
-    (void)descriptor; (void)slot;
-    ExitProcess(99);
-    return NULL;
+    typedef struct { DWORD flags, name, handle, iat, names, bound, unload, stamp; } Delay;
+    const Delay* delay = descriptor;
+    BYTE* image = (BYTE*)GetModuleHandleW(NULL);
+    if (delay->flags != 1) ExitProcess(98);
+    HMODULE* cached = (HMODULE*)(image + delay->handle);
+    if (!*cached) *cached = LoadLibraryA((const char*)(image + delay->name));
+    if (!*cached) ExitProcess(99);
+    SIZE_T index = slot - (FARPROC*)(image + delay->iat);
+    ULONG_PTR value = ((ULONG_PTR*)(image + delay->names))[index];
+    const char* name = IMAGE_SNAP_BY_ORDINAL64(value) ? (const char*)IMAGE_ORDINAL64(value) :
+        (const char*)(image + value + 2);
+    FARPROC result = GetProcAddress(*cached, name);
+    if (!result) ExitProcess(99);
+    *slot = result;
+    return result;
 }
 #endif
 
@@ -123,7 +135,8 @@ int pe_start(void)
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         (const WCHAR*)((BYTE*)nt + 1), &retained) || retained != nt) return 31;
     if (LoadLibraryExW(L"ntdll.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) != nt) return 32;
-    if (LoadLibraryExW(L"native-pe-companion.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) ||
+    if (LoadLibraryExW(L"native-pe-companion.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) != dll) return 33;
+    if (LoadLibraryExW(L"native-pe-unused.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) ||
         GetLastError() != ERROR_MOD_NOT_FOUND) return 33;
     HMODULE api = LoadLibraryW(L"api-ms-win-core-file-l1-1-0.dll");
     if (!api || !GetProcAddress(api, "CreateFileW")) return 9;

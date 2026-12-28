@@ -18,9 +18,26 @@ The broker reads the explicitly selected main image and sends its bytes to
 API under the mounts. The same broker checks file access, handles and write
 budgets. The worker retains the existing LPAC, Job and session deadline.
 Use `--host-memory-mib` to limit the complete process. `--memory-mib` covers
-PAL memory, mapped images, generated module images and static TLS storage.
+PAL memory, mapped images and static TLS storage. Native execution defaults to
+64 MiB.
 Wasm fuel, AOT cache and translation options require `run`. Worker limits
 also apply to native child processes.
+
+## Command processor input
+
+Standard input, output and error are inherited by default. From
+`cmd.exe`, run:
+
+```bat
+.\build\wani.exe run-pe %comspec% --mount-ro C:\ C:\My\Temp --timeout-ms 3600000 -- /d
+```
+
+Input can come from the keyboard, a redirected file or a pipe. Use `--no-stdin`,
+`--no-stdout` or `--no-stderr` to disable an inherited stream. With input disabled,
+the command processor exits when it tries to read its next command.
+`/d` disables command processor AutoRun commands.
+The example sets a one-hour session limit; the default limit is 30 seconds.
+The mount exposes `C:\My\Temp` as the guest's read-only `C:\` directory.
 
 ## Module resolution
 
@@ -28,32 +45,32 @@ The loader has a guest module table. Windows loads the worker and its host
 dependencies before guest execution. Guest import resolution uses the WANI
 table, including for explicit `ntdll.dll` imports and paths.
 
-Built-in Wine/WANI modules take priority over copies in the application
-directory. The module names come from `guest/modules.inc`. The current
-native build combines selected Wine translation units and WANI NT services
-in `wani-win32.dll`. The guest sees separate PE module images with export
-tables and entry thunks. These thunks call that shared implementation.
-The build generates DLL bindings, named exports, available ordinals, `Zw`
-aliases and API-set mappings from the pinned Wine specifications.
-Exports come from the compiled symbols and the shared PE interface policy.
-The SDK emits `native-capabilities.json` with support and dependency details.
+The worker loads real Wine PE DLLs from the `wine` directory next to the
+worker executable. Packaged modules take priority over application copies,
+including explicit system-directory paths. Other DLLs are read through the
+guest file API under the application's mounts.
 
-`ntdll` provides the supported NT and RTL calls plus WANI implementations of
-`LdrLoadDll`, `LdrGetDllHandle`, `LdrGetProcedureAddress` and `LdrUnloadDll`.
-The Win32 loader APIs use the same table. Missing exports report the module
-and symbol. Guest resolution has no Windows system DLL fallback.
+Wine's build system generates each DLL's real export table from its `.spec`.
+The loader resolves function exports, data exports, ordinals and forwarding
+from those PE tables. API-set resolution reads the `.apiset` section of the
+packaged `apisetschema.dll`. There is no generated WANI export catalog.
 
-For other dependencies, the loader uses the application's guest directory,
-or an explicit guest path. This path also permits Wine PE DLLs whose
-imports fit the supported API subset. A Wine DLL with Unix-call dependencies
-requires a WANI adapter for those calls. Application DLLs must meet the same
-import requirements. Search through `PATH`, side-by-side dependency selection
-and native DLL overrides require further loader work.
+`ntdll.dll` contains Wine RTL code and the WANI NT adapter. Its PAL imports
+bind to the private `wani-pal.dll` already loaded by Windows. Guest imports
+never fall back to host Windows system DLLs. The loader reports a missing PE
+export with its module and name. The package and PAL must have matching build
+identities.
+
+Delay imports retain their module-provided helper and IAT thunks. Optional
+DLLs are loaded when the application calls a delayed entry. DLLs and API sets
+outside the package need a mounted implementation that fits the NT contract.
+Search through `PATH`, side-by-side selection and native DLL overrides require
+further work.
 
 ## Execution support
 
 The loader supports PE32+ x64 images, `DIR64` relocations, imports by name
-and available ordinal, forwarded exports, eager delay-import binding,
+and available ordinal, forwarded exports, delay imports,
 section page permissions and x64 function-table registration. It rejects
 PE32, managed images, invalid headers and unsupported relocations.
 Images with a failed load remain unavailable for the session.
@@ -73,15 +90,19 @@ vector retains the worker's own static TLS entry. PAL calls, loader calls
 and native thread services restore the host TEB view before using Windows
 runtime services, and restore the guest view on return.
 
-The native package builds the shared Wine CRT sources, musl math sources
-and WANI CRT hooks. It initializes CRT process state before PE entry and
-releases thread state after DLL/TLS exit notifications. Built-in UCRT,
-MSVCRT and VCRuntime bindings expose implementations selected from the
-compiled SDK. Available bindings do not imply complete Windows CRT coverage.
+The native package builds complete Wine CRT modules with their own process
+and thread state. DLL entry points initialize each CRT before application PE
+entry. Thread notifications run with the guest TEB and static TLS active.
+WANI's internal bootstrap CRT remains private to the NT adapter.
 
 Native C SEH uses x64 function tables and a native register-context adapter.
-C++ exception dispatch, GUI services and unsupported external callback ABIs
-still require further work. Native process creation uses the common broker
+Native `setjmp` and `longjmp` save and restore the x64 register state.
+The UCRT bindings include `__intrinsic_setjmp` and `__intrinsic_setjmpex`.
+Frame-aware jumps run C SEH `finally` handlers through the native unwinder.
+Wine supplies C++ exception code in its CRT DLLs. Its behavior and additional
+external callback ABIs require separate acceptance checks. Win32u calls raise
+STATUS_NOT_IMPLEMENTED because GUI services have no PAL implementation.
+Native process creation uses the common broker
 process service and starts PE children in an LPAC worker. Programs that issue
 direct system calls are outside this execution contract. The LPAC process boundary remains the security
 boundary for all native guest code.
@@ -95,6 +116,14 @@ access, PEB module lists, current directory state, image queries, imports,
 application DLLs and file grants. It also checks suspended child startup,
 resume, completion and exit codes. Invalid images, unavailable exports and
 Wasm fuel options must fail with explicit errors.
+The suite also checks UCRT `setjmp` imports, zero and negative `longjmp`
+return values, floating-point control state and `finally` handlers during jumps.
+It also runs the Windows command processor with an echo command and checks
+that unavailable NT and GUI platform calls fail explicitly.
+The command processor also reads commands from an inherited pipe and returns the
+requested exit code. With Windows reference targets enabled,
+`native_pe_console` sends keyboard commands through a pseudoconsole and checks
+the output and exit code.
 
 `native_crt` runs the CRT fixture through both native entry paths.
 `native_control_events` covers console callbacks in both paths when the

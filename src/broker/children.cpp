@@ -179,7 +179,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         limits.current_directory = directory.empty() ? config_.current_directory : guest_path(host::utf8(directory));
         limits.aot.metrics.clear();
         auto inherited_files = std::make_unique<Files>(limits.mounts, (std::max)(1u, limits.handles),
-            limits.write_bytes - config_.processes->unused_write(process->id), limits.stdin_enabled, limits.console_input_enabled,
+            limits.write_bytes - config_.processes->unused_write(process->id), limits.streams,
             process->cancellation);
         if (const auto inherited = inherited_files->inherit_from(files_, handles); inherited.status) return inherited;
         Arguments arguments;

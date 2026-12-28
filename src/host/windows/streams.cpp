@@ -23,14 +23,14 @@ struct InputRead::State {
     std::atomic<bool> complete{false};
     HANDLE started;
     std::thread thread;
-    State(std::uint32_t capacity, std::uint32_t encoding, bool redirected, bool console)
+    State(std::uint32_t capacity, std::uint32_t encoding)
         : buffer(capacity), mode(encoding), started(CreateEventW(nullptr, TRUE, FALSE, nullptr))
     {
         if (!started) throw std::runtime_error("Cannot create input cancellation event");
         try {
-            thread = std::thread([this, redirected, console] {
+            thread = std::thread([this] {
                 SetEvent(started);
-                result = read_stdin(buffer.data(), static_cast<std::uint32_t>(buffer.size()), mode, redirected, console);
+                result = read_stdin(buffer.data(), static_cast<std::uint32_t>(buffer.size()), mode);
                 complete.store(true, std::memory_order_release);
             });
         } catch (...) { CloseHandle(started); throw; }
@@ -47,8 +47,8 @@ struct InputRead::State {
     }
 };
 
-InputRead::InputRead(std::uint32_t capacity, std::uint32_t mode, bool redirected, bool console)
-    : state_(std::make_unique<State>(capacity, mode, redirected, console)) {}
+InputRead::InputRead(std::uint32_t capacity, std::uint32_t mode)
+    : state_(std::make_unique<State>(capacity, mode)) {}
 InputRead::~InputRead() = default;
 FileResult InputRead::poll(void* buffer, std::uint32_t capacity, std::uint32_t mode)
 {
@@ -132,20 +132,9 @@ FileResult set_terminal_mode(std::uint32_t stream, std::uint32_t mode)
     return SetConsoleMode(standard_handle(stream), mode) ? FileResult{} : FileResult{terminal_error()};
 }
 
-FileResult stdin_kind(bool redirected, bool console)
+FileResult stdin_file_standard(void* buffer)
 {
-    if (redirected || console) {
-        const auto kind = stream_kind(0);
-        if (redirected && (kind.value == WANI_STREAM_DISK || kind.value == WANI_STREAM_PIPE)) return kind;
-        if (console && kind.value == WANI_STREAM_CHARACTER && !query_terminal(0, WANI_TERMINAL_MODE, nullptr).status)
-            return kind;
-    }
-    return {WANI_STATUS_INVALID_HANDLE};
-}
-
-FileResult stdin_file_standard(bool redirected, void* buffer)
-{
-    const auto kind = stdin_kind(redirected, false);
+    const auto kind = stream_kind(0);
     if (kind.status || kind.value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
 
     struct Standard { LARGE_INTEGER allocation, size; ULONG links; BOOLEAN deleted, directory; } native{};
@@ -159,18 +148,18 @@ FileResult stdin_file_standard(bool redirected, void* buffer)
     return {};
 }
 
-FileResult stdin_file_position(bool redirected, void* buffer)
+FileResult stdin_file_position(void* buffer)
 {
-    if (stdin_kind(redirected, false).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
+    if (stream_kind(0).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
     LARGE_INTEGER zero{}, position{};
     if (!SetFilePointerEx(standard_handle(0), zero, &position, FILE_CURRENT)) return {terminal_error()};
     std::memcpy(buffer, &position.QuadPart, sizeof(position.QuadPart));
     return {};
 }
 
-FileResult read_stdin_at(bool redirected, std::uint64_t offset, void* buffer, std::uint32_t length)
+FileResult read_stdin_at(std::uint64_t offset, void* buffer, std::uint32_t length)
 {
-    if (stdin_kind(redirected, false).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
+    if (stream_kind(0).value != WANI_STREAM_DISK) return {WANI_STATUS_INVALID_HANDLE};
     if (!length) return {};
     const HANDLE input = standard_handle(0);
     LARGE_INTEGER position{};
@@ -184,10 +173,10 @@ FileResult read_stdin_at(bool redirected, std::uint64_t offset, void* buffer, st
     return count ? FileResult{WANI_STATUS_SUCCESS, count} : FileResult{WANI_STATUS_END_OF_FILE};
 }
 
-FileResult stdin_read_only_section(bool redirected, std::uint64_t requested, std::uint32_t available, Object& section)
+FileResult stdin_read_only_section(std::uint64_t requested, std::uint32_t available, Object& section)
 {
     wani_file_standard info{};
-    if (const auto queried = stdin_file_standard(redirected, &info); queried.status) return queried;
+    if (const auto queried = stdin_file_standard(&info); queried.status) return queried;
     const auto bytes = requested ? requested : info.size;
     if (!bytes || bytes > info.size) return {WANI_STATUS_INVALID_PARAMETER};
     constexpr auto mask = WANI_VM_PAGE_BYTES - 1;
@@ -196,9 +185,9 @@ FileResult stdin_read_only_section(bool redirected, std::uint64_t requested, std
     return {status, status ? 0 : static_cast<std::uint32_t>(bytes)};
 }
 
-FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t mode, bool redirected, bool console)
+FileResult read_stdin(void* buffer, std::uint32_t capacity, std::uint32_t mode)
 {
-    const auto kind = stdin_kind(redirected, console);
+    const auto kind = stream_kind(0);
     if (kind.status) return kind;
     const HANDLE handle = standard_handle(0);
     DWORD count = 0;

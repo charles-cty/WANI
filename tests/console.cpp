@@ -90,8 +90,8 @@ int launch_with_console_handles(wchar_t** args)
     };
     check(SetConsoleCursorPosition(output.get(), {11, 4}) &&
         SetConsoleTextAttribute(output.get(), FOREGROUND_GREEN | BACKGROUND_BLUE), "Cannot set console test state");
-    if (const auto code = launch(L" --stdin -- terminal")) return static_cast<int>(code);
-    if (const auto code = launch(L" --console-input -- console-input")) return static_cast<int>(code);
+    if (const auto code = launch(L" --no-stdin -- terminal")) return static_cast<int>(code);
+    if (const auto code = launch(L" -- console-input")) return static_cast<int>(code);
     INPUT_RECORD records[3]{};
     records[0].EventType = KEY_EVENT;
     records[0].Event.KeyEvent = {TRUE, 3, 'A', 0x1e, {L'A'}, LEFT_CTRL_PRESSED | SHIFT_PRESSED};
@@ -102,20 +102,43 @@ int launch_with_console_handles(wchar_t** args)
     DWORD written;
     check(FlushConsoleInputBuffer(input.get()) && WriteConsoleInputW(input.get(), records, 3, &written) && written == 3,
         "Cannot queue console input records");
-    if (const auto code = launch(L" --console-input -- key-records")) return static_cast<int>(code);
+    if (const auto code = launch(L" -- key-records")) return static_cast<int>(code);
     records[0].Event.KeyEvent = {FALSE, 1, 'A', 0x1e, {L'A'}, 0};
     records[1].EventType = KEY_EVENT;
     records[1].Event.KeyEvent = {TRUE, 1, 'K', 0x25, {L'K'}, 0};
     records[2].Event.KeyEvent = {TRUE, 1, 'Z', 0x2c, {0x03a9}, 0};
     check(FlushConsoleInputBuffer(input.get()) && WriteConsoleInputW(input.get(), records, 3, &written) && written == 3,
         "Cannot queue CRT input records");
-    if (const auto code = launch(L" --console-input -- getch")) return static_cast<int>(code);
+    if (const auto code = launch(L" -- getch")) return static_cast<int>(code);
     DWORD input_mode;
     check(GetConsoleMode(input.get(), &input_mode), "Cannot save console mode for cancellation test");
-    const auto cancelled = launch(L" --console-input --timeout-ms 1000 -- key-timeout");
+    const auto cancelled = launch(L" --timeout-ms 1000 -- key-timeout");
     check(SetConsoleMode(input.get(), input_mode), "Cannot restore console mode after cancellation test");
     if (cancelled != 1) return 165;
-    return launch(L" --console-input --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
+    return launch(L" --timeout-ms 1000 -- console-timeout") == 1 ? 0 : 58;
+}
+
+int launch_command_shell(wchar_t** args)
+{
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    wani::UniqueHandle input(CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, sharing,
+        &inheritable, OPEN_EXISTING, 0, nullptr));
+    wani::UniqueHandle output(CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, sharing,
+        &inheritable, OPEN_EXISTING, 0, nullptr));
+    check(input && output, "Cannot open command processor console");
+    std::wstring command = quote(args[0]) + L" run-pe " + quote(args[1]) +
+        L" --timeout-ms 5000 -- /d /q";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = input.get();
+    startup.hStdOutput = output.get();
+    startup.hStdError = output.get();
+    PROCESS_INFORMATION child{};
+    check(CreateProcessW(args[0], command.data(), nullptr, nullptr, TRUE, 0,
+        nullptr, nullptr, &startup, &child), "Cannot start command processor");
+    return static_cast<int>(child_exit(child, 7000));
 }
 
 bool convert_control_break;
@@ -145,7 +168,7 @@ int launch_control_case(wchar_t** args, bool translated, const wchar_t* backend 
     std::wstring command = quote(args[0]);
     if (std::wstring_view(args[1]) != L"-") {
         const auto gas = std::wstring_view(args[2]) == L"fuel" ? L"10000000" : L"9223372036854775807";
-        command += L" " + std::wstring(backend) + L" " + quote(args[1]) + L" --console-input --memory-mib 256 --timeout-ms " +
+        command += L" " + std::wstring(backend) + L" " + quote(args[1]) + L" --memory-mib 256 --timeout-ms " +
             (translated ? L"60000" : L"10000");
         if (std::wstring_view(backend) == L"run") command += L" --gas " + std::wstring(gas);
         if (translated) command += L" --translator " + quote(args[3]) + L" --translation-model " + quote(args[4]) +
@@ -162,6 +185,7 @@ int launch_control_case(wchar_t** args, bool translated, const wchar_t* backend 
 
 int wmain(int argc, wchar_t** argv)
 try {
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--shell-attached") return launch_command_shell(argv + 2);
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
     if (argc == 5 && std::wstring_view(argv[1]) == L"--native-events-attached")
         return launch_control_case(argv + 2, false, L"run-native");
@@ -175,7 +199,8 @@ try {
         return launch_with_file_input(argv[2], argv[3], std::move(arguments));
     }
     const bool translated = argc == 8 && std::wstring_view(argv[1]) == L"--translated-events";
-    check(argc == 5 || translated, "Expected runtime, module, input and output paths");
+    const bool shell_case = argc == 4 && std::wstring_view(argv[1]) == L"--shell";
+    check(argc == 5 || translated || shell_case, "Expected runtime, module, input and output paths");
     const bool native_control = std::wstring_view(argv[1]) == L"--native-events";
     const bool native_pe_control = std::wstring_view(argv[1]) == L"--native-pe-events";
     const bool control_case = translated || native_control || native_pe_control || std::wstring_view(argv[1]) == L"--events";
@@ -204,9 +229,9 @@ try {
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
-    std::wstring command = quote(argv[0]) + (native_control ? L" --native-events-attached" :
+    std::wstring command = quote(argv[0]) + (shell_case ? L" --shell-attached" : native_control ? L" --native-events-attached" :
         native_pe_control ? L" --native-pe-events-attached" : control_case ? L" --events-attached" : L" --attached");
-    for (int index = control_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
+    for (int index = control_case || shell_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
     PROCESS_INFORMATION child{};
     check(CreateProcessW(argv[0], command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT,
         nullptr, nullptr, &startup.StartupInfo, &child), "Cannot start console launcher in pseudoconsole");
@@ -220,6 +245,15 @@ try {
         DWORD count;
         while (ReadFile(output_reader.get(), buffer, sizeof(buffer), &count, nullptr) && count) {
             text.append(buffer, count);
+            if (shell_case) {
+                if (!sent_input && text.find(">") != std::string::npos) {
+                    const char commands[] = "echo WANI_CMD_CONSOLE^_OK\rexit 37\r";
+                    DWORD written;
+                    sent_input = WriteFile(input_writer.get(), commands, sizeof(commands) - 1, &written, nullptr) &&
+                        written == sizeof(commands) - 1;
+                }
+                continue;
+            }
             if (control_case) {
                 const char control = 3;
                 DWORD written;
@@ -245,6 +279,13 @@ try {
     const DWORD code = child_exit(child, translated ? 74000 : control_case ? 14000 : 10000);
     console_owner.reset();
     reader.join();
+    if (shell_case) {
+        if (code != 37 || !sent_input || text.find("WANI_CMD_CONSOLE_OK") == std::string::npos) {
+            std::cerr << "Command processor console check failed, child exit " << code << '\n' << text << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (control_case) {
         const bool defaults = std::wstring_view(argv[4]) == L"default";
         const bool exhausted = std::wstring_view(argv[4]) == L"exhausted";

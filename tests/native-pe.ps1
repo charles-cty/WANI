@@ -8,7 +8,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-native-pe-' + [guid]::NewGui
 New-Item -ItemType Directory -Path "$root\output" | Out-Null
 try {
     Copy-Item -Path "$build\native-pe-test.exe", "$build\native-pe-delay.exe", "$build\native-pe-companion.dll", "$build\native-pe-missing.exe", "$build\native-pe-process.exe" -Destination $root
-    # These names must resolve to the built-in Wine/WANI modules even when a
+    Copy-Item -LiteralPath "$build\native-pe-companion.dll" -Destination "$root\native-pe-unused.dll"
+    # These names must resolve to the packaged Wine modules even when a
     # conflicting image exists in the application directory.
     foreach ($name in @('ntdll.dll', 'kernel32.dll', 'kernelbase.dll', 'user32.dll')) {
         [IO.File]::WriteAllBytes("$root\$name", [byte[]](1, 2, 3))
@@ -34,13 +35,50 @@ try {
         throw "Native PE did not enforce the read-only mount: $($result.ExitCode). $($result.Stderr)"
     }
     $result = Invoke-TestProcess "$build\wani.exe" (@('run-pe', "$root\native-pe-missing.exe") + $options) $root
-    if (!$result.ExitCode -or $result.Stderr -notmatch 'Missing Wine/WANI export user32.dll!MessageBoxW') {
-        throw "Unsupported export did not fail through the Wine catalog. $($result.Stderr)"
+    if (!$result.ExitCode -or $result.Stderr -notmatch 'Missing PE export ntdll.dll!WaniMissingExport') {
+        throw "Missing PE export did not produce a loader error. $($result.Stderr)"
     }
     $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$build\native-pe-seh.exe") $root
     if ($result.ExitCode) { throw "Native SEH failed: $($result.ExitCode). $($result.Stderr)" }
+    $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$build\native-pe-runtime.exe", '--memory-mib', '64') $root
+    if ($result.ExitCode) { throw "Wine PE exports failed: $($result.ExitCode). $($result.Stderr)" }
+    $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$build\native-pe-setjmp.exe") $root
+    if ($result.ExitCode) { throw "Native setjmp failed: $($result.ExitCode). $($result.Stderr)" }
     $result = Invoke-TestProcess "$build\wani.exe" (@('run-pe', "$root\native-pe-process.exe", '--workers', '4') + $options) $root
     if ($result.ExitCode) { throw "Native child process failed: $($result.ExitCode). $($result.Stderr)" }
+    $result = Invoke-TestProcess "$build\wani.exe" (@('run-pe', $env:ComSpec) + $options +
+        @('--', '/d', '/c', 'echo', 'WANI_CMD_OK')) $root -CaptureOutput
+    if ($result.ExitCode -or [Text.Encoding]::ASCII.GetString($result.Stdout) -cne "WANI_CMD_OK`r`n") {
+        throw "Windows command processor failed: $($result.ExitCode). $($result.Stderr)"
+    }
+    # Enter the command loop and read commands from the inherited pipe.
+    $start = [Diagnostics.ProcessStartInfo]::new("$build\wani.exe")
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($argument in (@('run-pe', $env:ComSpec) + $options + @('--', '/d', '/q'))) {
+        $start.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        $process.StandardInput.WriteLine('echo WANI_CMD_INPUT^_OK')
+        $process.StandardInput.WriteLine('exit 37')
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(15000)) {
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw 'Windows command processor input timed out'
+        }
+        $text = $output.GetAwaiter().GetResult()
+        $errorText = $errors.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 37 -or $text -notmatch 'WANI_CMD_INPUT_OK\r\n') {
+            throw "Windows command processor input failed: $($process.ExitCode). $text $errorText"
+        }
+    } finally { $process.Dispose() }
     # A malformed main image must fail before entry.
     [IO.File]::WriteAllBytes("$root\invalid.exe", [byte[]](77, 90, 0, 0))
     $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$root\invalid.exe") $root

@@ -22,11 +22,11 @@ option or fallback.
 | --- | --- | --- | --- |
 | wasm32 | Standard Wasm linear memory; pointers are offsets | Unmodified upstream Wasmtime | `wani-worker32.exe` |
 | wasm64 | Native addresses; pointers are guest process virtual addresses | WANI Wasmtime fork | `wani-worker.exe` |
-| Native x64 | Process addresses | Private Wine and WANI DLL | SDK EXE launched with `run-native` |
+| Native x64 | Process addresses | Wine PE DLL package and WANI PAL | Windows EXE launched with `run-native` |
 | Existing x64 PE | Process addresses | WANI PE loader, private Wine and WANI NT services | `wani-worker-pe.exe` launched with `run-pe` |
 
 Use [native PE execution](docs/native-pe.md) for existing x64 EXEs with the
-supported Win32, NT and CRT imports. Guest DLL resolution uses Wine/WANI modules
+supported Win32, NT and CRT imports. Guest DLL resolution uses the packaged Wine DLLs
 before application copies, and reports missing exports. Native instructions
 execute directly under the existing LPAC and broker boundary.
 
@@ -46,7 +46,7 @@ heap pages, a bounded Placeholder address pool, and VEH fault diagnostics. See
 [native address memory](docs/native-address-memory.md) for these mechanisms.
 
 All SDK backends share Wine CRT sources and guest process services. Native
-x64 supports C SEH through its register-context adapter. See the
+x64 uses real Wine PE modules and a register-context adapter for C SEH. See the
 [CRT guide](docs/c-runtime.md) for ABI details and remaining limits.
 
 Both Wasm widths support Win32 threading. Wasm SDK programs require shared
@@ -77,22 +77,23 @@ The example converts ASCII lowercase letters to uppercase. All other bytes are p
 
 ```text
 wani run <module.wasm|package-directory> [options] [-- arguments...]
-wani run-native <sdk-application.exe> [options] [-- arguments...]
+wani run-native <x64-application.exe> [options] [-- arguments...]
 wani run-pe <x64-application.exe> [options] [-- arguments...]
 wani --version
 ```
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--memory-mib` | 16 | Total linear memory limit for wasm32; guest mapping commitment limit for wasm64 and native x64; family total up to 256 MiB |
+| `--memory-mib` | 16 (Wasm), 64 (native) | Total linear memory limit for wasm32; guest mapping commitment limit for wasm64 and native x64; family total up to 256 MiB |
 | `--handles` | 64 | Family capacity for guest handle grants; range locks have a separate limit; up to 4,096 |
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Wasm execution budget; valid with `run` |
 | `--workers` | 16 | Live guest process limit, including the root; up to 64 |
 | `--host-memory-mib` | 8192 | Aggregate worker and compiler Job memory limit; up to 65536 MiB |
 | `--timeout-ms` | 30,000 | Session deadline, up to one hour |
-| `--stdin` | Off | Grant the guest read access to redirected standard input |
-| `--console-input` | Off | Grant the guest read access to an inherited console input handle |
+| `--no-stdin` | Off | Disable inherited standard input, including console input |
+| `--no-stdout` | Off | Disable inherited standard output |
+| `--no-stderr` | Off | Disable inherited standard error |
 
 The command preserves the application's 32-bit exit value. Runtime failures return nonzero and include engine trap details when available. Application arguments follow `--`; stdout and stderr remain separate and support byte-preserving redirection. See the [command-line contract](docs/commandline.md).
 
@@ -129,8 +130,8 @@ Keep the source and build directories on a Windows filesystem. From the source c
 Initialize the WINE and Wasmtime submodules with `git submodule update --init` before building. The AOT compiler and worker use Rust 1.95 or later for `x86_64-pc-windows-msvc`. The build script discovers Visual Studio, validates the WINE checkout, builds the runtime and guest programs, and runs the tests. Use `-WineDirectory` to select an unmodified checkout at the pinned revision. Build and run WANI from a Windows-local directory.
 
 Set `-NativeSdkDirectory C:\Temp\wani-sdk` to include native execution. The
-native build also needs LLVM 18, Python and uv on PATH. CMake builds and
-updates that SDK from the shared source plan. See the
+native package is built with Wine's build system on Linux or WSL. Build the
+package before CMake configures the Windows host. See the
 [native SDK guide](docs/native-sdk.md#build).
 
 The default build produces both Wasm workers and an AOT compiler that selects the matching
@@ -166,7 +167,8 @@ loads the Windows libraries required by upstream Wasmtime. The broker duplicates
 only the startup channel handles into the worker, applies process memory and
 lifetime limits, and cleans up owned file handles when a session ends.
 Native execution uses an SDK-linked EXE or `wani-worker-pe.exe` with the
-private `wani-win32.dll`. Guest imports resolve through the Wine/WANI catalog;
+private `wani-pal.dll` and packaged Wine PE DLLs. Guest imports resolve through
+the DLL export tables;
 the native paths retain the LPAC, Job and broker resource boundaries.
 
 ## Project direction

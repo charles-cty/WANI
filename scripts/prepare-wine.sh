@@ -3,10 +3,12 @@
 set -euo pipefail
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 generated_dir=$1
-wine_dir="$source_dir/third_party/wine"
+wine_dir="${WANI_WINE:-$source_dir/third_party/wine}"
 expected_wine=$(cat "$source_dir/sdk/wine-revision.txt")
 test "$(git -C "$wine_dir" rev-parse HEAD)" = "$expected_wine"
-test "$(git -C "$source_dir" rev-parse HEAD:third_party/wine)" = "$expected_wine"
+if [[ "${3:-}" != --native ]]; then
+    test "$(git -C "$source_dir" rev-parse HEAD:third_party/wine)" = "$expected_wine"
+fi
 mkdir -p -- "$generated_dir"
 uv run --no-project python "$source_dir/sdk/embed-nls.py" "$wine_dir/nls" "$generated_dir/wani-nls-data.h"
 git -C "$wine_dir" archive --format=tar HEAD -- COPYING.LIB include \

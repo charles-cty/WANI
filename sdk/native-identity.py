@@ -7,11 +7,11 @@ from pathlib import Path
 
 def identity(root):
     paths = set()
-    for pattern in ("guest/*", "src/common/*", "src/worker/services.inc", "sdk/*.py", "sdk/*.txt", "sdk/*.def",
-                    "sdk/pe/discover.py", "sdk/pe/policy.json", "sdk/pe/*.h", "sdk/pe/*.inc", "patches/wine/*.patch", "scripts/build-native-sdk.*",
+    for pattern in ("guest/*", "src/common/*", "src/worker/services.inc", "sdk/*.py", "sdk/*.txt", "sdk/*.def", "sdk/*.spec",
+                    "sdk/pe/discover.py", "sdk/pe/policy.json", "sdk/pe/*.h", "sdk/pe/*.inc", "patches/wine/**/*.patch", "scripts/build-native-sdk*",
                     "scripts/prepare-wine.*"):
         paths.update(path for path in root.glob(pattern) if path.is_file())
-    digest = hashlib.sha256(b"wani-native-sdk:llp64:x64:v1\0")
+    digest = hashlib.sha256(b"wani-native-sdk:llp64:x64:wine-pe:v2\0")
     for path in sorted(paths):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))

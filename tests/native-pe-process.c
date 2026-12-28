@@ -9,7 +9,7 @@ int pe_start(void)
     PROCESS_INFORMATION child;
     WCHAR arguments[] = L"C:\\native-pe-process.exe child";
     if (!CreateProcessW(L"C:\\native-pe-process.exe", arguments, NULL, NULL, FALSE,
-        CREATE_SUSPENDED, NULL, L"C:\\", &startup, &child)) return 1;
+        CREATE_SUSPENDED, NULL, L"C:\\", &startup, &child)) return 1000 + GetLastError();
     DWORD code;
     if (!GetExitCodeProcess(child.hProcess, &code) || code != STILL_ACTIVE ||
         WaitForSingleObject(child.hProcess, 0) != WAIT_TIMEOUT) return 2;

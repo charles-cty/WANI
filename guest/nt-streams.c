@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
+#include "wine/condrv.h"
 
-static WaniMutex standard_input_lock;
+static WaniMutex standard_stream_lock;
 static GuestStream standard_input, standard_output = {.slot = 1}, standard_error = {.slot = 2};
 uint32_t wani_nt_standard_input_kind;
 
@@ -12,22 +13,27 @@ GuestStream* wani_nt_standard_by_slot(int slot)
     return slot == 2 ? &standard_error : NULL;
 }
 
-static void initialize_standard_input(void)
+static void initialize_standard_streams(void)
 {
-    wani_mutex_lock(&standard_input_lock);
-    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &standard_input_lock;
+    wani_mutex_lock(&standard_stream_lock);
+    __attribute__((cleanup(wani_mutex_release))) WaniMutex* lock = &standard_stream_lock;
     static BOOL initialized;
     if (initialized) return;
-    const BOOL closed = wani_io_query(wani_inherited_handle(0), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &wani_nt_standard_input_kind) != 0;
-    __atomic_store_n(&standard_input.closed, closed, __ATOMIC_RELEASE);
+    for (int slot = 0; slot < 3; ++slot) {
+        uint32_t kind;
+        const BOOL closed = wani_io_query(wani_inherited_handle(slot), WANI_QUERY_OBJECT, WANI_OBJECT_KIND, &kind) != 0;
+        GuestStream* stream = wani_nt_standard_by_slot(slot);
+        __atomic_store_n(&stream->closed, closed, __ATOMIC_RELEASE);
+        if (!slot && !closed) wani_nt_standard_input_kind = kind;
+    }
     initialized = TRUE;
 }
 
 static HANDLE* standard_handle_slot(DWORD kind)
 {
+    initialize_standard_streams();
     switch (kind) {
     case STD_INPUT_HANDLE:
-        initialize_standard_input();
         return &wani_nt_process_parameters.hStdInput;
     case STD_OUTPUT_HANDLE: return &wani_nt_process_parameters.hStdOutput;
     case STD_ERROR_HANDLE: return &wani_nt_process_parameters.hStdError;
@@ -37,8 +43,8 @@ static HANDLE* standard_handle_slot(DWORD kind)
 
 static GuestStream* standard_stream(HANDLE handle)
 {
+    initialize_standard_streams();
     if (handle == WANI_STDIN_HANDLE) {
-        initialize_standard_input();
         return &standard_input;
     }
     if (handle == WANI_STDOUT_HANDLE) return &standard_output;
@@ -183,6 +189,47 @@ BOOL WINAPI ReadConsoleW(HANDLE handle, void* buffer, DWORD capacity, DWORD* rea
     return read_console(handle, buffer, capacity, read, control, WANI_TERMINAL_UTF16, sizeof(WCHAR));
 }
 
+/* Wine uses ConDrv IOCTLs for its public console APIs. Keep the NT boundary
+ * on the same terminal services as the static SDK. */
+NTSTATUS wani_nt_console_ioctl(HANDLE handle, ULONG code, const void* input, ULONG input_bytes,
+    void* output, ULONG output_bytes, ULONG_PTR* actual)
+{
+    const DWORD saved = GetLastError();
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    DWORD count = 0, value;
+    switch (code) {
+    case IOCTL_CONDRV_GET_MODE:
+        if (input_bytes || output_bytes < sizeof(value)) return STATUS_INVALID_PARAMETER;
+        if (!output) return STATUS_ACCESS_VIOLATION;
+        if (GetConsoleMode(handle, &value)) { memcpy(output, &value, sizeof(value)); *actual = sizeof(value); status = STATUS_SUCCESS; }
+        else status = STATUS_INVALID_HANDLE;
+        break;
+    case IOCTL_CONDRV_SET_MODE:
+        if (input_bytes != sizeof(value) || !input) return STATUS_INVALID_PARAMETER;
+        memcpy(&value, input, sizeof(value));
+        status = SetConsoleMode(handle, value) ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+        break;
+    case IOCTL_CONDRV_READ_CONSOLE:
+    case IOCTL_CONDRV_READ_FILE:
+        if (input_bytes || (code == IOCTL_CONDRV_READ_CONSOLE && (output_bytes & 1))) return STATUS_INVALID_PARAMETER;
+        if (!(code == IOCTL_CONDRV_READ_CONSOLE ?
+            ReadConsoleW(handle, output, output_bytes / sizeof(WCHAR), &count, NULL) :
+            ReadConsoleA(handle, output, output_bytes, &count, NULL))) status = STATUS_INVALID_HANDLE;
+        else { *actual = count * (code == IOCTL_CONDRV_READ_CONSOLE ? sizeof(WCHAR) : 1); status = STATUS_SUCCESS; }
+        break;
+    case IOCTL_CONDRV_WRITE_CONSOLE:
+    case IOCTL_CONDRV_WRITE_FILE:
+        if (code == IOCTL_CONDRV_WRITE_CONSOLE && (input_bytes & 1)) return STATUS_INVALID_PARAMETER;
+        if (!(code == IOCTL_CONDRV_WRITE_CONSOLE ?
+            WriteConsoleW(handle, input, input_bytes / sizeof(WCHAR), &count, NULL) :
+            WriteConsoleA(handle, input, input_bytes, &count, NULL))) status = STATUS_INVALID_HANDLE;
+        else { *actual = count * (code == IOCTL_CONDRV_WRITE_CONSOLE ? sizeof(WCHAR) : 1); status = STATUS_SUCCESS; }
+        break;
+    }
+    SetLastError(saved);
+    return status;
+}
+
 _Static_assert(sizeof(INPUT_RECORD) == WANI_TERMINAL_RECORD_BYTES, "Console record ABI");
 
 BOOL WINAPI ReadConsoleInputA(HANDLE handle, INPUT_RECORD* buffer, DWORD capacity, DWORD* read)
@@ -226,8 +273,9 @@ BOOL WINAPI SetStdHandle(DWORD kind, HANDLE handle) { return SetStdHandleEx(kind
 
 void wani_initialize_process(void)
 {
-    initialize_standard_input();
-    if (!__atomic_load_n(&standard_input.closed, __ATOMIC_ACQUIRE))
-        wani_nt_process_parameters.hStdInput = WANI_STDIN_HANDLE;
+    initialize_standard_streams();
+    wani_nt_process_parameters.hStdInput = standard_input.closed ? NULL : WANI_STDIN_HANDLE;
+    wani_nt_process_parameters.hStdOutput = standard_output.closed ? NULL : WANI_STDOUT_HANDLE;
+    wani_nt_process_parameters.hStdError = standard_error.closed ? NULL : WANI_STDERR_HANDLE;
     wani_nt_initialize_inherited_handles();
 }

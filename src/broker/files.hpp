@@ -15,11 +15,16 @@
 
 namespace wani {
 struct FileCopyRange;
+struct StandardStreams {
+    bool input = true;
+    bool output = true;
+    bool error = true;
+};
 
 class Files {
 public:
     Files(std::vector<Mount> mounts,
-        std::uint32_t max_handles, std::uint64_t write_budget, bool redirected = false, bool console = false,
+        std::uint32_t max_handles, std::uint64_t write_budget, StandardStreams streams = {},
         std::shared_ptr<host::Cancellation> cancellation = nullptr);
     ~Files();
     FileResult submit(std::uint32_t id, bool writing, bool append, std::uint64_t offset,
@@ -147,7 +152,6 @@ private:
     std::uint32_t next_id_ = 1;
     wani_standard_handles standard_{};
     std::size_t inherited_count_ = 0;
-    bool redirected_, console_;
     std::unique_ptr<host::InputRead> input_read_;
     std::uint64_t stream_budget_;
     std::uint64_t write_budget_;

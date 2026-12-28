@@ -174,3 +174,18 @@ native Windows. The discovery catalog supplies the existing export aliases.
 executor. It gives the executor the SDK record for the duration of the call.
 Wine applies its errno rules if the guest handler declines the error. Outside
 a PE context Wine uses its own registered callback.
+
+## Native PE package
+
+The static SDK patch series applies to the shared adapter tree. Complete
+native DLLs use a separate source export. The native package applies
+the patches in `native/` there. Wine owns each module's source
+plan and export table. WANI NT definitions replace the platform boundary at
+link time; NT calls without an adapter return STATUS_NOT_IMPLEMENTED.
+Win32u calls raise STATUS_NOT_IMPLEMENTED. Console events use Wine's handler
+state and the WANI event source. Callback dispatch uses a snapshot so handlers
+can change the list during an event.
+The native CRT `_exit` path terminates through NT and discards buffered output.
+Normal exit retains DLL detach notifications.
+Native CRT console events dispatch both SIGINT and SIGBREAK. Kernelbase also
+initializes the NT process creation record before passing it to the adapter.
