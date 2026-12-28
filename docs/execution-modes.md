@@ -22,7 +22,23 @@ semantics to native addresses. See
 
 Both workers run in an LPAC with zero capabilities and use the same broker
 protocol and resource grants. The standard worker loads the Windows libraries
-required by upstream Wasmtime. The native worker imports only `ntdll.dll`.
+required by upstream Wasmtime. The wasm64 worker imports only `ntdll.dll`.
+The native SDK DLL uses the host Windows runtime for execution services;
+guest calls remain bound to Wine/WANI implementations.
+
+## Native x64 execution
+
+`run-native` starts an SDK-linked EXE. `run-pe` maps an existing PE32+ x64
+image and resolves its imports through built-in Wine/WANI modules before
+application DLLs. Both paths use the shared CRT, NT services, process registry
+and broker authority. Native instruction execution uses memory, handle,
+write, worker and deadline limits; Wasm fuel applies only to `run`.
+
+The native PE loader supports static TLS, DLL callbacks and C SEH through
+native register contexts. C++ exception dispatch and direct-system-call
+programs remain outside the supported contract. See the
+[native PE guide](native-pe.md) and the
+[shared runtime rules](runtime-design.md#shared-state-and-backend-responsibilities).
 
 ## Standard memory
 

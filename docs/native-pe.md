@@ -19,7 +19,8 @@ API under the mounts. The same broker checks file access, handles and write
 budgets. The worker retains the existing LPAC, Job and session deadline.
 Use `--host-memory-mib` to limit the complete process. `--memory-mib` covers
 PAL memory, mapped images, generated module images and static TLS storage.
-Wasm fuel, AOT cache, translation and multi-worker options require `run`.
+Wasm fuel, AOT cache and translation options require `run`. Worker limits
+also apply to native child processes.
 
 ## Module resolution
 
@@ -34,7 +35,8 @@ in `wani-win32.dll`. The guest sees separate PE module images with export
 tables and entry thunks. These thunks call that shared implementation.
 The build generates DLL bindings, named exports, available ordinals, `Zw`
 aliases and API-set mappings from the pinned Wine specifications.
-Extend the native export subset in `sdk/native-pe.def`.
+Exports come from the compiled symbols and the shared PE interface policy.
+The SDK emits `native-capabilities.json` with support and dependency details.
 
 `ntdll` provides the supported NT and RTL calls plus WANI implementations of
 `LdrLoadDll`, `LdrGetDllHandle`, `LdrGetProcedureAddress` and `LdrUnloadDll`.
@@ -71,23 +73,30 @@ vector retains the worker's own static TLS entry. PAL calls, loader calls
 and native thread services restore the host TEB view before using Windows
 runtime services, and restore the guest view on return.
 
-The initial subset targets C applications with supported Win32/NT imports.
-The native package has no guest CRT. Standard CRT startup requires a guest
-CRT implementation or a compatible application-provided CRT DLL.
-Full guest SEH/C++ exception dispatch, GUI services, process creation and
-general host callback entry require further implementation. Function-table
-registration supplies unwind metadata; guest exception dispatch needs its
-own acceptance tests. Programs that issue direct system calls are outside
-this execution contract. The LPAC process boundary remains the security
+The native package builds the shared Wine CRT sources, musl math sources
+and WANI CRT hooks. It initializes CRT process state before PE entry and
+releases thread state after DLL/TLS exit notifications. Built-in UCRT,
+MSVCRT and VCRuntime bindings expose implementations selected from the
+compiled SDK. Available bindings do not imply complete Windows CRT coverage.
+
+Native C SEH uses x64 function tables and a native register-context adapter.
+C++ exception dispatch, GUI services and unsupported external callback ABIs
+still require further work. Native process creation uses the common broker
+process service and starts PE children in an LPAC worker. Programs that issue
+direct system calls are outside this execution contract. The LPAC process boundary remains the security
 boundary for all native guest code.
 
-## Validation
+## Verification
 
-Run `ctest --test-dir build -R '^(native_pe|native_sdk)$' --output-on-failure`.
-The native PE fixture links against Windows import libraries and an ordinary
-application DLL. It has no WANI imports. It tests process/thread TLS,
-inline TEB access, the PEB module list, LastError, application and API-set
-loading, named and ordinal exports, forwarded exports, eager delay imports, Win32 and NT
-file writes, and stdout. The runner checks read-only mounts, conflicting
-system DLL filenames, missing Wine exports, invalid PE input and rejection
-of Wasm fuel options. The native SDK test checks the existing relinked path.
+Build the test targets and run the native suites as described in the
+[native SDK guide](native-sdk.md#build). `native_pe` checks process and thread
+TLS, FLS cleanup, CRT exit callbacks, C SEH filters and `finally`, inline TEB
+access, PEB module lists, current directory state, image queries, imports,
+application DLLs and file grants. It also checks suspended child startup,
+resume, completion and exit codes. Invalid images, unavailable exports and
+Wasm fuel options must fail with explicit errors.
+
+`native_crt` runs the CRT fixture through both native entry paths.
+`native_control_events` covers console callbacks in both paths when the
+Windows reference targets are configured. See the
+[verification guide](verification.md#backend-coverage) for the complete matrix.

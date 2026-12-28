@@ -16,11 +16,50 @@ pipes carry bounded requests and responses. A Job object and deadline enforce
 process lifetime and memory limits. The worker receives an empty native
 environment; the guest environment is a separate startup block.
 
+## Shared state and backend responsibilities
+
+The SDK uses the same Wine/WANI process state and CRT algorithms on Wasm
+and native x64. Each backend supplies instruction execution, memory access,
+TLS storage and register-context transitions.
+
+| State | Owner | Backend responsibility |
+| --- | --- | --- |
+| Image identity, image queries and PEB loader entries | `guest/image.c` | Map each image and register it once |
+| Current directory | `guest/nt-namespace.c` | Use the directory buffer referenced by the process parameters |
+| Thread handles and cleanup | Guest handle and thread services | Retain execution records until the thread completes and its handles close |
+| CRT state | Shared Wine sources and guest hooks | Initialize TLS and deliver callbacks with the guest context active |
+| Process rights, inheritance, quotas and cancellation | Broker process registry | Prepare the image and select the worker |
+
+The native loader owns mapping and static TLS metadata. Public module records
+supply PEB lists, loader address queries and virtual-memory image queries.
+Closing a thread handle leaves execution active. Native execution records and
+the wait service own separate Windows handles; closed records are reclaimed
+after the thread signals completion.
+
+Thread exit sends backend DLL/TLS notifications, runs FLS callbacks, releases
+CRT data, and then clears thread objects and activation contexts. Normal PE
+entry return runs CRT exit callbacks with the guest TEB and static TLS active,
+then sends DLL process-detach notifications. The native TEB fields are listed
+in `src/common/native_teb.inc`; the guest build checks their offsets and sizes.
+
+`sdk/build-plan.py` selects the Wine, CRT, math and guest source units for all
+SDK builds. Backend entry and register-context units remain separate. Native
+export discovery uses compiled symbols, public declarations, the pinned Wine
+specifications and the shared PE policy. `native-capabilities.json` records
+available exports and exports with unresolved dependencies.
+
+CMake rebuilds the native SDK when its inputs change. Its source identity
+covers guest code, ABI declarations, source lists, interface policy, Wine
+patches and build generators. Build-time and worker-startup checks require
+a matching SDK identity. See the [native SDK guide](native-sdk.md#build) for
+the build tools and the [process contract](broker-processes.md) for budgets.
+
 ## Internal guest ABI
 
 [`guest_abi.h`](../src/common/guest_abi.h) declares 91 `wani_v6` services.
 [`registry_service.h`](../src/common/registry_service.h) declares one more.
-Both targets share 79 C++ PAL handlers. Each target supplies its own thread
+All SDK backends share the C++ PAL handlers in `src/worker/services.inc`.
+Each backend supplies its own thread
 and exit bindings. For Wasm, the Rust thread module binds thirteen imports. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
 of 93 function imports. A module can import shared memory as `wani_v6.memory`
@@ -55,9 +94,10 @@ the module's address width; IDs and bounded transfer counts are 32-bit in both
 modes. VM range records contain 64-bit addresses and lengths in both modes.
 The header defines the exact signatures, records and selectors.
 
-The SDK exports `wani_main() -> i32`, invokes a standard C main and preserves
-its 32-bit result. PE applications use the SDK adapters and matching runtime
-translation contract described in [host translation](host-translation.md).
+The Wasm SDK exports `wani_main() -> i32`, invokes a standard C main and
+preserves its 32-bit result. Translated PE applications use the SDK adapters
+and matching [host translation](host-translation.md) contract. Native PE
+applications use the [native loader](native-pe.md) and x64 calls to the SDK.
 
 ### I/O and paths
 

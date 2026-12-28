@@ -1,12 +1,12 @@
 # Guest C runtime
 
-The SDK builds Wine's UCRT C implementation as WebAssembly and links it through
-the existing Win32 and NT guest adapters. `sdk/crt-sources.txt` selects the C
-translation units from the pinned Wine checkout. The build also compiles Wine's
+The SDK builds Wine's CRT C implementation for wasm32, wasm64 and native x64.
+All backends use the shared Win32 and NT guest adapters.
+`sdk/crt-sources.txt` selects the C translation units from the pinned Wine checkout. The build also compiles Wine's
 musl math dependencies and NT bitmap operations. It applies source patches to
 build-tree copies; the Wine submodule remains unchanged.
 
-Both guest widths use Wine CRT headers. The final link uses `wani-win32.a`.
+The Wasm SDKs use Wine CRT headers. Their final link uses `wani-win32.a`.
 Zig builds `wani-compiler-rt.a`, including wide integer arithmetic helpers needed
 by the allocator. Its members are also included in `wani-win32.a`, so existing
 SDK consumers retain a single-library link. The application compiler
@@ -15,6 +15,13 @@ convention, with `-nostdlibinc` and the Wine headers. The linker is invoked
 directly and does not link WASI libc or its system calls.
 Manual links export `__wasm_call_ctors`; SDK initialization calls it after CRT
 attachment. `compile-win32.ps1` sets this option.
+
+The native SDK builds the same source lists into `wani-win32.dll`. Export
+discovery uses compiled symbols, public declarations and pinned Wine export
+specifications. `native-capabilities.json` identifies available bindings and
+unresolved dependencies. Existing x64 PE imports resolve through built-in
+UCRT, MSVCRT and VCRuntime module images. See the
+[native SDK](native-sdk.md) and [native PE](native-pe.md) guides.
 
 ## Initialization and lifetime
 
@@ -26,11 +33,15 @@ that state. Custom entries use the same initialization path.
 The standard C entry runs exit callbacks, flushes streams and exits the process
 when main returns. Remaining guest threads terminate with that process.
 Wasm constructors run after CRT attachment and before the call to main.
+The native SDK startup runs application constructors before main. Native PE
+startup uses the application's entry point and static TLS callbacks.
 `exit` also runs callbacks and flushes streams. `_exit` ends the process directly.
 Wine creates thread data lazily and preserves the SDK's LastError field.
-Returning from a guest thread or calling `ExitThread` releases its CRT thread
-data. `guest/crt-thread.c` publishes thread handles through an atomic start
-handshake and uses the existing guest thread facility. Wine retains `_endthread`
+Returning from a guest thread or calling `ExitThread` sends backend DLL/TLS
+notifications, runs FLS callbacks, releases CRT data, and then clears thread
+objects and activation contexts. Native PE cleanup keeps the guest TEB and
+static TLS active for these callbacks. `guest/crt-thread.c` publishes thread
+handles through an atomic start handshake and uses the existing guest thread facility. Wine retains `_endthread`
 handle closure and TLS cleanup. Stack-size, suspended
 creation and process-creation limits follow the underlying SDK interfaces.
 
@@ -38,8 +49,9 @@ creation and process-creation limits follow the underlying SDK interfaces.
 
 Memory, string, conversion, sorting, formatting, scanning, environment, locale,
 time, math, allocation and stream implementations come from the compiled Wine
-sources. There is no public symbol allowlist at application link time. Missing
-dependencies remain link errors.
+sources. Wasm application links report unresolved dependencies as link errors.
+Native export discovery publishes functions whose dependencies resolve and
+records unavailable functions in its capability report.
 
 CRT allocation uses the existing guest process heap. Standard streams and file
 descriptors use the existing guest handles. File I/O retains mount, access,
@@ -51,42 +63,46 @@ conversion use a bounded broker text service. Its records contain fixed-width
 fields and counted data. The worker validates guest memory; the broker validates
 record lengths, alignment requirements and locale termination before calling
 Windows. Locale enumeration invokes application callbacks in the guest.
-The worker remains NT-only in the native-address configuration.
+The wasm64 worker remains NT-only. The native SDK DLL keeps host and guest
+CRT symbols separate and restores the host TEB before PAL calls.
 
-The C ABI follows the Wasm compiler's data model with Windows interface types
-from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Native Windows machine code,
-SEH, C++ unwinding and native register contexts require separate execution
-support. Hardware traps retain the engine's existing trap behavior; explicit
+The C ABI follows the selected compiler data model with Windows interface
+types from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Wasm traps retain
+the engine's trap behavior. Native x64 C SEH uses function tables and the
+native register-context adapter; C++ unwinding remains unsupported. Explicit
 `signal` and `raise` use the Wine-derived C signal adapter in `guest/crt-signals.c`.
 Ctrl+C and Ctrl+Break enter through the guest console handler and dispatch
 SIGINT and SIGBREAK on independent guest threads. Disposition changes use
 atomic operations. Console delivery preserves the installed handler; explicit
-`raise` retains its reset behavior. SDK links use `--table-base=2` to reserve
+`raise` retains its reset behavior. Wasm SDK links use `--table-base=2` to reserve
 the null and SIG_IGN function-pointer values. Manual SDK links must use the
-same table base.
-The native `except.c` translation unit is outside the source manifest; it has no
-large conditional exclusion patches. The native `setjmp`/`longjmp`
-implementations are architecture-specific and are not supplied by this port.
+same table base for Wasm modules.
+
+Wine's `except.c` is outside the shared source manifest. The guest signal
+adapter supplies per-thread exception state and termination handlers. Native
+C SEH uses `guest/native-exceptions.c` and the Windows execution adapter.
+Architecture-specific `setjmp`/`longjmp` implementations remain unavailable.
 Wine's numeric conversion and formatting retain Windows CRT precision.
 The adapter consumes and stores the compiler's `long double` representation for
 `%L` conversions, with Wine's double-precision conversion algorithms.
 
 ## C and Windows type widths
 
-| Type | wasm32 | wasm64 |
-| --- | ---: | ---: |
-| `int`, `LONG`, `DWORD` | 32 bits | 32 bits |
-| C `long` | 32 bits | 64 bits |
-| Pointer, `size_t` | 32 bits | 64 bits |
-| `WCHAR` | 16 bits | 16 bits |
+| Type | wasm32 | wasm64 default | wasm64 LLP64 | Native x64 |
+| --- | ---: | ---: | ---: | ---: |
+| `int`, `LONG`, `DWORD` | 32 bits | 32 bits | 32 bits | 32 bits |
+| C `long` | 32 bits | 64 bits | 32 bits | 32 bits |
+| Pointer, `size_t` | 32 bits | 64 bits | 64 bits | 64 bits |
+| `WCHAR` | 16 bits | 16 bits | 16 bits | 16 bits |
 
-The wasm64 source ABI is LP64. Native Windows uses LLP64. Source code must use
+The default wasm64 source ABI is LP64. Native x64 uses LLP64. Source code must use
 the declared Windows types for interface records and pointer outputs. Do not
 replace `LONG*` or `DWORD*` with C `long*`.
 
 For Windows sources that require LLP64, build the compiler in
 [`tools/clang-package`](../tools/clang-package/README.md). Set `WANI_CLANG` to
-its Windows-local `clang.exe` path, or configure CMake with
+its `clang` path for Linux/WSL builds or its Windows-local `clang.exe` path
+for Windows builds. Windows CMake builds also accept
 `WANI_CLANG_EXECUTABLE`. The wasm64 SDK then uses 32-bit C `long`, 64-bit
 pointers and 64-bit `size_t`. The compiler defines `__WANI_LLP64__`.
 The SDK's `c-abi.txt` records the selected data model. The application build
@@ -115,17 +131,18 @@ logging policy lives in `guest/wine-debug.h`.
 The CRT port uses WANI hooks for invalid parameters, thread state and execution
 callbacks. The patched sources remain in the SDK build directory.
 
-## Guest floating state and Windows argument lists
+## Guest floating state and translated Windows argument lists
 
 Each thread owns raw x87 control/status and MXCSR state. Public UCRT, private
 UCRT and MSVCRT share this record. Translated SDK calls select the machine's
 record; callbacks retain their changes. New threads start with Windows defaults.
 Control/status APIs preserve Windows flag encodings, PE32 precision and ambiguous
 control words. Wasm arithmetic keeps its Wasm rounding and exception contract;
-storing guest control state does not change host or Wasm arithmetic behavior.
+storing Wasm guest control state does not change host arithmetic behavior.
+Native x64 CRT control/status calls read and update the active hardware MXCSR.
 The translator rejects floating instructions outside its model capability.
 
-PE `__stdio_common_vfprintf` and wide, positional and secure variants use Wine's
+Translated PE `__stdio_common_vfprintf` and wide, positional and secure variants use Wine's
 formatter with checked guest-memory readers. PE32 uses four-byte argument slots
 with eight-byte values where required; PE64 uses eight-byte slots. Windows long,
 pointer, double and long-double widths remain independent of the SDK C ABI.
@@ -171,8 +188,9 @@ in output characters, including the terminator when the mode requires it.
 
 ## Verification
 
-The `c_runtime` CTest case builds the same C source with MSVC and for both guest
-widths. It checks allocation growth, shrink, overflow and failed-reallocation
+The `c_runtime` CTest case runs the same C source as a Windows reference,
+wasm32, wasm64, and both native WANI entry paths when configured.
+`native_crt` runs the two native paths separately. It checks allocation growth, shrink, overflow and failed-reallocation
 preservation; overlapping moves; string conversion, sorting and floating-point
 formatting; binary and CRLF file I/O; EOF, seek and pushback; concurrent CRT
 threads and independent errno; locale changes and code-page conversion; and
@@ -185,5 +203,6 @@ Unicode case mapping, invalid UTF-8 and malformed request records.
 
 Run the normal Windows build and CTest suites as described in
 [verification](verification.md). Both `scripts/build-sdk.sh` and the Windows SDK
-build require Zig on PATH for compiler-rt. The Windows SDK build accepts
+build require Zig on PATH for compiler-rt. Native builds use LLVM and the
+shared CRT source plan without the Wasm compiler-rt archive. The Windows SDK build accepts
 `-ZigExecutable` to select its executable.

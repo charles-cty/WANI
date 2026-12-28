@@ -5,10 +5,12 @@ The guest SDK builds wasm32 and wasm64 C programs that define either
 It supports a subset of Win32 for files, directories, volumes, standard streams,
 the current process, memory, threads, clocks, and system random numbers. The
 [NT coverage guide](nt-coverage.md#coverage-audit) describes the supported
-operation modes and their limits. The SDK links Wine UCRT C sources and its
+operation modes and their limits. The SDK links Wine CRT C sources and its
 musl math dependencies into the guest library. See [the C runtime guide](c-runtime.md)
-for initialization, threading, I/O and toolchain details. A native DLL or PE loader
-requires an execution adapter. See [command-line interfaces](commandline.md)
+for initialization, threading, I/O and toolchain details. Native x64 execution
+uses the [native SDK](native-sdk.md) or [native PE loader](native-pe.md).
+Translated PE execution requires the [host translation adapter](host-translation.md).
+See [command-line interfaces](commandline.md)
 for arguments, the environment, streams, and exit codes.
 
 Win32 file operations call WINE and then the guest NT adapter. SDK startup and
@@ -144,6 +146,11 @@ The SDK exposes a catalog ABI for checks against the compiled engine and the
 
 ## Threads
 
+The stack sizes, raw Wasm entry behavior and fuel rules in this section apply
+to Wasm execution. Native x64 uses Windows thread stacks and the
+[native runtime lifecycle](runtime-design.md#shared-state-and-backend-responsibilities).
+Closing a thread handle leaves execution active on all backends.
+
 `CreateThread` accepts a start routine and an argument. Stack hints up to
 64 KiB use the runtime's 64 KiB secondary stack. A zero hint selects that same
 stack. Use zero or CREATE_SUSPENDED for creation flags, and null for security
@@ -159,6 +166,11 @@ The SDK supports indices 0 through 1087. The CRT can reserve indices before
 `main` starts. A successful read clears LastError even when the value is
 null. Each allocation starts with a null value on every thread. On exhaustion
 `TlsAlloc` returns `TLS_OUT_OF_INDEXES` and sets `ERROR_NOT_ENOUGH_MEMORY`.
+
+Native SDK calls also provide 128 FLS slots through `FlsAlloc`, `FlsGetValue`,
+`FlsGetValue2`, `FlsSetValue` and `FlsFree`. FLS cleanup runs callbacks before
+CRT thread data is released. Translated PE FLS uses the executor's local
+adapter and callback contract.
 
 The process heap and critical sections serialize concurrent callers.
 Synchronous file operations serialize changes to guest handles and file

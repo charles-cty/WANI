@@ -1,22 +1,23 @@
 # Win32 application integration
 
-## Delivery contract
+## Application contract
 
-A user can build a simple C program that includes `windows.h`, uses Win32 file APIs, and has an ordinary `main` function. The same application source must build against the Windows SDK for a native reference and against the WANI guest SDK for WebAssembly execution. Application code must not call WANI imports or supply a WANI-specific entry point.
+A C application includes `windows.h`, calls supported Win32 APIs and supplies
+a standard `main`. The same source can build against the Windows SDK as a
+reference, the WANI Wasm SDK, or the WANI native SDK. Existing x64 PE images
+can use `run-pe` when their imports are available in the native catalog.
 
-WINE's pinned file implementations run inside guest linear memory. A guest NT adapter maps their requests to broker capabilities. The wasm32 worker uses upstream Wasmtime and the Windows runtime libraries. The wasm64 worker loads only NTDLL. The application and WINE remain WASM code. The existing broker retains authority over paths, handles, and quotas.
+All SDK builds use the shared Wine source plan, guest NT services and broker.
+The wasm32 worker uses upstream Wasmtime; the wasm64 worker uses the WANI
+native-address extension. Native x64 code calls the SDK in `wani-win32.dll`.
+The broker retains authority over paths, handles and resource budgets.
 
-The first application transforms binary data through `CreateFileW`, `ReadFile`, `WriteFile`, and `CloseHandle`. Relative `input/` and `output/` prefixes name the two grants; I: and O: provide drive aliases. It supports existing input files and exclusive creation of output files. Unsupported operations must produce explicit errors. The SDK startup object calls `main`, finishes the CRT and exits the process with main's status.
-
-## Implementation gates
-
-- [x] Pin WINE as a read-only submodule and retain license/source provenance.
-- [x] Compile the complete WINE `kernelbase/file.c` translation unit to wasm32.
-- [x] Implement the guest NT adapter, UTF-16 path conversion, handle positions, and last-error state.
-- [x] Build the same Win32 application source with MSVC and the guest compiler.
-- [x] Compare native and WANI behavior with real files.
-- [x] Build an SDK and example with complete build and WINE relinking instructions.
-- [x] Re-run runtime isolation tests and validate SDK build outputs.
+The uppercase example uses `CreateFileW`, `ReadFile`, `WriteFile` and
+`CloseHandle`. Its `input` and `output` paths are ordinary relative names.
+Explicit mounts and `--cwd` select their guest locations; drive aliases require
+explicit mounts. The output file is created exclusively. Unsupported operations
+return errors. Standard SDK startup initializes the CRT, runs constructors and
+main, then completes normal CRT shutdown with main's exit status.
 
 ## Semantic risks and discriminating checks
 
@@ -28,12 +29,12 @@ The first application transforms binary data through `CreateFileW`, `ReadFile`, 
 - Guest handle-table reuse must not revive stale Win32 handles. Check close/reopen and subsequent use of the old value.
 - WINE status translation must match Windows for common file errors. Compare missing files, existing output, denied access, invalid handles, and invalid parameters against the native reference.
 
-The delivery gates are verified by the tests and SDK build-output checks described below.
-
 ## Verification
 
-The `win32_application` suite runs each native reference once and compares it
-with both guest builds of the same application and API test sources. It
+The `win32_application` suite runs each Windows reference once and compares it
+with both Wasm builds of the same application and API test sources.
+`execution_targets` adds WANI native SDK and native PE checks for binary output,
+read-only mounts, handle limits and write quotas. It
 compares output names and bytes and tests synchronous EOF,
 explicit offsets and completion records, position advancement, zero-length
 reads, denied reads and writes, invalid handles, existing-output errors,
@@ -58,7 +59,7 @@ native Windows. See the [NT coverage contract](nt-coverage.md) for the current
 entry points, supported parameter modes, and limits.
 
 Directory searches run through WINE find APIs and brokered
-`NtQueryDirectoryFile`. The checked-in source patch adapts `FindClose` for WASM
+`NtQueryDirectoryFile`. The checked-in source patch adapts `FindClose` for the guest SDK
 and checks critical-section allocation failure. The `directory` suite adds
 native comparisons, buffer and cursor boundaries, Unicode/wildcard coverage,
 reparse denial, heap exhaustion, and an end-to-end scanner. See

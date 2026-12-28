@@ -6,8 +6,8 @@ use Wine changes for algorithm corrections or explicit architecture boundaries.
 
 ## Patch categories
 
-Use `WANI_GUEST` for process, thread, console, TEB and CRT policy on both
-targets (0011, 0016, 0017, 0024 and 0025). Use `__wasm__` for CPU context,
+Use `WANI_GUEST` for process, thread, console, TEB and CRT policy across
+Wasm and native x64 backends (0011, 0016, 0017, 0024 and 0025). Use `__wasm__` for CPU context,
 varargs, floating state and PE argument adapters (0001, 0012 and 0020 to
 0022). Keep target-independent declarations and algorithm fixes such as
 0006 and 0014 independent of both macros.
@@ -30,7 +30,8 @@ shared ownership.
 through the thread-owned raw x87/MXCSR record. Runtime PE width selects x87/SSE
 behavior independently of SDK pointer width. The hooks retain Windows control
 encodings and invalid-parameter output ordering. Arithmetic capabilities remain
-part of the execution engine's contract.
+part of the execution engine's contract. Native x64 hooks read and update
+hardware MXCSR; Wasm hooks retain their emulated floating state.
 
 `0021-crt-windows-printf-arguments.patch` retains Wine's format parser and output
 algorithms while accepting checked Windows argument readers. Guest pointer
@@ -68,6 +69,12 @@ code intact and avoids edits around each module-reference or GUI operation.
 The build force-includes `guest/crt-platform.h` to declare these hooks and to
 provide Wine's internal `FILE` definition before its public stdio headers.
 
+`0025-crt-native-atexit.patch` keeps the PE import-library exit table out of
+guest builds and disables Wine handler4 initialization where WANI owns the
+exception boundary. Shared Wine exit queues retain the process callbacks;
+native C SEH uses the WANI register-context adapter. C++ unwinding remains
+unsupported.
+
 `0012-crt-wasm-varargs.patch` is independent of WANI services. It changes only
 the CRT internal header, wide formatting implementation and shared printf/scanf
 templates. Its long-double type discriminator is declared in `msvcrt.h`.
@@ -82,7 +89,9 @@ The following upstream files remain unchanged by the CRT port:
   is also used by the Wine preinclude to eliminate Win9x branches at compile time.
 - `dlls/msvcrt/except.c`: native SEH and C++ unwinding are excluded at the source
   manifest boundary. Explicit C signals use the small Wine-derived
-  `guest/crt-signals.c` adapter. There are no conditional ranges hiding arbitrary
+  `guest/crt-signals.c` adapter, which also supplies per-thread exception state
+  and termination handlers. Native C SEH uses `guest/native-exceptions.c` and
+  the Windows execution adapter. There are no conditional ranges hiding arbitrary
   additions to the upstream exception file.
 
 Keep these ownership boundaries explicit. Do not reduce patch counts by copying
@@ -95,9 +104,10 @@ whole Wine files or extracting source fragments during the build.
 2. Export the new revision into a fresh build directory and apply the full patch
    series. Resolve each hunk against the new implementation. Remove patches when
    upstream provides the required behavior.
-3. Build both SDK widths with the Windows and WSL paths. Check that logging,
+3. Build wasm32, wasm64 and native x64 SDKs with the Windows and Linux/WSL paths. Check that logging,
    version data, signal state and thread policy remain in the WANI adapters.
-4. Run `c_runtime`, both SDK suites and the full Windows CTest suite. The CRT
+4. Run `c_runtime`, `native_crt`, `native_pe`, both Wasm SDK suites and the
+   full Windows CTest suite. The CRT
    fixture checks constructors, thread handle ownership, errno, explicit signals,
    signal context restoration, exit callbacks, flush behavior and `%L` varargs.
 

@@ -30,8 +30,8 @@ No broker registry lock is held while waiting for a worker, compiler or thread.
 
 Worker admission reserves guest memory and handle capacity from family totals.
 The worker count also bounds native worker jobs and their host memory limits.
-Compiler admission has a separate bounded concurrency limit. Fuel comes from
-the process's reserved descendant pool. A child reports its unused execution
+Compiler admission has a separate bounded concurrency limit. Wasm fuel comes
+from the process's reserved descendant pool. A child reports its unused execution
 fuel once; completion returns that amount and its unused descendant pool.
 Write partitions return only their unused capacity. Memory, handle capacity
 and worker slots return after cleanup. Failed creation changes no parent
@@ -45,12 +45,20 @@ execution capacity and the remaining family capacity, with a minimum of 2 MiB
 and two handles. Capacity returns after cleanup. Nested processes use these
 same family counters. They do not establish another independent budget pool.
 
-Each process that can create children retains half its assigned fuel and write
-partition for descendants. Creation transfers the smaller of half the calling
-Store's remaining fuel and half the process's remaining descendant allowance.
-The calling Store retains its execution allowance. A child receives half the
-parent's remaining descendant write partition. Completed execution refunds
-only reported unused fuel. The broker rejects duplicate and excessive reports.
+Each Wasm process that can create children retains half its assigned fuel
+for descendants. Creation transfers the smaller of half the calling Store's
+remaining fuel and half the process's remaining descendant allowance.
+The calling Store retains its execution allowance. Native families use zero
+fuel and retain memory, handle, write, worker and deadline limits.
+
+Unspent write credit moves between the file service and the process registry.
+Before a child reservation, the broker transfers half the parent's remaining
+local credit to the registry. The child receives half the available descendant
+credit. The parent can reclaim credit that remains unassigned. Enabling child
+creation therefore preserves the single-process write limit. Only unused
+verified credit returns after a child completes.
+
+Wasm execution refunds only reported unused fuel. The broker rejects duplicate and excessive reports.
 Completed closed guest threads return their remaining fuel before a later
 thread or process spawn, so detached thread cleanup does not drain the caller's
 execution allowance on each iteration.
@@ -66,9 +74,15 @@ Failed creation refunds its reservation, including fuel. Unused write capacity
 returns conservatively; exceptional termination does not refund an unverified
 remaining amount.
 
+Native parents prepare PE children for `wani-worker-pe.exe`. Wasm parents
+prepare Wasm children or translate PE images before AOT compilation. Both
+paths use the same permissions, inheritance, reservations, suspended startup
+and cancellation services. Dependencies load through the child's guest mounts.
+
 Each process report record includes `execution_fuel`, `unused_fuel`, and
 `fuel_reported`. These fields describe the execution grant and its verified
-refund. The descendant pool remains separate.
+refund. The descendant pool remains separate. Native records use zero fuel;
+no Wasm engine budget applies to native instructions.
 
 Two compilation operations can run concurrently. A queued operation checks
 cancellation while waiting. `--host-memory-mib` sets the outer native Job's

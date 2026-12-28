@@ -4,8 +4,8 @@ Use [native PE execution](native-pe.md) for an existing x64 EXE. This guide
 covers applications linked directly against the native SDK.
 
 WANI implements a Windows library OS. The target API, execution model and
-host are separate choices. Windows x64 is the current host. Both execution
-models use the same Wine revision, NT implementation and broker.
+host are separate choices. Windows x64 is the current host. All SDK backends
+use the same Wine revision, CRT sources, NT implementation and broker.
 
 | Target | Application calls | Execution support |
 | --- | --- | --- |
@@ -14,38 +14,50 @@ models use the same Wine revision, NT implementation and broker.
 
 The DLL contains Wine and WANI code. The EXE links against the SDK import
 library. The Windows reference build links against the Windows SDK instead.
-Use source that calls the [listed exports](../sdk/native.def) and has a C
-`main`. The current SDK has no guest CRT, dynamic guest DLL loader or child
-process support. It requires a new link. Direct system calls and calls to
-other host DLLs are outside the contract.
+Use source with a C `main` and imports available in the generated
+`wani-win32.def`. The SDK builds the shared Wine CRT and starts it before
+application constructors and `main`. Native child processes use the common
+broker service and the PE worker. SDK applications require a new link. Direct
+system calls and calls to other host DLLs are outside the contract.
 
 ## Build
 
-Initialize both pinned submodules. On Linux or WSL, install LLVM and Clang
-18, Wine's `widl`, Python 3, Git and `uv`. Generate the SDK in a Linux
-directory. Copy the link inputs and license to a Windows-local directory.
-For example, in WSL run the following from the repository root.
+Initialize both pinned submodules with `git submodule update --init`.
+Native SDK builds require LLVM 18, Python, uv, Git and Wine's `widl`.
+On Windows, put the LLVM tools, `python.exe`, `uv.exe` and `widl.exe` on PATH.
+Use an x64 Visual Studio developer PowerShell with CMake, Ninja and Rust.
+CMake builds the native SDK when `WANI_NATIVE_SDK` names its output directory:
+
+```powershell
+cmake.exe -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DWANI_NATIVE_SDK=C:/Temp/wani-sdk
+cmake.exe --build build -j 4
+ctest.exe --test-dir build -R '^(native_sdk|native_pe|native_crt|sdk_architecture)$' --output-on-failure
+```
+
+Set `WANI_NATIVE_WINE_DIR` if the pinned Wine checkout is outside the source
+tree. `scripts/build-native-sdk.ps1` also builds the SDK directly:
+
+```powershell
+.\scripts\build-native-sdk.ps1 -OutputDirectory C:\Temp\wani-sdk -WineDirectory "$PWD\third_party\wine"
+```
+
+On Linux or WSL, install LLVM and Clang 18, Wine's `widl`, Python, Git and uv.
+Build in a Linux directory and copy the complete SDK to a Windows directory:
 
 ```bash
 scripts/build-native-sdk.sh out/sdk-native
 mkdir -p /mnt/c/Temp/wani-sdk
-cp -r out/sdk-native/{win32.obj,wani-win32.def,native-bindings.inc,licenses,source-revision.txt} /mnt/c/Temp/wani-sdk/
+cp -r out/sdk-native/. /mnt/c/Temp/wani-sdk/
 ```
 
-Use the same source revision on Windows. In an x64 Visual Studio developer
-PowerShell with Ninja, CMake and Rust, build the broker and the application.
-
-```powershell
-cmake.exe -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DWANI_NATIVE_SDK=C:/Temp/wani-sdk
-cmake.exe --build build --target wani uppercase-wani native-sdk-test
-ctest.exe --test-dir build -R '^native_sdk$' --output-on-failure
-```
+Use matching runtime sources on Windows. CMake checks the copied SDK identity
+and rebuilds it after source changes, using the Windows tools above.
 
 For a full build, supply `-NativeSdkDirectory C:\Temp\wani-sdk` to
 [`scripts/build.ps1`](../scripts/build.ps1) along with the Windows WASI SDK.
 The `execution_targets` test compares the same `uppercase.c` source on
-Windows, Native WANI and both Wasm widths. It checks binary output, read-only
-mounts, handle limits and the exact prefix written at a 1 MiB quota.
+the Windows reference, both Wasm widths, WANI native SDK and WANI native PE.
+It checks binary output, read-only mounts, handle limits and the exact prefix written at a 1 MiB quota.
 The SDK tests also check TLS, suspended threads, events and IOCP. They
 wait on a primary thread handle and an event in one call, then use an APC
 to interrupt `SignalObjectAndWait`. See the [object wait contract](runtime-design.md#object-waits).
@@ -65,7 +77,8 @@ The broker starts the EXE as a worker in a low-privilege AppContainer
 Treat the broker process as the authority boundary. Native pointers can
 refer to the stack, TLS and images. The `--memory-mib` budget covers PAL
 allocations. Use `--host-memory-mib` and `--timeout-ms` for host limits.
-Wasm fuel, AOT cache, translation and multi-worker options require `run`.
+Wasm fuel, AOT cache and translation options require `run`. Native worker
+limits apply through the same broker process registry.
 
 The build disables the DLL's embedded manifest and grants restricted
 application packages read and execute access to that DLL only. When moving
@@ -78,10 +91,13 @@ icacls.exe .\wani-win32.dll /grant '*S-1-15-2-2:(RX)'
 
 ## Extend the SDK
 
-Add Win32 exports to [`sdk/native.def`](../sdk/native.def). Rebuild the
-SDK and DLL together. The build retains the selected code, prefixes its
-symbols to separate them from the host and rejects unresolved calls
-outside the service declarations and a small set of compiler helpers.
+Add implementations to the shared source lists and interface policy.
+The build discovers native exports from compiled symbols and pinned Wine
+specifications. `native-capabilities.json` includes unavailable dependencies.
+CMake regenerates the SDK after source changes and verifies its identity
+against the runtime. The worker checks the identity again at startup.
+The build prefixes guest symbols and rejects unresolved calls outside the
+service declarations and explicit execution adapters.
 The application link omits the default Windows import libraries. Check the
 EXE with `dumpbin.exe /imports`. The sample imports Win32 functions from
 `wani-win32.dll` and the compiler stack probe from `ntdll.dll`.
@@ -91,3 +107,7 @@ handlers. [Native bindings](../sdk/native-bindings.py) use the C declarations.
 Wasm uses the existing signatures. Thread entry, stack and TLS setup belong
 to the execution target. A native thread entry is pointer-sized. A Wasm
 table index always uses 32 bits.
+
+See the [shared runtime rules](runtime-design.md#shared-state-and-backend-responsibilities)
+for state ownership and build identity, and the
+[verification guide](verification.md#backend-coverage) for test target names.

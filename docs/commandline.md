@@ -2,8 +2,8 @@
 
 Use `run-pe` for [existing x64 PE images](native-pe.md), or `run-native` for
 [native SDK applications](native-sdk.md). Native execution retains mounts,
-resource grants and the session deadline. Fuel and translation options
-require the Wasm `run` command.
+resource grants, worker limits and the session deadline. Fuel, AOT cache and
+translation options require the Wasm `run` command.
 
 WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
@@ -14,7 +14,7 @@ One invocation owns one [broker process family](broker-processes.md). Use
 (default 8192 MiB, maximum 65536 MiB). `--process-report PATH` writes final
 process counts, identities, relationships and exit codes to a native path.
 
-`wani run module.wasm [mount and runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero uses the module's absolute guest path when an existing mount exposes the image. Otherwise it retains the supplied module path. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
+`wani run module.wasm [mount and runtime options] -- [guest arguments]` separates runtime options from application arguments. Argument zero uses the image's absolute guest path when an existing mount exposes the image. Otherwise it retains the supplied module path. Windows UTF-16 arguments are converted to UTF-8 with invalid sequences rejected. Empty arguments remain empty. Limits are 1,024 arguments including argument zero and 65,536 bytes including all NUL terminators.
 
 Use `--mount GUEST HOST` for a writable directory mount, or `--mount-ro GUEST HOST`
 for a read-only mount. Repeat the option to build the session namespace.
@@ -23,7 +23,10 @@ Nested mount points must be existing directories in their parent mount. The
 last mount at a point wins; more specific mounts own their subtrees. Missing
 entries do not fall through. See [mount semantics](namespace.md).
 
-SDK startup uses the internal `startup_read` import with the argument selector to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Both standard C main forms are supported through Clang's wasm entry symbols. The compiler uses hosted C entry lowering without linking a host C runtime. All external calls still require an explicit implementation.
+SDK startup uses the internal `startup_read` service with the argument selector to retrieve a NUL-separated argument block. Startup constructs writable `argc`/`argv` data and a terminating null pointer. Wasm supports both standard C main forms through Clang's entry symbols,
+without linking WASI libc. Native SDK startup calls C main after CRT
+initialization and application constructors. Native PE startup calls the
+image's entry point. All external calls require an available implementation.
 
 `GetCommandLineW` returns a stable UTF-16 string built from those original
 guest arguments using Windows quoting rules. The program argument is the module
