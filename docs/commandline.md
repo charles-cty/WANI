@@ -7,6 +7,11 @@ translation options require the Wasm `run` command.
 
 WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
+Use `--machine PATH` to load a [machine profile](machine-profile.md). The family
+shares its resolved locales, code pages, time zone, and resource identity scope.
+Use `wani machine template|probe [--output PATH]`, `wani machine validate PATH`,
+`wani machine effective PATH`, or `wani machine diff LEFT RIGHT` to manage it.
+
 One invocation owns one [broker process family](broker-processes.md). Use
 `--workers N` to bound simultaneous guest processes, including the root (default
 16, maximum 64). `--memory-mib` and `--handles` bound family guest capacity.

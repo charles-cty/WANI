@@ -124,6 +124,7 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
     spec = sdk / "ntdll.spec"
     spec.write_text(nt_spec.read_text() + "\n" + (root / "sdk/native-runtime.spec").read_text())
     roots = set(public)
+    roots.add("wani_nls_code_pages")
     for line in (root / "sdk/native-runtime.spec").read_text().splitlines():
         match = re.match(r'@ \w+ (\w+)\([^)]*\)(?: (\w+))?', line)
         if match:

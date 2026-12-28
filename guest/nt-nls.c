@@ -5,6 +5,30 @@
 
 #include "wani-nls-data.h"
 
+const wani_machine* wani_machine_profile(void)
+{
+    static wani_machine profile;
+    static unsigned initialized;
+    if (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) != 2) {
+        unsigned expected = 0;
+        if (__atomic_compare_exchange_n(&initialized, &expected, 1, FALSE, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+            wani_startup_block block;
+            if (wani_startup_read(WANI_STARTUP_MACHINE, (char*)&profile, sizeof(profile), &block) ||
+                block.bytes != sizeof(profile) || profile.version != WANI_MACHINE_VERSION) __builtin_trap();
+            __atomic_store_n(&initialized, 2, __ATOMIC_RELEASE);
+        } else {
+            while (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) != 2) wani_thread_yield();
+        }
+    }
+    return &profile;
+}
+
+void wani_nls_code_pages(unsigned* ansi, unsigned* oem)
+{
+    *ansi = WANI_ANSI_CODE_PAGE;
+    *oem = WANI_OEM_CODE_PAGE;
+}
+
 static NTSTATUS map_nls(const BYTE* data, SIZE_T bytes, void** address, SIZE_T* size)
 {
     if (!address) return STATUS_ACCESS_VIOLATION;
@@ -48,10 +72,9 @@ NTSTATUS WINAPI NtGetNlsSectionPtr(ULONG type, ULONG id, void* context, void** a
         return map_nls(l_intl_data, sizeof(l_intl_data), address, size);
     case code_page:
         switch (id) {
-        case WANI_ANSI_CODE_PAGE: return map_nls(c_1252_data, sizeof(c_1252_data), address, size);
-        case WANI_OEM_CODE_PAGE: return map_nls(c_437_data, sizeof(c_437_data), address, size);
-        case 936: return map_nls(c_936_data, sizeof(c_936_data), address, size);
-        case 20127: return map_nls(c_20127_data, sizeof(c_20127_data), address, size);
+#define WANI_NLS_CODE_PAGE(id) case id: return map_nls(c_##id##_data, sizeof(c_##id##_data), address, size);
+#include "common/nls_code_pages.inc"
+#undef WANI_NLS_CODE_PAGE
         default: return STATUS_OBJECT_NAME_NOT_FOUND;
         }
     case normalization:
@@ -72,21 +95,21 @@ NTSTATUS WINAPI NtInitializeNlsFiles(void** address, LCID* locale, LARGE_INTEGER
 {
     if (!locale) return STATUS_ACCESS_VIOLATION;
     const NTSTATUS status = map_nls(locale_data, sizeof(locale_data), address, NULL);
-    if (!status) *locale = WANI_DEFAULT_LOCALE;
+    if (!status) *locale = WANI_SYSTEM_LOCALE;
     return status;
 }
 
 NTSTATUS WINAPI NtQueryDefaultLocale(BOOLEAN user, LCID* locale)
 {
     if (!locale) return STATUS_ACCESS_VIOLATION;
-    *locale = WANI_DEFAULT_LOCALE;
+    *locale = user ? WANI_DEFAULT_LOCALE : WANI_SYSTEM_LOCALE;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtQueryInstallUILanguage(LANGID* language)
 {
     if (!language) return STATUS_ACCESS_VIOLATION;
-    *language = LANGIDFROMLCID(WANI_DEFAULT_LOCALE);
+    *language = wani_machine_profile()->ui_language;
     return STATUS_SUCCESS;
 }
 NTSTATUS WINAPI NtQueryDefaultUILanguage(LANGID* language)
@@ -113,20 +136,23 @@ NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG flags, ULONG* size, void* data)
             WCHAR name[39];
         } group;
         ULONG fallback[0x20 / sizeof(ULONG)];
-        WCHAR locales[ARRAYSIZE(WANI_DEFAULT_LOCALE_NAME) + 1];
+        WCHAR locales[WANI_MACHINE_LOCALE_UNITS + 1];
     } MuiRegistryImage;
-    static const MuiRegistryImage info = {
-        .header = {[0] = 0x400, [1] = WANI_DEFAULT_LOCALE, [3] = 1,
+    MuiRegistryImage info = {
+        .header = {[0] = 0x400, [1] = wani_machine_profile()->ui_language, [3] = 1,
             [6] = offsetof(MuiRegistryImage, language), [8] = offsetof(MuiRegistryImage, group),
             [10] = offsetof(MuiRegistryImage, fallback), [30] = 1000,
             [34] = offsetof(MuiRegistryImage, locales), [36] = sizeof(info.locales)},
-        .language = {[0] = 0x88, [1] = 0x10004, [6] = WANI_DEFAULT_LOCALE,
-            [7] = 0x10000 | WANI_DEFAULT_LOCALE},
+        .language = {[0] = 0x88, [1] = 0x10004, [6] = wani_machine_profile()->ui_language,
+            [7] = 0x10000 | wani_machine_profile()->ui_language},
         .group = {.header = {[0] = 0x78, [1] = 0x20004, [2] = 0x80028, [8] = 0x10000},
-            .name = WANI_DEFAULT_LOCALE_NAME},
+            .name = {0}},
         .fallback = {[0] = 0x1c, [1] = 0x10000},
-        .locales = WANI_DEFAULT_LOCALE_NAME
+        .locales = {0}
     };
+    const WCHAR* ui_name = (const WCHAR*)wani_machine_profile()->ui_locale;
+    memcpy(info.locales, ui_name, (wcslen(ui_name) + 1) * sizeof(WCHAR));
+    memcpy(info.group.name, ui_name, (wcslen(ui_name) + 1) * sizeof(WCHAR));
     if (flags & ~(query | clear | commit)) return STATUS_INVALID_PARAMETER;
     if (!(flags & query) && (flags & (clear | commit))) return STATUS_SUCCESS;
     if (!size) return STATUS_ACCESS_VIOLATION;
@@ -142,11 +168,13 @@ NTSTATUS WINAPI NtGetMUIRegistryInfo(ULONG flags, ULONG* size, void* data)
 NTSTATUS WINAPI NtQueryLicenseValue(const UNICODE_STRING* name, ULONG* type, void* data, ULONG size, ULONG* required)
 {
     static const ULONG languages = 1, server = 0;
-    static const WCHAR language[] = L"en-US", none[] = L"";
-    static const struct { const WCHAR* name; const void* data; ULONG size, type; } values[] = {
+    static const WCHAR none[] = L"";
+    const WCHAR* language = (const WCHAR*)wani_machine_profile()->ui_locale;
+    const ULONG language_bytes = (wcslen(language) + 1) * sizeof(WCHAR);
+    const struct { const WCHAR* name; const void* data; ULONG size, type; } values[] = {
         {L"Kernel-MUI-Number-Allowed", &languages, sizeof(languages), REG_DWORD},
-        {L"Kernel-MUI-Language-SKU", language, sizeof(language), REG_SZ},
-        {L"Kernel-MUI-Language-Allowed", language, sizeof(language), REG_SZ},
+        {L"Kernel-MUI-Language-SKU", language, language_bytes, REG_SZ},
+        {L"Kernel-MUI-Language-Allowed", language, language_bytes, REG_SZ},
         {L"Kernel-MUI-Language-Disallowed", none, sizeof(none), REG_SZ},
         {L"TerminalServices-RemoteConnectionManager-AllowAppServerMode", &server, sizeof(server), REG_DWORD},
     };

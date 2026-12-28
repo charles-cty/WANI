@@ -180,7 +180,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         limits.aot.metrics.clear();
         auto inherited_files = std::make_unique<Files>(limits.mounts, (std::max)(1u, limits.handles),
             limits.write_bytes - config_.processes->unused_write(process->id), limits.streams,
-            process->cancellation);
+            process->cancellation, limits.machine->identities);
         if (const auto inherited = inherited_files->inherit_from(files_, handles); inherited.status) return inherited;
         if (request.flags & WANI_PROCESS_DETACHED) inherited_files->detach_console();
         Arguments arguments;

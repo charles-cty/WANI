@@ -80,3 +80,4 @@ foreach ($application in @(@('native-sdk', "$source\tests\native-sdk.c"), @('con
     & "$PSScriptRoot\compile-win32.ps1" -SourceFiles $application[1] -OutputFile "$OutputDirectory\$($application[0]).wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk -AddressBits $AddressBits -ClangExecutable $ClangExecutable
 }
 & "$PSScriptRoot\compile-win32.ps1" -SourceFiles "$source\tests\nt-compat.c" -OutputFile "$OutputDirectory\nt-compat.wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk -AddressBits $AddressBits -ClangExecutable $ClangExecutable
+& "$PSScriptRoot\compile-win32.ps1" -SourceFiles "$source\tests\machine-guest.c" -OutputFile "$OutputDirectory\machine-guest.wasm" -WasiSdkDirectory $WasiSdkDirectory -SdkDirectory $sdk -AddressBits $AddressBits -ClangExecutable $ClangExecutable

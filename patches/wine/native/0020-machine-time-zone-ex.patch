@@ -1,0 +1,45 @@
+Subject: [PATCH] kernelbase: expose the WANI dynamic calendar conversions
+
+--- a/dlls/kernelbase/Makefile.in
++++ b/dlls/kernelbase/Makefile.in
+@@ -16,2 +16,3 @@
+ 	locale.c \
++	wani-time.c \
+ 	main.c \
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1646,3 +1646,3 @@
+ @ stdcall SystemTimeToTzSpecificLocalTime(ptr ptr ptr)
+-@ stub SystemTimeToTzSpecificLocalTimeEx
++@ stdcall SystemTimeToTzSpecificLocalTimeEx(ptr ptr ptr)
+ @ stdcall TerminateProcess(long long)
+@@ -1664,3 +1664,3 @@
+ @ stdcall TzSpecificLocalTimeToSystemTime(ptr ptr ptr)
+-@ stub TzSpecificLocalTimeToSystemTimeEx
++@ stdcall TzSpecificLocalTimeToSystemTimeEx(ptr ptr ptr)
+ @ stdcall UnhandledExceptionFilter(ptr)
+--- /dev/null
++++ b/dlls/kernelbase/wani-time.c
+@@ -0,0 +1,22 @@
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++#include "timezoneapi.h"
++
++BOOL WINAPI SystemTimeToTzSpecificLocalTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION *zone,
++                                             const SYSTEMTIME *utc, SYSTEMTIME *local)
++{
++    BOOL (WINAPI *call)(const void *, const void *, void *) =
++        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wani_native_SystemTimeToTzSpecificLocalTimeEx");
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
++    return call(zone, utc, local);
++}
++
++BOOL WINAPI TzSpecificLocalTimeToSystemTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION *zone,
++                                             const SYSTEMTIME *local, SYSTEMTIME *utc)
++{
++    BOOL (WINAPI *call)(const void *, const void *, void *) =
++        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wani_native_TzSpecificLocalTimeToSystemTimeEx");
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
++    return call(zone, local, utc);
++}

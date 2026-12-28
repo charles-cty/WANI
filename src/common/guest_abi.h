@@ -3,6 +3,7 @@
 #define WANI_ABI_H
 #include <stdint.h>
 #include "pal_binding.h"
+#include "machine.h"
 
 /* Internal interface shared by the guest runtime and worker. */
 #define WANI_PAGE_BYTES 65536u
@@ -477,6 +478,7 @@ WANI_SERVICE("directory_query") uint32_t wani_directory_query(uint32_t handle,
 #define WANI_STARTUP_IO 4u
 #define WANI_STARTUP_HANDLES 5u
 #define WANI_STARTUP_CONSOLE 6u
+#define WANI_STARTUP_MACHINE 7u
 typedef struct wani_startup_block {
     uint32_t count, bytes;
 } wani_startup_block;

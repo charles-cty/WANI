@@ -2,6 +2,7 @@
 #include "device.h"
 #include "winioctl.h"
 #include "ddk/mountmgr.h"
+#include "nls-profile.h"
 
 #define QUERY_PATH CTL_CODE('m', 12, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define QUERY_PATHS CTL_CODE('m', 13, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -11,6 +12,11 @@
 /* A drive has one virtual volume identity even with nested mount providers. */
 void wani_volume_link(WCHAR drive, WCHAR link[49])
 {
+    const wani_machine* machine = wani_machine_profile();
+    if (drive >= 'A' && drive <= 'Z' && machine->volume_guids[drive - 'A'][0]) {
+        memcpy(link, machine->volume_guids[drive - 'A'], 49 * sizeof(WCHAR));
+        return;
+    }
     static const WCHAR pattern[] = L"\\??\\Volume{57414e49-0000-4000-8000-000000000000}";
     static const WCHAR hex[] = L"0123456789abcdef";
     memcpy(link, pattern, sizeof(pattern));

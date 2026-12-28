@@ -8,6 +8,10 @@ namespace, I/O grants and resource policy for each process family.
 See the [Win32 SDK guide](docs/win32-sdk.md), [native SDK guide](docs/native-sdk.md)
 and [broker process contract](docs/broker-processes.md).
 
+[Machine profiles](docs/machine-profile.md) select guest locales, code pages,
+time zone, and resource identity. Use `wani machine probe` to capture a source
+machine's configuration, and `--machine PATH` to apply a supported profile.
+
 The [host boundary](docs/host-boundary.md) sits half a level above NTAPI. It reuses
 NT semantics, status values, and records while separating session policy from
 Windows execution mechanisms. Windows x64 is the current host implementation.

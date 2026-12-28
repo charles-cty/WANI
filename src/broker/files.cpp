@@ -2,6 +2,7 @@
 #include "files.hpp"
 #include "common/protocol.hpp"
 #include "host/channel.hpp"
+#include "host/machine.hpp"
 #include <algorithm>
 #include <chrono>
 #include <functional>
@@ -80,19 +81,11 @@ FileResult query_metadata(const host::File& file, std::uint32_t kind, void* buff
     return {WANI_STATUS_INVALID_PARAMETER};
 }
 
-FileResult query_path(const host::File& directory, std::string_view path, std::uint32_t kind, void* result)
-{
-    if (!metadata_size(Operation::path_info, kind)) return {WANI_STATUS_INVALID_PARAMETER};
-    host::File file;
-    const auto status = directory.open_metadata(path, file);
-    if (status) return {status};
-    return query_metadata(file, kind, result);
-}
 }
 
 Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t write_budget, StandardStreams streams,
-    std::shared_ptr<host::Cancellation> cancellation)
-    : shared_(std::make_shared<SharedState>(max_handles)), cancellation_(std::move(cancellation)), mounts_(std::move(mounts)), max_handles_(max_handles), stream_budget_(write_budget),
+    std::shared_ptr<host::Cancellation> cancellation, std::shared_ptr<host::ResourceIdentity> identities)
+    : shared_(std::make_shared<SharedState>(max_handles)), cancellation_(std::move(cancellation)), identities_(std::move(identities)), mounts_(std::move(mounts)), max_handles_(max_handles), stream_budget_(write_budget),
       write_budget_(write_budget), max_file_bytes_(write_budget)
 {
     if (!max_handles) throw std::invalid_argument("Handle limit must be positive");
@@ -171,6 +164,7 @@ FileResult Files::virtual_metadata(std::string_view path, std::uint32_t kind, vo
     std::memcpy(facts.identity.file, &facts.index, sizeof(facts.index));
     const std::uint64_t tag = UINT64_C(0x57414e494e534449);
     std::memcpy(facts.identity.file + sizeof(facts.index), &tag, sizeof(tag));
+    if (scoped_identity()) identities_->file(static_cast<unsigned>(path[0] - 'A'), facts.identity, facts.index);
     switch (kind) {
     case WANI_FILE_BASIC: std::memcpy(result, &facts.info, sizeof(facts.info)); break;
     case WANI_FILE_IDENTITY: std::memcpy(result, &facts.identity, sizeof(facts.identity)); break;
@@ -198,6 +192,7 @@ FileResult Files::virtual_metadata(std::string_view path, std::uint32_t kind, vo
         if (const auto queried = mounted_[mount].root->storage(WANI_FILE_ALIGNMENT, storage); queried.status) return queried;
         summary.alignment_bytes = storage.alignment_bytes;
         if (kind == WANI_FILE_SUMMARY_WITH_VOLUME) mounted_[mount].root->volume_serial(summary.serial);
+        if (scoped_identity()) summary.serial = static_cast<std::uint32_t>(facts.identity.volume);
         std::memcpy(result, &summary, sizeof(summary));
         break;
     }
@@ -242,6 +237,7 @@ FileResult Files::inherit_from(const Files& parent, const std::vector<std::uint3
             files_.at(destinations[slot]) = source->second;
     }
     shared_ = parent.shared_;
+    identities_ = parent.identities_;
     console_access_ = parent.console_access_;
     for (const auto id : handles) files_.insert_or_assign(id, parent.files_.at(id));
     return {};
@@ -668,7 +664,35 @@ FileResult Files::query_file(std::uint32_t id, std::uint32_t kind, void* buffer)
     const auto& file = found->second.opened->file;
     if (found->second.opened->virtual_directory)
         return virtual_metadata(found->second.opened->path, kind, buffer);
-    return query_metadata(file, kind, buffer);
+    const auto result = query_metadata(file, kind, buffer);
+    return result.status ? result : map_metadata(file, found->second.opened->path, kind, buffer);
+}
+
+bool Files::scoped_identity() const
+{
+    return identities_ && identities_->scoped();
+}
+
+FileResult Files::map_metadata(const host::File& file, std::string_view path, std::uint32_t kind, void* buffer) const
+{
+    if (!scoped_identity() || (kind != WANI_FILE_IDENTITY && kind != WANI_FILE_INDEX && kind != WANI_FILE_STAT &&
+        kind != WANI_FILE_SUMMARY && kind != WANI_FILE_SUMMARY_WITH_VOLUME)) return {};
+    wani_file_identity identity{};
+    if (const auto queried = file.identity(identity); queried.status) return queried;
+    std::uint64_t index = 0;
+    identities_->file(static_cast<unsigned>(path[0] - 'A'), identity, index);
+    if (kind == WANI_FILE_IDENTITY) std::memcpy(buffer, &identity, sizeof(identity));
+    else if (kind == WANI_FILE_INDEX) std::memcpy(buffer, &index, sizeof(index));
+    else if (kind == WANI_FILE_STAT) {
+        auto& stat = *static_cast<wani_file_stat*>(buffer);
+        stat.identity = identity;
+        stat.index = index;
+    } else {
+        auto& summary = *static_cast<wani_file_summary*>(buffer);
+        summary.index = index;
+        if (kind == WANI_FILE_SUMMARY_WITH_VOLUME) summary.serial = static_cast<std::uint32_t>(identity.volume);
+    }
+    return {};
 }
 
 FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffer)
@@ -685,12 +709,23 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
         std::memcpy(buffer, &writable, sizeof(writable));
         return {};
     }
-    case WANI_VOLUME_SERIAL: return query_record(buffer, file, &host::File::volume_serial);
+    case WANI_VOLUME_SERIAL:
+        if (scoped_identity()) {
+            const auto serial = static_cast<std::uint32_t>(identities_->volume(static_cast<unsigned>(mounts_[found->second.mount].path[0] - 'A')));
+            std::memcpy(buffer, &serial, sizeof(serial));
+            return {};
+        }
+        return query_record(buffer, file, &host::File::volume_serial);
     case WANI_VOLUME_FILESYSTEM: return query_record(buffer, file, &host::File::filesystem);
     case WANI_VOLUME_SPACE: return query_record(buffer, file, &host::File::volume_space);
     case WANI_VOLUME_SECTORS: return query_record(buffer, file, &host::File::volume_sectors);
     case WANI_VOLUME_DEVICE: return query_record(buffer, file, &host::File::volume_device);
-    case WANI_VOLUME_ATTRIBUTES: return query_volume_attributes(file, buffer);
+    case WANI_VOLUME_ATTRIBUTES: {
+        const auto result = query_volume_attributes(file, buffer);
+        if (!result.status && scoped_identity()) static_cast<wani_volume_attributes*>(buffer)->serial =
+            static_cast<std::uint32_t>(identities_->volume(static_cast<unsigned>(mounts_[found->second.mount].path[0] - 'A')));
+        return result;
+    }
     }
     return {WANI_STATUS_INVALID_PARAMETER};
 }
@@ -701,17 +736,27 @@ FileResult Files::path_information(std::uint32_t directory, std::string_view pat
     Resolved resolved;
     if (const auto status = resolve(directory, path, resolved); status.status) return status;
     if (resolved.trailing_separator && !resolved.relative.empty()) resolved.relative += '/';
-    const auto queried = query_path(*resolved.directory, resolved.relative, kind, result);
+    const auto queried = path_metadata(*resolved.directory, resolved.relative, resolved.path, kind, result);
     if (namespace_node(resolved.path) != namespace_nodes_.size()) {
         if (missing_directory(queried.status)) return virtual_metadata(resolved.path, kind, result);
         if (!queried.status) {
             wani_file_info info{};
-            const auto checked = query_path(*resolved.directory, resolved.relative, WANI_FILE_BASIC, &info);
+            const auto checked = path_metadata(*resolved.directory, resolved.relative, resolved.path, WANI_FILE_BASIC, &info);
             if (checked.status) return checked;
             if (!(info.attributes & 0x10)) return virtual_metadata(resolved.path, kind, result);
         }
     }
     return queried;
+}
+
+FileResult Files::path_metadata(const host::File& directory, std::string_view relative, std::string_view path,
+    std::uint32_t kind, void* buffer) const
+{
+    if (!metadata_size(Operation::path_info, kind)) return {WANI_STATUS_INVALID_PARAMETER};
+    host::File file;
+    if (const auto status = directory.open_metadata(relative, file)) return {status};
+    const auto queried = query_metadata(file, kind, buffer);
+    return queried.status ? queried : map_metadata(file, path, kind, buffer);
 }
 
 FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t capacity)
@@ -948,7 +993,7 @@ FileResult Files::merged_directory(File& entry, std::uint32_t options, const voi
 {
     auto& opened = *entry.opened;
     const auto children = namespace_children(opened.path);
-    if (children.empty() && !opened.virtual_directory)
+    if (children.empty() && !opened.virtual_directory && !scoped_identity())
         return opened.file.query_directory(options, mask, mask_bytes, buffer, capacity);
     const bool peek = (options & (WANI_DIRECTORY_PEEK | WANI_DIRECTORY_PEEK_NEXT)) != 0;
     auto& search = peek ? opened.peek : opened.search;
@@ -1020,7 +1065,18 @@ FileResult Files::merged_directory(File& entry, std::uint32_t options, const voi
             const bool hidden = std::any_of(children.begin(), children.end(), [&](const auto& child) {
                 return host::equal_path(child, name);
             });
-            if (!hidden) { std::memmove(output + bytes, output + offset, size); bytes += size; }
+            if (!hidden) {
+                std::memmove(output + bytes, output + offset, size);
+                if (scoped_identity()) {
+                    wani_file_identity identity{};
+                    if (const auto queried = opened.file.identity(identity); queried.status) return queried;
+                    std::memcpy(identity.file, record.id, sizeof(identity.file));
+                    identities_->file(static_cast<unsigned>(opened.path[0] - 'A'), identity, record.index);
+                    std::memcpy(record.id, identity.file, sizeof(record.id));
+                    std::memcpy(output + bytes, &record, sizeof(record));
+                }
+                bytes += size;
+            }
             offset += size;
         }
         if (bytes) { search.returned = true; return {0, bytes}; }

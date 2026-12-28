@@ -10,7 +10,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 25;
+constexpr std::uint32_t transport_version = 26;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -137,6 +137,7 @@ struct Startup {
     std::uint64_t console_events[2]{};
     std::uint64_t async_event = 0;
     std::uint32_t console_access = 0;
+    wani_machine machine{};
 };
 inline bool request_has_payload(Operation operation)
 {
@@ -185,7 +186,8 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 104 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Response) == 24 && offsetof(Startup, machine) == 100 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Startup) < 8192 && sizeof(wani_machine) % 4 == 0);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)
@@ -446,8 +448,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.offset == 0 && request.length == 0;
     case Operation::clock_zone:
         return request.handle == 0 && request.offset == 0 && request.length == 0 &&
-            (request.flags == WANI_CLOCK_ZONE_DISPLAY ||
-             request.flags == (WANI_CLOCK_ZONE_DISPLAY | WANI_CLOCK_ZONE_DYNAMIC));
+            !(request.flags & ~(WANI_CLOCK_ZONE_DISPLAY | WANI_CLOCK_ZONE_DYNAMIC));
     case Operation::clock_calendar:
         return request.handle == 0 && request.offset == 0 && valid_calendar_mode(request.flags) &&
             request.length == sizeof(wani_calendar_time) + calendar_zone_bytes(request.flags);

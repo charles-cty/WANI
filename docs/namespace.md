@@ -34,6 +34,12 @@ independent open state. Renames within one mount retain object identity.
 Cross-mount renames return `STATUS_NOT_SAME_DEVICE`, including two mounts of
 the same host directory.
 
+The [machine profile](machine-profile.md#storage-identity) selects backing or
+scoped file identity. Scoped identity treats each guest drive as a composite
+virtual volume, including its nested mounts. GUID paths, file metadata,
+directory entries, and volume serial queries use the same family namespace.
+Provider capacity, sector constraints, and mount access remain unchanged.
+
 ## Paths
 
 The Win32 adapter accepts absolute drive paths, paths relative to the current

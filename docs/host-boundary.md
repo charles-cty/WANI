@@ -10,6 +10,10 @@ implementation details, and preserve the Windows execution path's performance.
 The boundary uses existing NT operations, status values, and records as its
 contract. New services extend the supported NT subset when a caller needs them.
 
+The [machine profile](machine-profile.md) separates guest system defaults from
+host execution mechanisms. Resource identity can be scoped to a process family;
+sector constraints, capacity, access, and live state remain provider properties.
+
 See the [PAL comparison](pal-comparison.md) for the Drawbridge interface list
 and a comparison of WANI with Drawbridge, Bascule, Haven, and Gramine.
 The [PAL roadmap](pal-roadmap.md) defines the target file boundary and the

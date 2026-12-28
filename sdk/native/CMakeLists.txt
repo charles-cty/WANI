@@ -16,6 +16,10 @@ target_compile_options(wani-worker-pe PRIVATE /GS- /Zl)
 target_link_options(wani-worker-pe PRIVATE /NODEFAULTLIB /ENTRY:wani_pe_start /MANIFEST:NO
     /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 if(BUILD_TESTING)
+    wani_native_application(machine-guest tests/machine-guest.c)
+    add_test(NAME machine_native_guest COMMAND "${WANI_NATIVE_PWSH}" -File
+        "${PROJECT_SOURCE_DIR}/tests/machine.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}")
+    set_tests_properties(machine_native_guest PROPERTIES TIMEOUT 90)
     add_test(NAME native_pe_inspector COMMAND "${WANI_NATIVE_PYTHON}"
         "${PROJECT_SOURCE_DIR}/tests/native-pe-inspector.py")
     add_test(NAME native_package COMMAND "${WANI_NATIVE_PYTHON}"

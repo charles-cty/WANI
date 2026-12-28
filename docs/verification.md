@@ -7,6 +7,10 @@ and dependency directories must use Windows-local paths.
 
 The [execution modes](execution-modes.md) define separate memory contracts.
 
+The [machine profile tests](machine-profile.md#verification) cover the declarative
+schema, host observations, NLS scopes, and resource identity. The native and
+Wasm guest tests also reopen files through scoped volume GUID paths.
+
 The [process contract](broker-processes.md) defines family admission and cleanup.
 `process_registry` checks identity, grants, reservation rollback, suspended
 cancellation and compiler admission. `multiple_workers` checks overlapping

@@ -18,3 +18,11 @@
 @ stdcall wani_native_GetConsoleTitle(ptr long long) wani_get_console_title
 @ stdcall wani_native_SetConsoleTitle(ptr long) wani_set_console_title
 @ stdcall wani_native_computer_name(long ptr ptr)
+@ stdcall wani_native_GetDynamicTimeZoneInformation(ptr) guest_GetDynamicTimeZoneInformation
+@ stdcall wani_native_EnumDynamicTimeZoneInformation(long ptr) guest_EnumDynamicTimeZoneInformation
+@ stdcall wani_native_GetTimeZoneInformationForYear(long ptr ptr) guest_GetTimeZoneInformationForYear
+@ stdcall wani_native_GetDynamicTimeZoneInformationEffectiveYears(ptr ptr ptr) guest_GetDynamicTimeZoneInformationEffectiveYears
+@ stdcall wani_native_SystemTimeToTzSpecificLocalTime(ptr ptr ptr) guest_SystemTimeToTzSpecificLocalTime
+@ stdcall wani_native_TzSpecificLocalTimeToSystemTime(ptr ptr ptr) guest_TzSpecificLocalTimeToSystemTime
+@ stdcall wani_native_SystemTimeToTzSpecificLocalTimeEx(ptr ptr ptr) guest_SystemTimeToTzSpecificLocalTimeEx
+@ stdcall wani_native_TzSpecificLocalTimeToSystemTimeEx(ptr ptr ptr) guest_TzSpecificLocalTimeToSystemTimeEx

@@ -38,7 +38,7 @@ const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint3
 {
     const auto kind = static_cast<std::uint32_t>(arguments[0]);
     if (kind != WANI_STARTUP_ARGUMENTS && kind != WANI_STARTUP_ENVIRONMENT && kind != WANI_STARTUP_NAMESPACE &&
-        kind != WANI_STARTUP_IO && kind != WANI_STARTUP_HANDLES && kind != WANI_STARTUP_CONSOLE)
+        kind != WANI_STARTUP_IO && kind != WANI_STARTUP_HANDLES && kind != WANI_STARTUP_CONSOLE && kind != WANI_STARTUP_MACHINE)
         return complete(status, WANI_STATUS_INVALID_PARAMETER);
     const auto buffer = arguments[1];
     const auto capacity = static_cast<std::uint32_t>(arguments[2]);
@@ -47,7 +47,8 @@ const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint3
     const wani_startup_block info{argv ? session.startup.argument_count : 0, argv ? session.startup.argument_bytes :
         kind == WANI_STARTUP_NAMESPACE ? session.startup.namespace_bytes : kind == WANI_STARTUP_IO ? sizeof(session.startup.standard) :
         kind == WANI_STARTUP_HANDLES ? session.startup.inherited_bytes :
-        kind == WANI_STARTUP_CONSOLE ? sizeof(session.startup.console_access) : session.startup.environment_bytes};
+        kind == WANI_STARTUP_CONSOLE ? sizeof(session.startup.console_access) :
+        kind == WANI_STARTUP_MACHINE ? sizeof(session.startup.machine) : session.startup.environment_bytes};
     if (!vm.can_access(result, sizeof(info), true) ||
         (capacity && !vm.can_access(buffer, capacity, true))) return invalid_memory;
     if (capacity) {
@@ -55,7 +56,8 @@ const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint3
         const char* source = argv ? session.argument_data : kind == WANI_STARTUP_NAMESPACE ? session.namespace_data :
             kind == WANI_STARTUP_IO ? reinterpret_cast<const char*>(&session.startup.standard) :
             kind == WANI_STARTUP_HANDLES ? session.inherited_data :
-            kind == WANI_STARTUP_CONSOLE ? reinterpret_cast<const char*>(&session.startup.console_access) : session.environment_data;
+            kind == WANI_STARTUP_CONSOLE ? reinterpret_cast<const char*>(&session.startup.console_access) :
+            kind == WANI_STARTUP_MACHINE ? reinterpret_cast<const char*>(&session.startup.machine) : session.environment_data;
         if (vm.write(buffer, source, info.bytes) < 0) return invalid_memory;
     }
     if (vm.write(result, &info, sizeof(info)) < 0) return invalid_memory;
@@ -468,6 +470,26 @@ const char* clock_convert(GuestVm& vm, const std::uint64_t* arguments, std::uint
     const auto result = arguments[2];
     std::int64_t converted;
     if (!vm.can_access(result, sizeof(converted), true)) return invalid_memory;
+    if (direction != WANI_TIME_UTC_TO_LOCAL && direction != WANI_TIME_LOCAL_TO_UTC)
+        return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    const std::uint16_t host_zone[]{'h', 'o', 's', 't', 0};
+    if (memcmp(session.startup.machine.time_zone, host_zone, sizeof(host_zone))) {
+        wani::Request request{};
+        request.operation = wani::Operation::clock_zone;
+        wani::Response response{};
+        if (!exchange(request, response)) return failed_channel;
+        if (response.status) return complete(result_status, response.status);
+        wani_time_zone zone{};
+        memcpy(&zone, channel.payload, sizeof(zone));
+        const std::int64_t minutes = static_cast<std::int64_t>(zone.bias_minutes) +
+            (zone.active_rule == 2 ? zone.daylight_bias_minutes : zone.standard_bias_minutes);
+        const auto bias = static_cast<std::uint64_t>(minutes * INT64_C(600000000));
+        const auto value = direction == WANI_TIME_UTC_TO_LOCAL ? static_cast<std::uint64_t>(ticks) - bias :
+            static_cast<std::uint64_t>(ticks) + bias;
+        memcpy(&converted, &value, sizeof(converted));
+        if (vm.write(result, &converted, sizeof(converted)) < 0) return invalid_memory;
+        return complete(result_status, WANI_STATUS_SUCCESS);
+    }
     const auto status = wani::host::convert_clock(direction, ticks, converted);
     if (!status && vm.write(result, &converted, sizeof(converted)) < 0) return invalid_memory;
     return complete(result_status, status);
@@ -479,19 +501,13 @@ const char* clock_zone(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
     const auto result = arguments[1];
     if (!vm.can_access(result, sizeof(wani_time_zone), true)) return invalid_memory;
     if (mode & ~(WANI_CLOCK_ZONE_DYNAMIC | WANI_CLOCK_ZONE_DISPLAY)) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
-    if (mode & WANI_CLOCK_ZONE_DISPLAY) {
-        wani::Request request{};
-        request.operation = wani::Operation::clock_zone;
-        request.flags = mode;
-        wani::Response response{};
-        if (!exchange(request, response)) return failed_channel;
-        if (!response.status && vm.write(result, channel.payload, sizeof(wani_time_zone)) < 0) return invalid_memory;
-        return complete(result_status, response.status);
-    }
-    wani_time_zone zone{};
-    const auto status = wani::host::read_system_time_zone((mode & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
-    if (!status && vm.write(result, &zone, sizeof(zone)) < 0) return invalid_memory;
-    return complete(result_status, status);
+    wani::Request request{};
+    request.operation = wani::Operation::clock_zone;
+    request.flags = mode;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status && vm.write(result, channel.payload, sizeof(wani_time_zone)) < 0) return invalid_memory;
+    return complete(result_status, response.status);
 }
 
 const char* clock_zone_lookup(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)

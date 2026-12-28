@@ -15,9 +15,9 @@ the entries that Wine's `winternl.h` omits.
 | `NtOpenProcessToken`, `NtOpenProcessTokenEx`, `NtDuplicateToken` | Opening the guest token requires `PROCESS_QUERY_LIMITED_INFORMATION`. Creating a primary or impersonation token requires `TOKEN_DUPLICATE`. A zero access mask in `NtDuplicateToken` preserves the source handle rights. |
 | `NtOpenThreadToken`, `NtOpenThreadTokenEx`, `NtQuerySecurityAttributesToken` | Thread token opens require `THREAD_QUERY_LIMITED_INFORMATION` and return `STATUS_NO_TOKEN` for a guest thread. A security attribute query with `TOKEN_QUERY` returns `STATUS_NOT_FOUND`. |
 | `NtQueryInformationToken` | Require `TOKEN_QUERY`. Report the [guest registry user](registry.md#roots-and-access) as user and owner, Administrators membership, high integrity, elevation with `TokenElevationTypeDefault`, and the guest PEB session. The profile has no AppContainer or BNO isolation. The query also supports token type and statistics. Variable-size records use pointers into the caller's buffer and report the required byte count. |
-| `NtQueryDefaultLocale`, `NtQueryInstallUILanguage`, `NtIsUILanguageComitted`, `NtGetMUIRegistryInfo` | Report a committed `en-US` profile with locale and language ID `0x0409`. The MUI query returns a registry image with one installed language and supports a size query. |
-| `NtQueryLicenseValue` | Report one guest language, `en-US`, with no disallowed language and no terminal server mode. Support size queries. Unknown names return `STATUS_OBJECT_NAME_NOT_FOUND`. |
-| `NtInitializeNlsFiles`, `NtGetNlsSectionPtr` | Map Wine locale, code page, case, or normalization data into a read-only guest view. Code page sections include 1252, 437, and 936. Call `NtUnmapViewOfSection` to release a view. Win32 default locale and code page queries use the same profile, with ANSI 1252 and OEM 437. |
+| `NtQueryDefaultLocale`, `NtQueryInstallUILanguage`, `NtIsUILanguageComitted`, `NtGetMUIRegistryInfo` | Report the resolved [machine profile](machine-profile.md), with separate system and user locales and one committed initial UI language. The default is en-US. The MUI query supports a size query. |
+| `NtQueryLicenseValue` | Report the profile UI language, with no disallowed language and no terminal server mode. Support size queries. Unknown names return `STATUS_OBJECT_NAME_NOT_FOUND`. |
+| `NtInitializeNlsFiles`, `NtGetNlsSectionPtr` | Map packaged Wine locale, code page, case, or normalization data into a read-only guest view. Code page IDs select concrete tables independently of profile defaults. Call `NtUnmapViewOfSection` to release a view. Default ANSI and OEM code pages derive from the profile system locale, or use explicit values. |
 | `NtApphelpCacheControl`, `NtManageHotPatch`, `NtManagePartition`, `NtTraceControl` | Accept AppHelp database lookup and refresh, report disabled hotpatching, report the current guest memory partition, and provide local results for the observed trace registration and discovery calls. |
 | `NtCreateWnfStateName`, `NtDeleteWnfStateName`, `NtQueryWnfStateData`, `NtSetWnfProcessNotificationEvent`, `NtSubscribeWnfStateChange` | Keep WNF names, payloads, stamps, and one notification event in the current guest process. Provide fixed contents for the observed Windows feature configuration, WIL, and ETW names. A process can publish with `NtUpdateWnfStateData` and remove a subscription with `NtUnsubscribeWnfStateChange`. |
 
@@ -388,9 +388,10 @@ when the marked open and its duplicate handles close. Independent open
 handles retain access to the original object. Creation-time delete-on-close
 and read-only enforcement follow their existing rules.
 Timestamps are NT 100 ns ticks since 1601, and metadata comes from the opened
-host file. `FileIdInformation` returns the host volume ID and 128-bit file ID
-for an already-open file or directory. The pair is suitable for identity
-comparison within the host filesystem's guarantees.
+host file. `FileIdInformation` returns the selected volume ID and 128-bit file ID
+for an already-open file or directory. The [machine identity policy](machine-profile.md#storage-identity)
+can preserve backing identity or map it into a shared process-family namespace.
+The pair retains the backing filesystem's object lifetime guarantees.
 
 Basic metadata updates require a live writable output file.
 `FileBasicInformation` accepts positive creation, access, write, and change

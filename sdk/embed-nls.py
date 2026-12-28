@@ -3,6 +3,7 @@
 """Embed the selected Wine NLS files in the guest SDK."""
 
 import argparse
+import re
 from pathlib import Path
 
 
@@ -11,7 +12,9 @@ parser.add_argument("nls_directory", type=Path)
 parser.add_argument("output", type=Path)
 args = parser.parse_args()
 
-tables = ("locale", "l_intl", "sortdefault", "c_1252", "c_437", "c_936", "c_20127",
+pages = re.findall(r"WANI_NLS_CODE_PAGE\((\d+)\)",
+                   (Path(__file__).resolve().parents[1] / "src/common/nls_code_pages.inc").read_text())
+tables = ("locale", "l_intl", "sortdefault", *(f"c_{page}" for page in pages),
           "normnfc", "normnfd", "normnfkc", "normnfkd", "normidna")
 with args.output.open("w", encoding="ascii", newline="\n") as output:
     output.write("/* Generated from the pinned Wine NLS files. */\n")

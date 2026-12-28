@@ -14,6 +14,7 @@
 #include "common/guest_abi.h"
 
 namespace wani {
+namespace host { class ResourceIdentity; }
 struct FileCopyRange;
 struct StandardStreams {
     bool input = true;
@@ -25,7 +26,8 @@ class Files {
 public:
     Files(std::vector<Mount> mounts,
         std::uint32_t max_handles, std::uint64_t write_budget, StandardStreams streams = {},
-        std::shared_ptr<host::Cancellation> cancellation = nullptr);
+        std::shared_ptr<host::Cancellation> cancellation = nullptr,
+        std::shared_ptr<host::ResourceIdentity> identities = nullptr);
     ~Files();
     FileResult submit(std::uint32_t id, bool writing, bool append, std::uint64_t offset,
         const void* input, std::uint32_t length, const host::Object& event);
@@ -137,6 +139,11 @@ private:
     std::uint32_t next_ticket_ = 1;
     std::unique_lock<std::recursive_timed_mutex> lock_open(const std::shared_ptr<OpenFile>& file) const;
     std::shared_ptr<host::Cancellation> cancellation_;
+    std::shared_ptr<host::ResourceIdentity> identities_;
+    bool scoped_identity() const;
+    FileResult map_metadata(const host::File& file, std::string_view path, std::uint32_t kind, void* buffer) const;
+    FileResult path_metadata(const host::File& directory, std::string_view relative, std::string_view path,
+        std::uint32_t kind, void* buffer) const;
     struct File {
         std::shared_ptr<OpenFile> opened;
         std::size_t mount;

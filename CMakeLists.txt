@@ -105,11 +105,16 @@ if(WANI_WASM3_DIR)
     target_sources(wani-worker32-st-wasm3 PRIVATE src/worker/wasm3.cpp)
     target_include_directories(wani-worker32-st-wasm3 PRIVATE "${WANI_WASM3_DIR}/include")
 endif()
+add_library(wani_machine STATIC src/broker/machine.cpp src/host/windows/machine.cpp)
+target_include_directories(wani_machine PUBLIC src)
+target_compile_definitions(wani_machine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(wani_machine PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+target_link_libraries(wani_machine PUBLIC bcrypt)
 add_library(wani_files STATIC src/broker/async.cpp src/host/windows/async.cpp src/broker/files.cpp src/broker/namespace.cpp src/host/windows/streams.cpp src/host/windows/files.cpp src/host/windows/object.cpp)
 target_include_directories(wani_files PUBLIC src)
 target_compile_definitions(wani_files PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(wani_files PRIVATE /W4 /WX /utf-8 /permissive- /EHsc /O2 /GL)
-target_link_libraries(wani_files PUBLIC ntdll)
+target_link_libraries(wani_files PUBLIC ntdll wani_machine)
 add_executable(wani src/broker/session.cpp src/broker/children.cpp src/broker/objects.cpp src/broker/pipes.cpp src/broker/alpc.cpp src/broker/processes.cpp src/host/windows/cli.cpp
     src/host/windows/process.cpp src/host/windows/aot_cache.cpp src/host/windows/text.cpp src/host/windows/registry.cpp)
 target_link_libraries(wani PRIVATE wani_files advapi32 bcrypt mincore userenv crypt32 shell32 ole32)
@@ -138,6 +143,14 @@ if(WANI_BUILD_BENCHMARKS)
 endif()
 if(BUILD_TESTING)
     find_program(PWSH_EXECUTABLE pwsh REQUIRED)
+    add_executable(wani_machine_profile_tests tests/machine-profile.cpp src/broker/machine.cpp)
+    target_include_directories(wani_machine_profile_tests PRIVATE src)
+    target_compile_options(wani_machine_profile_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME machine_profile COMMAND wani_machine_profile_tests)
+    add_executable(wani_machine_tests tests/machine.cpp src/host/windows/text.cpp)
+    target_link_libraries(wani_machine_tests PRIVATE wani_files)
+    target_compile_options(wani_machine_tests PRIVATE /W4 /WX /utf-8 /permissive- /EHsc)
+    add_test(NAME machine_resources COMMAND wani_machine_tests)
     if(WANI_NATIVE_SDK)
         add_test(NAME native_sdk COMMAND wani run-native "$<TARGET_FILE:native-sdk-test>" -- x)
         set_tests_properties(native_sdk PROPERTIES TIMEOUT 30)
@@ -264,7 +277,7 @@ if(WASI_SDK_DIR)
     set(wine_patch_manifest "${CMAKE_CURRENT_BINARY_DIR}/wine-patches.txt")
     file(GENERATE OUTPUT "${wine_patch_manifest}" CONTENT "$<JOIN:${WANI_WINE_PATCHES},\n>\n")
     set(WANI_WIN32_APPLICATIONS uppercase native-sdk win32-tests win32-policy commandline streams
-        file-operations nt-files nt-compat directory nt-directory directory-policy scan crt control-events)
+        file-operations nt-files nt-compat directory nt-directory directory-policy scan crt control-events machine-guest)
     foreach(width IN ITEMS 32 64)
         set(sdk_output "${CMAKE_CURRENT_BINARY_DIR}/win${width}")
         set(guest_outputs "${sdk_output}/sdk/lib/wani-win32.a"
@@ -279,11 +292,12 @@ if(WASI_SDK_DIR)
                 -WineDirectory "${WANI_WINE_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}"
                 -OutputDirectory "${sdk_output}" -AddressBits ${width} -ClangExecutable "${WANI_CLANG_EXECUTABLE}"
             DEPENDS ${WANI_GUEST_SOURCES} ${WANI_WINE_NLS} ${WANI_WINE_PATCHES} "${wine_patch_manifest}"
-                guest/modules.inc sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/guest-sources.txt sdk/wine-sources.txt sdk/crt-sources.txt sdk/embed-nls.py
+                guest/modules.inc src/common/machine.h src/common/machine_fields.inc src/common/nls_code_pages.inc
+                sdk/pe/exports.inc sdk/pe/catalog.c sdk/pe/api.h sdk/pe/discover.py sdk/pe/bridge.zig sdk/pe/policy.json sdk/guest-sources.txt sdk/wine-sources.txt sdk/crt-sources.txt sdk/embed-nls.py
                 scripts/build-win32.ps1 scripts/prepare-wine.ps1 scripts/compile-win32.ps1 sdk/build-plan.py sdk/wine-revision.txt
                 src/common/guest_abi.h src/common/pal_binding.h src/common/file_modes.h src/common/text_service.h src/common/registry_service.h tests/win32-check.h
                 examples/win32/uppercase.c tests/win32.c tests/win32-policy.c tests/commandline.c tests/streams.c
-                tests/file-operations.c tests/nt-files.c tests/nt-compat.c tests/native-sdk.c
+                tests/file-operations.c tests/nt-files.c tests/nt-compat.c tests/native-sdk.c tests/machine-guest.c
                 tests/directory.c tests/nt-directory.c tests/directory-policy.c examples/win32/scan.c
                 tests/crt.c tests/control-events.c tests/pe-auto.c tests/pe-format.c tests/pe-scan.c tests/pe-buffer.c
                 "${WANI_WINE_DIR}/dlls/kernelbase/file.c" "${WANI_WINE_DIR}/dlls/kernelbase/volume.c"
@@ -392,6 +406,9 @@ if(WASI_SDK_DIR)
             set_tests_properties(execution_targets PROPERTIES TIMEOUT 180)
         endif()
         foreach(width IN ITEMS 32 64)
+            add_test(NAME machine_guest_wasm${width} COMMAND "${PWSH_EXECUTABLE}" -File
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/machine.ps1" -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -Backends "wasm${width}")
+            set_tests_properties(machine_guest_wasm${width} PROPERTIES TIMEOUT 90)
             add_test(NAME sdk_wasm${width} COMMAND wani run "${CMAKE_CURRENT_BINARY_DIR}/win${width}/native-sdk.wasm" -- x)
             add_test(NAME nt_compat_wasm${width} COMMAND wani run "${CMAKE_CURRENT_BINARY_DIR}/win${width}/nt-compat.wasm")
             set_tests_properties(nt_compat_wasm${width} PROPERTIES TIMEOUT 45)

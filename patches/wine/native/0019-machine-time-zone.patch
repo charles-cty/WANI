@@ -1,0 +1,58 @@
+Subject: [PATCH] kernelbase: use the WANI clock provider for time zone services
+
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -5043,2 +5043,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(DWORD, void *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_EnumDynamicTimeZoneInformation" );
++    if (!call) return ERROR_PROC_NOT_FOUND;
++    return call( index, info );
++#endif
+     DYNAMIC_TIME_ZONE_INFORMATION tz;
+@@ -5700,2 +5706,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(void *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_GetDynamicTimeZoneInformation" );
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return TIME_ZONE_ID_INVALID; }
++    return call( info );
++#endif
+     HKEY key;
+@@ -5746,2 +5758,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(const void *, DWORD *, DWORD *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_GetDynamicTimeZoneInformationEffectiveYears" );
++    if (!call) return ERROR_PROC_NOT_FOUND;
++    return call( info, first, last );
++#endif
+     HKEY key, dst_key = 0;
+@@ -6388,2 +6406,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(USHORT, void *, void *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_GetTimeZoneInformationForYear" );
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
++    return call( year, dynamic, info );
++#endif
+     DYNAMIC_TIME_ZONE_INFORMATION local_info;
+@@ -7341,2 +7365,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(const void *, const void *, void *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_SystemTimeToTzSpecificLocalTime" );
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
++    return call( info, system, local );
++#endif
+     TIME_ZONE_INFORMATION tzinfo;
+@@ -7376,2 +7406,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(const void *, const void *, void *) = (void *)GetProcAddress( GetModuleHandleW(L"ntdll.dll"),
++        "wani_native_TzSpecificLocalTimeToSystemTime" );
++    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
++    return call( info, local, system );
++#endif
+     TIME_ZONE_INFORMATION tzinfo;

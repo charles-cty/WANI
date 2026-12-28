@@ -8,10 +8,13 @@
 #include "files.hpp"
 #include "objects.hpp"
 #include "processes.hpp"
+#include "host/machine.hpp"
 
 namespace wani {
 namespace host { class RegistryHive; }
 struct Limits {
+    MachineProfile machine_profile;
+    std::shared_ptr<host::Machine> machine;
     host::AotOptions aot;
     host::ExecutionBackend backend = host::ExecutionBackend::wasm;
     std::vector<Mount> mounts;

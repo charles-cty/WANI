@@ -44,19 +44,25 @@ static uint32_t wide_bytes(const WCHAR* text, int units)
 
 static UINT resolve_code_page(UINT page)
 {
-    if (page == CP_ACP || page == CP_THREAD_ACP) return WANI_ANSI_CODE_PAGE;
-    if (page == CP_OEMCP) return WANI_OEM_CODE_PAGE;
+    if (page == CP_ACP) return GetACP();
+    if (page == CP_THREAD_ACP) {
+        DWORD thread_page = 0;
+        if (!GetLocaleInfoW(GetThreadLocale(), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+            (WCHAR*)&thread_page, sizeof(thread_page) / sizeof(WCHAR))) return 0;
+        return thread_page ? thread_page : GetACP();
+    }
+    if (page == CP_OEMCP) return GetOEMCP();
     return page;
 }
 
 static LCID resolve_locale(LCID locale)
 {
-    return locale == LOCALE_USER_DEFAULT || locale == LOCALE_SYSTEM_DEFAULT ? WANI_DEFAULT_LOCALE : locale;
+    return locale == LOCALE_USER_DEFAULT ? WANI_DEFAULT_LOCALE : locale == LOCALE_SYSTEM_DEFAULT ? WANI_SYSTEM_LOCALE : locale;
 }
 
 static const WCHAR* resolve_locale_name(const WCHAR* locale)
 {
-    return !locale || !wcscmp(locale, LOCALE_NAME_SYSTEM_DEFAULT) ? WANI_DEFAULT_LOCALE_NAME : locale;
+    return !locale ? WANI_DEFAULT_LOCALE_NAME : !wcscmp(locale, LOCALE_NAME_SYSTEM_DEFAULT) ? WANI_SYSTEM_LOCALE_NAME : locale;
 }
 
 BOOLEAN WINAPI RtlIsTextUnicode(const void* source, INT bytes, INT* flags)
@@ -167,8 +173,22 @@ BOOL WINAPI IsCharAlphaW(WCHAR value)
     return GetStringTypeW(CT_CTYPE1, &value, 1, &flags) && (flags & C1_ALPHA);
 }
 
-UINT WINAPI GetACP(void) { return WANI_ANSI_CODE_PAGE; }
-UINT WINAPI GetOEMCP(void) { return WANI_OEM_CODE_PAGE; }
+UINT WINAPI GetACP(void)
+{
+#ifdef WANI_NATIVE_PE
+    const USHORT* table = NtCurrentTeb()->Peb->AnsiCodePageData;
+    if (table) return table[1];
+#endif
+    return WANI_ANSI_CODE_PAGE;
+}
+UINT WINAPI GetOEMCP(void)
+{
+#ifdef WANI_NATIVE_PE
+    const USHORT* table = NtCurrentTeb()->Peb->OemCodePageData;
+    if (table) return table[1];
+#endif
+    return WANI_OEM_CODE_PAGE;
+}
 BOOL WINAPI IsValidCodePage(UINT page) { CPINFO info; return GetCPInfo(page, &info); }
 BOOL WINAPI IsValidLocaleName(const WCHAR* locale) { return LocaleNameToLCID(locale, LOCALE_ALLOW_NEUTRAL_NAMES) != 0; }
 
@@ -208,21 +228,34 @@ int WINAPI LCIDToLocaleName(LCID locale, WCHAR* output, int capacity, DWORD flag
     return text_call(request, NULL, NULL, NULL, output, (uint32_t)capacity * 2, NULL);
 }
 
-static int default_locale(WCHAR* output, int capacity)
+static int default_locale(const WCHAR* name, WCHAR* output, int capacity)
 {
     if (capacity < 0 || (!output && capacity)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    static const WCHAR name[] = WANI_DEFAULT_LOCALE_NAME;
-    if (capacity && capacity < (int)ARRAYSIZE(name)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
-    if (capacity) memcpy(output, name, sizeof(name));
-    return ARRAYSIZE(name);
+    const int units = wcslen(name) + 1;
+    if (capacity && capacity < units) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+    if (capacity) memcpy(output, name, units * sizeof(WCHAR));
+    return units;
 }
-int WINAPI GetUserDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(output, capacity); }
-int WINAPI GetSystemDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(output, capacity); }
+int WINAPI GetUserDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(WANI_DEFAULT_LOCALE_NAME, output, capacity); }
+int WINAPI GetSystemDefaultLocaleName(WCHAR* output, int capacity) { return default_locale(WANI_SYSTEM_LOCALE_NAME, output, capacity); }
 LCID WINAPI GetUserDefaultLCID(void) { return WANI_DEFAULT_LOCALE; }
-LCID WINAPI GetSystemDefaultLCID(void) { return WANI_DEFAULT_LOCALE; }
-LCID WINAPI GetThreadLocale(void) { return GetUserDefaultLCID(); }
+LCID WINAPI GetSystemDefaultLCID(void) { return WANI_SYSTEM_LOCALE; }
+LCID WINAPI GetThreadLocale(void)
+{
+    return NtCurrentTeb()->CurrentLocale ? NtCurrentTeb()->CurrentLocale : WANI_DEFAULT_LOCALE;
+}
+BOOL WINAPI SetThreadLocale(LCID locale)
+{
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    locale = resolve_locale(locale);
+    if (!LCIDToLocaleName(locale, name, ARRAYSIZE(name), 0)) return FALSE;
+    NtCurrentTeb()->CurrentLocale = locale;
+    return TRUE;
+}
 LANGID WINAPI GetUserDefaultLangID(void) { return LANGIDFROMLCID(GetUserDefaultLCID()); }
 LANGID WINAPI GetSystemDefaultLangID(void) { return LANGIDFROMLCID(GetSystemDefaultLCID()); }
+LANGID WINAPI GetUserDefaultUILanguage(void) { return wani_machine_profile()->ui_language; }
+LANGID WINAPI GetSystemDefaultUILanguage(void) { return wani_machine_profile()->ui_language; }
 
 BOOL WINAPI EnumSystemLocalesEx(LOCALE_ENUMPROCEX callback, DWORD flags, LPARAM context, void* reserved)
 {
@@ -323,7 +356,14 @@ int WINAPI GetLocaleInfoA(LCID locale, LCTYPE flags, char* output, int capacity)
     WCHAR* wide = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)units * 2);
     if (!wide) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
     int result = GetLocaleInfoW(locale, flags, wide, units);
-    if (result) result = WideCharToMultiByte(CP_ACP, 0, wide, units, output, capacity, NULL, NULL);
+    DWORD page = GetACP();
+    if (!(flags & LOCALE_USE_CP_ACP)) {
+        DWORD locale_page = 0;
+        if (!GetLocaleInfoW(locale, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+            (WCHAR*)&locale_page, sizeof(locale_page) / sizeof(WCHAR))) result = 0;
+        else if (locale_page) page = locale_page;
+    }
+    if (result) result = WideCharToMultiByte(page, 0, wide, units, output, capacity, NULL, NULL);
     RtlFreeHeap(GetProcessHeap(), 0, wide);
     return result;
 }

@@ -1,0 +1,37 @@
+Subject: [PATCH] ntdll: use the WANI machine code pages before process overrides
+
+The standalone Wine build keeps its locale defaults. The final native link
+selects the WANI NT adapter before the fallback in misc.o.
+
+--- a/dlls/ntdll/locale.c
++++ b/dlls/ntdll/locale.c
+@@ -308,2 +308,3 @@
+     ULONG len;
++    extern void wani_nls_code_pages( unsigned *, unsigned * );
+     UINT ansi_cp = 1252, oem_cp = 437;
+@@ -323,2 +324,3 @@
+     oem_cp = get_locale_data( locale_table, entry->idx )->idefaultcodepage;
++    wani_nls_code_pages( &ansi_cp, &oem_cp );
+ 
+@@ -1149,6 +1151,5 @@
+     case LOCALE_USER_DEFAULT:
+     case LOCALE_CUSTOM_DEFAULT:
+-        idx = system_ui_languages_default[0];
+-        name = locale_strings + get_locale_data( locale_table, idx )->sname;
+-        goto found;
++        if (NtQueryDefaultLocale( TRUE, &lcid )) return STATUS_INVALID_PARAMETER_1;
++        break;
+     case LOCALE_CUSTOM_UI_DEFAULT:
+--- a/dlls/ntdll/misc.c
++++ b/dlls/ntdll/misc.c
+@@ -31,4 +31,10 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
+ 
++void wani_nls_code_pages( unsigned *ansi, unsigned *oem )
++{
++    (void)ansi;
++    (void)oem;
++}
++
+ LPCSTR debugstr_us( const UNICODE_STRING *us )
+ {

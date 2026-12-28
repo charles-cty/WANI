@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
+#include "nls-profile.h"
 
 #include "wani-nt-error-table.h"
 
@@ -381,7 +382,7 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     if (kind == SystemCpuInformation) {
         const SYSTEM_CPU_INFORMATION info = {
             .ProcessorArchitecture = PROCESSOR_ARCHITECTURE_UNKNOWN,
-            .MaximumProcessors = 1
+            .MaximumProcessors = wani_machine_profile()->processors
         };
         memcpy(buffer, &info, sizeof(info));
         return STATUS_SUCCESS;
@@ -400,7 +401,7 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
             .LowestUserAddress = (void*)(uintptr_t)WANI_VM_ALLOCATION_GRANULARITY,
             .HighestUserAddress = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x7ffffffeffff) : UINT32_MAX),
             .ActiveProcessorsAffinityMask = wani_guest_affinity,
-            .NumberOfProcessors = 1
+            .NumberOfProcessors = wani_machine_profile()->processors
         };
         memcpy(buffer, &info, sizeof(info));
     } else {

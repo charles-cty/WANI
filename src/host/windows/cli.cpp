@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "broker/session.hpp"
 #include "common/guest_abi.h"
+#include "handle.hpp"
 #include <windows.h>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <fstream>
+#include <sstream>
 #include <algorithm>
 #ifdef WANI_NATIVE_RUNTIME
 #include "native-abi.h"
@@ -124,10 +126,48 @@ std::vector<char> encode_environment(const std::vector<const wchar_t*>& entries)
     if (!bytes.empty()) bytes.push_back('\0');
     return bytes;
 }
+
+int machine_command(int argc, wchar_t** argv)
+{
+    check(argc >= 3, "Expected machine template, probe, validate, effective, or diff");
+    const std::wstring_view command = argv[2];
+    if (command == L"template" || command == L"probe") {
+        check(argc == 3 || (argc == 5 && std::wstring_view(argv[3]) == L"--output"),
+            "Expected machine template|probe [--output PATH]");
+        wani::MachineProfile profile;
+        if (command == L"probe") profile = wani::host::probe_machine();
+        else { profile.storage_identity = "scoped"; profile.time_zone = "UTC"; }
+        if (argc == 5) {
+            std::ostringstream output;
+            wani::write_machine(output, profile);
+            const auto bytes = output.str();
+            wani::UniqueHandle file(CreateFileW(argv[4], GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+            check(static_cast<bool>(file), "Cannot create machine output; the path must not exist");
+            DWORD written = 0;
+            check(WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size(),
+                "Cannot write machine output");
+        } else wani::write_machine(std::cout, profile);
+        return 0;
+    }
+    if (command == L"diff") {
+        check(argc == 5, "Expected machine diff LEFT RIGHT");
+        wani::diff_machine(std::cout, wani::load_machine(argv[3]), wani::load_machine(argv[4]));
+        return 0;
+    }
+    check(argc == 4 && (command == L"validate" || command == L"effective"), "Expected machine validate|effective PATH");
+    const auto machine = wani::host::resolve_machine(wani::load_machine(argv[3]));
+    if (command == L"effective") wani::write_machine(std::cout, machine.profile);
+    else std::cout << "Machine profile is supported\n";
+    return 0;
+}
 }
 
 int wmain(int argc, wchar_t** argv)
 {
+    if (argc >= 2 && std::wstring_view(argv[1]) == L"machine") {
+        try { return machine_command(argc, argv); }
+        catch (const std::exception& error) { std::cerr << "wani: " << error.what() << '\n'; return 2; }
+    }
     if (argc == 2 && std::wstring_view(argv[1]) == L"--version") {
         std::cout << "WANI 0.3.0 (" WANI_ABI_MODULE ")\n";
         return 0;
@@ -142,10 +182,12 @@ int wmain(int argc, wchar_t** argv)
             "       wani run-native <x64-application.exe> [options] [-- arguments...]\n"
             "       wani run-pe <x64-application.exe> [options] [-- arguments...]\n"
             "       wani compile <module.wasm> [--cache POLICY] [--cache-dir PATH] [--metrics PATH]\n"
+            "       wani machine template|probe [--output PATH]\n"
+            "       wani machine validate|effective PATH | machine diff LEFT RIGHT\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --env NAME=VALUE\n"
             "         --no-stdin --no-stdout --no-stderr\n"
             "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH\n"
-            "         --translator PATH --translation-model PATH --translation-cache PATH --registry-hive PATH\n";
+            "         --translator PATH --translation-model PATH --translation-cache PATH --registry-hive PATH --machine PATH\n";
         return 2;
     }
     try {
@@ -213,6 +255,7 @@ int wmain(int argc, wchar_t** argv)
             else if (name == L"--workers") limits.workers = static_cast<std::uint32_t>(positive_integer(value, 64));
             else if (name == L"--host-memory-mib") limits.host_memory_bytes = positive_integer(value, 65536) * 1024 * 1024;
             else if (name == L"--registry-hive") limits.registry_path = std::filesystem::absolute(value);
+            else if (name == L"--machine") limits.machine_profile = wani::load_machine(value);
             else if (name == L"--process-report") limits.process_report = std::filesystem::absolute(value);
             else if (name == L"--write-mib") limits.write_bytes = positive_integer(value, 4096) * 1024 * 1024;
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));

@@ -1,0 +1,238 @@
+#include "host/machine.hpp"
+#include <windows.h>
+#include <bcrypt.h>
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <stdexcept>
+
+namespace wani::host {
+namespace {
+void require(bool success, const char* message)
+{
+    if (!success) throw std::invalid_argument(message);
+}
+std::wstring wide(const std::string& text)
+{
+    return {text.begin(), text.end()};
+}
+std::string narrow(const wchar_t* text)
+{
+    std::string result;
+    for (; *text; ++text) {
+        require(*text < 128, "Machine property must use an ASCII identifier");
+        result += static_cast<char>(*text);
+    }
+    return result;
+}
+LCID locale_id(const std::string& text)
+{
+    const auto id = LocaleNameToLCID(wide(text).c_str(), 0);
+    require(id && id != LOCALE_CUSTOM_UNSPECIFIED && id != LOCALE_CUSTOM_DEFAULT,
+        "Machine locale must have a supported Windows LCID");
+    return id;
+}
+UINT locale_page(const std::string& text, LCTYPE type)
+{
+    DWORD page = 0;
+    require(GetLocaleInfoEx(wide(text).c_str(), type | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+        reinterpret_cast<wchar_t*>(&page), sizeof(page) / sizeof(wchar_t)) != 0, "Cannot resolve machine code page");
+    return page;
+}
+DYNAMIC_TIME_ZONE_INFORMATION zone_definition(const MachineProfile& profile)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION zone{};
+    if (profile.time_zone == "host") {
+        require(GetDynamicTimeZoneInformation(&zone) != TIME_ZONE_ID_INVALID, "Cannot query host time zone");
+        return zone;
+    }
+    for (DWORD index = 0;; ++index) {
+        const auto error = EnumDynamicTimeZoneInformation(index, &zone);
+        require(error == ERROR_SUCCESS, "Unknown machine time zone");
+        if (wide(profile.time_zone) == zone.TimeZoneKeyName) return zone;
+    }
+}
+void check_page(UINT page)
+{
+    static const UINT supported[] = {
+#define WANI_NLS_CODE_PAGE(id) id,
+#include "common/nls_code_pages.inc"
+#undef WANI_NLS_CODE_PAGE
+        65001};
+    require(std::find(std::begin(supported), std::end(supported), page) != std::end(supported) && IsValidCodePage(page),
+        "Machine code page has no packaged NLS data");
+}
+}
+
+ResourceIdentity::ResourceIdentity(const MachineProfile& profile) : scoped_(profile.storage_identity == "scoped")
+{
+    validate_machine(profile);
+    if (!scoped_) return;
+    if (profile.identity_namespace == "session") {
+        require(BCryptGenRandom(nullptr, key_.data(), static_cast<ULONG>(key_.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0,
+            "Cannot create resource identity namespace");
+    } else {
+        const auto digit = [](char value) { return value <= '9' ? value - '0' : value - 'a' + 10; };
+        for (std::size_t index = 0; index < key_.size(); ++index)
+            key_[index] = static_cast<unsigned char>((digit(profile.identity_namespace[index * 2]) << 4) |
+                digit(profile.identity_namespace[index * 2 + 1]));
+    }
+}
+
+std::array<unsigned char, 32> ResourceIdentity::derive(std::uint32_t domain, const void* data, std::uint32_t bytes) const
+{
+    std::array<unsigned char, 32> output{};
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    auto status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    if (status >= 0) status = BCryptCreateHash(algorithm, &hash, nullptr, 0,
+        const_cast<unsigned char*>(key_.data()), static_cast<ULONG>(key_.size()), 0);
+    if (status >= 0) status = BCryptHashData(hash, reinterpret_cast<PUCHAR>(&domain), sizeof(domain), 0);
+    if (status >= 0) status = BCryptHashData(hash, static_cast<PUCHAR>(const_cast<void*>(data)), bytes, 0);
+    if (status >= 0) status = BCryptFinishHash(hash, output.data(), static_cast<ULONG>(output.size()), 0);
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (status < 0) throw std::runtime_error("Cannot derive resource identity");
+    return output;
+}
+
+std::uint64_t ResourceIdentity::volume(unsigned drive) const
+{
+    const auto digest = derive(1, &drive, sizeof(drive));
+    std::uint64_t value;
+    std::memcpy(&value, digest.data(), sizeof(value));
+    return value;
+}
+
+void ResourceIdentity::volume_guid(unsigned drive, std::uint16_t (&output)[49]) const
+{
+    auto digest = derive(2, &drive, sizeof(drive));
+    digest[6] = (digest[6] & 15) | 0x80;
+    digest[8] = (digest[8] & 63) | 0x80;
+    const char* pattern = "\\??\\Volume{00000000-0000-0000-0000-000000000000}";
+    static const char hex[] = "0123456789abcdef";
+    unsigned digit = 0;
+    for (unsigned position = 0; pattern[position]; ++position) {
+        output[position] = pattern[position] == '0' ? hex[(digit & 1) ? digest[digit / 2] & 15 : digest[digit / 2] >> 4] : pattern[position];
+        if (pattern[position] == '0') ++digit;
+    }
+    output[48] = 0;
+}
+
+void ResourceIdentity::file(unsigned drive, wani_file_identity& identity, std::uint64_t& index) const
+{
+    const auto digest = derive(0x100u + drive, &identity, sizeof(identity));
+    identity.volume = volume(drive);
+    std::memcpy(identity.file, digest.data(), sizeof(identity.file));
+    std::memcpy(&index, digest.data(), sizeof(index));
+}
+
+Machine resolve_machine(const MachineProfile& profile)
+{
+    validate_machine(profile);
+    Machine machine;
+    machine.profile = profile;
+    auto& effective = machine.profile;
+    auto& guest = machine.guest;
+    guest.version = WANI_MACHINE_VERSION;
+    guest.system_lcid = locale_id(profile.system_locale);
+    guest.user_lcid = locale_id(profile.user_locale);
+    guest.ui_language = LANGIDFROMLCID(locale_id(profile.ui_locale));
+    require(profile.ui_locale.size() < 39, "Machine UI locale exceeds the MUI record limit");
+    const auto canonical = [](LCID id) {
+        wchar_t name[LOCALE_NAME_MAX_LENGTH];
+        require(LCIDToLocaleName(id, name, LOCALE_NAME_MAX_LENGTH, 0) != 0, "Cannot resolve canonical locale name");
+        return narrow(name);
+    };
+    effective.system_locale = canonical(guest.system_lcid);
+    effective.user_locale = canonical(guest.user_lcid);
+    effective.ui_locale = canonical(guest.ui_language);
+    if (!effective.ansi_code_page) effective.ansi_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTANSICODEPAGE);
+    if (!effective.oem_code_page) effective.oem_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTCODEPAGE);
+    check_page(effective.ansi_code_page);
+    check_page(effective.oem_code_page);
+    zone_definition(profile);
+#define WANI_MACHINE_UINT(name, key, value, minimum, maximum) guest.name = effective.name;
+#define WANI_MACHINE_STRING(name, key, value, capacity) \
+    std::copy(effective.name.begin(), effective.name.end(), guest.name);
+#include "common/machine_fields.inc"
+#undef WANI_MACHINE_UINT
+#undef WANI_MACHINE_STRING
+    std::fill(std::begin(guest.identity_namespace), std::end(guest.identity_namespace), std::uint16_t{0});
+    machine.identities = std::make_shared<ResourceIdentity>(profile);
+    if (machine.identities->scoped()) {
+        for (unsigned drive = 0; drive < 26; ++drive) machine.identities->volume_guid(drive, guest.volume_guids[drive]);
+    }
+    return machine;
+}
+
+MachineProfile probe_machine()
+{
+    MachineProfile profile;
+    SYSTEM_INFO info{};
+    GetNativeSystemInfo(&info);
+    profile.processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    profile.numa_nodes = 0;
+    ULONG highest;
+    require(GetNumaHighestNodeNumber(&highest) != 0, "Cannot query NUMA topology");
+    for (ULONG node = 0; node <= highest; ++node) {
+        GROUP_AFFINITY affinity{};
+        if (GetNumaNodeProcessorMaskEx(static_cast<USHORT>(node), &affinity) && affinity.Mask) ++profile.numa_nodes;
+    }
+    profile.page_bytes = info.dwPageSize;
+    profile.allocation_granularity = info.dwAllocationGranularity;
+    wchar_t name[LOCALE_NAME_MAX_LENGTH];
+    require(GetSystemDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH) != 0, "Cannot query system locale");
+    profile.system_locale = narrow(name);
+    require(GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH) != 0, "Cannot query user locale");
+    profile.user_locale = narrow(name);
+    require(LCIDToLocaleName(GetUserDefaultUILanguage(), name, LOCALE_NAME_MAX_LENGTH, 0) != 0, "Cannot query UI language");
+    profile.ui_locale = narrow(name);
+    profile.ansi_code_page = GetACP();
+    profile.oem_code_page = GetOEMCP();
+    const auto zone = zone_definition(profile);
+    profile.time_zone = narrow(zone.TimeZoneKeyName);
+    profile.storage_identity = "scoped";
+    return profile;
+}
+
+std::uint32_t machine_time_zone(const Machine& machine, bool dynamic, wani_time_zone& result)
+{
+    if (machine.profile.time_zone == "host") {
+        result = {};
+        if (dynamic) {
+            DYNAMIC_TIME_ZONE_INFORMATION info{};
+            result.active_rule = GetDynamicTimeZoneInformation(&info);
+            std::memcpy(&result, &info, offsetof(wani_time_zone, reserved));
+        } else {
+            TIME_ZONE_INFORMATION info{};
+            result.active_rule = GetTimeZoneInformation(&info);
+            std::memcpy(&result, &info, sizeof(info));
+        }
+        return result.active_rule == TIME_ZONE_ID_INVALID ? 0xc0000001u : 0;
+    }
+    auto definition = zone_definition(machine.profile);
+    SYSTEMTIME utc{}, local{};
+    GetSystemTime(&utc);
+    TIME_ZONE_INFORMATION rules{};
+    if (!GetTimeZoneInformationForYear(utc.wYear, &definition, &rules) ||
+        !SystemTimeToTzSpecificLocalTimeEx(&definition, &utc, &local)) return 0xc0000001u;
+    if (local.wYear != utc.wYear && !GetTimeZoneInformationForYear(local.wYear, &definition, &rules)) return 0xc0000001u;
+    result = {};
+    std::memcpy(&result, &rules, sizeof(rules));
+    if (dynamic) {
+        std::memcpy(result.key_name, definition.TimeZoneKeyName, sizeof(result.key_name));
+        result.dynamic_daylight_disabled = definition.DynamicDaylightTimeDisabled;
+    }
+    if (rules.StandardDate.wMonth && rules.DaylightDate.wMonth) {
+        FILETIME utc_file{}, local_file{};
+        if (!SystemTimeToFileTime(&utc, &utc_file) || !SystemTimeToFileTime(&local, &local_file)) return 0xc0000001u;
+        ULARGE_INTEGER utc_ticks{}, local_ticks{};
+        std::memcpy(&utc_ticks, &utc_file, sizeof(utc_ticks));
+        std::memcpy(&local_ticks, &local_file, sizeof(local_ticks));
+        const auto bias = (static_cast<LONGLONG>(utc_ticks.QuadPart) - static_cast<LONGLONG>(local_ticks.QuadPart)) / 600000000;
+        result.active_rule = bias == rules.Bias + rules.DaylightBias ? TIME_ZONE_ID_DAYLIGHT : TIME_ZONE_ID_STANDARD;
+    }
+    return 0;
+}
+}

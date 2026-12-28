@@ -54,6 +54,7 @@ int run(const std::filesystem::path& module,
         check(static_cast<bool>(file.read(reinterpret_cast<char*>(compiled.artifact.data()), length)), "Cannot read native PE image");
     }
     Limits family = config;
+    family.machine = std::make_shared<host::Machine>(host::resolve_machine(config.machine_profile));
     family.backend = compiled.backend;
     if (compiled.backend != host::ExecutionBackend::wasm) family.gas = 0;
     family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
@@ -92,7 +93,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     const auto worker_start = std::chrono::steady_clock::now();
     if (!inherited_files) inherited_files = std::make_unique<Files>(config.mounts,
         (std::max)(1u, config.handles), config.write_bytes - config.processes->unused_write(config.process->id),
-        config.streams, config.process->cancellation);
+        config.streams, config.process->cancellation, config.machine->identities);
     auto& files = *inherited_files;
     if (!inherited_objects) inherited_objects = std::make_unique<ObjectSession>(config.processes->objects(), config.process->id, config.handles);
     auto& objects = *inherited_objects;
@@ -114,6 +115,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     const auto& completion_event = worker.async_event(startup.async_event);
     startup.process_id = config.process->id;
     startup.console_access = files.console_access();
+    startup.machine = config.machine->guest;
     if (!(worker.send(&startup, sizeof(startup)) &&
         (!startup.artifact_bytes || worker.send(compiled.artifact.data(), startup.artifact_bytes)) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
@@ -401,7 +403,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         }
         case wani::Operation::clock_zone: {
             wani_time_zone zone{};
-            result.status = host::display_time_zone((request.flags & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
+            result.status = host::machine_time_zone(*config.machine, (request.flags & WANI_CLOCK_ZONE_DYNAMIC) != 0, zone);
             if (!result.status) {
                 payload_size = sizeof(zone);
                 memcpy(payload.data(), &zone, payload_size);
@@ -413,7 +415,13 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             wani_time_zone zone{};
             memcpy(&calendar, payload.data(), sizeof(calendar));
             memcpy(&zone, payload.data() + sizeof(calendar), calendar_zone_bytes(request.flags));
-            result.status = host::convert_calendar(request.flags, calendar, zone, converted);
+            auto flags = request.flags;
+            if (!(flags & WANI_CALENDAR_EXPLICIT_ZONE) && config.machine->profile.time_zone != "host") {
+                result.status = host::machine_time_zone(*config.machine, (flags & WANI_CALENDAR_DYNAMIC) != 0, zone);
+                if (result.status) break;
+                flags |= WANI_CALENDAR_EXPLICIT_ZONE;
+            }
+            result.status = host::convert_calendar(flags, calendar, zone, converted);
             if (!result.status) {
                 payload_size = sizeof(converted);
                 memcpy(payload.data(), &converted, payload_size);
@@ -423,7 +431,13 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         case wani::Operation::clock_zone_lookup: {
             wani_time_zone zone{};
             memcpy(&zone, payload.data(), request.length);
-            result.status = host::lookup_time_zone(request.flags, request.handle, zone, payload.data());
+            auto kind = request.flags;
+            if (kind == WANI_ZONE_CURRENT_YEAR_RULES && config.machine->profile.time_zone != "host") {
+                result.status = host::machine_time_zone(*config.machine, true, zone);
+                if (result.status) break;
+                kind = WANI_ZONE_NAMED_YEAR_RULES;
+            }
+            result.status = host::lookup_time_zone(kind, request.handle, zone, payload.data());
             if (!result.status) payload_size = zone_lookup_result_bytes(request.flags);
             break;
         }
@@ -434,7 +448,9 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         case wani::Operation::text_code_page: {
             alignas(std::uint16_t) unsigned char converted[WANI_MAX_TRANSFER_BYTES];
             const auto capacity = static_cast<std::uint32_t>(request.offset);
-            result.status = host::convert_code_page(request.flags, payload.data(), request.length,
+            const auto page = request.flags == WANI_OEM_TO_UTF16 || request.flags == WANI_UTF16_TO_OEM ?
+                config.machine->guest.oem_code_page : config.machine->guest.ansi_code_page;
+            result.status = host::profile_text(request.flags, page, payload.data(), request.length,
                 converted, capacity, result.value);
             if (!result.status && capacity) {
                 payload_size = result.value;
@@ -445,7 +461,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         case wani::Operation::text_service: {
             alignas(std::uint64_t) unsigned char converted[WANI_MAX_TRANSFER_BYTES]{};
             const auto nls = host::text_service(payload.data(), request.length, converted,
-                static_cast<std::uint32_t>(request.offset));
+                static_cast<std::uint32_t>(request.offset), &config.machine->guest);
             memcpy(payload.data(), &nls, sizeof(nls));
             memcpy(payload.data() + sizeof(nls), converted, nls.bytes);
             payload_size = sizeof(nls) + nls.bytes;

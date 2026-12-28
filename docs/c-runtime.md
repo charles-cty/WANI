@@ -61,6 +61,8 @@ conversion use a bounded broker text service. Its records contain fixed-width
 fields and counted data. The worker validates guest memory; the broker validates
 record lengths, alignment requirements and locale termination before calling
 Windows. Locale enumeration invokes application callbacks in the guest.
+The [machine profile](machine-profile.md#nls-scopes-and-encoding) selects the
+guest locale and code-page defaults. Each CRT retains its own locale state.
 The wasm64 worker remains NT-only. The native PAL restores the host TEB before
 host runtime calls. Each Wine CRT DLL owns its guest CRT state.
 

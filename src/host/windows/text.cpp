@@ -5,8 +5,56 @@
 #include <cstring>
 #include <cwchar>
 #include <vector>
+#include <algorithm>
 
 namespace wani::host {
+std::uint32_t profile_text(std::uint32_t encoding, std::uint32_t code_page,
+    const void* source, std::uint32_t bytes, void* output, std::uint32_t capacity, std::uint32_t& written)
+{
+    const bool decode = encoding == WANI_ANSI_TO_UTF16 || encoding == WANI_OEM_TO_UTF16;
+    if (encoding < WANI_ANSI_TO_UTF16 || encoding > WANI_UTF16_TO_OEM ||
+        bytes > UINT16_MAX || capacity > UINT16_MAX || ((decode ? capacity : bytes) & 1)) return WANI_STATUS_INVALID_PARAMETER;
+    written = 0;
+    if (!bytes) return 0;
+    const auto* narrow = static_cast<const char*>(source);
+    const auto* wide = static_cast<const wchar_t*>(source);
+    if (decode) {
+        const int units = MultiByteToWideChar(code_page, 0, narrow, bytes, nullptr, 0);
+        if (!units) return WANI_STATUS_INVALID_PARAMETER;
+        written = static_cast<std::uint32_t>(units) * 2;
+        if (!capacity) return 0;
+        std::vector<wchar_t> converted(units);
+        if (MultiByteToWideChar(code_page, 0, narrow, bytes, converted.data(), units) != units) return WANI_STATUS_INVALID_PARAMETER;
+        written = (std::min)(written, capacity);
+        if (written >= 2 && written < static_cast<std::uint32_t>(units) * 2 &&
+            converted[written / 2 - 1] >= 0xd800 && converted[written / 2 - 1] <= 0xdbff) written -= 2;
+        if (written) std::memcpy(output, converted.data(), written);
+        return 0;
+    }
+    const int count = WideCharToMultiByte(code_page, 0, wide, bytes / 2, nullptr, 0, nullptr, nullptr);
+    if (!count) return WANI_STATUS_INVALID_PARAMETER;
+    written = static_cast<std::uint32_t>(count);
+    if (!capacity) return 0;
+    std::vector<char> converted(count);
+    if (WideCharToMultiByte(code_page, 0, wide, bytes / 2, converted.data(), count, nullptr, nullptr) != count)
+        return WANI_STATUS_INVALID_PARAMETER;
+    written = (std::min)(written, capacity);
+    if (written < static_cast<std::uint32_t>(count)) {
+        if (code_page == CP_UTF8) {
+            while (written && (static_cast<unsigned char>(converted[written]) & 0xc0) == 0x80) --written;
+        } else {
+            std::uint32_t cursor = 0;
+            while (cursor < written) {
+                const auto next = cursor + (IsDBCSLeadByteEx(code_page, static_cast<BYTE>(converted[cursor])) ? 2u : 1u);
+                if (next > written) { written = cursor; break; }
+                cursor = next;
+            }
+        }
+    }
+    if (written) std::memcpy(output, converted.data(), written);
+    return 0;
+}
+
 namespace {
 struct LocaleList {
     std::vector<unsigned char> names;
@@ -32,7 +80,7 @@ BOOL CALLBACK collect_locale(wchar_t* name, DWORD flags, LPARAM context)
 }
 
 wani_text_result text_service(const void* input, std::uint32_t bytes,
-    void* output, std::uint32_t capacity)
+    void* output, std::uint32_t capacity, const wani_machine* machine)
 {
     wani_text_result result{};
     result.error = ERROR_INVALID_PARAMETER;
@@ -53,7 +101,25 @@ wani_text_result text_service(const void* input, std::uint32_t bytes,
     data += request.source_bytes;
     std::vector<wchar_t> other((request.other_bytes + 1) / 2 + 1);
     std::memcpy(other.data(), data, request.other_bytes);
+    if (machine) {
+        if (request.operation == WANI_TEXT_LOCALE_INFO || request.operation == WANI_TEXT_LOCALE_NAME ||
+            request.operation == WANI_TEXT_MAP || request.operation == WANI_TEXT_COMPARE ||
+            request.operation == WANI_TEXT_COMPARE_ANSI || request.operation == WANI_TEXT_CLASSIFY_ANSI) {
+            if (request.id == LOCALE_USER_DEFAULT || request.id == LOCALE_NEUTRAL) request.id = machine->user_lcid;
+            else if (request.id == LOCALE_SYSTEM_DEFAULT) request.id = machine->system_lcid;
+        }
+        if (request.operation == WANI_TEXT_LOCALE_INFO) request.flags |= LOCALE_NOUSEROVERRIDE;
+        if (request.operation == WANI_TEXT_CP_INFO || request.operation == WANI_TEXT_DECODE || request.operation == WANI_TEXT_ENCODE) {
+            if (request.id == CP_ACP || request.id == CP_THREAD_ACP) request.id = machine->ansi_code_page;
+            else if (request.id == CP_OEMCP) request.id = machine->oem_code_page;
+        }
+    }
     const auto* locale_name = request.locale_units ? locale : nullptr;
+    if (machine && request.operation == WANI_TEXT_LOCALE_ID) {
+        if (!locale_name) locale_name = reinterpret_cast<const wchar_t*>(machine->user_locale);
+        else if (!wcscmp(locale_name, LOCALE_NAME_SYSTEM_DEFAULT)) locale_name = reinterpret_cast<const wchar_t*>(machine->system_locale);
+    }
+    if (machine && request.operation == WANI_TEXT_SYSTEM_MESSAGE && !request.argument) request.argument = machine->ui_language;
     auto* wide_output = static_cast<wchar_t*>(output);
     const auto wide_capacity = static_cast<int>(capacity / 2);
     const auto source_units = static_cast<int>(request.source_bytes / 2);
@@ -104,7 +170,12 @@ wani_text_result text_service(const void* input, std::uint32_t bytes,
         if (result.value && capacity) result.bytes = result.value * 2;
         break;
     case WANI_TEXT_DEFAULT_LOCALE:
-        result.value = request.id ? GetSystemDefaultLocaleName(wide_output, wide_capacity) :
+        if (machine) {
+            const auto* name = reinterpret_cast<const wchar_t*>(request.id ? machine->system_locale : machine->user_locale);
+            result.value = static_cast<std::uint32_t>(wcslen(name) + 1);
+            if (wide_capacity && wide_capacity < static_cast<int>(result.value)) { result.value = 0; SetLastError(ERROR_INSUFFICIENT_BUFFER); }
+            else if (wide_capacity) std::memcpy(wide_output, name, result.value * 2);
+        } else result.value = request.id ? GetSystemDefaultLocaleName(wide_output, wide_capacity) :
             GetUserDefaultLocaleName(wide_output, wide_capacity);
         if (result.value && capacity) result.bytes = result.value * 2;
         break;
@@ -167,7 +238,7 @@ wani_text_result text_service(const void* input, std::uint32_t bytes,
         break;
     }
     case WANI_TEXT_CODE_PAGES: {
-        const UINT pages[]{GetACP(), GetOEMCP()};
+        const UINT pages[]{machine ? machine->ansi_code_page : GetACP(), machine ? machine->oem_code_page : GetOEMCP()};
         if (capacity < sizeof(pages)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); break; }
         std::memcpy(output, pages, sizeof(pages));
         result.value = 1;
