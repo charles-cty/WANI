@@ -1,5 +1,8 @@
 # Native x64 SDK
 
+Use [native PE execution](native-pe.md) for an existing x64 EXE. This guide
+covers applications linked directly against the native SDK.
+
 WANI implements a Windows library OS. The target API, execution model and
 host are separate choices. Windows x64 is the current host. Both execution
 models use the same Wine revision, NT implementation and broker.

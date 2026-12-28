@@ -9,7 +9,7 @@ mkdir -p "$sdk/objects" "$sdk/licenses"
 bash "$root/scripts/prepare-wine.sh" "$g" --win64
 cp "$g/COPYING.LIB" "$sdk/licenses/Wine-LGPL-2.1.txt"
 flags=(--target=x86_64-w64-windows-gnu -O2 -ffreestanding -fshort-wchar -fno-stack-protector
-    -fno-emulated-tls -nostdlibinc -DWANI_GUEST -D_WIN32 -D_WIN64 -DWIN32_LEAN_AND_MEAN
+    -fno-emulated-tls -nostdlibinc -DWANI_GUEST -DWANI_NATIVE_PE -D_WIN32 -D_WIN64 -DWIN32_LEAN_AND_MEAN
     -DDECLSPEC_IMPORT= -D_ACRTIMP= -DWINE_NO_DEBUG_MSGS -DWINE_NO_TRACE_MSGS -DCOM_NO_WINDOWS_H
     -I "$g/include/msvcrt" -I "$g/include" -I "$root/guest" -I "$root/src" -I "$g")
 objects=()
@@ -30,8 +30,11 @@ while IFS= read -r name; do
 done < "$root/sdk/guest-sources.txt"
 compile_unit native-entry "$root/guest/native-entry.c"
 llvm-link-18 "${objects[@]}" -o "$sdk/guest.bc"
-exports=$(tail -n +2 "$root/sdk/native.def" | paste -sd,)
-opt-18 -passes=internalize,globaldce -internalize-public-api-list="wani_native_main,wani_thread_start,$exports" \
+python3 "$root/sdk/native-exports.py" "$sdk"
+compile_unit native-exports "$sdk/native-exports.c"
+llvm-link-18 "${objects[@]}" -o "$sdk/guest.bc"
+exports=$(cat "$sdk/native-public.txt")
+opt-18 -passes=internalize,globaldce -internalize-public-api-list="wani_native_main,wani_thread_start,wani_native_guest_teb,wani_native_image_base,wani_native_register_module,$exports" \
     "$sdk/guest.bc" -o "$sdk/win32.bc"
 llc-18 -filetype=obj "$sdk/win32.bc" -o "$sdk/guest.obj"
 # Keep the worker CRT and the SDK in separate symbol namespaces.
@@ -39,6 +42,8 @@ symbols=(--redefine-sym ___chkstk_ms=__chkstk)
 echo EXPORTS > "$sdk/wani-win32.def"
 while read -r name; do
     symbols+=(--redefine-sym "$name=guest_$name")
+done < <(cat "$root/sdk/native.def" "$root/sdk/native-pe.def" | sort -u | sed '/^EXPORTS$/d')
+while read -r name; do
     echo "$name=guest_$name" >> "$sdk/wani-win32.def"
 done < <(tail -n +2 "$root/sdk/native.def")
 llvm-objcopy-18 "${symbols[@]}" "$sdk/guest.obj" "$sdk/win32.obj"

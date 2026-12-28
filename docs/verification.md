@@ -133,6 +133,7 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Session cleanup | `process_lifecycle`: worker death, broker death, independent session survival, twelve interrupted-startup cases; atomic job assignment removes the creation/assignment gap |
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
+| Native PE execution | `native_pe`: existing x64 PE imports bind to Wine/WANI, including guest NT and loader calls, TLS callbacks, inline TEB and PEB access, application DLLs, ordinal and forwarded exports, delay imports, file mounts and explicit load failures. See [native PE execution](native-pe.md). |
 | Win32 application | `win32_application`: compare one native run with wasm32 and wasm64 builds of the same sources, including file I/O, policy, heap, virtual memory, and guest CPU accounting |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, disk stdin queries, seeking and copy-on-write mapping, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | Process image name | `win32_application` compare `ProcessImageFileName` buffer sizing, query rights, and `UNICODE_STRING` layout with native Windows |

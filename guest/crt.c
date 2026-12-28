@@ -78,6 +78,17 @@ BOOL WINAPI VerifyConsoleIoHandle(HANDLE handle)
 
 DWORD WINAPI GetModuleFileNameW(HMODULE module, WCHAR* output, DWORD capacity)
 {
+#ifdef WANI_NATIVE_PE
+    extern int wani_native_pe_enabled(void);
+    extern uint32_t wani_native_module(unsigned, uintptr_t, const void*, uintptr_t*);
+    if (wani_native_pe_enabled()) {
+        struct { WCHAR* output; DWORD capacity; } request = {output, capacity};
+        uintptr_t result = 0;
+        const DWORD error = wani_native_module(4, (uintptr_t)module, &request, &result);
+        if (error) SetLastError(error);
+        return (DWORD)result;
+    }
+#endif
     if (module && module != GetModuleHandleW(NULL)) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
     if (!capacity || !output) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
     const char* name = wani_guest_arguments()[0];
@@ -101,9 +112,15 @@ DWORD WINAPI GetModuleFileNameW(HMODULE module, WCHAR* output, DWORD capacity)
 
 DWORD WINAPI GetModuleFileNameA(HMODULE module, char* output, DWORD capacity)
 {
-    if (module) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
+#ifdef WANI_NATIVE_PE
+    extern int wani_native_pe_enabled(void);
+    const BOOL native_pe = wani_native_pe_enabled();
+#else
+    const BOOL native_pe = FALSE;
+#endif
+    if (module && !native_pe) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
     if (!capacity || !output) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
-    const DWORD wide_capacity = strlen(wani_guest_arguments()[0]) + 1;
+    const DWORD wide_capacity = native_pe ? 32768 : strlen(wani_guest_arguments()[0]) + 1;
     WCHAR* wide = RtlAllocateHeap(GetProcessHeap(), 0, (SIZE_T)wide_capacity * 2);
     if (!wide) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
     const DWORD units = GetModuleFileNameW(module, wide, wide_capacity);

@@ -7,6 +7,18 @@
 #include <stdio.h>
 #include <signal.h>
 
+#ifdef WANI_NATIVE_PE
+extern int wani_native_pe_enabled(void);
+extern uint32_t wani_native_module(unsigned, uintptr_t, const void*, uintptr_t*);
+static uintptr_t native_module(unsigned operation, uintptr_t module, const void* name)
+{
+    uintptr_t result = 0;
+    const DWORD error = wani_native_module(operation, module, name, &result);
+    if (error) SetLastError(error);
+    return result;
+}
+#endif
+
 NTSTATUS WINAPI NtQueryDirectoryFileEx(HANDLE, HANDLE, PIO_APC_ROUTINE, void*, IO_STATUS_BLOCK*,
     void*, ULONG, FILE_INFORMATION_CLASS, ULONG, UNICODE_STRING*);
 
@@ -33,6 +45,9 @@ static GuestModule* module_record(HMODULE module)
 
 HMODULE WINAPI GetModuleHandleW(const WCHAR* name)
 {
+#ifdef WANI_NATIVE_PE
+    if (wani_native_pe_enabled()) return (HMODULE)native_module(0, 0, name);
+#endif
     if (!name) return (HMODULE)&modules[0];
     for (unsigned i = 1; i < ARRAYSIZE(modules); ++i) {
         const WCHAR* expected = modules[i].name;
@@ -61,6 +76,9 @@ HMODULE WINAPI GetModuleHandleA(const char* name)
 
 HMODULE WINAPI LoadLibraryW(const WCHAR* name)
 {
+#ifdef WANI_NATIVE_PE
+    if (wani_native_pe_enabled()) return (HMODULE)native_module(1, 0, name);
+#endif
     if (!name || !*name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     const HMODULE module = GetModuleHandleW(name);
     if (!module) return NULL;
@@ -84,6 +102,9 @@ HMODULE WINAPI LoadLibraryA(const char* name)
 
 BOOL WINAPI FreeLibrary(HMODULE module)
 {
+#ifdef WANI_NATIVE_PE
+    if (wani_native_pe_enabled()) return native_module(3, (uintptr_t)module, NULL) != 0;
+#endif
     RtlAcquirePebLock();
     __attribute__((cleanup(wani_peb_unlock))) int lock = 0;
     GuestModule* record = module_record(module);
@@ -97,6 +118,9 @@ extern uintptr_t wani_sdk_address(const char* library, const char* name);
 
 FARPROC WINAPI GetProcAddress(HMODULE module, const char* name)
 {
+#ifdef WANI_NATIVE_PE
+    if (wani_native_pe_enabled()) return (FARPROC)native_module(2, (uintptr_t)module, name);
+#endif
     const GuestModule* record = module_record(module);
     if (!record) { SetLastError(ERROR_INVALID_HANDLE); return NULL; }
     if ((uintptr_t)name <= UINT16_MAX) { SetLastError(ERROR_PROC_NOT_FOUND); return NULL; }

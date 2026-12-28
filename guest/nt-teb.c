@@ -16,6 +16,11 @@ PEB wani_nt_process_environment = {
 };
 TEB* WINAPI NtCurrentTeb(void)
 {
+#ifdef WANI_NATIVE_PE
+    extern void* wani_native_current_teb(void);
+    TEB* native = wani_native_current_teb();
+    if (native) return native;
+#endif
     if (!thread_environment.ClientId.UniqueProcess) {
         uint32_t id;
         if (wani_process_id(&id)) __builtin_trap();
@@ -40,3 +45,8 @@ PEB* WINAPI RtlGetCurrentPeb(void)
 {
     return NtCurrentTeb()->Peb;
 }
+
+#ifdef WANI_NATIVE_PE
+ULONG WINAPI RtlGetLastWin32Error(void) { return NtCurrentTeb()->LastErrorValue; }
+void WINAPI RtlSetLastWin32Error(ULONG error) { NtCurrentTeb()->LastErrorValue = error; }
+#endif

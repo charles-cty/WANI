@@ -12,8 +12,9 @@ headers = "\n".join((root / "src/common" / name).read_text()
 declarations = re.findall(r'WANI_SERVICE\("(\w+)"\) (\w+) (wani_\w+)\(([^)]*)\);', headers)
 services = set(re.findall(r"^WANI_PAL\((\w+),", (root / "src/worker/services.inc").read_text(), re.M))
 functions = {symbol for _, _, symbol, _ in declarations}
-helpers = {"wani_native_tls_base", "__chkstk", "_tls_index", "_wcsicmp", "_wcsnicmp", "memcmp", "memcpy", "memmove",
+helpers = {"wani_native_tls_base", "wani_native_current_teb", "wani_native_pe_enabled", "wani_native_module", "__chkstk", "_tls_index", "_wcsicmp", "_wcsnicmp", "memcmp", "memcpy", "memmove",
            "memset", "strlen", "wcscpy", "wcslen"}
+helpers.update({"wani_native_ldr_load", "wani_native_ldr_get", "wani_native_ldr_proc", "wani_native_ldr_unload"})
 undefined = subprocess.check_output(["llvm-nm-18", "--undefined-only", sdk / "win32.obj"], text=True)
 unexpected = set(re.findall(r" U (\S+)", undefined)) - functions - helpers
 if unexpected:

@@ -1,6 +1,8 @@
 # Execution modes
 
 Use `run-native` for an x64 executable linked with the [native SDK](native-sdk.md).
+Use `run-pe` for an existing x64 PE image with the
+[native PE loader](native-pe.md). Both paths retain the LPAC process boundary.
 The following two modes apply to `run`. The Wasm module's memory address width
 selects its execution mode. There is no mode override or fallback.
 

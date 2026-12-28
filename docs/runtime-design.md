@@ -5,6 +5,8 @@ callback lifetime, asynchronous event delivery, and console acceptance checks.
 
 WANI runs wasm32 with standard linear memory and wasm64 with native addresses.
 The [native SDK](native-sdk.md) links x64 applications to the same NT services.
+The [native PE loader](native-pe.md) maps existing x64 images and binds their
+imports to the supported Wine/WANI modules in an LPAC worker.
 The [execution modes](execution-modes.md) define the memory capabilities.
 The broker owns the [session mount namespace](namespace.md), I/O handles,
 permissions and resource accounting. Windows x64 is the implemented host.

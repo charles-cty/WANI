@@ -457,7 +457,8 @@ NTSTATUS GuestVm::reserve(std::uintptr_t& address, std::size_t bytes, ULONG prot
     }
     auto* base = reinterpret_cast<void*>(region->base);
     status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes,
-        MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0), physical_protection(protection), nullptr, 0);
+        MEM_RESERVE | MEM_REPLACE_PLACEHOLDER | (committed ? MEM_COMMIT : 0),
+        width_ == GuestAddressWidth::native64 ? protection : physical_protection(protection), nullptr, 0);
     if (status < 0) {
         free(region->guest_protection);
         region->guest_protection = nullptr;
@@ -712,7 +713,8 @@ NTSTATUS GuestVm::commit(std::uintptr_t address, std::size_t bytes, ULONG protec
         return STATUS_SUCCESS;
     }
     auto* base = reinterpret_cast<void*>(address);
-    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT, physical_protection(protection), nullptr, 0);
+    const auto status = NtAllocateVirtualMemoryEx(current_process(), &base, &bytes, MEM_COMMIT,
+        width_ == GuestAddressWidth::native64 ? protection : physical_protection(protection), nullptr, 0);
     if (status < 0) return status;
     region->record_protection(address, bytes, protection);
     region->record_linear_commit(address, bytes, protection);
@@ -749,7 +751,8 @@ NTSTATUS GuestVm::protect(std::uintptr_t address, std::size_t bytes, ULONG prote
         return STATUS_CONFLICTING_ADDRESSES;
     auto* base = reinterpret_cast<void*>(address);
     const auto logical_previous = region->guest_protection ? region->guest_protection[(address - region->base) / host_page_bytes] : 0;
-    const auto status = NtProtectVirtualMemory(current_process(), &base, &bytes, physical_protection(protection), &previous);
+    const auto status = NtProtectVirtualMemory(current_process(), &base, &bytes,
+        width_ == GuestAddressWidth::native64 ? protection : physical_protection(protection), &previous);
     if (status >= 0) {
         if (region->guest_protection) previous = logical_protection(logical_previous, previous);
         region->record_protection(address, bytes, protection);

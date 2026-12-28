@@ -23,6 +23,12 @@ option or fallback.
 | wasm32 | Standard Wasm linear memory; pointers are offsets | Unmodified upstream Wasmtime | `wani-worker32.exe` |
 | wasm64 | Native addresses; pointers are guest process virtual addresses | WANI Wasmtime fork | `wani-worker.exe` |
 | Native x64 | Process addresses | Private Wine and WANI DLL | SDK EXE launched with `run-native` |
+| Existing x64 PE | Process addresses | WANI PE loader, private Wine and WANI NT services | `wani-worker-pe.exe` launched with `run-pe` |
+
+Use [native PE execution](docs/native-pe.md) for existing x64 EXEs with the
+supported Win32 and NT imports. Guest DLL resolution uses Wine/WANI modules
+before application copies, and reports missing exports. Native instructions
+execute directly under the existing LPAC and broker boundary.
 
 wasm32 uses standard Wasm instructions and linear offsets. Its section imports
 add aliases and read-only views. wasm64 supports native-address memory.

@@ -1,5 +1,10 @@
 # Command-line application interface
 
+Use `run-pe` for [existing x64 PE images](native-pe.md), or `run-native` for
+[native SDK applications](native-sdk.md). Native execution retains mounts,
+resource grants and the session deadline. Fuel and translation options
+require the Wasm `run` command.
+
 WANI supports C command-line applications with arguments, Win32 file access, optional standard input, and separate standard output and standard error.
 
 One invocation owns one [broker process family](broker-processes.md). Use

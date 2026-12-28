@@ -5,6 +5,8 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include "host/worker.hpp"
+#include "native_context.hpp"
+#include "native_pe.hpp"
 
 extern "C" uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument);
 
@@ -47,7 +49,16 @@ DWORD WINAPI start(void* context)
     // The guest can release the last reference as soon as the routine completes.
     const auto* thread = static_cast<Thread*>(context);
     current_id = thread->id;
-    return wani_thread_start(thread->function, thread->argument);
+    const auto function = thread->function;
+    const auto argument = thread->argument;
+    wani::host::native::pe_thread_enter();
+    uint32_t result;
+    {
+        const wani::host::native::GuestScope guest;
+        result = wani_thread_start(function, argument);
+    }
+    wani::host::native::pe_thread_leave();
+    return result;
 }
 
 uint32_t spawn(wani_thread_entry function, uintptr_t argument, uint32_t* id, bool suspended, bool control)
@@ -71,6 +82,7 @@ uint32_t spawn(wani_thread_entry function, uintptr_t argument, uint32_t* id, boo
 
 extern "C" bool wani_native_init_threads()
 {
+    const wani::host::native::HostScope host;
     const auto process = GetCurrentProcess();
     if (!DuplicateHandle(process, GetCurrentThread(), process, &primary.handle,
         SYNCHRONIZE | THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, FALSE, 0)) return false;
@@ -80,27 +92,32 @@ extern "C" bool wani_native_init_threads()
 
 extern "C" uint32_t wani_thread_spawn(wani_thread_entry fn, uintptr_t arg, uint32_t* id)
 {
+    const wani::host::native::HostScope host;
     return spawn(fn, arg, id, false, false);
 }
 
 extern "C" uint32_t wani_thread_spawn_suspended(wani_thread_entry fn, uintptr_t arg, uint32_t* id)
 {
+    const wani::host::native::HostScope host;
     return spawn(fn, arg, id, true, false);
 }
 
 extern "C" uint32_t wani_event_start(wani_thread_entry fn, uint32_t* id)
 {
+    const wani::host::native::HostScope host;
     return spawn(fn, 0, id, false, true);
 }
 
 extern "C" uint32_t wani_thread_id(uint32_t* id)
 {
+    const wani::host::native::HostScope host;
     *id = current_id;
     return 0;
 }
 
 extern "C" void wani_thread_stack_bounds(wani_stack_bounds* bounds)
 {
+    const wani::host::native::HostScope host;
     const auto tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
     MEMORY_BASIC_INFORMATION pages{};
     VirtualQuery(tib->StackLimit, &pages, sizeof(pages));
@@ -110,6 +127,7 @@ extern "C" void wani_thread_stack_bounds(wani_stack_bounds* bounds)
 
 extern "C" uint32_t wani_thread_resume(uint32_t id, uint32_t* previous)
 {
+    const wani::host::native::HostScope host;
     Guard guard;
     auto* thread = find(id);
     if (!thread) return STATUS_INVALID_HANDLE;
@@ -119,6 +137,7 @@ extern "C" uint32_t wani_thread_resume(uint32_t id, uint32_t* previous)
 
 extern "C" uint32_t wani_thread_close(uint32_t id)
 {
+    const wani::host::native::HostScope host;
     if (id == 1) return 0;
     Guard guard;
     auto* thread = find(id);
@@ -130,12 +149,14 @@ extern "C" uint32_t wani_thread_close(uint32_t id)
 
 extern "C" uint32_t wani_thread_wait(uint32_t id, uint32_t timed, int64_t ticks)
 {
+    const wani::host::native::HostScope host;
     const wani_wait_target target{WANI_TARGET_THREAD, id};
     return wani::host::objects_wait(nullptr, &target, 1, timed ? 0 : WANI_WAIT_INFINITE, ticks, current_id);
 }
 
 extern "C" uint32_t wani_thread_exit_code(uint32_t id, uint32_t* code)
 {
+    const wani::host::native::HostScope host;
     Guard guard;
     auto* thread = find(id);
     DWORD result;
@@ -146,6 +167,7 @@ extern "C" uint32_t wani_thread_exit_code(uint32_t id, uint32_t* code)
 
 extern "C" uint32_t wani_thread_join(uint32_t id, uint32_t* code)
 {
+    const wani::host::native::HostScope host;
     if (const auto status = wani_thread_wait(id, 0, 0)) return status;
     if (const auto status = wani_thread_exit_code(id, code)) return status;
     return wani_thread_close(id);
@@ -153,6 +175,7 @@ extern "C" uint32_t wani_thread_join(uint32_t id, uint32_t* code)
 
 extern "C" uint32_t wani_thread_priority(uint32_t id, uint32_t set, int32_t* priority)
 {
+    const wani::host::native::HostScope host;
     Guard guard;
     auto* thread = find(id);
     HANDLE handle = thread ? thread->handle : id == current_id ? GetCurrentThread() : nullptr;
@@ -162,5 +185,10 @@ extern "C" uint32_t wani_thread_priority(uint32_t id, uint32_t set, int32_t* pri
     return *priority == THREAD_PRIORITY_ERROR_RETURN ? STATUS_UNSUCCESSFUL : 0;
 }
 
-extern "C" void wani_thread_exit(uint32_t code) { ExitThread(code); }
+extern "C" void wani_thread_exit(uint32_t code)
+{
+    const wani::host::native::HostScope host;
+    wani::host::native::pe_thread_leave();
+    ExitThread(code);
+}
 extern "C" uint32_t wani_process_exit_prepare() { return STATUS_NOT_SUPPORTED; }

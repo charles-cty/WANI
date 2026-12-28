@@ -38,10 +38,19 @@ host::CompiledGuest prepare_module(const std::filesystem::path& module, const ho
     return host::prepare_aot(bytes, options, metrics, timeout_ms);
 }
 int run(const std::filesystem::path& module,
-    const Limits& config, const Arguments& arguments, const std::vector<char>& environment, bool native)
+    const Limits& config, const Arguments& arguments, const std::vector<char>& environment, bool native, bool native_pe)
 {
     host::RunMetrics metrics;
-    const auto compiled = native ? host::CompiledGuest{64, {}, false} : prepare_module(module, config.aot, metrics, config.timeout_ms);
+    auto compiled = native || native_pe ? host::CompiledGuest{64, {}, false} : prepare_module(module, config.aot, metrics, config.timeout_ms);
+    if (native_pe) {
+        std::ifstream file(module, std::ios::binary | std::ios::ate);
+        check(static_cast<bool>(file), "Cannot open native PE image");
+        const auto length = file.tellg();
+        check(length > 0 && length <= max_module_bytes, "Native PE size is outside the supported range");
+        compiled.artifact.resize(static_cast<std::size_t>(length));
+        file.seekg(0);
+        check(static_cast<bool>(file.read(reinterpret_cast<char*>(compiled.artifact.data()), length)), "Cannot read native PE image");
+    }
     Limits family = config;
     family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
@@ -50,7 +59,7 @@ int run(const std::filesystem::path& module,
     family.memory_bytes = family.process->resources.memory;
     family.handles = family.process->resources.handles;
     auto worker = std::make_shared<host::Worker>(config.timeout_ms, compiled.address_bits, family.process->cancellation,
-        family.processes->host_group(), native ? module : std::filesystem::path{});
+        family.processes->host_group(), native_pe ? std::filesystem::path{L"wani-worker-pe.exe"} : native ? module : std::filesystem::path{});
     family.processes->attach(family.process, worker);
     try {
         const auto code = run_prepared(compiled, family, arguments, environment, *worker, &metrics);

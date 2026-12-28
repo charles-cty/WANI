@@ -695,7 +695,8 @@ struct Worker::State {
         check(SetHandleInformation(response_write.get(), HANDLE_FLAG_INHERIT, 0) != 0, "Cannot protect broker pipe");
         job = limited_job(512 * 1024 * 1024);
         const auto image = native_image.empty() ?
-            sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe") : native_image;
+            sibling(address_bits == 32 ? L"wani-worker32.exe" : L"wani-worker.exe") :
+            native_image == L"wani-worker-pe.exe" ? sibling(L"wani-worker-pe.exe") : native_image;
         child.emplace(launch(image.wstring(), response_read.get(), request_write.get(), job.get(),
             address_bits == 32 || !native_image.empty(), group ? group->native_handle() : nullptr));
         console.transfer(child->process.get(), console_handles);
