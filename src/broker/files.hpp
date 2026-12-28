@@ -42,6 +42,9 @@ public:
     FileResult terminal_query(std::uint32_t id, std::uint32_t kind, void* buffer);
     FileResult terminal_set_attributes(std::uint32_t id, std::uint16_t attributes);
     FileResult terminal_set_mode(std::uint32_t id, std::uint32_t mode);
+    std::uint32_t console_access() const { return console_access_; }
+    void detach_console() { console_access_ = 0; }
+    FileResult console_title(std::uint32_t mode, void* buffer, std::uint32_t bytes, std::uint32_t& transferred);
     FileResult query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer);
     FileResult open(std::uint32_t directory, std::string_view path, std::uint32_t mode);
     FileResult read(std::uint32_t id, std::uint64_t offset, void* buffer, std::uint32_t length);
@@ -95,6 +98,7 @@ private:
     // Session locks protect grants. Open locks protect shared positions and
     // native operations. The family lock protects port creation and range-lock accounting.
     std::shared_ptr<SharedState> shared_;
+    std::uint32_t console_access_ = 0;
     mutable std::recursive_mutex mutex_;
     FileResult set_size(std::uint32_t id, std::uint64_t size, bool allocation);
     struct DirectorySearch {

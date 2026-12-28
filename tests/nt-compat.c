@@ -29,6 +29,49 @@ static int tokens(void)
     CHECK(!NtOpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
     CHECK(!NtOpenProcessTokenEx(GetCurrentProcess(), TOKEN_ALL_ACCESS, 0, &alias));
     CHECK(!NtCompareObjects(token, alias));
+    TOKEN_PRIVILEGES privileges = {1, {{{17, 0}, SE_PRIVILEGE_ENABLED}}};
+    TOKEN_PRIVILEGES previous = {1};
+    ULONG privilege_bytes = 0;
+    CHECK(NtAdjustPrivilegesToken(token, FALSE, &privileges, sizeof(previous), &previous,
+        &privilege_bytes) == STATUS_ACCESS_DENIED);
+    CHECK(NtQueryInformationToken(token, TokenPrivileges, NULL, 0, &privilege_bytes) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(privilege_bytes == sizeof(TOKEN_PRIVILEGES));
+    CHECK(!NtQueryInformationToken(token, TokenPrivileges, &previous, sizeof(previous), &privilege_bytes));
+    CHECK(previous.PrivilegeCount == 1 && previous.Privileges[0].Luid.LowPart == SE_CHANGE_NOTIFY_PRIVILEGE &&
+        previous.Privileges[0].Attributes == (SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT));
+    CHECK(NtAdjustPrivilegesToken(alias, FALSE, &privileges, 0, &previous, &privilege_bytes) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(privilege_bytes == sizeof(DWORD));
+    CHECK(NtAdjustPrivilegesToken(alias, FALSE, &privileges, sizeof(previous), &previous,
+        &privilege_bytes) == STATUS_NOT_ALL_ASSIGNED);
+    CHECK(!previous.PrivilegeCount);
+    CHECK(!NtAdjustPrivilegesToken(alias, TRUE, NULL, 0, NULL, NULL));
+    CHECK(!NtQueryInformationToken(token, TokenPrivileges, &previous, sizeof(previous), &privilege_bytes));
+    CHECK(previous.PrivilegeCount == 1 && previous.Privileges[0].Attributes == SE_PRIVILEGE_ENABLED_BY_DEFAULT);
+    privileges.Privileges[0].Luid.LowPart = SE_CHANGE_NOTIFY_PRIVILEGE;
+    CHECK(!NtAdjustPrivilegesToken(alias, FALSE, &privileges, sizeof(previous), &previous, &privilege_bytes));
+    CHECK(previous.PrivilegeCount == 1 && previous.Privileges[0].Attributes == SE_PRIVILEGE_ENABLED_BY_DEFAULT);
+    HANDLE privilege_copy, privilege_alias;
+    CHECK(!NtDuplicateToken(alias, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, NULL, FALSE, TokenPrimary, &privilege_copy));
+    CHECK(!NtDuplicateObject(GetCurrentProcess(), privilege_copy, GetCurrentProcess(), &privilege_alias,
+        0, 0, DUPLICATE_SAME_ACCESS));
+    CHECK(!NtAdjustPrivilegesToken(privilege_copy, TRUE, NULL, 0, NULL, NULL));
+    CHECK(!NtQueryInformationToken(privilege_alias, TokenPrivileges, &previous, sizeof(previous), &privilege_bytes));
+    CHECK(previous.PrivilegeCount == 1 && previous.Privileges[0].Attributes == SE_PRIVILEGE_ENABLED_BY_DEFAULT);
+    CHECK(!NtQueryInformationToken(token, TokenPrivileges, &previous, sizeof(previous), &privilege_bytes));
+    CHECK(previous.Privileges[0].Attributes == (SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT));
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+    CHECK(!NtAdjustPrivilegesToken(privilege_alias, FALSE, &privileges, sizeof(previous), &previous, &privilege_bytes));
+    CHECK(!previous.PrivilegeCount && privilege_bytes == sizeof(DWORD));
+    CHECK(!NtQueryInformationToken(privilege_copy, TokenPrivileges, &previous, sizeof(previous), &privilege_bytes));
+    CHECK(!previous.PrivilegeCount && privilege_bytes == sizeof(DWORD));
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    CHECK(NtAdjustPrivilegesToken(privilege_copy, FALSE, &privileges, 0, NULL, NULL) == STATUS_NOT_ALL_ASSIGNED);
+    CHECK(!NtClose(privilege_alias) && !NtClose(privilege_copy));
+    ULONG claims[4] = {0};
+    CHECK(NtQueryInformationToken(token, TokenUserClaimAttributes, NULL, 0, &privilege_bytes) == STATUS_BUFFER_TOO_SMALL);
+    CHECK(privilege_bytes == 8 + sizeof(void*));
+    CHECK(!NtQueryInformationToken(token, TokenUserClaimAttributes, claims, sizeof(claims), &privilege_bytes));
+    CHECK(claims[0] == 1 && !claims[1] && !claims[2] && !claims[3]);
     CHECK(NtDuplicateToken(token, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate) == STATUS_ACCESS_DENIED);
     CHECK(!NtDuplicateToken(alias, TOKEN_QUERY, NULL, FALSE, TokenImpersonation, &duplicate));
     CHECK(!NtClose(alias));

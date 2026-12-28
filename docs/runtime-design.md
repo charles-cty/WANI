@@ -158,6 +158,7 @@ entries report the visible mounted object's facts.
 | Environment | UTF-8 name=value strings with a final double NUL; empty means zero bytes |
 | Namespace | NUL-terminated current directory followed by NUL-terminated mount paths |
 | I/O | Three 32-bit broker handles for stdin, stdout and stderr; zero means unavailable |
+| Console | A 32-bit mask for access to the broker's attached console |
 
 Capacity zero queries the record size. An insufficient nonzero capacity
 preserves both outputs. The information record is written after the data.
@@ -175,6 +176,23 @@ Raw byte I/O uses `io_read` and `io_write` instead.
 `terminal_set_attributes` changes a console output handle's text attributes.
 `terminal_set_mode` applies the native input or output mode to a granted console
 handle. The host validates mode flags. Redirected handles cannot change a console.
+The console association is separate from these streams. Standard stream
+redirection and the `--no-stdin`, `--no-stdout` and `--no-stderr` options do not
+detach the session from its console. A broker without an attached console
+grants no console access. Guest startup creates a local console device handle
+for the granted association. Normal children retain the association;
+`DETACHED_PROCESS` and `CREATE_NO_WINDOW` children receive none.
+The `console_title` service reads current or original titles and changes the
+current title through Windows. ANSI and UTF-16 queries use the host API's count,
+truncation and conversion behavior. The broker reads each title on demand.
+Guest APIs, Wine APIs and both ConDrv protocols use this service. A title
+change affects the shared host console, including its other attached processes.
+Title transfers are bounded to 65,534 bytes. Query results carry the native
+character count and the number of bytes written, including a NUL when Windows
+writes one. Successful guest queries preserve the caller's last error.
+Console device handles enforce read and write access for both ConDrv protocols.
+Closing a duplicate invalidates that handle without detaching the process.
+`CREATE_NEW_CONSOLE` is rejected; this service inherits an existing console.
 Inherited input waits run on a cancellable broker I/O thread. The worker polls
 pending reads between independent broker exchanges, so control handlers can
 issue downcalls while the application waits for input.
@@ -304,11 +322,11 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 24 uses fixed-width little-endian records. `Request` is
-40 bytes, `Response` is 24 bytes, and `Startup` is 96 bytes. Startup carries
+Transport version 25 uses fixed-width little-endian records. `Request` is
+40 bytes, `Response` is 24 bytes, and `Startup` is 104 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest
-process ID, two wait-only console event grants and one auto-reset event
+process ID, console access mask, two wait-only console event grants and one auto-reset event
 for disk completions. The worker can signal and wait on the disk event.
 The SDK uses `async_notify` to access it without taking the channel lock.
 Data follows in artifact, argument,

@@ -67,7 +67,12 @@ host runtime calls. Each Wine CRT DLL owns its guest CRT state.
 The C ABI follows the selected compiler data model with Windows interface
 types from Wine. `WCHAR` is 16 bits and `LONG` is 32 bits. Wasm traps retain
 the engine's trap behavior. Native x64 C SEH uses function tables and the
-native register-context adapter; C++ unwinding remains unsupported. Explicit
+native register-context adapter. Native C++ tests cover MSVCRT FH3 and FH4,
+mixed metadata frames, cross-DLL propagation, rethrows, destructors and thread
+state isolation. CRT language handlers enter the guest TEB view when the
+Windows dispatcher calls them. Uncaught exceptions fail the worker; a
+`noexcept` violation calls the CRT termination handler. Additional C++ ABI
+features require separate acceptance tests. Explicit
 `signal` and `raise` use `guest/crt-signals.c` on Wasm and Wine's CRT DLLs on native x64.
 Ctrl+C and Ctrl+Break enter through the guest console handler and dispatch
 SIGINT and SIGBREAK on independent guest threads. Disposition changes use

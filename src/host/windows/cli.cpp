@@ -8,12 +8,45 @@
 #include <string_view>
 #include <fstream>
 #include <algorithm>
+#ifdef WANI_NATIVE_RUNTIME
+#include "native-abi.h"
+#endif
 
 namespace {
 void check(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
 }
+#ifdef WANI_NATIVE_RUNTIME
+void verify_native_package()
+{
+    wchar_t executable[32768];
+    const DWORD length = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
+    check(length && length < std::size(executable), "Cannot locate the native runtime package");
+    const auto runtime = std::filesystem::path(executable).parent_path() / L"wine";
+    std::ifstream manifest(runtime / L"native-package.sha256");
+    std::string identity;
+    check(static_cast<bool>(std::getline(manifest, identity)) && identity == WANI_NATIVE_SDK_ID,
+        "Native package and broker build identities differ. Rebuild and copy the complete package.");
+    std::set<std::string> names;
+    std::string digest, name;
+    while (manifest >> digest) {
+        check(static_cast<bool>(manifest >> name) && digest.size() == 64 &&
+            digest.find_first_not_of("0123456789abcdef") == digest.npos && name.size() > 4 &&
+            name.substr(name.size() - 4) == ".dll" &&
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.-") == name.npos &&
+            names.insert(name).second, "Invalid native package manifest");
+        if (wani::host::file_sha256(runtime / name) != digest)
+            throw std::runtime_error("Native package file identity mismatch: " + name);
+    }
+    check(manifest.eof() && !names.empty(), "Invalid native package manifest");
+    for (const auto& entry : std::filesystem::directory_iterator(runtime)) {
+        if (entry.is_regular_file() && !_wcsicmp(entry.path().extension().c_str(), L".dll"))
+            check(names.erase(entry.path().filename().string()) == 1, "Unlisted DLL in the native runtime package");
+    }
+    check(names.empty(), "Native package DLL is missing");
+}
+#endif
 std::filesystem::path package(const std::filesystem::path& directory, wani::Limits& limits)
 {
     std::ifstream manifest(directory / L"package.txt");
@@ -116,8 +149,11 @@ int wmain(int argc, wchar_t** argv)
         return 2;
     }
     try {
+#ifdef WANI_NATIVE_RUNTIME
+        if (native || native_pe) verify_native_package();
+#endif
         wani::Limits limits;
-        if (native || native_pe) limits.memory_bytes = 64 * 1024 * 1024;
+        if (native || native_pe) limits.memory_bytes = (native_pe ? 128 : 64) * 1024 * 1024;
         wani::Arguments arguments;
         std::vector<const wchar_t*> environment;
         append(arguments, argv[2]);

@@ -1,9 +1,31 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "wani-nt.h"
+#include "nt-internal.h"
 #include "common/registry_service.h"
 
 _Static_assert(sizeof(TOKEN_STATISTICS) == 56, "Windows token statistics layout");
+
+#ifdef WANI_NATIVE_PE
+BOOL WINAPI wani_native_computer_name(COMPUTER_NAME_FORMAT kind, WCHAR* name, DWORD* size)
+{
+    if (!size || kind < ComputerNameNetBIOS || kind >= ComputerNameMax) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    const BOOL domain = kind == ComputerNameDnsDomain || kind == ComputerNamePhysicalDnsDomain;
+    const WCHAR* value = domain ? L"" : L"WANI";
+    const DWORD length = domain ? 0 : 4;
+    if (!name || *size <= length) {
+        *size = length + 1;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    memcpy(name, value, (length + 1) * sizeof(WCHAR));
+    *size = length;
+    return TRUE;
+}
+#endif
 
 static const struct {
     BYTE revision, count;
@@ -25,6 +47,14 @@ enum {
     token_serial_shift = 3,
     primary_token = 1 << token_serial_shift
 };
+
+static uint32_t primary_privileges = SE_PRIVILEGE_ENABLED_BY_DEFAULT | SE_PRIVILEGE_ENABLED;
+
+static uint32_t* token_privileges(HANDLE token, uint32_t id)
+{
+    if (id == primary_token) return &primary_privileges;
+    return &wani_nt_handles[wani_nt_find_handle(token)].object->subtype;
+}
 
 static NTSTATUS create_token(const void* context, uint32_t* id)
 {
@@ -103,6 +133,7 @@ NTSTATUS WINAPI NtOpenThreadToken(HANDLE thread, DWORD access, BOOLEAN open_as_s
 NTSTATUS WINAPI NtDuplicateToken(HANDLE source, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,
     BOOLEAN effective_only, TOKEN_TYPE type, HANDLE* result)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     if (!result) return STATUS_ACCESS_VIOLATION;
     if (type != TokenPrimary && type != TokenImpersonation) return STATUS_INVALID_PARAMETER;
     uint32_t source_id;
@@ -123,7 +154,7 @@ NTSTATUS WINAPI NtDuplicateToken(HANDLE source, ACCESS_MASK access, OBJECT_ATTRI
         }
     }
     const uint32_t flags = type == TokenImpersonation ? impersonation_token | level : 0;
-    return wani_create_object(WANI_OBJECT_TOKEN, 0, access,
+    return wani_create_object(WANI_OBJECT_TOKEN, *token_privileges(source, source_id), access,
         attributes ? attributes->Attributes : 0, create_token, &flags, NULL, result);
 }
 
@@ -166,6 +197,7 @@ static NTSTATUS token_sid(void* data, ULONG size, ULONG* returned, unsigned poin
 NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind,
     void* data, ULONG size, ULONG* returned, unsigned pointer_bytes)
 {
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
     uint32_t id;
     const NTSTATUS status = token_id(token, TOKEN_QUERY, &id, NULL);
     if (status) return status;
@@ -206,8 +238,28 @@ NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind
         const TOKEN_STATISTICS statistics = {.TokenId = {id >> token_serial_shift, 0},
             .AuthenticationId = {0x1000, 0}, .ExpirationTime = {.QuadPart = INT64_MAX},
             .TokenType = type, .ImpersonationLevel = type == TokenImpersonation ? id & impersonation_level_mask : SecurityAnonymous,
-            .GroupCount = 2, .ModifiedId = {1, 0}};
+            .GroupCount = 2, .PrivilegeCount = (*token_privileges(token, id) & SE_PRIVILEGE_REMOVED) ? 0 : 1,
+            .ModifiedId = {1, 0}};
         return token_value(data, size, returned, &statistics, sizeof(statistics));
+    }
+    case TokenPrivileges: {
+        const DWORD attributes = *token_privileges(token, id);
+        const TOKEN_PRIVILEGES privileges = {attributes & SE_PRIVILEGE_REMOVED ? 0 : 1,
+            {{{SE_CHANGE_NOTIFY_PRIVILEGE, 0}, attributes}}};
+        return token_value(data, size, returned, &privileges,
+            privileges.PrivilegeCount ? sizeof(privileges) : sizeof(DWORD));
+    }
+    case TokenLogonSid:
+    case TokenDeviceGroups:
+    case TokenRestrictedDeviceGroups:
+        return token_value(data, size, returned, empty, pointer_bytes);
+    case TokenUserClaimAttributes:
+    case TokenDeviceClaimAttributes:
+    case TokenRestrictedUserClaimAttributes:
+    case TokenRestrictedDeviceClaimAttributes:
+    case TokenSecurityAttributes: {
+        const uint64_t attributes[2] = {1, 0};
+        return token_value(data, size, returned, attributes, 8 + pointer_bytes);
     }
     case TokenBnoIsolation:
         return token_value(data, size, returned, empty, 2 * pointer_bytes);
@@ -250,6 +302,46 @@ NTSTATUS wani_query_information_token(HANDLE token, TOKEN_INFORMATION_CLASS kind
 NTSTATUS WINAPI NtQueryInformationToken(HANDLE token, TOKEN_INFORMATION_CLASS kind, void* data, ULONG size, ULONG* returned)
 {
     return wani_query_information_token(token, kind, data, size, returned, sizeof(void*));
+}
+
+NTSTATUS WINAPI NtAdjustPrivilegesToken(HANDLE token, BOOLEAN disable_all, TOKEN_PRIVILEGES* requested,
+    ULONG size, TOKEN_PRIVILEGES* previous, ULONG* returned)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    uint32_t id;
+    const NTSTATUS status = token_id(token, TOKEN_ADJUST_PRIVILEGES | (previous ? TOKEN_QUERY : 0), &id, NULL);
+    if (status) return status;
+    if (!disable_all && !requested) return STATUS_INVALID_PARAMETER;
+    const DWORD original = *token_privileges(token, id);
+    DWORD updated = original;
+    BOOL missing = FALSE;
+    if (disable_all) updated &= ~SE_PRIVILEGE_ENABLED;
+    else {
+        if (requested->PrivilegeCount > WANI_MAX_TRANSFER_BYTES / sizeof(LUID_AND_ATTRIBUTES))
+            return STATUS_INVALID_PARAMETER;
+        for (ULONG index = 0; index < requested->PrivilegeCount; ++index) {
+            const LUID_AND_ATTRIBUTES* privilege = &requested->Privileges[index];
+            if (privilege->Attributes & ~(SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT | SE_PRIVILEGE_REMOVED))
+                return STATUS_INVALID_PARAMETER;
+            if (privilege->Luid.HighPart || privilege->Luid.LowPart != SE_CHANGE_NOTIFY_PRIVILEGE ||
+                (updated & SE_PRIVILEGE_REMOVED)) {
+                missing = TRUE;
+                continue;
+            }
+            if (privilege->Attributes & SE_PRIVILEGE_REMOVED) updated = SE_PRIVILEGE_REMOVED;
+            else updated = (updated & ~SE_PRIVILEGE_ENABLED) | (privilege->Attributes & SE_PRIVILEGE_ENABLED);
+        }
+    }
+    const BOOL changed = updated != original && !(updated & SE_PRIVILEGE_REMOVED);
+    if (previous) {
+        const DWORD required = changed ? sizeof(*previous) : sizeof(DWORD);
+        if (returned) *returned = required;
+        if (size < required) return STATUS_BUFFER_TOO_SMALL;
+        previous->PrivilegeCount = changed ? 1 : 0;
+        if (changed) previous->Privileges[0] = (LUID_AND_ATTRIBUTES){{SE_CHANGE_NOTIFY_PRIVILEGE, 0}, original};
+    }
+    *token_privileges(token, id) = updated;
+    return missing ? STATUS_NOT_ALL_ASSIGNED : STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtQuerySecurityAttributesToken(HANDLE token, const UNICODE_STRING* attributes,

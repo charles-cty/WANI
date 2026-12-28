@@ -1,0 +1,73 @@
+Subject: [PATCH] kernelbase: reject failed NLS initialization before using its tables
+
+--- a/dlls/kernelbase/kernelbase.h
++++ b/dlls/kernelbase/kernelbase.h
+@@ -38,2 +38,2 @@
+-extern void init_locale( HMODULE module );
++extern BOOL init_locale( HMODULE module );
+ extern void init_console(void);
+--- a/dlls/kernelbase/main.c
++++ b/dlls/kernelbase/main.c
+@@ -48,3 +48,3 @@
+         init_global_data();
+-        init_locale( hinst );
++        if (!init_locale( hinst )) return FALSE;
+         init_startup_info( NtCurrentTeb()->Peb->ProcessParameters );
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -438,2 +438,2 @@
+-static void load_locale_nls(void)
++static BOOL load_locale_nls(void)
+ {
+@@ -465,3 +465,4 @@
+-    RtlGetLocaleFileMappingAddress( (void **)&header, &system_lcid, &dummy );
++    NTSTATUS status = RtlGetLocaleFileMappingAddress( (void **)&header, &system_lcid, &dummy );
++    if (status) { SetLastError( RtlNtStatusToDosError(status) ); return FALSE; }
+     locale_table = (const NLS_LOCALE_HEADER *)((char *)header + header->locales);
+     lcids_index = (const NLS_LOCALE_LCID_INDEX *)((char *)locale_table + locale_table->lcids_offset);
+@@ -476,6 +477,7 @@
+     for (i = 0; i < NB_CHARMAPS; i++, map_ptr += *map_ptr) charmaps[i] = map_ptr + 1;
++    return TRUE;
+ }
+ 
+ 
+-static void load_sortdefault_nls(void)
++static BOOL load_sortdefault_nls(void)
+ {
+@@ -496,3 +498,4 @@
+-    NtGetNlsSectionPtr( 9, 0, NULL, (void **)&header, &size );
++    NTSTATUS status = NtGetNlsSectionPtr( 9, 0, NULL, (void **)&header, &size );
++    if (status) { SetLastError( RtlNtStatusToDosError(status) ); return FALSE; }
+ 
+     sort.keys = (UINT *)((char *)header + header->sortkeys);
+@@ -525,3 +528,5 @@
+     locale_sorts = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                     locale_table->nb_lcnames * sizeof(*locale_sorts) );
++    if (!locale_sorts) { SetLastError( ERROR_NOT_ENOUGH_MEMORY ); return FALSE; }
++    return TRUE;
+ }
+@@ -1983,2 +1988,2 @@
+-void init_locale( HMODULE module )
++BOOL init_locale( HMODULE module )
+ {
+@@ -1996,3 +2001,2 @@
+-    load_locale_nls();
+-    load_sortdefault_nls();
++    if (!load_locale_nls() || !load_sortdefault_nls()) return FALSE;
+ 
+@@ -2015,3 +2019,4 @@
+-    NtGetNlsSectionPtr( 12, NormalizationC, NULL, (void **)&norm_info, &size );
++    NTSTATUS status = NtGetNlsSectionPtr( 12, NormalizationC, NULL, (void **)&norm_info, &size );
++    if (status) { SetLastError( RtlNtStatusToDosError(status) ); return FALSE; }
+ 
+     ansi_ptr = NtCurrentTeb()->Peb->AnsiCodePageData ? NtCurrentTeb()->Peb->AnsiCodePageData : utf8;
+@@ -2051,3 +2057,3 @@
+-        if (!wcscmp( bufferW, user_locale_name )) return; /* unchanged */
++        if (!wcscmp( bufferW, user_locale_name )) return TRUE; /* unchanged */
+         TRACE( "updating registry, locale changed %s -> %s\n",
+                debugstr_w(bufferW), debugstr_w(user_locale_name) );
+@@ -2076,3 +2082,4 @@
+         RegCloseKey( hkey );
+     }
++    return TRUE;
+ }

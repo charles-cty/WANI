@@ -1,0 +1,45 @@
+Subject: [PATCH] msvcrt: support FH4 with the native MSVCRT exception state
+
+--- a/dlls/msvcrt/msvcrt.spec
++++ b/dlls/msvcrt/msvcrt.spec
+@@ -185,4 +185,5 @@
+ @ cdecl -norelay __CxxFrameHandler(ptr ptr ptr ptr)
+ @ cdecl -norelay __CxxFrameHandler2(ptr ptr ptr ptr) __CxxFrameHandler
+ @ cdecl -norelay __CxxFrameHandler3(ptr ptr ptr ptr) __CxxFrameHandler
++@ cdecl -arch=x86_64 __CxxFrameHandler4(ptr long ptr ptr)
+ @ stdcall -arch=i386 __CxxLongjmpUnwind(ptr)
+--- a/dlls/msvcrt/handler4.c
++++ b/dlls/msvcrt/handler4.c
+@@ -22,3 +22,3 @@
+ 
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && (_MSVCR_VER>=140 || (defined(WANI_NATIVE_PE) && _MSVCR_VER == 0))
+ 
+--- a/dlls/msvcrt/msvcrt.h
++++ b/dlls/msvcrt/msvcrt.h
+@@ -154,3 +154,3 @@
+ 
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && (_MSVCR_VER>=140 || (defined(WANI_NATIVE_PE) && _MSVCR_VER == 0))
+ BOOL msvcrt_init_handler4(void);
+--- a/dlls/msvcrt/main.c
++++ b/dlls/msvcrt/main.c
+@@ -113,3 +113,3 @@
+     }
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && (_MSVCR_VER>=140 || (defined(WANI_NATIVE_PE) && _MSVCR_VER == 0))
+     if(!msvcrt_init_handler4()) {
+@@ -150,3 +150,3 @@
+       return FALSE;
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && (_MSVCR_VER>=140 || (defined(WANI_NATIVE_PE) && _MSVCR_VER == 0))
+     msvcrt_free_handler4();
+--- a/dlls/msvcrt/except.c
++++ b/dlls/msvcrt/except.c
+@@ -1063,3 +1063,6 @@
++#endif
++#if _MSVCR_VER >= 140 || (defined(WANI_NATIVE_PE) && _MSVCR_VER == 0)
++
+ void** CDECL __current_exception(void)
+ {
+     TRACE("()\n");

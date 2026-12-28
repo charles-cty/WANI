@@ -113,6 +113,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     worker.console_events(startup.console_events);
     const auto& completion_event = worker.async_event(startup.async_event);
     startup.process_id = config.process->id;
+    startup.console_access = files.console_access();
     if (!(worker.send(&startup, sizeof(startup)) &&
         (!startup.artifact_bytes || worker.send(compiled.artifact.data(), startup.artifact_bytes)) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
@@ -384,6 +385,14 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             result = files.terminal_read(request.handle, request.flags, payload.data(), request.length);
             payload_size = result.value;
             break;
+        case wani::Operation::console_title_read:
+        case wani::Operation::console_title_set: {
+            const auto mode = request.operation == Operation::console_title_set ? WANI_CONSOLE_TITLE_SET :
+                request.flags & 1u ? WANI_CONSOLE_TITLE_ORIGINAL : WANI_CONSOLE_TITLE_CURRENT;
+            result = files.console_title(mode | (request.flags & WANI_CONSOLE_TITLE_ANSI),
+                payload.data(), request.length, payload_size);
+            break;
+        }
         case wani::Operation::terminal_query: {
             const auto size = terminal_query_size(request.handle, request.flags);
             result = files.terminal_query(request.handle, request.flags, payload.data());

@@ -1,0 +1,18 @@
+Subject: [PATCH] msvcrt: unwind frames owned by the other C++ metadata format
+
+--- a/dlls/msvcrt/except.c
++++ b/dlls/msvcrt/except.c
+@@ -395,3 +395,5 @@
+         (rec->ExceptionCode != CXX_EXCEPTION &&
++        !(rec->ExceptionCode == STATUS_UNWIND_CONSOLIDATE &&
++          (rec->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND))) &&
+         !cxx_is_consolidate(rec) &&
+         rec->ExceptionCode != STATUS_LONGJUMP))
+--- a/dlls/msvcrt/handler4.c
++++ b/dlls/msvcrt/handler4.c
+@@ -701,3 +701,5 @@
+             rec->ExceptionCode != CXX_EXCEPTION &&
++            !(rec->ExceptionCode == STATUS_UNWIND_CONSOLIDATE &&
++              (rec->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND))) &&
+             !cxx_is_consolidate(rec) &&
+             rec->ExceptionCode != STATUS_LONGJUMP)

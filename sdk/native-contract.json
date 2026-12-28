@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "required_exports": {
+    "advapi32.dll": ["LookupPrivilegeDisplayNameA", "LookupPrivilegeDisplayNameW", "LookupPrivilegeNameW", "LookupAccountSidW"],
+    "msvcrt.dll": ["__CxxFrameHandler3", "__CxxFrameHandler4", "_CxxThrowException", "_fmode", "_commode", "__iob_func"],
+    "ucrtbase.dll": ["__CxxFrameHandler4", "__intrinsic_setjmp", "__intrinsic_setjmpex"],
+    "vcruntime140_1.dll": ["__CxxFrameHandler4"],
+    "sspicli.dll": ["GetUserNameExA", "GetUserNameExW", "LsaConnectUntrusted", "LsaLookupAuthenticationPackage", "LsaCallAuthenticationPackage", "LsaDeregisterLogonProcess", "LsaFreeReturnBuffer"],
+    "authz.dll": ["InitializeClaimDictionary", "GetClaimDefinitions", "FreeClaimDefinitions", "FreeClaimDictionary"],
+    "wkscli.dll": ["NetGetJoinInformation"],
+    "netutils.dll": ["NetApiBufferFree"],
+    "ws2_32.dll": ["WSAStartup", "WSACleanup", 116]
+  },
+  "unsupported_exports": {
+    "authz.dll": ["InitializeClaimDictionary", "GetClaimDefinitions"],
+    "ws2_32.dll": ["WSAStartup"]
+  },
+  "limited_exports": {
+    "sspicli.dll": {
+      "LsaLookupAuthenticationPackage": "Local Kerberos policy provider only",
+      "LsaCallAuthenticationPackage": "Empty-domain extended-policy query only; authentication and remote domains are unsupported"
+    }
+  }
+}

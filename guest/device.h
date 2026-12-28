@@ -10,6 +10,7 @@ typedef struct {
     ULONG device, code;
     void* input;
     ULONG input_bytes;
+    ACCESS_MASK access;
 } DeviceControl;
 ULONG wani_device_name(const UNICODE_STRING*);
 ULONG wani_drive_mask(void);
@@ -24,3 +25,6 @@ static inline WCHAR wani_drive_letter(WCHAR c)
     return c >= 'A' && c <= 'Z' ? c : 0;
 }
 NTSTATUS wani_console_control(const DeviceControl*, void*, ULONG, ULONG_PTR*);
+ULONG wani_console_access(void);
+NTSTATUS wani_console_title_io(HANDLE, ULONG, void*, ULONG, wani_console_title_result*);
+void wani_console_initialize(void);

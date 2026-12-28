@@ -405,17 +405,19 @@ void* WINAPI RtlAllocateHeap(HANDLE heap, ULONG flags, SIZE_T size)
 {
     const ULONG user_flags = 0x00000e00u;
     if (flags & ~(HEAP_ZERO_MEMORY | HEAP_NO_SERIALIZE | HEAP_GENERATE_EXCEPTIONS | user_flags | WANI_HEAP_USER_INFO)) return NULL;
-    __attribute__((cleanup(unlock_heap))) WaniMutex* lock = lock_heap();
-    await_heap_access(heap);
-    HeapBlock* block = allocate_block(heap, size);
-    if (!block) {
-        if (flags & HEAP_GENERATE_EXCEPTIONS) RtlRaiseStatus(STATUS_NO_MEMORY);
-        return NULL;
+    void* result = NULL;
+    {
+        __attribute__((cleanup(unlock_heap))) WaniMutex* lock = lock_heap();
+        await_heap_access(heap);
+        HeapBlock* block = allocate_block(heap, size);
+        if (block) {
+            block->user_value = NULL;
+            block->user_flags = flags & user_flags;
+            result = block + 1;
+            if (flags & HEAP_ZERO_MEMORY) memset(result, 0, size);
+        }
     }
-    block->user_value = NULL;
-    block->user_flags = flags & user_flags;
-    void* result = block + 1;
-    if (flags & HEAP_ZERO_MEMORY) memset(result, 0, size);
+    if (!result && (flags & HEAP_GENERATE_EXCEPTIONS)) RtlRaiseStatus(STATUS_NO_MEMORY);
     return result;
 }
 
@@ -471,9 +473,8 @@ BOOLEAN WINAPI RtlFreeHeap(HANDLE heap, ULONG flags, void* pointer)
     return free_heap_block(heap, pointer);
 }
 
-void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
+static void* reallocate_heap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
 {
-    if (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY | HEAP_NO_SERIALIZE | 0xe00u | WANI_HEAP_USER_INFO)) return NULL;
     __attribute__((cleanup(unlock_heap))) WaniMutex* lock = lock_heap();
     await_heap_access(heap);
     HeapBlock* block = find_live_block(heap, pointer, NULL);
@@ -503,6 +504,15 @@ void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T s
     if ((flags & HEAP_ZERO_MEMORY) && size > old_size) memset((unsigned char*)replacement + old_size, 0, size - old_size);
     free_heap_block(heap, pointer);
     return replacement;
+}
+
+void* WINAPI RtlReAllocateHeap(HANDLE heap, ULONG flags, void* pointer, SIZE_T size)
+{
+    if (flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY | HEAP_NO_SERIALIZE |
+        HEAP_GENERATE_EXCEPTIONS | 0xe00u | WANI_HEAP_USER_INFO)) return NULL;
+    void* result = reallocate_heap(heap, flags, pointer, size);
+    if (!result && (flags & HEAP_GENERATE_EXCEPTIONS)) RtlRaiseStatus(STATUS_NO_MEMORY);
+    return result;
 }
 
 SIZE_T WINAPI RtlSizeHeap(HANDLE heap, ULONG flags, const void* pointer)

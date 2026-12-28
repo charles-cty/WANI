@@ -12,7 +12,7 @@ declarations = re.findall(r'WANI_SERVICE\("(\w+)"\) (\w+) (wani_\w+)\(([^)]*)\);
 services = set(re.findall(r"^WANI_PAL\((\w+),", (root / "src/worker/services.inc").read_text(), re.M))
 exports = {symbol for _, _, symbol, _ in declarations}
 exports.update({"wani_native_tls_base", "wani_native_current_teb", "wani_native_pe_enabled",
-                "wani_native_module", "wani_native_thread_notifications", "wani_native_seh",
+                "wani_native_module", "wani_native_thread_notifications", "wani_native_seh", "wani_native_exception_handler",
                 "wani_native_raise_exception", "wani_native_raise_record", "wani_native_raise_status", "wani_native_capture_context",
                 "wani_native_lookup_function", "wani_native_virtual_unwind", "wani_native_unwind",
                 "wani_native_ldr_load", "wani_native_ldr_get", "wani_native_ldr_proc", "wani_native_ldr_unload",

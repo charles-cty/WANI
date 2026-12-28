@@ -18,8 +18,12 @@ The broker reads the explicitly selected main image and sends its bytes to
 API under the mounts. The same broker checks file access, handles and write
 budgets. The worker retains the existing LPAC, Job and session deadline.
 Use `--host-memory-mib` to limit the complete process. `--memory-mib` covers
-PAL memory, mapped images and static TLS storage. Native execution defaults to
-64 MiB.
+PAL memory, mapped images, NLS tables and static TLS storage. `run-pe` defaults
+to a 128 MiB family budget. The broker reserves half for the root and allocates
+child budgets from the remainder. This permits the command processor to start
+the tested `whoami.exe` dependency chain. `run-native` defaults to 64 MiB.
+Explicit lower budgets remain enforced. NLS allocation failure stops DLL
+initialization with a loader diagnostic before any table is used.
 Wasm fuel, AOT cache and translation options require `run`. Worker limits
 also apply to native child processes.
 
@@ -66,6 +70,47 @@ DLLs are loaded when the application calls a delayed entry. DLLs and API sets
 outside the package need a mounted implementation that fits the NT contract.
 Search through `PATH`, side-by-side selection and native DLL overrides require
 further work.
+
+### Inspect dependencies
+
+Run the dependency checker before execution:
+
+```powershell
+python .\sdk\native-pe.py .\app\application.exe --runtime .\build\wine --mount-ro 'C:\' "$PWD\app"
+python .\sdk\native-pe.py --runtime .\build\wine --verify-package
+```
+
+The checker reads PE data without loading the images. It reports all ordinary
+import failures, the selected files, forwarded targets and dependency chains.
+It uses the packaged API-set schema and gives packaged DLLs priority over
+application copies. Mounts define the application DLL search directory.
+Use `--image-path` to specify the EXE's guest path, `--json` for structured
+output, and `--require 'module.dll!name'` or `--require 'module.dll!#7'` to check
+known dynamic imports. `--check-delay` checks delay dependencies and labels
+their failures as deferred. Deferred failures do not change the exit status.
+Without that option, the report lists delay imports without resolving them.
+Dynamic module names and API behavior require execution tests.
+
+### Local identity
+
+The native guest reports the local account `WANI\User` with SID
+`S-1-5-21-0-0-0-1000`. Its token retains the existing Administrators group and
+high integrity label. It has the enabled `SeChangeNotifyPrivilege` for local
+namespace traversal. Token duplication copies the privilege state; handle
+duplication shares it. Privilege adjustment can disable, enable or remove
+that privilege. Other privileges are unassigned. The token has no logon SID
+or user and device claims.
+Local privilege descriptions use English and report language identifier `0x409`.
+These values describe the guest's virtual identity. The worker keeps its
+LPAC host token and the broker keeps authority over resources.
+
+The package includes the local identity dependencies of Windows `whoami.exe`.
+Local LSA connections expose only the Kerberos empty-domain policy query. It
+reports Dynamic Access Control as disabled. Domain policy queries, ticket and
+credential operations, claim dictionaries and socket transport return explicit
+unsupported results. `WSAStartup` returns `WSASYSNOTREADY`; the DLL can load
+without a Wine Unix library. Resolving those exports does not assert service
+support. The package manifest records these limits.
 
 ## MUI resources
 
@@ -128,13 +173,21 @@ Native C SEH uses x64 function tables and a native register-context adapter.
 Native `setjmp` and `longjmp` save and restore the x64 register state.
 The UCRT bindings include `__intrinsic_setjmp` and `__intrinsic_setjmpex`.
 Frame-aware jumps run C SEH `finally` handlers through the native unwinder.
-Wine supplies C++ exception code in its CRT DLLs. Its behavior and additional
+Wine supplies C++ exception code in its CRT DLLs. MSVCRT FH3 and FH4 language
+handlers enter the guest TEB view through the PAL. The C++ suites cover
+mixed metadata frames, cross-DLL propagation, rethrows, destructors, thread
+state isolation, `noexcept` termination and unhandled exceptions. Additional
 external callback ABIs require separate acceptance checks. Win32u calls raise
 STATUS_NOT_IMPLEMENTED because GUI services have no PAL implementation.
 Native process creation uses the common broker
 process service and starts PE children in an LPAC worker. Programs that issue
 direct system calls are outside this execution contract. The LPAC process boundary remains the security
 boundary for all native guest code.
+
+Heap allocation and reallocation accept `HEAP_GENERATE_EXCEPTIONS`. Failed
+requests raise `STATUS_NO_MEMORY` after the heap lock is released. Reallocation
+failure retains the original block. `native_identity` checks these rules and
+zero-filled growth through the Win32 APIs.
 
 ## Verification
 
@@ -159,6 +212,14 @@ the command processor's version and directory output. It also checks that an
 unmounted host resource file remains unavailable.
 
 `native_crt` runs the CRT fixture through both native entry paths.
+`native_cxx3` and `native_cxx4` check C++ exception execution. `native_identity`
+checks local account names, buffer sizing and explicit service limits.
+`native_whoami` runs the installed Windows utility and checks the virtual user
+SID, groups, privileges and empty claims through `/user`, `/groups`, `/priv`,
+`/all` and command-processor child execution. `native_package` verifies the deployed dependency closure;
+`native_package_identity` checks rejection of changed identities, changed bytes
+and unlisted DLLs. `native_pe_inspector` checks synthetic images, mount selection,
+API sets, ordinals, forwarding cycles, delay imports and malformed inputs.
 `native_control_events` covers console callbacks in both paths when the
 Windows reference targets are configured. See the
 [verification guide](verification.md#backend-coverage) for the complete matrix.

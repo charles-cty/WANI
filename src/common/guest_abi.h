@@ -121,6 +121,14 @@ static inline uint32_t wani_directory_entry_bytes(uint32_t name_bytes)
 #define WANI_TERMINAL_MODE 1u
 #define WANI_TERMINAL_CODE_PAGE 2u
 #define WANI_TERMINAL_SCREEN 4u
+#define WANI_CONSOLE_READ 1u
+#define WANI_CONSOLE_WRITE 2u
+#define WANI_CONSOLE_TITLE_CURRENT 1u
+#define WANI_CONSOLE_TITLE_ORIGINAL 2u
+#define WANI_CONSOLE_TITLE_SET 3u
+#define WANI_CONSOLE_TITLE_ANSI 0x100u
+#define WANI_CONSOLE_TITLE_MAX_BYTES 65534u
+#define WANI_PROCESS_DETACHED 2u
 #define WANI_FILE_BASIC 1u
 #define WANI_FILE_IDENTITY 2u
 #define WANI_FILE_INDEX 3u
@@ -468,6 +476,7 @@ WANI_SERVICE("directory_query") uint32_t wani_directory_query(uint32_t handle,
 #define WANI_STARTUP_NAMESPACE 3u
 #define WANI_STARTUP_IO 4u
 #define WANI_STARTUP_HANDLES 5u
+#define WANI_STARTUP_CONSOLE 6u
 typedef struct wani_startup_block {
     uint32_t count, bytes;
 } wani_startup_block;
@@ -612,6 +621,9 @@ typedef struct wani_terminal_screen {
 WANI_SERVICE("terminal_query") uint32_t wani_terminal_query(uint32_t stream, uint32_t kind, void* result);
 WANI_SERVICE("terminal_set_attributes") uint32_t wani_terminal_set_attributes(uint32_t stream, uint32_t attributes);
 WANI_SERVICE("terminal_set_mode") uint32_t wani_terminal_set_mode(uint32_t stream, uint32_t mode);
+typedef struct wani_console_title_result { uint32_t length, transferred; } wani_console_title_result;
+WANI_SERVICE("console_title") uint32_t wani_console_title(uint32_t mode, void* buffer, uint32_t bytes,
+    wani_console_title_result* result);
 /* Realtime counts 100 ns ticks since 1601-01-01 UTC. Monotonic has an
  * unspecified origin and reports its fixed tick rate in ticks per second. */
 typedef struct wani_clock_reading {

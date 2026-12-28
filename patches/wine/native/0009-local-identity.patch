@@ -1,0 +1,149 @@
+Subject: [PATCH] native: expose the guest local identity and explicit LSA limits
+
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -3313,5 +3313,11 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(COMPUTER_NAME_FORMAT, WCHAR *, DWORD *) = (void *)GetProcAddress(
++        GetModuleHandleW( L"ntdll.dll" ), "wani_native_computer_name" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return FALSE; }
++    return call( type, name, len );
++#else
+     const WCHAR *keyname, *valuename;
+     LRESULT ret;
+     HKEY key;
+ 
+@@ -3376,3 +3382,4 @@
+     if (ret) SetLastError( ret );
+     return !ret;
++#endif
+ }
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -920,4 +920,7 @@
+                         case 1000:	/* first user account */
+                         {
++#ifdef WANI_NATIVE_PE
++                            ac = L"User";
++#else
+                             DWORD length;
+ 
+@@ -930,4 +933,5 @@
+                             else
+                                 dm = NULL;
++#endif
+ 
+                             break;
+--- a/dlls/sspicli/Makefile.in
++++ b/dlls/sspicli/Makefile.in
+@@ -1,3 +1,4 @@
+ MODULE    = sspicli.dll
++IMPORTS   = advapi32 ntdll
+ 
+ SOURCES = \
+--- a/dlls/sspicli/sspicli.spec
++++ b/dlls/sspicli/sspicli.spec
+@@ -29,3 +29,3 @@
+-@ stdcall GetUserNameExA(long ptr ptr) secur32.GetUserNameExA
+-@ stdcall GetUserNameExW(long ptr ptr) secur32.GetUserNameExW
++@ stdcall GetUserNameExA(long ptr ptr)
++@ stdcall GetUserNameExW(long ptr ptr)
+ @ stdcall ImpersonateSecurityContext(ptr) secur32.ImpersonateSecurityContext
+@@ -39,4 +39,4 @@
+-@ stdcall LsaCallAuthenticationPackage(long long ptr long ptr ptr ptr) secur32.LsaCallAuthenticationPackage
+-@ stdcall LsaConnectUntrusted(ptr) secur32.LsaConnectUntrusted
+-@ stdcall LsaDeregisterLogonProcess(long) secur32.LsaDeregisterLogonProcess
++@ stdcall LsaCallAuthenticationPackage(long long ptr long ptr ptr ptr)
++@ stdcall LsaConnectUntrusted(ptr)
++@ stdcall LsaDeregisterLogonProcess(long)
+ @ stdcall LsaEnumerateLogonSessions(ptr ptr) secur32.LsaEnumerateLogonSessions
+@@ -46,2 +46,2 @@
+-@ stdcall LsaLookupAuthenticationPackage(ptr ptr ptr) secur32.LsaLookupAuthenticationPackage
++@ stdcall LsaLookupAuthenticationPackage(ptr ptr ptr)
+ @ stdcall LsaRegisterLogonProcess(ptr ptr ptr) secur32.LsaRegisterLogonProcess
+--- a/dlls/sspicli/main.c
++++ b/dlls/sspicli/main.c
+@@ -29,5 +29,82 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sspicli);
++
++#ifdef WANI_NATIVE_PE
++#include "ntstatus.h"
++#include "ntsecapi.h"
++#include "secext.h"
++
++BOOLEAN WINAPI GetUserNameExW(EXTENDED_NAME_FORMAT format, WCHAR *name, ULONG *size)
++{
++    WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1], user[257], value[274];
++    DWORD computer_size = ARRAY_SIZE(computer), user_size = ARRAY_SIZE(user), length;
++    if (!size) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
++    if (format != NameSamCompatible) { SetLastError(ERROR_NONE_MAPPED); return FALSE; }
++    if (!GetComputerNameW(computer, &computer_size) || !GetUserNameW(user, &user_size)) return FALSE;
++    lstrcpyW(value, computer);
++    lstrcatW(value, L"\\");
++    lstrcatW(value, user);
++    length = lstrlenW(value);
++    if (!name || *size <= length)
++    {
++        *size = length + 1;
++        SetLastError(ERROR_MORE_DATA);
++        return FALSE;
++    }
++    memcpy(name, value, (length + 1) * sizeof(WCHAR));
++    *size = length;
++    return TRUE;
++}
++
++BOOLEAN WINAPI GetUserNameExA(EXTENDED_NAME_FORMAT format, char *name, ULONG *size)
++{
++    WCHAR value[274];
++    ULONG units = ARRAY_SIZE(value);
++    DWORD length;
++    if (!size) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
++    if (!GetUserNameExW(format, value, &units)) return FALSE;
++    length = WideCharToMultiByte(CP_ACP, 0, value, -1, NULL, 0, NULL, NULL);
++    if (!length) return FALSE;
++    if (!name || *size < length)
++    {
++        *size = length;
++        SetLastError(ERROR_MORE_DATA);
++        return FALSE;
++    }
++    if (!WideCharToMultiByte(CP_ACP, 0, value, -1, name, *size, NULL, NULL)) return FALSE;
++    *size = length - 1;
++    return TRUE;
++}
++
++NTSTATUS WINAPI LsaConnectUntrusted(HANDLE *handle)
++{
++    if (!handle) return STATUS_INVALID_PARAMETER;
++    *handle = NULL;
++    return STATUS_NOT_SUPPORTED;
++}
++
++NTSTATUS WINAPI LsaLookupAuthenticationPackage(HANDLE handle, LSA_STRING *name, ULONG *package)
++{
++    if (!name || !package) return STATUS_INVALID_PARAMETER;
++    *package = 0;
++    return STATUS_NOT_SUPPORTED;
++}
++
++NTSTATUS WINAPI LsaCallAuthenticationPackage(HANDLE handle, ULONG package, void *input, ULONG length,
++        void **output, ULONG *size, NTSTATUS *status)
++{
++    if (!output || !size || !status) return STATUS_INVALID_PARAMETER;
++    *output = NULL;
++    *size = 0;
++    *status = STATUS_NOT_SUPPORTED;
++    return STATUS_NOT_SUPPORTED;
++}
++
++NTSTATUS WINAPI LsaDeregisterLogonProcess(HANDLE handle)
++{
++    return STATUS_INVALID_HANDLE;
++}
++#endif
+ 
+ struct auth_identity_marshalled

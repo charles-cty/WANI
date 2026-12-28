@@ -125,6 +125,8 @@ The [semantic contract](wasm-semantics.md) has additional boundary checks:
 | Native hardening | `stack_cookie` checks valid and corrupted cookies; PE checks verify ASLR, DEP, and absence of writable executable sections |
 | Execution without administrator authority | `unprivileged_runtime`: Win32 example under a medium-integrity restricted token with administrator membership disabled |
 | Native PE execution | `native_pe`: Wine/WANI import binding, module/image queries, PEB directory state, TLS/FLS and CRT exit callbacks, C SEH, application DLLs, ordinal and forwarded exports, delay imports, mounts and suspended child execution. See [native PE execution](native-pe.md) |
+| Native compatibility contract | `native_package` and `native_package_identity`: required exports, ordinary dependency closure, Wine stub rejection and deployed DLL identity. `native_pe_inspector`: static inspection, mount priority, API sets, forwarding and deferred dependencies |
+| Native C++ and identity | `native_cxx3`, `native_cxx4`: cleanup, rethrow, mixed metadata, cross-DLL propagation, TLS and termination. `native_identity` and `native_whoami`: virtual identity, token claims, explicit service limits and command-processor child execution |
 | Win32 application | `win32_application`: compare one native run with wasm32 and wasm64 builds of the same sources, including file I/O, policy, heap, virtual memory, and guest CPU accounting |
 | Command-line interfaces | `arguments`, `commandline`, `streams`: native comparison, UTF-8 and size boundaries, disk stdin queries, seeking and copy-on-write mapping, binary stdout, separate stderr, exit values, quota, broken pipe, timeout |
 | MUI resources | `native_mui`: Windows reference comparison, language-specific messages, strings and named resources, UI language fallback, resource checksum matching, servicing checksum differences, malformed satellites, cached resource lifetime, command processor output and mount access |
@@ -150,7 +152,7 @@ The `wani run` SDK path supports wasm32 and wasm64 on the validated Windows x64
 build, including threads with shared memory. The AOT tests also run
 freestanding guests at explicitly mapped addresses. Native PE execution supports the documented x64 subset; translated PE
 execution uses the separate [host translation contract](host-translation.md).
-Broader Wine/API coverage, C++ exception dispatch, GUI services, replay and
+Broader Wine/API coverage, additional C++ exception ABIs, GUI services, replay and
 process cloning require additional implementation and tests.
 
 ## Run the checks
@@ -278,3 +280,35 @@ instead of the selected field. `0010-last-error-storage.patch` routes internal
 GetLastError and SetLastError calls through the SDK implementation. The extended
 entry test now includes that invalid-handle path. Both rebuilt SDK widths passed
 twice on Windows after the patch. Upstream WINE sources remain unchanged.
+
+## Native PE repair acceptance, 2026-12-28
+
+The installed `whoami.exe` version `10.0.26100.32684` passes default execution,
+`/user`, `/USER`, `/groups`, `/priv` and `/all`. The command processor also
+starts `whoami` and `whoami /all` with the default native PE family budget.
+The image SHA-256 is
+`23240ef9f8b0a9a324110b1c2331de31dc1b0e08f5359cb707e51a939af56cd3`.
+
+The seven focused CTest suites pass. The static inspector passes 11 fixture
+tests. The package contains 23 DLLs and checks 30 required exports. Its ordinary
+dependency closure has 3,645 bindings and zero issues. The installed utility's
+closure has 18 modules, 3,239 bindings and zero issues.
+
+The regression checks cover mixed FH3/FH4 cleanup, cross-DLL rethrow, thread
+state, C SEH, termination, local token privilege state and empty claims.
+Both Wasm NT compatibility suites pass after rebuilding their SDKs. Heap
+exception tests retain the original allocation and check access from another
+thread after failure. A 32 MiB family quota produces an explicit KernelBase
+initialization error when NLS storage does not fit.
+
+The final full Windows run passes 58 of 60 tests. Two separate standard-input
+assertions remain unresolved: `tests/arguments.c`
+expects an invalid inherited input handle on write, and `tests/guest.c` expects
+it on read. Serial runs return 7 and 31. These direct ABI tests do not use the
+native PE loader or the Wine DLL package.
+
+Build and diagnostic iterations resolved SDK identity mismatches, generated
+header placement, a Windows integer-pointer type mismatch, C++ fixture unwind
+flags, patch hunk counts and debugger command syntax. The builds still emit
+Wine unused-debug and declaration-order warnings, intentional adapter symbol
+override warnings, and Rust linker-output warnings.

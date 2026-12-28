@@ -2,6 +2,7 @@
 """Build Wine PE DLLs and link the WANI NT adapter into ntdll."""
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -67,6 +68,7 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
             run("git", "-C", wine_source, "--git-dir=" + str(wine_source / ".git"), "apply", "--no-index", patch)
         stamp.write_text(source_id + "\n")
     wine = wine_source
+    shutil.copyfile(root / "guest/version.h", wine / "dlls/ntdll/wani-native-version.h")
 
     # Wine owns each module's complete source plan, exports and import libraries.
     toolchain = sdk / "toolchain"
@@ -86,9 +88,10 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
             "--without-wayland", "--without-freetype", "--with-mingw=clang", cwd=wine_build,
             env=dict(os.environ, x86_64_CFLAGS="-O2 -DWANI_NATIVE_PE -DWINE_NO_DEBUG_MSGS -DWINE_NO_TRACE_MSGS"))
         config_stamp.write_text(configuration + "\n")
-    modules = ("ntdll", "kernelbase", "kernel32", "ucrtbase", "msvcrt", "vcruntime140",
+    modules = ("ntdll", "kernelbase", "kernel32", "ucrtbase", "msvcrt", "vcruntime140", "vcruntime140_1",
                "bcryptprimitives", "shlwapi", "advapi32", "sechost", "user32", "win32u",
-               "gdi32", "version", "apisetschema")
+               "gdi32", "version", "apisetschema", "ws2_32", "authz", "sspicli", "wkscli", "netutils",
+               "cryptbase", "shcore")
     run("make", f"-j{jobs}", *(f"dlls/{name}/x86_64-windows/{name}.dll" for name in modules), cwd=wine_build)
     winebuild = wine_build / "tools/winebuild/winebuild"
     winegcc = wine_build / "tools/winegcc/winegcc"
@@ -161,6 +164,14 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
     for name in modules:
         if name != "ntdll":
             shutil.copyfile(wine_build / f"dlls/{name}/x86_64-windows/{name}.dll", runtime / f"{name}.dll")
+    inspector = module("native_pe", root / "sdk/native-pe.py")
+    manifest = inspector.package_manifest(runtime, wine, revision, identity)
+    (runtime / "native-package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (runtime / "native-package.sha256").write_text(identity + "\n" + "".join(
+        details["sha256"] + " " + name + "\n" for name, details in sorted(manifest["modules"].items())))
+    report = inspector.Inspector(runtime).verify_package()
+    if report["issues"]:
+        raise RuntimeError("Native package dependency check failed: " + json.dumps(report["issues"]))
     shutil.copyfile(generated / "COPYING.LIB", licenses / "Wine-LGPL-2.1.txt")
     shutil.copyfile(generated / "libs/musl/COPYRIGHT", licenses / "musl-COPYRIGHT.txt")
     shutil.copyfile(wine / "libs/symcrypt/LICENSE.txt", licenses / "SymCrypt-LICENSE.txt")

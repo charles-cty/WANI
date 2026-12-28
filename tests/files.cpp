@@ -613,6 +613,30 @@ static void rename_tests(const fs::path& root)
         "Final close retained the destination directory anchors");
 }
 
+static void console_title_tests(const fs::path& root)
+{
+    wani::Files parent({{"I:/", root / "input", false}}, 2, 0, {false, false, false});
+    wani::Files child({{"I:/", root / "input", false}}, 2, 0, {false, false, false});
+    require(!child.inherit_from(parent, {}).status && child.console_access() == parent.console_access(),
+        "Child console association differs from its parent");
+    WCHAR title[64]{};
+    std::uint32_t transferred = UINT32_MAX;
+    const auto queried = parent.console_title(WANI_CONSOLE_TITLE_CURRENT, title, sizeof(title), transferred);
+    require(parent.console_access() ? !queried.status : queried.status == WANI_STATUS_INVALID_HANDLE,
+        "Console title query ignored the session association");
+    child.detach_console();
+    title[0] = L'!';
+    require(!child.console_access() &&
+        child.console_title(WANI_CONSOLE_TITLE_CURRENT, title, sizeof(title), transferred).status == WANI_STATUS_INVALID_HANDLE &&
+        !transferred && title[0] == L'!', "Detached child accessed the host title");
+    if (parent.console_access()) {
+        require(!parent.console_title(WANI_CONSOLE_TITLE_CURRENT, title, sizeof(title), transferred).status,
+            "Detaching a child changed its parent association");
+        require(parent.console_title(WANI_CONSOLE_TITLE_SET, title, WANI_CONSOLE_TITLE_MAX_BYTES + 2, transferred).status ==
+            WANI_STATUS_INVALID_PARAMETER, "Console title service accepted an excessive size");
+    }
+}
+
 static void volume_device_tests(const fs::path& root)
 {
     const auto source = root / "input";
@@ -661,6 +685,7 @@ int main()
         copy_range_tests(root);
         rename_tests(root);
         volume_device_tests(root);
+        console_title_tests(root);
         {
             wani::Files files({{"I:/", (root / "input").wstring(), false}, {"O:/", (root / "output").wstring(), true}}, 2, 3);
             for (const char* path : {"../outside", "/outside", "C:outside",
@@ -869,6 +894,25 @@ int main()
         require(wani::valid_request(request, 1), "Console mode flags rejected before host validation");
         request.length = 1;
         require(!wani::valid_request(request, 1), "Console mode request accepted a payload");
+        request.operation = wani::Operation::console_title_read;
+        request.handle = 0;
+        request.flags = 0;
+        request.length = 64;
+        require(wani::valid_request(request, 1) && !wani::request_has_payload(request.operation),
+            "Console title read framing differs");
+        request.length = 63;
+        require(!wani::valid_request(request, 1), "Odd UTF-16 title capacity accepted");
+        request.flags = WANI_CONSOLE_TITLE_ANSI;
+        require(wani::valid_request(request, 1), "Odd ANSI title capacity rejected");
+        request.operation = wani::Operation::console_title_set;
+        require(wani::valid_request(request, 1) && wani::request_has_payload(request.operation),
+            "Console title set framing differs");
+        request.flags |= 1;
+        require(!wani::valid_request(request, 1), "Original title write accepted");
+        request.flags = 0;
+        request.length = WANI_CONSOLE_TITLE_MAX_BYTES + 2;
+        require(!wani::valid_request(request, 1), "Excessive title length accepted");
+        request.handle = 3;
         request.operation = wani::Operation::io_query;
         request.offset = WANI_QUERY_VOLUME;
         request.length = 0;

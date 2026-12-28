@@ -1,0 +1,108 @@
+Subject: [PATCH] advapi32: implement local privilege descriptions and buffer contracts
+
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -570,3 +570,31 @@
+                                          LPDWORD cchDisplayName, LPDWORD lpLanguageId )
+ {
++#ifdef WANI_NATIVE_PE
++    UNICODE_STRING system, name;
++    WCHAR description[128];
++    DWORD units = ARRAY_SIZE(description), bytes;
++    BOOL result;
++    if (!cchDisplayName || !lpLanguageId) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
++    if (!RtlCreateUnicodeStringFromAsciiz(&system, lpSystemName)) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
++    if (!RtlCreateUnicodeStringFromAsciiz(&name, lpName))
++    {
++        RtlFreeUnicodeString(&system);
++        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++        return FALSE;
++    }
++    result = LookupPrivilegeDisplayNameW(system.Buffer, name.Buffer, description, &units, lpLanguageId);
++    RtlFreeUnicodeString(&name);
++    RtlFreeUnicodeString(&system);
++    if (!result) return FALSE;
++    bytes = WideCharToMultiByte(CP_ACP, 0, description, -1, NULL, 0, NULL, NULL);
++    if (!lpDisplayName || *cchDisplayName < bytes)
++    {
++        *cchDisplayName = bytes;
++        SetLastError(ERROR_INSUFFICIENT_BUFFER);
++        return FALSE;
++    }
++    if (!WideCharToMultiByte(CP_ACP, 0, description, -1, lpDisplayName, *cchDisplayName, NULL, NULL)) return FALSE;
++    *cchDisplayName = bytes - 1;
++    return TRUE;
++#else
+     FIXME("%s %s %s %p %p - stub\n", debugstr_a(lpSystemName), debugstr_a(lpName),
+@@ -575,3 +602,4 @@
+ 
+     return FALSE;
++#endif
+ }
+@@ -583,3 +611,61 @@
+ {
++#ifdef WANI_NATIVE_PE
++    static const WCHAR *const descriptions[] = {
++        NULL, NULL,
++        L"Create a token object",
++        L"Replace a process level token",
++        L"Lock pages in memory",
++        L"Adjust memory quotas for a process",
++        L"Add workstations to domain",
++        L"Act as part of the operating system",
++        L"Manage auditing and security log",
++        L"Take ownership of files or other objects",
++        L"Load and unload device drivers",
++        L"Profile system performance",
++        L"Change the system time",
++        L"Profile single process",
++        L"Increase scheduling priority",
++        L"Create a pagefile",
++        L"Create permanent shared objects",
++        L"Back up files and directories",
++        L"Restore files and directories",
++        L"Shut down the system",
++        L"Debug programs",
++        L"Generate security audits",
++        L"Modify firmware environment values",
++        L"Bypass traverse checking",
++        L"Force shutdown from a remote system",
++        L"Remove computer from docking station",
++        L"Synchronize directory service data",
++        L"Enable computer and user accounts to be trusted for delegation",
++        L"Perform volume maintenance tasks",
++        L"Impersonate a client after authentication",
++        L"Create global objects",
++        L"Access Credential Manager as a trusted caller",
++        L"Modify an object label",
++        L"Increase a process working set",
++        L"Change the time zone",
++        L"Create symbolic links",
++        L"Obtain an impersonation token for another user in the same session"
++    };
++    DWORD index, length;
++    if (!cchDisplayName || !lpLanguageId) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
++    if (!ADVAPI_IsLocalComputer(lpSystemName)) { SetLastError(RPC_S_SERVER_UNAVAILABLE); return FALSE; }
++    if (!lpName) { SetLastError(ERROR_NO_SUCH_PRIVILEGE); return FALSE; }
++    for (index = 2; index < ARRAY_SIZE(descriptions); ++index)
++        if (!wcsicmp(lpName, WellKnownPrivNames[index])) break;
++    if (index == ARRAY_SIZE(descriptions)) { SetLastError(ERROR_NO_SUCH_PRIVILEGE); return FALSE; }
++    length = lstrlenW(descriptions[index]);
++    *lpLanguageId = 0x409;
++    if (!lpDisplayName || *cchDisplayName <= length)
++    {
++        *cchDisplayName = length + 1;
++        SetLastError(ERROR_INSUFFICIENT_BUFFER);
++        return FALSE;
++    }
++    memcpy(lpDisplayName, descriptions[index], (length + 1) * sizeof(WCHAR));
++    *cchDisplayName = length;
++    return TRUE;
++#else
+     FIXME("%s %s %p %p %p - stub\n", debugstr_w(lpSystemName), debugstr_w(lpName),
+           lpDisplayName, cchDisplayName, lpLanguageId);
+@@ -586,3 +680,4 @@
+ 
+     return FALSE;
++#endif
+ }

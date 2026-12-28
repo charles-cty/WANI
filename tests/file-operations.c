@@ -227,7 +227,7 @@ static int check_process_heap(void)
 {
     HANDLE heap = GetProcessHeap();
     CHECK(heap != NULL);
-    unsigned char* data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 17);
+    unsigned char* data = HeapAlloc(heap, HEAP_GENERATE_EXCEPTIONS | HEAP_ZERO_MEMORY, 17);
     CHECK(data && HeapSize(heap, 0, data) == 17);
     for (unsigned i = 0; i < 17; ++i) {
         CHECK(data[i] == 0);
@@ -235,7 +235,7 @@ static int check_process_heap(void)
     }
     void* neighbor = HeapAlloc(heap, 0, 32);
     CHECK(neighbor != NULL);
-    unsigned char* grown = HeapReAlloc(heap, HEAP_ZERO_MEMORY, data, 4096);
+    unsigned char* grown = HeapReAlloc(heap, HEAP_GENERATE_EXCEPTIONS | HEAP_ZERO_MEMORY, data, 4096);
     CHECK(grown && HeapSize(heap, 0, grown) == 4096);
     for (unsigned i = 0; i < 17; ++i) CHECK(grown[i] == (unsigned char)(i + 13));
     for (unsigned i = 17; i < 4096; ++i) CHECK(grown[i] == 0);

@@ -79,3 +79,4 @@ WANI_PAL(file_delete_pending, "iii", services::broker_call<services::file_delete
 WANI_PAL(file_rename, "iipi", services::broker_call<services::file_rename>)
 WANI_PAL(terminal_read, "iiipip", services::terminal_read)
 WANI_PAL(terminal_query, "iiip", services::broker_call<services::terminal_query>)
+WANI_PAL(console_title, "iipip", services::broker_call<services::console_title>)

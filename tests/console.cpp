@@ -128,7 +128,10 @@ int launch_command_shell(wchar_t** args)
         &inheritable, OPEN_EXISTING, 0, nullptr));
     check(input && output, "Cannot open command processor console");
     std::wstring command = quote(args[0]) + L" run-pe " + quote(args[1]) +
-        L" --timeout-ms 5000 -- /d /q";
+        L" --mount-ro C:\\ " + quote(std::filesystem::path(args[0]).parent_path().wstring());
+    wchar_t windows[MAX_PATH];
+    check(GetWindowsDirectoryW(windows, MAX_PATH) != 0, "Cannot locate Windows resources");
+    command += L" --mount-ro C:\\Windows " + quote(windows) + L" --timeout-ms 5000 -- /d /q";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -185,6 +188,25 @@ int launch_control_case(wchar_t** args, bool translated, const wchar_t* backend 
 
 int wmain(int argc, wchar_t** argv)
 try {
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--titles-without-console") {
+        FreeConsole();
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        std::wstring command = quote(argv[2]) + L" run-pe " + quote(argv[3]) + L" -- detached";
+        check(CreateProcessW(argv[2], command.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS,
+            nullptr, nullptr, &startup, &child) != 0, "Cannot start broker without a console");
+        return static_cast<int>(child_exit(child, 15000));
+    }
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--titles-attached") {
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        std::wstring command = L"pwsh.exe -File " + quote(argv[2]) + L" -BuildDirectory " + quote(argv[3]);
+        check(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0,
+            nullptr, nullptr, &startup, &child) != 0, "Cannot start console title tests");
+        return static_cast<int>(child_exit(child, 60000));
+    }
     if (argc == 4 && std::wstring_view(argv[1]) == L"--shell-attached") return launch_command_shell(argv + 2);
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
     if (argc == 5 && std::wstring_view(argv[1]) == L"--native-events-attached")
@@ -200,7 +222,8 @@ try {
     }
     const bool translated = argc == 8 && std::wstring_view(argv[1]) == L"--translated-events";
     const bool shell_case = argc == 4 && std::wstring_view(argv[1]) == L"--shell";
-    check(argc == 5 || translated || shell_case, "Expected runtime, module, input and output paths");
+    const bool title_case = argc == 4 && std::wstring_view(argv[1]) == L"--titles";
+    check(argc == 5 || translated || shell_case || title_case, "Expected runtime, module, input and output paths");
     const bool native_control = std::wstring_view(argv[1]) == L"--native-events";
     const bool native_pe_control = std::wstring_view(argv[1]) == L"--native-pe-events";
     const bool control_case = translated || native_control || native_pe_control || std::wstring_view(argv[1]) == L"--events";
@@ -229,9 +252,9 @@ try {
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
-    std::wstring command = quote(argv[0]) + (shell_case ? L" --shell-attached" : native_control ? L" --native-events-attached" :
+    std::wstring command = quote(argv[0]) + (title_case ? L" --titles-attached" : shell_case ? L" --shell-attached" : native_control ? L" --native-events-attached" :
         native_pe_control ? L" --native-pe-events-attached" : control_case ? L" --events-attached" : L" --attached");
-    for (int index = control_case || shell_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
+    for (int index = control_case || shell_case || title_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
     PROCESS_INFORMATION child{};
     check(CreateProcessW(argv[0], command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT,
         nullptr, nullptr, &startup.StartupInfo, &child), "Cannot start console launcher in pseudoconsole");
@@ -276,11 +299,19 @@ try {
             }
         }
     });
-    const DWORD code = child_exit(child, translated ? 74000 : control_case ? 14000 : 10000);
+    const DWORD code = child_exit(child, title_case ? 65000 : translated ? 74000 : control_case ? 14000 : 10000);
     console_owner.reset();
     reader.join();
+    if (title_case) {
+        if (code) {
+            std::cerr << "Console title checks failed, child exit " << code << '\n' << text << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (shell_case) {
-        if (code != 37 || !sent_input || text.find("WANI_CMD_CONSOLE_OK") == std::string::npos) {
+        if (code != 37 || !sent_input || text.find("WANI_CMD_CONSOLE_OK") == std::string::npos ||
+            text.find("Not enough memory") != std::string::npos) {
             std::cerr << "Command processor console check failed, child exit " << code << '\n' << text << '\n';
             return 1;
         }

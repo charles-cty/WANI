@@ -46,6 +46,14 @@ against the runtime sources. Rebuild the package after guest ABI, NT adapter,
 Wine patch or generator changes. CMake copies the DLLs into `build/wine` and
 sets the read and execute grants needed by the LPAC worker.
 
+The build checks the required exports in `sdk/native-contract.json` and the
+ordinary import closure of every packaged DLL. It resolves named and ordinal
+imports, API sets and export forwarding. A required Wine stub fails the build.
+`native-package.json` records each DLL's digest, Wine stub exports, explicit
+unsupported entry points, source identity and Wine revision.
+`native-package.sha256` lets the broker check the deployed DLL set and bytes
+before it starts a native session. Copy both files with the DLLs.
+
 ## Delivery
 
 Keep these files together:
@@ -62,6 +70,8 @@ wine/
   kernelbase.dll
   ucrtbase.dll
   msvcrt.dll
+  native-package.json
+  native-package.sha256
   ...
 ```
 

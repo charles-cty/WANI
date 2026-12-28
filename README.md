@@ -84,7 +84,7 @@ wani --version
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--memory-mib` | 16 (Wasm), 64 (native) | Total linear memory limit for wasm32; guest mapping commitment limit for wasm64 and native x64; family total up to 256 MiB |
+| `--memory-mib` | 16 (Wasm), 64 (`run-native`), 128 (`run-pe`) | Total linear memory limit for wasm32; guest mapping commitment limit for wasm64 and native x64; family total up to 256 MiB |
 | `--handles` | 64 | Family capacity for guest handle grants; range locks have a separate limit; up to 4,096 |
 | `--write-mib` | 64 | Cumulative write budget and maximum file extent, up to 4,096 MiB |
 | `--gas` | 10,000,000,000 | Wasm execution budget; valid with `run` |
@@ -173,7 +173,7 @@ the native paths retain the LPAC, Job and broker resource boundaries.
 
 ## Project direction
 
-Future work includes broader Wine and NT coverage, C++ exception dispatch,
+Future work includes broader Wine and NT coverage, additional C++ exception ABIs,
 deterministic record/replay, instrumentation, copy-on-write process cloning,
 GUI support and broader translation coverage. Each requires separate acceptance tests. The implementation uses C++17, MSVC, and CMake; WINE integration uses a pinned, read-only submodule and small header/source patches applied to generated files.
 

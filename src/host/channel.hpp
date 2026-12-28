@@ -38,4 +38,6 @@ FileResult stream_kind(std::uint32_t stream);
 FileResult query_terminal(std::uint32_t stream, std::uint32_t kind, void* buffer);
 FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attributes);
 FileResult set_terminal_mode(std::uint32_t stream, std::uint32_t mode);
+bool console_attached();
+FileResult console_title(std::uint32_t mode, void* buffer, std::uint32_t bytes, std::uint32_t& transferred);
 }

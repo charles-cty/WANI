@@ -60,6 +60,12 @@ extern "C" void* wani_native_current_teb()
 }
 
 extern "C" EXCEPTION_DISPOSITION __cdecl __C_specific_handler(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
+extern "C" EXCEPTION_DISPOSITION wani_native_exception_handler(PEXCEPTION_ROUTINE handler,
+    EXCEPTION_RECORD* record, void* frame, CONTEXT* context, DISPATCHER_CONTEXT* dispatch)
+{
+    const wani::host::native::GuestScope guest;
+    return handler(record, frame, context, dispatch);
+}
 extern "C" EXCEPTION_DISPOSITION wani_native_seh(EXCEPTION_RECORD* record, void* frame,
     CONTEXT* context, DISPATCHER_CONTEXT* dispatch)
 {

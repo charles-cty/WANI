@@ -1,0 +1,76 @@
+Subject: [PATCH] native: report unsupported claim and socket services explicitly
+
+--- a/dlls/authz/authz.spec
++++ b/dlls/authz/authz.spec
+@@ -1,3 +1,7 @@
++@ stdcall InitializeClaimDictionary(ptr long ptr)
++@ stdcall GetClaimDefinitions(ptr long ptr ptr)
++@ stdcall FreeClaimDefinitions(ptr long)
++@ stdcall FreeClaimDictionary(ptr)
+ @ stdcall AuthzAccessCheck(long long ptr long ptr ptr long ptr ptr)
+ @ stub AuthzAddSidsToContext
+ @ stub AuthzCachedAccessCheck
+--- a/dlls/authz/authz.c
++++ b/dlls/authz/authz.c
+@@ -29,4 +29,29 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(authz);
+ 
++HRESULT WINAPI InitializeClaimDictionary(void *source, DWORD flags, void **dictionary)
++{
++    if (!dictionary) return E_INVALIDARG;
++    *dictionary = NULL;
++    return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++}
++
++HRESULT WINAPI GetClaimDefinitions(void *dictionary, DWORD kind, void **definitions, DWORD *count)
++{
++    if (!definitions || !count) return E_INVALIDARG;
++    *definitions = NULL;
++    *count = 0;
++    return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
++}
++
++void WINAPI FreeClaimDefinitions(void *definitions, DWORD count)
++{
++    if (definitions) SetLastError(ERROR_NOT_SUPPORTED);
++}
++
++void WINAPI FreeClaimDictionary(void *dictionary)
++{
++    if (dictionary) SetLastError(ERROR_NOT_SUPPORTED);
++}
++
+ /***********************************************************************
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -730,3 +730,7 @@
+     case DLL_PROCESS_ATTACH:
++#ifdef WANI_NATIVE_PE
++        return TRUE;
++#else
+         return !__wine_init_unix_call();
++#endif
+ 
+@@ -742,3 +746,6 @@
+ int WINAPI WSAStartup( WORD version, WSADATA *data )
+ {
++#ifdef WANI_NATIVE_PE
++    return WSASYSNOTREADY;
++#else
+     TRACE( "version %#x\n", version );
+@@ -770,3 +777,4 @@
+     TRACE( "increasing startup count to %d\n", num_startup );
+     return 0;
++#endif
+ }
+--- a/dlls/ws2_32/protocol.c
++++ b/dlls/ws2_32/protocol.c
+@@ -30,3 +30,7 @@
++#ifdef WANI_NATIVE_PE
++#define WS_CALL(func, params) STATUS_NOT_SUPPORTED
++#else
+ #define WS_CALL(func, params) WINE_UNIX_CALL( ws_unix_ ## func, params )
++#endif
+ 
+ static char *get_fqdn(void)

@@ -7,6 +7,8 @@
 #include <cstring>
 #include <atomic>
 #include <array>
+#include <algorithm>
+#include <string>
 #include <thread>
 #include <vector>
 #include <stdexcept>
@@ -120,6 +122,46 @@ FileResult stream_kind(std::uint32_t stream)
         return result;
     }();
     return kinds[stream];
+}
+
+bool console_attached() { return GetConsoleCP() != 0; }
+
+FileResult console_title(std::uint32_t mode, void* buffer, std::uint32_t bytes, std::uint32_t& transferred)
+{
+    transferred = 0;
+    const bool ansi = (mode & WANI_CONSOLE_TITLE_ANSI) != 0;
+    const auto operation = mode & ~WANI_CONSOLE_TITLE_ANSI;
+    if (bytes > WANI_CONSOLE_TITLE_MAX_BYTES || (!ansi && (bytes & 1)) ||
+        operation < WANI_CONSOLE_TITLE_CURRENT || operation > WANI_CONSOLE_TITLE_SET)
+        return {WANI_STATUS_INVALID_PARAMETER};
+    if (operation == WANI_CONSOLE_TITLE_SET) {
+        if (ansi) {
+            std::string title(bytes, '\0');
+            if (bytes) std::memcpy(title.data(), buffer, bytes);
+            if (title.find('\0') != title.npos) return {WANI_STATUS_INVALID_PARAMETER};
+            return SetConsoleTitleA(title.c_str()) ? FileResult{} : FileResult{terminal_error()};
+        }
+        std::wstring title(bytes / 2, L'\0');
+        if (bytes) std::memcpy(title.data(), buffer, bytes);
+        if (title.find(L'\0') != title.npos) return {WANI_STATUS_INVALID_PARAMETER};
+        return SetConsoleTitleW(title.c_str()) ? FileResult{} : FileResult{terminal_error()};
+    }
+    SetLastError(ERROR_SUCCESS);
+    const bool original = operation == WANI_CONSOLE_TITLE_ORIGINAL;
+    if (ansi && bytes) static_cast<unsigned char*>(buffer)[0] = 0xff;
+    const DWORD length = ansi ? (original ? GetConsoleOriginalTitleA(static_cast<char*>(buffer), bytes) :
+        GetConsoleTitleA(static_cast<char*>(buffer), bytes)) :
+        (original ? GetConsoleOriginalTitleW(static_cast<WCHAR*>(buffer), bytes / 2) :
+        GetConsoleTitleW(static_cast<WCHAR*>(buffer), bytes / 2));
+    if (!length && GetLastError()) return {terminal_error()};
+    if (bytes) {
+        if (ansi) {
+            if (length) transferred = (std::min)(static_cast<std::uint32_t>(length) + 1, bytes);
+            else if (!*static_cast<const char*>(buffer)) transferred = 1;
+        } else if (original && length < bytes / 2) transferred = length * 2;
+        else transferred = ((std::min)(static_cast<std::uint32_t>(length), bytes / 2 - 1) + 1) * 2;
+    }
+    return {0, length};
 }
 
 FileResult set_terminal_attributes(std::uint32_t stream, std::uint16_t attributes)

@@ -1,0 +1,17 @@
+Subject: [PATCH] native: initialize Wine version state from the shared guest contract
+
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -213,3 +213,12 @@
++#ifdef WANI_NATIVE_PE
++#include "wani-native-version.h"
++static const RTL_OSVERSIONINFOEXW native_version = {
++    sizeof(RTL_OSVERSIONINFOEXW), wani_guest_major_version, wani_guest_minor_version,
++    wani_guest_build_number, VER_PLATFORM_WIN32_NT, L"", 0, 0, 0, VER_NT_WORKSTATION, 0
++};
++static const RTL_OSVERSIONINFOEXW *current_version = &native_version;
++#else
+ static const RTL_OSVERSIONINFOEXW *current_version;
++#endif
+ 
+ static char wine_version[256];

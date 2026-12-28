@@ -16,6 +16,22 @@ target_compile_options(wani-worker-pe PRIVATE /GS- /Zl)
 target_link_options(wani-worker-pe PRIVATE /NODEFAULTLIB /ENTRY:wani_pe_start /MANIFEST:NO
     /STACK:8388608,8388608 /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT)
 if(BUILD_TESTING)
+    add_test(NAME native_pe_inspector COMMAND "${WANI_NATIVE_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/tests/native-pe-inspector.py")
+    add_test(NAME native_package COMMAND "${WANI_NATIVE_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/sdk/native-pe.py" --runtime "${PROJECT_BINARY_DIR}/wine" --verify-package)
+    add_test(NAME native_whoami COMMAND "${WANI_NATIVE_PWSH}" -File
+        "${PROJECT_SOURCE_DIR}/tests/native-whoami.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}")
+    set_tests_properties(native_whoami PROPERTIES TIMEOUT 90)
+    add_test(NAME native_package_identity COMMAND "${WANI_NATIVE_PWSH}" -File
+        "${PROJECT_SOURCE_DIR}/tests/native-package.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}")
+    set_tests_properties(native_package_identity PROPERTIES TIMEOUT 60)
+    add_executable(native-identity "${PROJECT_SOURCE_DIR}/tests/native-identity.c")
+    target_compile_options(native-identity PRIVATE /O2 /GS- /Zl /wd4055 /wd4054)
+    target_link_options(native-identity PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
+    target_link_libraries(native-identity PRIVATE mincore kernel32 "${PROJECT_BINARY_DIR}/ntdll_crt.lib")
+    add_test(NAME native_identity COMMAND wani run-pe "$<TARGET_FILE:native-identity>")
+    set_tests_properties(native_identity PROPERTIES TIMEOUT 30)
     add_test(NAME sdk_architecture COMMAND "${WANI_NATIVE_PYTHON}"
         "${PROJECT_SOURCE_DIR}/tests/sdk-architecture.py" --generated "${WANI_NATIVE_SDK}/generated")
     add_test(NAME native_crt COMMAND "${WANI_NATIVE_PWSH}" -File "${PROJECT_SOURCE_DIR}/tests/crt.ps1"
@@ -61,6 +77,16 @@ if(BUILD_TESTING)
     add_test(NAME native_drive COMMAND "${WANI_NATIVE_PWSH}" -File
         "${PROJECT_SOURCE_DIR}/tests/native-drive.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}")
     set_tests_properties(native_drive PROPERTIES TIMEOUT 120)
+    wani_native_application(native-console-title tests/console-title.c)
+    add_executable(console-title-host "${PROJECT_SOURCE_DIR}/tests/console.cpp")
+    target_include_directories(console-title-host PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_options(console-title-host PRIVATE /EHsc)
+    add_test(NAME console_titles COMMAND console-title-host --titles
+        "${PROJECT_SOURCE_DIR}/tests/console-title.ps1" "${PROJECT_BINARY_DIR}")
+    set_tests_properties(console_titles PROPERTIES TIMEOUT 90)
+    add_test(NAME console_title_shell COMMAND console-title-host --shell
+        "$<TARGET_FILE:wani>" "$ENV{ComSpec}")
+    set_tests_properties(console_title_shell PROPERTIES TIMEOUT 20)
     add_executable(native-pe-seh "${PROJECT_SOURCE_DIR}/tests/native-pe-seh.c")
     target_compile_options(native-pe-seh PRIVATE /GS- /Zl)
     target_link_options(native-pe-seh PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
@@ -79,6 +105,35 @@ if(BUILD_TESTING)
     target_compile_options(native-pe-runtime PRIVATE /O2 /GS- /Zl /wd4055 /wd4054)
     target_link_options(native-pe-runtime PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
     target_link_libraries(native-pe-runtime PRIVATE mincore)
+    add_custom_command(OUTPUT "${PROJECT_BINARY_DIR}/native-pe-cxx.lib"
+        COMMAND lib.exe /nologo /machine:x64 "/def:${PROJECT_SOURCE_DIR}/tests/native-pe-cxx.def"
+            "/out:${PROJECT_BINARY_DIR}/native-pe-cxx.lib"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tests/native-pe-cxx.def" VERBATIM)
+    add_library(native-pe-cxx-bridge OBJECT "${PROJECT_SOURCE_DIR}/tests/native-pe-cxx-bridge.cpp")
+    target_compile_options(native-pe-cxx-bridge PRIVATE /O2 /GS- /Zl /EHs /EHc- /GR- /d2FH4-)
+    add_library(native-pe-cxx-typeinfo OBJECT "${PROJECT_SOURCE_DIR}/tests/native-pe-cxx-typeinfo.cpp")
+    target_compile_options(native-pe-cxx-typeinfo PRIVATE /O2 /GS- /Zl /EHs /EHc- /GR- /Zc:sizedDealloc-)
+    add_library(native-pe-cxx-companion SHARED "${PROJECT_SOURCE_DIR}/tests/native-pe-cxx-companion.cpp"
+        "${PROJECT_BINARY_DIR}/native-pe-cxx.lib" "$<TARGET_OBJECTS:native-pe-cxx-typeinfo>")
+    target_compile_options(native-pe-cxx-companion PRIVATE /O2 /GS- /Zl /EHs /EHc- /GR-)
+    target_link_options(native-pe-cxx-companion PRIVATE /NODEFAULTLIB /NOENTRY /MANIFEST:NO)
+    target_link_libraries(native-pe-cxx-companion PRIVATE mincore "${PROJECT_BINARY_DIR}/native-pe-cxx.lib")
+    foreach(version IN ITEMS 3 4)
+        add_executable(native-pe-cxx${version} "${PROJECT_SOURCE_DIR}/tests/native-pe-cxx.cpp"
+            "${PROJECT_BINARY_DIR}/native-pe-cxx.lib" "$<TARGET_OBJECTS:native-pe-cxx-bridge>"
+            "$<TARGET_OBJECTS:native-pe-cxx-typeinfo>")
+        target_compile_options(native-pe-cxx${version} PRIVATE /O2 /GS- /Zl /EHs /EHc- /GR-)
+        if(version EQUAL 3)
+            target_compile_options(native-pe-cxx${version} PRIVATE /d2FH4-)
+        endif()
+        target_link_options(native-pe-cxx${version} PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO
+            /INCLUDE:_tls_used)
+        target_link_libraries(native-pe-cxx${version} PRIVATE mincore native-pe-cxx-companion "${PROJECT_BINARY_DIR}/native-pe-cxx.lib")
+        add_test(NAME native_cxx${version} COMMAND "${WANI_NATIVE_PWSH}" -File
+            "${PROJECT_SOURCE_DIR}/tests/native-cxx.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}"
+            -Image "$<TARGET_FILE:native-pe-cxx${version}>")
+        set_tests_properties(native_cxx${version} PROPERTIES TIMEOUT 30)
+    endforeach()
     add_executable(native-mui "${PROJECT_SOURCE_DIR}/tests/native-mui.c")
     target_compile_options(native-mui PRIVATE /O2 /GS- /Zl)
     target_link_options(native-mui PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)

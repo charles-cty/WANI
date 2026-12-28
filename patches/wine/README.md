@@ -177,6 +177,33 @@ a PE context Wine uses its own registered callback.
 
 ## Native PE package
 
+`0008-msvcrt-handler4.patch` adds the modern MSVCRT FH4 export, its implementation,
+thread exception accessors and FLS initialization and cleanup. It retains
+MSVCRT's version mode and state. `0009-local-identity.patch` connects native
+computer and user names to the guest identity and returns explicit unsupported
+status for unavailable LSA authentication services. `0010-native-module-boundaries.patch`
+adds explicit domain-claim limits and lets Winsock load without a Unix backend;
+socket startup and Unix provider operations report unavailable services.
+`0011-exception-callback-view.patch` enters the guest TEB for CRT language
+handler callbacks from the Windows dispatcher. `0012-user32-data-only-init.patch`
+keeps resource and string operations available without GUI process startup.
+GUI calls retain their explicit unsupported boundary.
+`0013-ntdll-version-state.patch` initializes internal Wine version queries
+from the shared guest version contract. `0014-mixed-cxx-unwind.patch` runs
+cleanup for frames crossed by the other C++ metadata format's unwind record.
+`0015-privilege-display-names.patch` implements the ANSI and Unicode local
+privilege-description queries, including short-buffer results and English
+language identifiers.
+
+`0016-local-lsa-policy.patch` supports local LSA connection lifetime and the
+empty-domain Kerberos extended-policy query. It aligns the Kerberos message
+numbers with the Windows SDK. Authentication, tickets and remote domains remain
+unsupported.
+
+`0017-nls-initialization-failure.patch` checks locale, sort and normalization
+mapping failures and sort-cache allocation. A failed NLS dependency stops
+KernelBase process initialization instead of using an unset table pointer.
+
 The static SDK patch series applies to the shared adapter tree. Complete
 native DLLs use a separate source export. The native package applies
 the patches in `native/` there. Wine owns each module's source
@@ -193,3 +220,7 @@ initializes the NT process creation record before passing it to the adapter.
 guest entry. The broker supplies the Windows drive type for the backing volume
 alongside its raw NT device information. Wine and the static SDK use this host
 result without separate classification rules.
+`native/0007-console-titles.patch` sends ANSI and UTF-16 current and original
+title queries and title changes to the common guest entry. The broker calls
+Windows console APIs. Both ConDrv protocols use the same service and validate
+the guest console handle's access rights.

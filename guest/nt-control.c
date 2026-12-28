@@ -230,7 +230,7 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
     const ULONG required = (code >> 14) & 3;
     if ((required & access) != required) return io->Status = STATUS_ACCESS_DENIED;
     const DeviceControl request = {entry->file ? wani_drive_letter(entry->file->drive) :
-        entry->object->subtype & ~DevAsync, code, input, input_length};
+        entry->object->subtype & ~DevAsync, code, input, input_length, access};
     WaniAsync* state = wani_nt_async_state(entry);
     if (input_length && !input) return io->Status = STATUS_ACCESS_VIOLATION;
     if (state) return wani_submit(state, entry->file ? entry->id : 0, FALSE, AsyncControl,

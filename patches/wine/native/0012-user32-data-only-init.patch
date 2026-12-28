@@ -1,0 +1,17 @@
+Subject: [PATCH] native: keep resource and string APIs independent of GUI startup
+
+--- a/dlls/user32/user_main.c
++++ b/dlls/user32/user_main.c
+@@ -235,3 +235,7 @@
+ BOOL WINAPI DllMain( HINSTANCE inst, DWORD reason, LPVOID reserved )
+ {
++#ifdef WANI_NATIVE_PE
++    if (reason == DLL_PROCESS_ATTACH) user32_module = inst;
++    return TRUE;
++#else
+     static HMODULE imm32_module;
+@@ -256,3 +260,4 @@
+     }
+     return ret;
++#endif
+ }

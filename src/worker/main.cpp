@@ -18,7 +18,7 @@ std::uint32_t execute()
         !startup.argument_bytes || startup.argument_bytes > WANI_MAX_ARGUMENT_BYTES ||
         startup.environment_bytes == 1 || startup.environment_bytes > WANI_MAX_ENVIRONMENT_BYTES ||
         startup.namespace_bytes > sizeof(session.namespace_data) || startup.inherited_bytes > sizeof(session.inherited_data) ||
-        !startup.process_id) return 10;
+        !startup.process_id || (startup.console_access & ~(WANI_CONSOLE_READ | WANI_CONSOLE_WRITE))) return 10;
     auto bytes = startup.artifact_bytes ? static_cast<unsigned char*>(calloc(startup.artifact_bytes, 1)) : nullptr;
     if (startup.artifact_bytes && !bytes) return 11;
     if ((bytes && !channel.connection.receive(bytes, startup.artifact_bytes)) ||

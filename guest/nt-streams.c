@@ -278,4 +278,5 @@ void wani_initialize_process(void)
     wani_nt_process_parameters.hStdOutput = standard_output.closed ? NULL : WANI_STDOUT_HANDLE;
     wani_nt_process_parameters.hStdError = standard_error.closed ? NULL : WANI_STDERR_HANDLE;
     wani_nt_initialize_inherited_handles();
+    wani_console_initialize();
 }

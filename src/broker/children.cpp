@@ -101,7 +101,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
     std::memcpy(&request, data, sizeof(request));
     const std::uint64_t expected = sizeof(request) + std::uint64_t{request.image_bytes} + request.command_bytes +
         request.directory_bytes + request.environment_bytes + request.handle_bytes;
-    if (request.size != sizeof(request) || request.flags > 1 || expected != bytes ||
+    if (request.size != sizeof(request) || (request.flags & ~(1u | WANI_PROCESS_DETACHED)) || expected != bytes ||
         !request.image_bytes || request.environment_bytes < 4 || (request.environment_bytes & 1))
         return {WANI_STATUS_INVALID_PARAMETER};
     const auto* cursor = static_cast<const unsigned char*>(data) + sizeof(request);
@@ -182,6 +182,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
             limits.write_bytes - config_.processes->unused_write(process->id), limits.streams,
             process->cancellation);
         if (const auto inherited = inherited_files->inherit_from(files_, handles); inherited.status) return inherited;
+        if (request.flags & WANI_PROCESS_DETACHED) inherited_files->detach_console();
         Arguments arguments;
         if (!host::split_command_line(command.empty() ? image : command, arguments.bytes, arguments.count))
             return {WANI_STATUS_INVALID_PARAMETER};

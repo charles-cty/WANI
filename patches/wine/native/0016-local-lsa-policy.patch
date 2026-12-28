@@ -1,0 +1,141 @@
+Subject: [PATCH] sspicli: support local LSA connections and Kerberos policy queries
+
+--- a/include/ntsecapi.h
++++ b/include/ntsecapi.h
+@@ -472,4 +472,6 @@
+     KerbAddBindingCacheEntryExMessage,
+     KerbQueryBindingCacheMessage,
+     KerbPurgeBindingCacheMessage,
++    KerbPinKdcMessage,
++    KerbUnpinAllKdcsMessage,
+     KerbQueryDomainExtendedPoliciesMessage,
+--- a/dlls/sspicli/sspicli.spec
++++ b/dlls/sspicli/sspicli.spec
+@@ -35,4 +35,4 @@
+-@ stdcall LsaCallAuthenticationPackage(long long ptr long ptr ptr ptr)
++@ stdcall LsaCallAuthenticationPackage(ptr long ptr long ptr ptr ptr)
+ @ stdcall LsaConnectUntrusted(ptr)
+-@ stdcall LsaDeregisterLogonProcess(long)
++@ stdcall LsaDeregisterLogonProcess(ptr)
+ @ stdcall LsaEnumerateLogonSessions(ptr ptr) secur32.LsaEnumerateLogonSessions
+@@ -39,2 +39,2 @@
+-@ stdcall LsaFreeReturnBuffer(ptr) secur32.LsaFreeReturnBuffer
++@ stdcall LsaFreeReturnBuffer(ptr)
+ @ stdcall LsaGetLogonSessionData(ptr ptr) secur32.LsaGetLogonSessionData
+--- a/dlls/sspicli/main.c
++++ b/dlls/sspicli/main.c
+@@ -79,28 +79,109 @@
++struct local_lsa_connection
++{
++    struct local_lsa_connection *next;
++};
++static struct local_lsa_connection *local_lsa_connections;
++static SRWLOCK local_lsa_lock = SRWLOCK_INIT;
++
++static BOOL local_lsa_valid(HANDLE handle)
++{
++    struct local_lsa_connection *connection;
++    for (connection = local_lsa_connections; connection; connection = connection->next)
++        if (connection == handle) return TRUE;
++    return FALSE;
++}
++
+ NTSTATUS WINAPI LsaConnectUntrusted(HANDLE *handle)
+ {
++    struct local_lsa_connection *connection;
+     if (!handle) return STATUS_INVALID_PARAMETER;
+     *handle = NULL;
+-    return STATUS_NOT_SUPPORTED;
++    if (!(connection = HeapAlloc(GetProcessHeap(), 0, sizeof(*connection)))) return STATUS_NO_MEMORY;
++    AcquireSRWLockExclusive(&local_lsa_lock);
++    connection->next = local_lsa_connections;
++    local_lsa_connections = connection;
++    ReleaseSRWLockExclusive(&local_lsa_lock);
++    *handle = connection;
++    return STATUS_SUCCESS;
+ }
+ 
+ NTSTATUS WINAPI LsaLookupAuthenticationPackage(HANDLE handle, LSA_STRING *name, ULONG *package)
+ {
+-    if (!name || !package) return STATUS_INVALID_PARAMETER;
++    NTSTATUS result = STATUS_NO_SUCH_PACKAGE;
++    if (!package) return STATUS_INVALID_PARAMETER;
+     *package = 0;
+-    return STATUS_NOT_SUPPORTED;
++    if (!name || !name->Buffer || name->Length > name->MaximumLength) return STATUS_INVALID_PARAMETER;
++    AcquireSRWLockShared(&local_lsa_lock);
++    if (!local_lsa_valid(handle)) result = STATUS_INVALID_HANDLE;
++    else if (name->Length == 8 && !_strnicmp(name->Buffer, "Kerberos", 8))
++    {
++        *package = 1;
++        result = STATUS_SUCCESS;
++    }
++    ReleaseSRWLockShared(&local_lsa_lock);
++    return result;
+ }
+ 
+ NTSTATUS WINAPI LsaCallAuthenticationPackage(HANDLE handle, ULONG package, void *input, ULONG length,
+         void **output, ULONG *size, NTSTATUS *status)
+ {
++    struct local_policy_request
++    {
++        ULONG message, flags;
++        LSA_UNICODE_STRING domain;
++    };
++    struct local_policy_response
++    {
++        ULONG message, flags, extended_policies, ds_flags;
++    } *response;
++    const struct local_policy_request *request = input;
++    NTSTATUS result = STATUS_SUCCESS;
+     if (!output || !size || !status) return STATUS_INVALID_PARAMETER;
+     *output = NULL;
+     *size = 0;
+     *status = STATUS_NOT_SUPPORTED;
+-    return STATUS_NOT_SUPPORTED;
++    AcquireSRWLockShared(&local_lsa_lock);
++    if (!local_lsa_valid(handle)) result = STATUS_INVALID_HANDLE;
++    else if (package != 1) result = STATUS_NO_SUCH_PACKAGE;
++    else if (!input || length < sizeof(ULONG)) *status = STATUS_INVALID_PARAMETER;
++    else if (request->message == KerbQueryDomainExtendedPoliciesMessage)
++    {
++        if (length < sizeof(*request) || request->flags || request->domain.Length > request->domain.MaximumLength)
++            *status = STATUS_INVALID_PARAMETER;
++        else if (request->domain.Length) *status = STATUS_NOT_SUPPORTED;
++        else if (!(response = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*response))))
++            *status = STATUS_NO_MEMORY;
++        else
++        {
++            response->message = KerbQueryDomainExtendedPoliciesMessage;
++            response->flags = 1;
++            *output = response;
++            *size = sizeof(*response);
++            *status = STATUS_SUCCESS;
++        }
++    }
++    ReleaseSRWLockShared(&local_lsa_lock);
++    return result;
+ }
+ 
+ NTSTATUS WINAPI LsaDeregisterLogonProcess(HANDLE handle)
+ {
+-    return STATUS_INVALID_HANDLE;
++    struct local_lsa_connection **link, *connection = NULL;
++    AcquireSRWLockExclusive(&local_lsa_lock);
++    for (link = &local_lsa_connections; *link; link = &(*link)->next)
++        if (*link == handle)
++        {
++            connection = *link;
++            *link = connection->next;
++            break;
++        }
++    ReleaseSRWLockExclusive(&local_lsa_lock);
++    if (!connection) return STATUS_INVALID_HANDLE;
++    HeapFree(GetProcessHeap(), 0, connection);
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS WINAPI LsaFreeReturnBuffer(void *buffer)
++{
++    return HeapFree(GetProcessHeap(), 0, buffer) ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+ }

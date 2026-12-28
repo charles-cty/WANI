@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "device.h"
+#include "nt-internal.h"
+#include "wine/condrv.h"
 #include "wincon.h"
 #include "winnls.h"
 
@@ -9,6 +10,79 @@ typedef struct {
     ULONG inputs, outputs;
     ConsoleBuffer buffers[3];
 } ConsoleIo;
+
+ULONG wani_console_access(void)
+{
+    uint32_t access = 0;
+    wani_startup_block block;
+    if (wani_startup_read(WANI_STARTUP_CONSOLE, (char*)&access, sizeof(access), &block)) return 0;
+    return access;
+}
+
+static NTSTATUS console_identity(const void* unused, uint32_t* id)
+{
+    (void)unused;
+    *id = wani_nt_next_local_handle;
+    return STATUS_SUCCESS;
+}
+
+void wani_console_initialize(void)
+{
+    const ULONG granted = wani_console_access();
+    if (!granted) return;
+    const ACCESS_MASK access = SYNCHRONIZE | (granted & WANI_CONSOLE_READ ? FILE_GENERIC_READ : 0) |
+        (granted & WANI_CONSOLE_WRITE ? FILE_GENERIC_WRITE : 0);
+    HANDLE handle;
+    const NTSTATUS status = wani_create_object(WANI_OBJECT_DEVICE, DevConsole, access, 0,
+        console_identity, NULL, NULL, &handle);
+    if (status) __builtin_trap();
+    wani_nt_process_parameters.ConsoleHandle = handle;
+}
+
+NTSTATUS wani_console_title_io(HANDLE handle, ULONG mode, void* buffer, ULONG bytes, wani_console_title_result* result)
+{
+    uint32_t id, subtype;
+    const ACCESS_MASK access = (mode & ~WANI_CONSOLE_TITLE_ANSI) == WANI_CONSOLE_TITLE_SET ? FILE_WRITE_DATA : FILE_READ_DATA;
+    const NTSTATUS status = wani_object_info(handle, WANI_OBJECT_DEVICE, access, &id, NULL, &subtype);
+    if (status) return status;
+    if ((subtype & ~DevAsync) != DevConsole) return STATUS_INVALID_HANDLE;
+    return (NTSTATUS)wani_console_title(mode, buffer, bytes, result);
+}
+
+DWORD WINAPI wani_get_console_title(void* title, DWORD capacity, ULONG mode)
+{
+    const DWORD saved_error = GetLastError();
+    const BOOL ansi = (mode & WANI_CONSOLE_TITLE_ANSI) != 0;
+    if (capacity && !title) { SetLastError(ERROR_NOACCESS); return 0; }
+    if (capacity > WANI_CONSOLE_TITLE_MAX_BYTES / (ansi ? 1 : 2))
+        capacity = WANI_CONSOLE_TITLE_MAX_BYTES / (ansi ? 1 : 2);
+    wani_console_title_result result;
+    const NTSTATUS status = wani_console_title_io(NtCurrentTeb()->Peb->ProcessParameters->ConsoleHandle,
+        mode, title, capacity * (ansi ? 1 : 2), &result);
+    if (!set_ntstatus(status)) return 0;
+    SetLastError(saved_error);
+    return result.length;
+}
+
+BOOL WINAPI wani_set_console_title(const void* title, BOOL ansi)
+{
+    if (!title) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    ULONG units = 0;
+    const ULONG maximum = WANI_CONSOLE_TITLE_MAX_BYTES / (ansi ? 1 : 2);
+    while (units <= maximum && (ansi ? ((const char*)title)[units] : ((const WCHAR*)title)[units])) ++units;
+    if (units > maximum) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    wani_console_title_result result;
+    const NTSTATUS status = wani_console_title_io(NtCurrentTeb()->Peb->ProcessParameters->ConsoleHandle,
+        WANI_CONSOLE_TITLE_SET | (ansi ? WANI_CONSOLE_TITLE_ANSI : 0), (void*)title, units * (ansi ? 1 : 2), &result);
+    return set_ntstatus(status);
+}
+
+DWORD WINAPI GetConsoleTitleW(WCHAR* title, DWORD size) { return wani_get_console_title(title, size, WANI_CONSOLE_TITLE_CURRENT); }
+DWORD WINAPI GetConsoleTitleA(char* title, DWORD size) { return wani_get_console_title(title, size, WANI_CONSOLE_TITLE_CURRENT | WANI_CONSOLE_TITLE_ANSI); }
+DWORD WINAPI GetConsoleOriginalTitleW(WCHAR* title, DWORD size) { return wani_get_console_title(title, size, WANI_CONSOLE_TITLE_ORIGINAL); }
+DWORD WINAPI GetConsoleOriginalTitleA(char* title, DWORD size) { return wani_get_console_title(title, size, WANI_CONSOLE_TITLE_ORIGINAL | WANI_CONSOLE_TITLE_ANSI); }
+BOOL WINAPI SetConsoleTitleW(const WCHAR* title) { return wani_set_console_title(title, FALSE); }
+BOOL WINAPI SetConsoleTitleA(const char* title) { return wani_set_console_title(title, TRUE); }
 
 static BOOL writable(void* data, SIZE_T bytes)
 {
@@ -32,14 +106,16 @@ static NTSTATUS console_message(const DeviceControl* r, ULONG_PTR* written)
     if (r->input_bytes < offsetof(ConsoleIo, buffers[2]) || r->input_bytes > sizeof(io))
         return STATUS_INVALID_PARAMETER;
     memcpy(&io, r->input, r->input_bytes);
-    if (io.inputs != 1 || !io.outputs || io.outputs > 2 ||
-        r->input_bytes != offsetof(ConsoleIo, buffers) + (1 + io.outputs) * sizeof(ConsoleBuffer))
+    if (!((io.inputs == 1 && io.outputs >= 1 && io.outputs <= 2) || (io.inputs == 2 && io.outputs == 1)) ||
+        r->input_bytes != offsetof(ConsoleIo, buffers) + (io.inputs + io.outputs) * sizeof(ConsoleBuffer))
         return STATUS_NOT_SUPPORTED;
-    const ConsoleBuffer in = io.buffers[0], out = io.buffers[1];
+    const ConsoleBuffer in = io.buffers[0], out = io.buffers[io.inputs];
     if (in.size < 8 || in.size > 128) return STATUS_INVALID_PARAMETER;
     if (!in.data || wani_vm_readable(in.data, in.size)) return STATUS_ACCESS_VIOLATION;
     ULONG header[2];
     memcpy(header, in.data, 8);
+    const ACCESS_MASK required = header[0] == 0x2000015 || header[0] == 0x1000002 ? FILE_WRITE_DATA : FILE_READ_DATA;
+    if ((r->access & required) != required) return STATUS_ACCESS_DENIED;
     if (header[1] != in.size - 8 || out.size < header[1]) return STATUS_INVALID_PARAMETER;
     if (!writable(out.data, header[1])) return STATUS_ACCESS_VIOLATION;
     BYTE* payload = (BYTE*)in.data + 8;
@@ -78,21 +154,29 @@ static NTSTATUS console_message(const DeviceControl* r, ULONG_PTR* written)
         break;
     }
     case 0x2000014: { /* GetTitle */
-        if (header[1] != 8 || io.outputs != 2) return STATUS_INVALID_PARAMETER;
+        if (header[1] != 8 || io.inputs != 1 || io.outputs != 2) return STATUS_INVALID_PARAMETER;
         const ConsoleBuffer text = io.buffers[2];
-        WCHAR name[512];
-        DWORD units = GetModuleFileNameW(NULL, name, ARRAYSIZE(name));
-        if (!units || units >= ARRAYSIZE(name)) return STATUS_NAME_TOO_LONG;
-        char narrow[2048];
-        DWORD bytes = payload[4] ? units * 2 : WideCharToMultiByte(CP_ACP, 0, name, units,
-            narrow, sizeof(narrow), NULL, NULL);
-        if (text.size < bytes) return STATUS_BUFFER_TOO_SMALL;
-        if (!writable(text.data, bytes)) return STATUS_ACCESS_VIOLATION;
-        memcpy(text.data, payload[4] ? (void*)name : (void*)narrow, bytes);
+        if (text.size && !writable(text.data, text.size)) return STATUS_ACCESS_VIOLATION;
+        const ULONG mode = (payload[5] ? WANI_CONSOLE_TITLE_ORIGINAL : WANI_CONSOLE_TITLE_CURRENT) |
+            (payload[4] ? 0 : WANI_CONSOLE_TITLE_ANSI);
+        wani_console_title_result result;
+        const NTSTATUS status = (NTSTATUS)wani_console_title(mode, text.data, text.size, &result);
+        if (status) return status;
+        const ULONG bytes = result.length * (payload[4] ? 2 : 1);
         const ULONG desc[] = {bytes, !!payload[4] | ((ULONG)!!payload[5] << 8)};
         memcpy(out.data, desc, 8);
         *written = bytes;
         break;
+    }
+    case 0x2000015: {
+        if (header[1] != 1 || io.inputs != 2 || io.outputs != 1) return STATUS_INVALID_PARAMETER;
+        const ConsoleBuffer text = io.buffers[1];
+        if (text.size && (!text.data || wani_vm_readable(text.data, text.size))) return STATUS_ACCESS_VIOLATION;
+        wani_console_title_result result;
+        const NTSTATUS status = (NTSTATUS)wani_console_title(WANI_CONSOLE_TITLE_SET |
+            (payload[0] ? 0 : WANI_CONSOLE_TITLE_ANSI), text.data, text.size, &result);
+        if (!status) memcpy(out.data, payload, 1);
+        return status;
     }
     default: return STATUS_NOT_SUPPORTED;
     }
@@ -101,6 +185,34 @@ static NTSTATUS console_message(const DeviceControl* r, ULONG_PTR* written)
 
 NTSTATUS wani_console_control(const DeviceControl* r, void* out, ULONG size, ULONG_PTR* written)
 {
+    if (!wani_console_access()) return STATUS_INVALID_HANDLE;
+    if (r->code == IOCTL_CONDRV_GET_TITLE) {
+        if (r->input_bytes != sizeof(BOOL) || size < sizeof(struct condrv_title_params) ||
+            size > WANI_CONSOLE_TITLE_MAX_BYTES) return STATUS_INVALID_PARAMETER;
+        BOOL current;
+        memcpy(&current, r->input, sizeof(current));
+        const ULONG capacity = (size - sizeof(struct condrv_title_params)) & ~1u;
+        WCHAR* text = RtlAllocateHeap(GetProcessHeap(), 0, capacity + sizeof(WCHAR));
+        if (!text) return STATUS_NO_MEMORY;
+        wani_console_title_result result;
+        const NTSTATUS status = (NTSTATUS)wani_console_title(current ? WANI_CONSOLE_TITLE_CURRENT : WANI_CONSOLE_TITLE_ORIGINAL,
+            text, capacity + sizeof(WCHAR), &result);
+        if (!status) {
+            struct condrv_title_params* reply = out;
+            const ULONG copied = min(result.length * sizeof(WCHAR), capacity);
+            memset(out, 0, sizeof(*reply) + copied);
+            reply->title_len = result.length;
+            if (copied) memcpy(reply->buffer, text, copied);
+            *written = sizeof(*reply) + copied;
+        }
+        RtlFreeHeap(GetProcessHeap(), 0, text);
+        return status;
+    }
+    if (r->code == IOCTL_CONDRV_SET_TITLE) {
+        if (size || (r->input_bytes & 1)) return STATUS_INVALID_PARAMETER;
+        wani_console_title_result result;
+        return (NTSTATUS)wani_console_title(WANI_CONSOLE_TITLE_SET, r->input, r->input_bytes, &result);
+    }
     if (r->code == 0x500023) {
         if (r->input_bytes) return STATUS_INVALID_PARAMETER;
         if (size < sizeof(ULONG_PTR)) return STATUS_BUFFER_TOO_SMALL;

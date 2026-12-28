@@ -80,6 +80,8 @@ BOOL WINAPI CreateProcessInternalW(HANDLE token, const WCHAR* application, WCHAR
     if (wide_environment != environment) RtlFreeHeap(GetProcessHeap(), 0, wide_environment);
     if (status) return set_ntstatus(status);
     parameters->dwFlags = startup->dwFlags;
+    parameters->ConsoleHandle = flags & (DETACHED_PROCESS | CREATE_NO_WINDOW) ? NULL :
+        NtCurrentTeb()->Peb->ProcessParameters->ConsoleHandle;
     if (startup->dwFlags & STARTF_USESTDHANDLES) {
         parameters->hStdInput = startup->hStdInput;
         parameters->hStdOutput = startup->hStdOutput;
@@ -235,6 +237,8 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK
     PS_CREATE_INFO* information, PS_ATTRIBUTE_LIST* attributes)
 {
     if (!process || !thread || !parameters || !information) return STATUS_ACCESS_VIOLATION;
+    if (parameters->ConsoleHandle == (HANDLE)(LONG_PTR)-1 &&
+        NtCurrentTeb()->Peb->ProcessParameters->ConsoleHandle) return STATUS_NOT_SUPPORTED;
     if (information->Size != sizeof(*information) || information->State != PsCreateInitialState)
         return STATUS_INVALID_PARAMETER;
     if (!valid_attributes(process_attributes) || !valid_attributes(thread_attributes)) return STATUS_INVALID_PARAMETER;
@@ -326,7 +330,11 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE* process, HANDLE* thread, ACCESS_MASK
     if (bytes > WANI_MAX_TRANSFER_BYTES) return STATUS_NAME_TOO_LONG;
     unsigned char* request = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
     if (!request) return STATUS_NO_MEMORY;
-    const wani_process_start header = {sizeof(header), !!(thread_flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED),
+    const BOOL detached = !parameters->ConsoleHandle || parameters->ConsoleHandle == (HANDLE)(LONG_PTR)-1 ||
+        parameters->ConsoleHandle == (HANDLE)(LONG_PTR)-2 ||
+        parameters->ConsoleHandle == (HANDLE)(LONG_PTR)-4;
+    const wani_process_start header = {sizeof(header), !!(thread_flags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) |
+        (detached ? WANI_PROCESS_DETACHED : 0),
         image.Length, parameters->CommandLine.Length, parameters->CurrentDirectory.DosPath.Length,
         environment_bytes, inherited_bytes};
     memcpy(request, &header, sizeof(header));

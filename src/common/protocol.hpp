@@ -10,7 +10,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 24;
+constexpr std::uint32_t transport_version = 25;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -20,7 +20,8 @@ enum class Operation : std::uint32_t {
     clock_zone, clock_calendar, clock_zone_lookup, random_bytes, terminal_query, text_code_page, file_section, file_copy_range,
     translation_compile, translation_read, text_service, terminal_set_attributes,
     process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service,
-    terminal_set_mode, registry_service, async_read, async_write, async_collect, async_cancel
+    terminal_set_mode, registry_service, async_read, async_write, async_collect, async_cancel,
+    console_title_read, console_title_set
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
@@ -33,6 +34,7 @@ static_assert(sizeof(wani_time_zone) == 436 && offsetof(wani_time_zone, key_name
     offsetof(wani_time_zone, dynamic_daylight_disabled) == 428 && offsetof(wani_time_zone, active_rule) == 432);
 static_assert(sizeof(wani_file_range) == 16 && offsetof(wani_file_range, length) == 8);
 static_assert(sizeof(wani_terminal_extent) == 4);
+static_assert(sizeof(wani_console_title_result) == 8);
 static_assert(sizeof(wani_terminal_screen) == 24);
 static_assert(sizeof(wani_file_info) == 56);
 static_assert(sizeof(wani_directory_entry) == 112 && offsetof(wani_directory_entry, short_name) == 84);
@@ -134,10 +136,11 @@ struct Startup {
     std::uint32_t process_id = 0;
     std::uint64_t console_events[2]{};
     std::uint64_t async_event = 0;
+    std::uint32_t console_access = 0;
 };
 inline bool request_has_payload(Operation operation)
 {
-    return operation == Operation::async_write || operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
+    return operation == Operation::console_title_set || operation == Operation::async_write || operation == Operation::translation_compile || operation == Operation::open || operation == Operation::path_info || operation == Operation::directory_query ||
         operation == Operation::write || operation == Operation::terminal_write ||
         operation == Operation::file_set_basic || operation == Operation::file_lock ||
         operation == Operation::file_zero_range || operation == Operation::file_allocated_ranges ||
@@ -182,7 +185,7 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && sizeof(Startup) == 96 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Response) == 24 && sizeof(Startup) == 104 && offsetof(Startup, sdk_abi) == 40);
 static_assert(std::is_trivially_copyable_v<Request>);
 
 inline bool valid_range(std::uint64_t size, std::uint32_t offset, std::uint32_t length)
@@ -428,6 +431,13 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
+    case Operation::console_title_read:
+    case Operation::console_title_set:
+        return request.handle == 0 && request.offset == 0 &&
+            !(request.flags & ~(WANI_CONSOLE_TITLE_ANSI | 1u)) &&
+            (request.operation != Operation::console_title_set || !(request.flags & 1u)) &&
+            request.length <= WANI_CONSOLE_TITLE_MAX_BYTES &&
+            ((request.flags & WANI_CONSOLE_TITLE_ANSI) || !(request.length & 1));
     case Operation::terminal_query:
         return request.offset == 0 && request.length == 0 && terminal_query_size(request.handle, request.flags) != 0;
     case Operation::terminal_set_attributes:

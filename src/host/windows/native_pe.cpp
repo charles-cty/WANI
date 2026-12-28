@@ -97,6 +97,7 @@ std::string canonical(std::string name)
 
 struct Module {
     std::wstring path;
+    std::wstring source;
     std::string name;
     unsigned char* base = nullptr;
     DWORD size = 0, entry = 0;
@@ -288,12 +289,14 @@ void imports(Module& module, DWORD lookup, DWORD destination, Module& dependency
         }
         const auto address = resolve(dependency, symbol);
         if (!address) fail("Missing PE export " + dependency.name + "!" +
-            (text.empty() ? "#" + std::to_string(reinterpret_cast<std::uintptr_t>(symbol)) : text));
+            (text.empty() ? "#" + std::to_string(reinterpret_cast<std::uintptr_t>(symbol)) : text) +
+            " imported by " + module.name + " (selected " + narrow(dependency.source) + ")");
         *output = address;
     }
 }
 
-Module* map_image(const std::wstring& path, const unsigned char* data, std::size_t bytes, bool main)
+Module* map_image(const std::wstring& path, const unsigned char* data, std::size_t bytes, bool main,
+    const std::wstring& source = {})
 {
     check(bytes >= sizeof(IMAGE_DOS_HEADER), "Truncated DOS header");
     IMAGE_DOS_HEADER dos;
@@ -331,6 +334,7 @@ Module* map_image(const std::wstring& path, const unsigned char* data, std::size
     auto storage = std::make_unique<Module>();
     auto& module = *storage;
     module.path = path;
+    module.source = source.empty() ? path : source;
     module.name = module_name(path);
     module.dll = (nt.FileHeader.Characteristics & IMAGE_FILE_DLL) != 0;
     check(main != module.dll, "Expected an EXE for the main image and a DLL for a dependency");
@@ -469,7 +473,7 @@ Module* load(const std::wstring& requested, bool main)
         const DWORD attributes = GetFileAttributesW(packaged.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
             auto bytes = read_runtime(packaged);
-            return map_image(L"C:\\Windows\\System32\\" + wide(name), bytes.data(), bytes.size(), false);
+            return map_image(L"C:\\Windows\\System32\\" + wide(name), bytes.data(), bytes.size(), false, packaged.wstring());
         }
     }
     const bool path = requested.find_first_of(L"/\\:") != requested.npos;

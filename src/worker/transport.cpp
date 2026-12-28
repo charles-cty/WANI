@@ -69,6 +69,12 @@ bool exchange(wani::Request request, wani::Response& response)
         if (response.status && response.value) return false;
         if (request.offset && response.value > request.offset) return false;
         if (response.payload_bytes != (request.offset ? response.value : 0)) return false;
+    } else if (request.operation == wani::Operation::console_title_set) {
+        if (response.value || response.payload_bytes) return false;
+    } else if (request.operation == wani::Operation::console_title_read) {
+        if (response.payload_bytes > request.length || (response.status && (response.value || response.payload_bytes)) ||
+            response.value > WANI_CONSOLE_TITLE_MAX_BYTES ||
+            (!(request.flags & WANI_CONSOLE_TITLE_ANSI) && (response.payload_bytes & 1))) return false;
     } else if (request.operation == wani::Operation::terminal_query) {
         const auto size = wani::terminal_query_size(request.handle, request.flags);
         if (response.payload_bytes != (response.status || size == sizeof(std::uint32_t) ? 0 : size)) return false;

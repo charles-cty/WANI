@@ -15,3 +15,6 @@
 @ stdcall wani_native_GetFileSizeEx(ptr ptr) guest_GetFileSizeEx
 @ stdcall wani_native_GetLastError() guest_GetLastError
 @ stdcall wani_native_GetDriveTypeW(ptr) guest_GetDriveTypeW
+@ stdcall wani_native_GetConsoleTitle(ptr long long) wani_get_console_title
+@ stdcall wani_native_SetConsoleTitle(ptr long) wani_set_console_title
+@ stdcall wani_native_computer_name(long ptr ptr)

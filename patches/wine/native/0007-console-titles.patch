@@ -1,0 +1,78 @@
+Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapter
+
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -942,2 +942,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_GetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, size, 0x102 );
++#else
+     WCHAR *ptr = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) );
+@@ -953,2 +959,3 @@
+     return ret;
++#endif
+ }
+@@ -961,3 +968,10 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_GetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, size, 2 );
++#else
+     return get_console_title( title, size, FALSE );
++#endif
+ }
+@@ -1087,2 +1101,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_GetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, size, 0x101 );
++#else
+     WCHAR *ptr = HeapAlloc( GetProcessHeap(), 0, sizeof(WCHAR) * size );
+@@ -1098,2 +1118,3 @@
+     return ret;
++#endif
+ }
+@@ -1106,3 +1127,10 @@
+ {
++#ifdef WANI_NATIVE_PE
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_GetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, size, 1 );
++#else
+     return get_console_title( title, size, TRUE );
++#endif
+ }
+@@ -1712,2 +1740,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(const void *, BOOL) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_SetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, TRUE );
++#else
+     LPWSTR titleW;
+@@ -1720,2 +1754,3 @@
+     return ret;
++#endif
+ }
+@@ -1728,2 +1763,8 @@
+ {
++#ifdef WANI_NATIVE_PE
++    BOOL (WINAPI *call)(const void *, BOOL) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++        "wani_native_SetConsoleTitle" );
++    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
++    return call( title, FALSE );
++#else
+     TRACE( "%s\n", debugstr_w( title ));
+@@ -1732,2 +1773,3 @@
+                           (void *)title, lstrlenW(title) * sizeof(WCHAR), NULL, 0, NULL );
++#endif
+ }

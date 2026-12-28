@@ -96,6 +96,7 @@ Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t
       write_budget_(write_budget), max_file_bytes_(write_budget)
 {
     if (!max_handles) throw std::invalid_argument("Handle limit must be positive");
+    if (host::console_attached()) console_access_ = WANI_CONSOLE_READ | WANI_CONSOLE_WRITE;
     for (auto& mount : mounts_) {
         mount.path = guest_path(mount.path);
         mounted_.push_back({std::make_shared<host::File>(host::File::mount_root(mount.source))});
@@ -241,6 +242,7 @@ FileResult Files::inherit_from(const Files& parent, const std::vector<std::uint3
             files_.at(destinations[slot]) = source->second;
     }
     shared_ = parent.shared_;
+    console_access_ = parent.console_access_;
     for (const auto id : handles) files_.insert_or_assign(id, parent.files_.at(id));
     return {};
 }
@@ -383,6 +385,16 @@ FileResult Files::terminal_set_mode(std::uint32_t id, std::uint32_t mode)
         return {WANI_STATUS_INVALID_HANDLE};
     return host::set_terminal_mode(stream, mode);
 }
+FileResult Files::console_title(std::uint32_t mode, void* buffer, std::uint32_t bytes, std::uint32_t& transferred)
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    std::lock_guard<std::recursive_mutex> console_lock(shared_->mutex);
+    transferred = 0;
+    const auto access = (mode & ~WANI_CONSOLE_TITLE_ANSI) == WANI_CONSOLE_TITLE_SET ? WANI_CONSOLE_WRITE : WANI_CONSOLE_READ;
+    if (!(console_access_ & access)) return {WANI_STATUS_INVALID_HANDLE};
+    return host::console_title(mode, buffer, bytes, transferred);
+}
+
 FileResult Files::query(std::uint32_t id, std::uint32_t domain, std::uint32_t kind, void* buffer)
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);

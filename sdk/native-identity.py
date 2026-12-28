@@ -7,7 +7,7 @@ from pathlib import Path
 
 def identity(root):
     paths = set()
-    for pattern in ("guest/*", "src/common/*", "src/worker/services.inc", "sdk/*.py", "sdk/*.txt", "sdk/*.def", "sdk/*.spec",
+    for pattern in ("guest/*", "src/common/*", "src/worker/services.inc", "sdk/*.py", "sdk/*.txt", "sdk/*.def", "sdk/*.spec", "sdk/*.json",
                     "sdk/pe/discover.py", "sdk/pe/policy.json", "sdk/pe/*.h", "sdk/pe/*.inc", "patches/wine/**/*.patch", "scripts/build-native-sdk*",
                     "scripts/prepare-wine.*"):
         paths.update(path for path in root.glob(pattern) if path.is_file())

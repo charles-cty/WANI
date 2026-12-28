@@ -97,6 +97,11 @@ writes and reports EOF on reads. Console input and output aliases duplicate
 a live console stream. Local control handles share an object across duplicate
 handles. Child startup carries the local identity, type and access mask.
 The broker does not interpret these identities as file grants.
+The process console association is independent of its three standard handles.
+Startup installs a local console device handle only when the broker grants an
+attached console. Title operations use that association and the broker's
+Windows title APIs. Redirecting or disabling standard streams keeps the
+association; detached children have no console title access.
 
 A virtual volume represents one exposed drive letter. Its GUID and device
 number are deterministic functions of that letter. Use the mount manager

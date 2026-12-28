@@ -38,7 +38,7 @@ const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint3
 {
     const auto kind = static_cast<std::uint32_t>(arguments[0]);
     if (kind != WANI_STARTUP_ARGUMENTS && kind != WANI_STARTUP_ENVIRONMENT && kind != WANI_STARTUP_NAMESPACE &&
-        kind != WANI_STARTUP_IO && kind != WANI_STARTUP_HANDLES)
+        kind != WANI_STARTUP_IO && kind != WANI_STARTUP_HANDLES && kind != WANI_STARTUP_CONSOLE)
         return complete(status, WANI_STATUS_INVALID_PARAMETER);
     const auto buffer = arguments[1];
     const auto capacity = static_cast<std::uint32_t>(arguments[2]);
@@ -46,14 +46,16 @@ const char* startup_read(GuestVm& vm, const std::uint64_t* arguments, std::uint3
     const bool argv = kind == WANI_STARTUP_ARGUMENTS;
     const wani_startup_block info{argv ? session.startup.argument_count : 0, argv ? session.startup.argument_bytes :
         kind == WANI_STARTUP_NAMESPACE ? session.startup.namespace_bytes : kind == WANI_STARTUP_IO ? sizeof(session.startup.standard) :
-        kind == WANI_STARTUP_HANDLES ? session.startup.inherited_bytes : session.startup.environment_bytes};
+        kind == WANI_STARTUP_HANDLES ? session.startup.inherited_bytes :
+        kind == WANI_STARTUP_CONSOLE ? sizeof(session.startup.console_access) : session.startup.environment_bytes};
     if (!vm.can_access(result, sizeof(info), true) ||
         (capacity && !vm.can_access(buffer, capacity, true))) return invalid_memory;
     if (capacity) {
         if (capacity < info.bytes) return complete(status, WANI_STATUS_BUFFER_TOO_SMALL);
         const char* source = argv ? session.argument_data : kind == WANI_STARTUP_NAMESPACE ? session.namespace_data :
             kind == WANI_STARTUP_IO ? reinterpret_cast<const char*>(&session.startup.standard) :
-            kind == WANI_STARTUP_HANDLES ? session.inherited_data : session.environment_data;
+            kind == WANI_STARTUP_HANDLES ? session.inherited_data :
+            kind == WANI_STARTUP_CONSOLE ? reinterpret_cast<const char*>(&session.startup.console_access) : session.environment_data;
         if (vm.write(buffer, source, info.bytes) < 0) return invalid_memory;
     }
     if (vm.write(result, &info, sizeof(info)) < 0) return invalid_memory;
@@ -658,6 +660,34 @@ const char* terminal_write(GuestVm& vm, const std::uint64_t* arguments, std::uin
     std::uint32_t status;
     if (const auto error = write_stream(vm, stream, encoding, buffer, length, result, status)) return error;
     return complete(result_status, status);
+}
+
+const char* console_title(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
+{
+    const auto mode = static_cast<std::uint32_t>(arguments[0]);
+    const auto operation = mode & ~WANI_CONSOLE_TITLE_ANSI;
+    const auto buffer = arguments[1];
+    const auto bytes = static_cast<std::uint32_t>(arguments[2]);
+    const auto output = arguments[3];
+    if (operation < WANI_CONSOLE_TITLE_CURRENT || operation > WANI_CONSOLE_TITLE_SET ||
+        bytes > WANI_CONSOLE_TITLE_MAX_BYTES || (!(mode & WANI_CONSOLE_TITLE_ANSI) && (bytes & 1)))
+        return complete(status, WANI_STATUS_INVALID_PARAMETER);
+    const bool setting = operation == WANI_CONSOLE_TITLE_SET;
+    if (!vm.can_access(output, sizeof(wani_console_title_result), true) ||
+        (bytes && !vm.can_access(buffer, bytes, !setting))) return invalid_memory;
+    wani::Request request{};
+    request.operation = setting ? wani::Operation::console_title_set : wani::Operation::console_title_read;
+    request.flags = (mode & WANI_CONSOLE_TITLE_ANSI) | (operation == WANI_CONSOLE_TITLE_ORIGINAL ? 1u : 0u);
+    request.length = bytes;
+    if (setting && bytes && vm.read(buffer, channel.payload, bytes) < 0) return invalid_memory;
+    wani::Response response{};
+    if (!exchange(request, response)) return failed_channel;
+    if (!response.status) {
+        const wani_console_title_result result{response.value, response.payload_bytes};
+        if ((!setting && response.payload_bytes && vm.write(buffer, channel.payload, response.payload_bytes) < 0) ||
+            vm.write(output, &result, sizeof(result)) < 0) return invalid_memory;
+    }
+    return complete(status, response.status);
 }
 
 const char* terminal_query(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
