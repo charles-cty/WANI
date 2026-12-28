@@ -1152,10 +1152,42 @@ const char* process_spawn(GuestVm& vm, const std::uint64_t* arguments, std::uint
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
     if (!response.status) {
-        if (response.payload_bytes != sizeof(wani_process_created)) return failed_channel;
-        if (vm.write(arguments[2], channel.payload, sizeof(wani_process_created)) < 0) return invalid_memory;
+        ChildGrant grant;
+        memcpy(&grant, channel.payload, sizeof(grant));
+        const auto result = host::adopt_wait({WANI_TARGET_CHILD, grant.created.handle}, 0, grant.handle);
+        if (result) return complete(status, result);
+        if (vm.write(arguments[2], &grant.created, sizeof(grant.created)) < 0) return invalid_memory;
     }
     return complete(status, response.status);
+}
+
+const char* objects_wait(GuestVm& vm, const std::uint64_t* args, std::uint32_t& status)
+{
+    const auto count = static_cast<std::uint32_t>(args[1]);
+    if (count > WANI_WAIT_MAX) return complete(status, STATUS_INVALID_PARAMETER);
+    wani_wait_target targets[WANI_WAIT_MAX];
+    if (count && vm.read(args[0], targets, count * sizeof(*targets)) < 0) return invalid_memory;
+    return complete(status, host::objects_wait(nullptr, targets, count, static_cast<std::uint32_t>(args[2]),
+        static_cast<std::int64_t>(args[3]), static_cast<std::uint32_t>(args[4])));
+}
+
+const char* objects_signal_wait(GuestVm& vm, const std::uint64_t* args, std::uint32_t& status)
+{
+    wani_wait_target signal, target;
+    if (vm.read(args[0], &signal, sizeof(signal)) < 0 || vm.read(args[1], &target, sizeof(target)) < 0)
+        return invalid_memory;
+    return complete(status, host::objects_wait(&signal, &target, 1, static_cast<std::uint32_t>(args[2]),
+        static_cast<std::int64_t>(args[3]), static_cast<std::uint32_t>(args[4])));
+}
+
+const char* wait_io(GuestVm&, const std::uint64_t* args, std::uint32_t& status)
+{
+    return complete(status, host::wait_io(static_cast<std::uint32_t>(args[0]), static_cast<std::uint32_t>(args[1])));
+}
+
+const char* wait_alert(GuestVm&, const std::uint64_t* args, std::uint32_t& status)
+{
+    return complete(status, host::wait_alert(static_cast<std::uint32_t>(args[0]), static_cast<std::uint32_t>(args[1])));
 }
 
 const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& status)
@@ -1163,17 +1195,59 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
     const auto bytes = arguments[1];
     if (bytes < sizeof(wani_object_request) || bytes > sizeof(wani_object_request) + WANI_MAX_PATH_BYTES)
         return complete(status, WANI_STATUS_INVALID_PARAMETER);
-    if (vm.read(arguments[0], channel.payload, bytes) < 0) return invalid_memory;
-    std::uint32_t operation;
-    memcpy(&operation, channel.payload, sizeof(operation));
+    wani_object_request header;
+    if (vm.read(arguments[0], &header, sizeof(header)) < 0) return invalid_memory;
+    if (header.name_bytes != bytes - sizeof(header)) return complete(status, STATUS_INVALID_PARAMETER);
+    const auto operation = header.operation;
     const auto size = operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
     if (!vm.can_access(arguments[2], size, true)) return invalid_memory;
+    switch (operation) {
+    case WANI_EVENT_QUERY: case WANI_EVENT_SET: case WANI_EVENT_RESET:
+    case WANI_SEMAPHORE_QUERY: case WANI_SEMAPHORE_RELEASE:
+    case WANI_MUTANT_QUERY: case WANI_MUTANT_RELEASE:
+    case WANI_TIMER_SET: case WANI_TIMER_CANCEL: {
+        wani_object_state state;
+        wani_timer_setting setting{};
+        if (header.name_bytes > sizeof(setting)) return complete(status, STATUS_INVALID_PARAMETER);
+        if (header.name_bytes && vm.read(arguments[0] + sizeof(header), &setting, header.name_bytes) < 0)
+            return invalid_memory;
+        status = host::sync_operation(header, &setting, state);
+        if (!status && vm.write(arguments[2], &state, size) < 0) return invalid_memory;
+        return nullptr;
+    }
+    case wani::publish_mutant: return complete(status, STATUS_INVALID_PARAMETER);
+    }
+    const BrokerCall locked;
+    memcpy(channel.payload, &header, sizeof(header));
+    if (header.name_bytes && vm.read(arguments[0] + sizeof(header), channel.payload + sizeof(header),
+        header.name_bytes) < 0) return invalid_memory;
     wani::Request request{};
     request.operation = wani::Operation::object_service;
     request.length = static_cast<std::uint32_t>(bytes);
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
-    if (!response.status && operation == WANI_SECTION_NAMED) {
+    if (!response.status && grants_wait_handle(operation)) {
+        WaitGrant grant;
+        memcpy(&grant, channel.payload, sizeof(grant));
+        const wani_wait_target target{WANI_TARGET_OBJECT, grant.state.object};
+        auto result = host::adopt_wait(target, grant.kind, grant.handle);
+        const bool own = operation == WANI_MUTANT_CREATE && !grant.state.flags && (header.flags & 4);
+        if (!result && own) {
+            result = host::objects_wait(nullptr, &target, 1, 0, 0, header.thread);
+            if (result) host::close_wait(target);
+        }
+        if (result || own) {
+            const wani_object_request action{result ? WANI_OBJECT_CLOSE : wani::publish_mutant,
+                target.id, header.thread, 0, 0};
+            memcpy(channel.payload, &action, sizeof(action));
+            request.length = sizeof(action);
+            if (!exchange(request, response) || response.status) return failed_channel;
+            if (result) return complete(status, result);
+        }
+        memcpy(channel.payload, &grant.state, sizeof(grant.state));
+    } else if (!response.status && operation == WANI_OBJECT_CLOSE) {
+        host::close_wait({WANI_TARGET_OBJECT, header.object});
+    } else if (!response.status && operation == WANI_SECTION_NAMED) {
         wani::NamedSectionGrant grant;
         memcpy(&grant, channel.payload, sizeof(grant));
         const auto handle = reinterpret_cast<HANDLE>(grant.worker_handle);
@@ -1181,7 +1255,7 @@ const char* object_service(GuestVm& vm, const std::uint64_t* arguments, std::uin
         const auto adopted = vm.adopt_section(handle, grant.bytes, grant.access, state.object, false);
         if (adopted < 0) {
             NtClose(handle);
-            const wani_object_request close{WANI_MUTANT_CLOSE, grant.object, 1, 0, 0};
+            const wani_object_request close{WANI_OBJECT_CLOSE, grant.object, 1, 0, 0};
             memcpy(channel.payload, &close, sizeof(close));
             request.length = sizeof(close);
             if (!exchange(request, response) || response.status) return failed_channel;
@@ -1286,6 +1360,8 @@ const char* process_control(GuestVm& vm, const std::uint64_t* arguments, std::ui
     if constexpr (operation == wani::Operation::process_terminate) request.flags = static_cast<std::uint32_t>(arguments[1]);
     wani::Response response{};
     if (!exchange(request, response)) return failed_channel;
+    if constexpr (operation == wani::Operation::process_close)
+        if (!response.status) host::close_wait({WANI_TARGET_CHILD, request.handle});
     if constexpr (bytes) {
         if (!response.status) {
             if (response.payload_bytes != bytes) return failed_channel;

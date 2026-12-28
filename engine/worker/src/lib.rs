@@ -414,13 +414,14 @@ fn execute(
                 instance.get_typed_func::<(u32, u64), u32>(&mut store, "wani_thread_start")?;
             }
             let tls = threads::TlsLayout::read(&instance, &mut store, address_bits)?;
-            store.data_mut().threads = Some(Arc::new(threads::ThreadGroup::new(
+            return threads::ThreadGroup::run_primary(
+                &mut store,
+                main,
                 pre,
                 space,
                 address_bits,
                 tls,
-                fuel_accounts.clone(),
-            )?));
+            );
         }
         main.call(&mut store, ()).map(|code| code as u32)
     })();
@@ -441,8 +442,6 @@ fn execute(
     }
     if let Some(code) = store.data().thread_exit_code {
         if let Some(group) = store.data().threads.clone() {
-            fuel_accounts.complete(1, store.get_fuel()?);
-            store.set_fuel(0)?;
             store.data_mut().thread_exit_code = Some(group.finish_primary(code));
             store.set_fuel(fuel_accounts.reclaim(1))?;
         }

@@ -116,7 +116,7 @@ NTSTATUS wani_open_named_section(HANDLE* result, ACCESS_MASK access, const OBJEC
     status = wani_create_object(WANI_OBJECT_SECTION, state.count, access, 0, named_section_id, &state.object, NULL, result);
     if (status) {
         wani_section_close(state.object);
-        const wani_object_request close = {WANI_MUTANT_CLOSE, state.count, GetCurrentThreadId(), 0, 0};
+        const wani_object_request close = {WANI_OBJECT_CLOSE, state.count, GetCurrentThreadId(), 0, 0};
         wani_object_service(&close, sizeof(close), &state);
     }
     return !status && create && state.flags ? STATUS_OBJECT_NAME_EXISTS : status;
@@ -353,7 +353,10 @@ void wani_thread_detach(void)
     wani_apc_detach();
     wani_completion_detach();
     wani_factory_detach();
-    wani_abandon_thread_objects(id);
+    /* Complete any partial pipe message owned by this thread. */
+    const wani_object_request request = {WANI_THREAD_DETACH, 0, id, 0, 0};
+    wani_object_state state;
+    if (wani_object_service(&request, sizeof(request), &state)) __builtin_trap();
 }
 
 static NTSTATUS duplicate_thread(GuestObject* object, HANDLE* result, ACCESS_MASK access, ULONG attributes)
@@ -468,7 +471,7 @@ void wani_nt_release_object(GuestObject* object)
         if (object->state) RtlFreeHeap(GetProcessHeap(), 0, object->state);
         status = wani_section_close(object->id);
         if (!status && object->subtype) {
-            const wani_object_request request = {WANI_MUTANT_CLOSE, object->subtype, GetCurrentThreadId(), 0, 0};
+            const wani_object_request request = {WANI_OBJECT_CLOSE, object->subtype, GetCurrentThreadId(), 0, 0};
             wani_object_state state;
             status = wani_object_service(&request, sizeof(request), &state);
         }
@@ -489,7 +492,7 @@ void wani_nt_release_object(GuestObject* object)
     case WANI_OBJECT_SEMAPHORE:
     case WANI_OBJECT_EVENT:
     case WANI_OBJECT_MUTANT: {
-        const wani_object_request request = {WANI_MUTANT_CLOSE, object->id, GetCurrentThreadId(), 0, 0};
+        const wani_object_request request = {WANI_OBJECT_CLOSE, object->id, GetCurrentThreadId(), 0, 0};
         wani_object_state state;
         status = wani_object_service(&request, sizeof(request), &state);
         break;

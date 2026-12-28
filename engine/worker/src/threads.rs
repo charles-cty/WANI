@@ -35,18 +35,16 @@ unsafe extern "C" {
     ) -> i32;
     fn wani_thread_stack_release(vm: *mut c_void, base: usize);
     fn wani_thread_create(
+        id: u32,
         entry: unsafe extern "system" fn(*mut c_void) -> u32,
         context: *mut c_void,
         suspended: bool,
         result: *mut usize,
     ) -> i32;
     fn wani_native_thread_wait(handle: usize, timed: bool, ticks: i64) -> u32;
-    fn wani_native_thread_close(handle: usize);
+    fn wani_native_thread_close(id: u32);
     fn wani_native_thread_resume(handle: usize, previous: *mut u32) -> u32;
     fn wani_native_thread_priority(handle: usize, set: bool, priority: *mut i32) -> u32;
-    fn wani_primary_event(result: *mut usize) -> i32;
-    fn wani_primary_complete(event: usize);
-    fn wani_primary_thread(result: *mut usize) -> i32;
     fn wasmtime_sync_lock_acquire(lock: *mut usize);
     fn wasmtime_sync_lock_release(lock: *mut usize);
 }
@@ -141,6 +139,7 @@ struct ThreadExit {
 type ThreadOutcome = Result<(u32, u64)>;
 
 struct Thread {
+    id: u32,
     handle: usize,
     outcome: Arc<Lock<ThreadExit>>,
     suspended: Lock<bool>,
@@ -181,7 +180,7 @@ impl Thread {
 
 impl Drop for Thread {
     fn drop(&mut self) {
-        unsafe { wani_native_thread_close(self.handle) };
+        unsafe { wani_native_thread_close(self.id) };
     }
 }
 
@@ -208,18 +207,11 @@ pub(crate) struct ThreadGroup {
     tls: Option<TlsLayout>,
     fuel: Arc<Fuel>,
     primary: Arc<Thread>,
-    primary_native: usize,
 }
 
 pub(crate) struct TlsLayout {
     size: usize,
     alignment: usize,
-}
-
-impl Drop for ThreadGroup {
-    fn drop(&mut self) {
-        unsafe { wani_native_thread_close(self.primary_native) };
-    }
 }
 
 impl TlsLayout {
@@ -261,27 +253,51 @@ impl TlsLayout {
     }
 }
 
+// The guest primary must exit before the coordinator joins the other
+// threads. The kernel abandons its owned mutants on that thread exit.
+struct Primary<'a> {
+    store: &'a mut Store<Session>,
+    main: wasmtime::TypedFunc<(), i32>,
+    result: Option<Result<u32>>,
+}
+
+unsafe extern "system" fn primary_entry(context: *mut c_void) -> u32 {
+    let task = unsafe { &mut *context.cast::<Primary<'_>>() };
+    let result = task.main.call(&mut *task.store, ()).map(|code| code as u32);
+    let session = task.store.data();
+    let group = session.threads.as_ref().unwrap();
+    if let Some(code) = session.thread_exit_code {
+        group.fuel.complete(1, task.store.get_fuel().unwrap());
+        group.primary.outcome.lock().code = code;
+    } else if let Ok(code) = &result {
+        group.primary.outcome.lock().code = *code;
+    }
+    task.result = Some(result);
+    0
+}
+
 impl ThreadGroup {
-    pub(crate) fn new(
+    pub(crate) fn run_primary(
+        store: &mut Store<Session>,
+        main: wasmtime::TypedFunc<(), i32>,
         instance: InstancePre<Session>,
         space: AddressSpace,
         address_bits: u32,
         tls: Option<TlsLayout>,
-        fuel: Arc<Fuel>,
-    ) -> Result<Self> {
-        let mut event = 0;
-        let status = unsafe { wani_primary_event(&mut event) };
-        wasmtime::ensure!(
-            status >= 0,
-            "cannot create primary thread completion: {status:#x}"
-        );
-        let mut primary_native = 0;
-        let status = unsafe { wani_primary_thread(&mut primary_native) };
-        if status < 0 {
-            unsafe { wani_native_thread_close(event) };
-            wasmtime::bail!("cannot retain primary thread: {status:#x}");
-        }
-        Ok(Self {
+    ) -> Result<u32> {
+        let mut task = Primary {
+            store,
+            main,
+            result: None,
+        };
+        let mut handle = 0;
+        // Start suspended so the group is ready before the first guest
+        // call. Only the primary accesses task until the native join below.
+        let context = core::ptr::addr_of_mut!(task).cast();
+        let status = unsafe { wani_thread_create(1, primary_entry, context, true, &mut handle) };
+        wasmtime::ensure!(status >= 0, "cannot create primary thread: {status:#x}");
+        let fuel = task.store.data().fuel.clone().unwrap();
+        let group = Arc::new(Self {
             instance,
             registry: Lock::new(Registry {
                 next_id: 2,
@@ -296,7 +312,8 @@ impl ThreadGroup {
             tls,
             fuel,
             primary: Arc::new(Thread {
-                handle: event,
+                id: 1,
+                handle,
                 outcome: Arc::new(Lock::new(ThreadExit {
                     code: STILL_ACTIVE,
                     error: None,
@@ -305,8 +322,15 @@ impl ThreadGroup {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 control: false,
             }),
-            primary_native,
-        })
+        });
+        task.store.data_mut().threads = Some(group.clone());
+        let mut previous = 0;
+        assert_eq!(
+            unsafe { wani_native_thread_resume(handle, &mut previous) },
+            0
+        );
+        group.primary.await_exit();
+        task.result.unwrap()
     }
 
     fn spawn(
@@ -371,7 +395,7 @@ impl ThreadGroup {
         accounts.reserve(id, fuel);
         let mut handle = 0;
         let status =
-            unsafe { wani_thread_create(thread_entry, context.cast(), suspended, &mut handle) };
+            unsafe { wani_thread_create(id, thread_entry, context.cast(), suspended, &mut handle) };
         if status < 0 {
             accounts.remove(id);
             drop(unsafe { Box::from_raw(context) });
@@ -382,6 +406,7 @@ impl ThreadGroup {
         registry.threads.push(ThreadEntry {
             id,
             thread: Arc::new(Thread {
+                id,
                 handle,
                 outcome,
                 suspended: Lock::new(suspended),
@@ -516,8 +541,6 @@ impl ThreadGroup {
     }
 
     pub(crate) fn finish_primary(&self, code: u32) -> u32 {
-        self.primary.outcome.lock().code = code;
-        unsafe { wani_primary_complete(self.primary.handle) };
         loop {
             let mut registry = self.registry.lock();
             let next = registry
@@ -791,15 +814,7 @@ pub(crate) fn link(
                 let handle = if id == caller.data().thread_id {
                     Some(-2isize as usize)
                 } else {
-                    if id == 1 {
-                        caller
-                            .data()
-                            .threads
-                            .as_ref()
-                            .map(|group| group.primary_native)
-                    } else {
-                        thread.as_ref().map(|thread| thread.handle)
-                    }
+                    thread.as_ref().map(|thread| thread.handle)
                 };
                 let status = match handle {
                     Some(handle) => unsafe {

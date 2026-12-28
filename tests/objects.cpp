@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "broker/objects.hpp"
+#include "host/windows/native.hpp"
+#include "host/worker.hpp"
+#include "common/protocol.hpp"
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -24,6 +27,27 @@ static wani::FileResult request(wani::ObjectSession& session, std::uint32_t oper
     return session.request(bytes.data(), static_cast<std::uint32_t>(bytes.size()), state);
 }
 
+// Simulate a worker grant using a duplicate in the test process. No broker
+// thread is available during these waits and signal operations.
+struct Granted {
+    wani_wait_target target;
+    Granted(wani::ObjectSession& session, unsigned id) : target{WANI_TARGET_OBJECT, id}
+    {
+        unsigned kind = 0;
+        auto object = session.wait_object(id, kind);
+        HANDLE handle = nullptr;
+        require(object && DuplicateHandle(GetCurrentProcess(), wani::host::NativeAccess::get(*object),
+            GetCurrentProcess(), &handle, 0, FALSE, DUPLICATE_SAME_ACCESS), "Cannot duplicate wait target");
+        require(!wani::host::adopt_wait(target, kind, reinterpret_cast<uintptr_t>(handle)), "Cannot install grant");
+    }
+    ~Granted() { wani::host::close_wait(target); }
+};
+
+static unsigned local(unsigned op, unsigned id, wani_object_state& state, unsigned flags = 0)
+{
+    return wani::host::sync_operation({op, id, 1, flags, 0}, nullptr, state);
+}
+
 static void event_checks()
 {
     auto group = std::make_shared<wani::ObjectGroup>();
@@ -41,47 +65,41 @@ static void event_checks()
         "Mutant and event name collision was accepted");
     require(!request(child, WANI_EVENT_CREATE, 0, 1, 14, u"automatic", state).status && state.flags,
         "Existing event was not reported");
-    require(!request(owner, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count && !state.flags,
+    Granted a(owner, automatic), b(child, manual);
+    require(!local(WANI_EVENT_QUERY, automatic, state) && !state.count && !state.flags,
         "Opening an event changed its type or state");
-    struct { wani_object_request header; std::uint32_t target; } pair{
-        {WANI_SIGNAL_WAIT, automatic, 1, 0, 4}, UINT32_MAX};
-    require(owner.request(&pair, sizeof(pair), state).status == WANI_STATUS_INVALID_HANDLE,
+    wani_wait_target invalid{WANI_TARGET_OBJECT, UINT32_MAX};
+    require(wani::host::objects_wait(&a.target, &invalid, 1, 0, 0, 1) == WANI_STATUS_INVALID_HANDLE,
         "Signal-and-wait accepted a stale target");
-    require(!request(child, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count,
-        "Failed signal-and-wait set the event");
-    pair.target = automatic;
-    require(!owner.request(&pair, sizeof(pair), state).status &&
-        !request(child, WANI_EVENT_QUERY, automatic, 1, 0, {}, state).status && !state.count,
-        "Signal-and-wait did not consume the auto-reset signal");
-    struct WaitRequest { wani_object_request header; std::array<std::uint32_t, 2> ids; } wait = {
-        {WANI_OBJECT_WAIT, 0, 1, 0, 8}, {automatic, manual}};
+    require(!local(WANI_EVENT_QUERY, automatic, state) && !state.count, "Failed signal-and-wait set the event");
+    require(!wani::host::objects_wait(&a.target, &a.target, 1, 0, 0, 1) &&
+        !local(WANI_EVENT_QUERY, automatic, state) && !state.count, "Did not consume the auto-reset signal");
+    wani_wait_target targets[] = {a.target, b.target};
     std::mt19937 random(0x195e7);
     bool signaled[2] = {false, false};
     for (unsigned iteration = 0; iteration < 2000; ++iteration) {
         const auto operation = random() % 4, selected = random() % 2;
-        const auto id = wait.ids[selected];
+        const auto id = targets[selected].id;
         if (operation < 2) {
-            require(!request(child, operation ? WANI_EVENT_SET : WANI_EVENT_RESET, id, 1, 0, {}, state).status &&
+            require(!local(operation ? WANI_EVENT_SET : WANI_EVENT_RESET, id, state) &&
                 state.count == static_cast<unsigned>(signaled[selected]), "Event transition returned the wrong previous state");
             signaled[selected] = operation != 0;
         } else {
             const bool all = operation == 3;
-            wait.header.flags = all;
             const bool ready = all ? signaled[0] && signaled[1] : signaled[0] || signaled[1];
             const unsigned index = all || signaled[0] ? 0 : 1;
-            const auto status = owner.request(&wait, sizeof(wait), state).status;
-            require(status == (ready ? 0u : 0x102u), "Event wait differs from the state model");
+            const auto status = wani::host::objects_wait(nullptr, targets, 2, all ? WANI_WAIT_ALL : 0, 0, 1);
+            require(status == (ready ? index : 0x102u), "Event wait differs from the state model");
             if (ready) {
-                require(state.count == index && !state.flags, "Event wait returned the wrong index");
                 if (all || !index) signaled[0] = false;
             }
         }
         for (unsigned i = 0; i < 2; ++i)
-            require(!request(owner, WANI_EVENT_QUERY, wait.ids[i], 1, 0, {}, state).status && state.count == static_cast<unsigned>(signaled[i]),
+            require(!local(WANI_EVENT_QUERY, targets[i].id, state) && state.count == static_cast<unsigned>(signaled[i]),
                 "Event wait consumed an unrelated signal");
     }
-    wait.ids[1] = automatic;
-    require(owner.request(&wait, sizeof(wait), state).status == WANI_STATUS_INVALID_PARAMETER,
+    targets[1] = a.target;
+    require(wani::host::objects_wait(nullptr, targets, 2, 0, 0, 1) == WANI_STATUS_INVALID_PARAMETER,
         "Duplicate wait object was accepted");
 }
 
@@ -98,11 +116,12 @@ static void semaphore_checks()
     require(!parent.request(&create, sizeof(create), state).status, "Cannot create semaphore");
     const auto id = state.object;
     require(!child.inherit_from(parent, {id}).status, "Cannot inherit semaphore");
-    require(!request(child, WANI_SEMAPHORE_RELEASE, id, 1, 1, {}, state).status && !state.count,
+    Granted grant(child, id);
+    require(!local(WANI_SEMAPHORE_RELEASE, id, state, 1) && !state.count,
         "Cannot release inherited semaphore");
-    require(!request(parent, WANI_SEMAPHORE_QUERY, id, 1, 0, {}, state).status && state.count == 1,
+    require(!local(WANI_SEMAPHORE_QUERY, id, state) && state.count == 1,
         "Parent missed semaphore release");
-    require(request(parent, WANI_EVENT_SET, id, 1, 0, {}, state).status == 0xc0000024u,
+    require(local(WANI_EVENT_SET, id, state) == 0xc0000024u,
         "Event operation accepted a semaphore");
 }
 
@@ -187,8 +206,9 @@ static void completion_checks()
     require(post(254, 0) == WANI_STATUS_QUOTA_EXCEEDED, "Post took I/O capacity");
     require(!post(254, 0, WANI_POST_COMMIT), "Cannot commit reserved I/O");
     require(post(256, 0) == WANI_STATUS_QUOTA_EXCEEDED, "Post took reserved queue space");
-    require(!request(child, WANI_EVENT_SET, event, 1, 0, {}, state).status, "Cannot signal wait target");
-    require(!request(owner, WANI_EVENT_QUERY, event, 1, 0, {}, state).status && !state.count,
+    Granted grant(child, event);
+    require(!local(WANI_EVENT_SET, event, state), "Cannot signal wait target");
+    require(!local(WANI_EVENT_QUERY, event, state) && !state.count,
         "Wait packet did not consume the event");
     require(!request(owner, WANI_PORT_QUERY, port, 1, 0, {}, state).status && state.count == 256,
         "Missing queued packet");
@@ -208,7 +228,7 @@ static void completion_checks()
     other.join();
     for (unsigned i = 0; i < 256; ++i) require(seen[0][i] + seen[1][i] == 1, "Lost or repeated completion");
     require(!post(0, event), "Cannot reuse dequeued packet");
-    require(!request(owner, WANI_MUTANT_CLOSE, packet, 1, 0, {}, state).status, "Cannot close pending packet");
+    require(!request(owner, WANI_OBJECT_CLOSE, packet, 1, 0, {}, state).status, "Cannot close pending packet");
     for (unsigned i = 0; i < 256; ++i) require(!post(i, 0), "Packet close leaked queue capacity");
 }
 
@@ -306,39 +326,46 @@ try {
     pipe_checks();
     auto group = std::make_shared<wani::ObjectGroup>();
     auto parent = std::make_unique<wani::ObjectSession>(group, 13, 1);
+    parent->bind_worker(GetCurrentProcessId());
     wani::ObjectSession child(group, 37, 2), isolated(std::make_shared<wani::ObjectGroup>(), 81, 2);
     wani_object_state state{};
     require(!request(*parent, WANI_MUTANT_CREATE, 0, 1, 6, u"Shared", state).status, "Cannot create owned named mutant");
     const auto id = state.object;
+    Granted mutant(*parent, id);
+    require(!wani::host::objects_wait(nullptr, &mutant.target, 1, 0, 0, 1), "Cannot take initial ownership");
+    require(!request(*parent, wani::publish_mutant, id, 1, 0, {}, state).status, "Cannot publish mutex");
     require(!request(child, WANI_MUTANT_OPEN, 0, 1, 1, u"SHARED", state).status && state.object == id,
         "Family session cannot open the named object");
     require(request(isolated, WANI_MUTANT_OPEN, 0, 1, 1, u"Shared", state).status == 0xc0000034u,
         "Name escaped its process family");
-    require(request(child, WANI_MUTANT_ACQUIRE, id, 1, 0, {}, state).status == 0x102,
-        "Equal thread IDs in different sessions shared ownership");
-    require(request(child, WANI_MUTANT_RELEASE, id, 1, 0, {}, state).status == 0xc0000046u,
-        "Other process released the owned mutant");
+    std::thread contender([&] {
+        wani_object_state info{};
+        require(wani::host::objects_wait(nullptr, &mutant.target, 1, 0, 0, 1) == WAIT_TIMEOUT,
+            "Concurrent thread shared ownership");
+        require(local(WANI_MUTANT_RELEASE, id, info) == 0xc0000046u, "Non-owner released mutex");
+    });
+    contender.join();
     require(request(*parent, WANI_MUTANT_CREATE, 0, 1, 0, u"Second", state).status == WANI_STATUS_QUOTA_EXCEEDED,
         "Mutant quota was bypassed");
-    require(!request(*parent, WANI_MUTANT_CLOSE, id, 1, 0, {}, state).status, "Cannot close the owned handle");
+    require(!request(*parent, WANI_OBJECT_CLOSE, id, 1, 0, {}, state).status, "Cannot close the owned handle");
     require(request(*parent, WANI_MUTANT_CREATE, 0, 1, 0, u"ClosedOwner", state).status == WANI_STATUS_QUOTA_EXCEEDED,
         "Closing an owned handle bypassed the live object quota");
-    require(request(child, WANI_MUTANT_ACQUIRE, id, 1, 0, {}, state).status == 0x102,
-        "Closing a handle released ownership before thread exit");
+    require(!local(WANI_MUTANT_QUERY, id, state) && state.flags && !state.count,
+        "Closing a handle released ownership");
+    require(!local(WANI_MUTANT_RELEASE, id, state), "Cannot release initial ownership");
     parent.reset();
-    require(!request(child, WANI_MUTANT_ACQUIRE, id, 1, 0, {}, state).status && state.flags == 1,
-        "Process exit did not abandon ownership");
-    require(!request(child, WANI_MUTANT_ACQUIRE, id, 1, 0, {}, state).status && !state.flags,
-        "Recursive acquire repeated abandonment");
-    require(!request(child, WANI_MUTANT_QUERY, id, 1, 0, {}, state).status &&
-        state.count == UINT32_MAX && state.flags == 1, "Recursive count differs");
-    require(!request(child, WANI_MUTANT_ABANDON, 0, 1, 0, {}, state).status,
-        "Thread abandonment failed");
-    require(!request(child, WANI_MUTANT_ACQUIRE, id, 9, 0, {}, state).status && state.flags,
-        "New thread did not receive abandonment");
-    require(!request(child, WANI_MUTANT_RELEASE, id, 9, 0, {}, state).status && state.count == 0,
+    std::thread owner([&] {
+        require(!wani::host::objects_wait(nullptr, &mutant.target, 1, 0, 0, 1), "Cannot acquire mutex");
+    });
+    owner.join();
+    require(wani::host::objects_wait(nullptr, &mutant.target, 1, 0, 0, 1) == WAIT_ABANDONED_0,
+        "Thread exit did not abandon ownership");
+    require(!wani::host::objects_wait(nullptr, &mutant.target, 1, 0, 0, 1), "Recursive acquire repeated abandonment");
+    require(!local(WANI_MUTANT_QUERY, id, state) && state.count == UINT32_MAX && state.flags,
+        "Recursive count differs");
+    require(!local(WANI_MUTANT_RELEASE, id, state) && !local(WANI_MUTANT_RELEASE, id, state) && !state.count,
         "Release returned the wrong previous count");
-    require(!request(child, WANI_MUTANT_CLOSE, id, 9, 0, {}, state).status, "Cannot close final grant");
+    require(!request(child, WANI_OBJECT_CLOSE, id, 9, 0, {}, state).status, "Cannot close final grant");
     require(request(child, WANI_MUTANT_OPEN, 0, 1, 0, u"Shared", state).status == 0xc0000034u,
         "Final unowned close retained the named object");
     const wani_object_request truncated{WANI_MUTANT_CREATE, 0, 1, 0, 2};

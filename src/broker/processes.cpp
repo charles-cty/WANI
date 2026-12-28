@@ -103,6 +103,8 @@ FileResult Processes::reserve(std::uint32_t parent_id, std::uint64_t fuel, std::
     fuel = (std::min)(fuel, (std::max)(UINT64_C(1), parent.fuel_available / 2));
     if (memory < 2 * 1024 * 1024 || handles < 2) return {WANI_STATUS_QUOTA_EXCEEDED};
     auto process = std::make_shared<GuestProcess>();
+    if (const auto error = host::create_wait_object(WANI_EVENT_CREATE, 8, 0, 0, process->completion))
+        return {error};
     process->id = next_id_++;
     process->parent = parent_id;
     process->resources = {memory, handles, parent.write_available / 2, fuel};
@@ -213,6 +215,7 @@ void Processes::complete(const std::shared_ptr<GuestProcess>& process, std::uint
     ++completions_;
     process->worker.reset();
     process->phase = ProcessPhase::complete;
+    if (process->parent) host::signal_event(process->completion);
     if (process->parent) {
         free_memory_ += process->resources.memory;
         free_handles_ += process->resources.handles;

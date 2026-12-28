@@ -686,6 +686,46 @@ static int signal_wait(void)
     return 0;
 }
 
+typedef struct {
+    HANDLE registered, target;
+    ULONG apcs;
+} BlockingWait;
+
+static void CALLBACK nested_wait(ULONG_PTR argument)
+{
+    ULONG* calls = (ULONG*)argument;
+    if (SleepEx(0, TRUE) == 0) ++*calls;
+}
+
+static DWORD WINAPI wait_until_signaled(void* argument)
+{
+    BlockingWait* test = argument;
+    if (SignalObjectAndWait(test->registered, test->target, 5000, TRUE) != WAIT_IO_COMPLETION ||
+        test->apcs != 1) return 1;
+    if (SleepEx(0, TRUE) != 0) return 2;
+    return SignalObjectAndWait(test->registered, test->target, 5000, FALSE);
+}
+
+static int blocking_wait(void)
+{
+    const WCHAR name[] = L"wani-pinned-wait";
+    BlockingWait test = {CreateEventW(NULL, FALSE, FALSE, NULL), CreateEventW(NULL, FALSE, FALSE, name), 0};
+    CHECK(test.registered && test.target);
+    HANDLE thread = CreateThread(NULL, 0, wait_until_signaled, &test, 0, NULL);
+    CHECK(thread && WaitForSingleObject(test.registered, 3000) == WAIT_OBJECT_0);
+    CHECK(QueueUserAPC(nested_wait, thread, (ULONG_PTR)&test.apcs));
+    CHECK(WaitForSingleObject(test.registered, 3000) == WAIT_OBJECT_0);
+    /* The registered wait keeps the named object live after its last close. */
+    CHECK(CloseHandle(test.target));
+    HANDLE reopened = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, name);
+    CHECK(reopened && SetEvent(reopened));
+    DWORD result;
+    CHECK(WaitForSingleObject(thread, 3000) == WAIT_OBJECT_0 && GetExitCodeThread(thread, &result) && !result);
+    CHECK(WaitForSingleObject(reopened, 0) == WAIT_TIMEOUT);
+    CHECK(CloseHandle(thread) && CloseHandle(reopened) && CloseHandle(test.registered));
+    return 0;
+}
+
 static int mixed_wait(void)
 {
     HANDLE pair[] = {CreateThread(NULL, 0, empty_thread, NULL, CREATE_SUSPENDED, NULL),
@@ -989,6 +1029,7 @@ int main(void)
     if (!status) status = lock_tests();
     if (!status) status = signal_wait();
     if (!status) status = mixed_wait();
+    if (!status) status = blocking_wait();
     if (!status) status = pe_apc();
     if (!status) status = pool_objects();
     if (!status) status = async_pipe();

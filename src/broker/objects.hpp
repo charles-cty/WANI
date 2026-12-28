@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include <deque>
+#include <condition_variable>
 
 namespace wani {
 class ObjectSession;
@@ -28,14 +29,10 @@ class ObjectGroup {
         std::shared_ptr<Object> target;
         std::weak_ptr<Object> port;
         wani_completion completion{};
-        std::uint64_t deadline = 0, period = 0;
-        bool armed = false;
-        std::uint32_t count = 0, maximum = 0;
+        host::Object native;
+        std::uint32_t creator = 0;
         std::uint32_t id;
         std::u16string name;
-        std::uint32_t process = 0, thread = 0, recursion = 0;
-        bool abandoned = false;
-        bool manual = false, signaled = false;
     };
     struct Port;
     struct Message {
@@ -74,6 +71,7 @@ class ObjectGroup {
         bool server, message_mode, nonblocking;
     };
     std::mutex mutex_;
+    std::condition_variable published_;
     std::uint64_t next_luid_ = UINT64_C(0x100000000);
     std::uint32_t next_id_ = 1;
     std::vector<std::shared_ptr<Object>> objects_;
@@ -86,6 +84,8 @@ public:
         : group_(std::move(group)), process_(process), limit_(limit) {}
     ~ObjectSession();
     FileResult request(const void* data, std::uint32_t bytes, wani_object_state& output, wani_completion* completion = nullptr);
+    const host::Object* wait_object(std::uint32_t id, std::uint32_t& kind) const;
+    bool first_reference(std::uint32_t id) const { return grants_.at(id).references == 1; }
     FileResult named_section(const void* data, std::uint32_t bytes, std::uint32_t budget,
         wani_object_state& output, std::shared_ptr<host::Object>& backing);
     FileResult inherit_from(const ObjectSession& parent, const std::vector<std::uint32_t>& ids);
@@ -93,19 +93,24 @@ public:
     FileResult pipe_request(const void* data, std::uint32_t bytes, void* output, std::uint32_t capacity,
         wani_pipe_result& result);
     std::size_t size() const { return grants_.size() + pipe_grants_.size() + ports_.size(); }
+    void bind_worker(std::uint32_t id) { worker_id_ = id; }
     void handle_limit(std::uint32_t limit) { limit_ = limit; }
 private:
     FileResult port_request(const void*, std::uint32_t, void*, std::uint32_t, wani_pipe_result&);
     std::unordered_map<std::uint32_t, std::shared_ptr<ObjectGroup::Port>> ports_;
-    struct Grant { std::shared_ptr<ObjectGroup::Object> object; unsigned references; };
-    void abandon(std::uint32_t thread);
+    struct Grant {
+        std::shared_ptr<ObjectGroup::Object> object;
+        unsigned references;
+        bool inherited = false;
+    };
+
     void collect();
-    void dispatch();
+    void dispatch(ObjectGroup::Object& port);
     FileResult completion_request(wani_object_request request, const unsigned char* payload,
         wani_object_state& output, wani_completion* completion);
     void finish_pipe_writes(std::uint32_t thread = 0, std::uint32_t object = 0);
     std::shared_ptr<ObjectGroup> group_;
-    std::uint32_t process_, limit_;
+    std::uint32_t process_, limit_, worker_id_ = 0;
     std::unordered_map<std::uint32_t, Grant> grants_;
     struct PipeGrant { std::shared_ptr<ObjectGroup::PipeEndpoint> endpoint; bool open = true; };
     std::unordered_map<std::uint32_t, PipeGrant> pipe_grants_;

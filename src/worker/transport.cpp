@@ -51,7 +51,7 @@ bool exchange(wani::Request request, wani::Response& response)
         } else if (response.value || response.payload_bytes) return false;
     } else if (request.operation == wani::Operation::process_spawn ||
         request.operation == wani::Operation::process_query || request.operation == wani::Operation::process_resume) {
-        const auto bytes = request.operation == wani::Operation::process_spawn ? sizeof(wani_process_created) :
+        const auto bytes = request.operation == wani::Operation::process_spawn ? sizeof(wani::ChildGrant) :
             request.operation == wani::Operation::process_query ? sizeof(wani_process_state) : sizeof(std::uint32_t);
         if (response.value || response.payload_bytes != (response.status ? 0 : bytes)) return false;
     } else if (request.operation == wani::Operation::file_section) {
@@ -85,6 +85,7 @@ bool exchange(wani::Request request, wani::Response& response)
         std::uint32_t operation;
         memcpy(&operation, channel.payload, sizeof(operation));
         const auto bytes = operation == WANI_SECTION_NAMED ? sizeof(wani::NamedSectionGrant) :
+            wani::grants_wait_handle(operation) ? sizeof(wani::WaitGrant) :
             operation == WANI_PORT_REMOVE ? sizeof(wani_completion) : sizeof(wani_object_state);
         if (response.payload_bytes != (response.status ? 0u : bytes)) return false;
     } else if (request.operation == wani::Operation::path_info || request.operation == wani::Operation::io_query) {

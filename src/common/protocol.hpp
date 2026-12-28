@@ -10,7 +10,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 22;
+constexpr std::uint32_t transport_version = 23;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -53,6 +53,25 @@ static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_u
 // Fixed-width, little-endian records. Requests carry only guest object IDs.
 // A file_section response transfers a handle already installed in the worker.
 constexpr std::uint32_t file_section_write = 1;
+// Only the worker acknowledges initial ownership before name publication.
+constexpr std::uint32_t publish_mutant = 13;
+struct WaitGrant {
+    wani_object_state state;
+    std::uint64_t handle;
+    std::uint32_t kind, reserved;
+};
+struct ChildGrant {
+    wani_process_created created;
+    std::uint32_t reserved;
+    std::uint64_t handle;
+};
+static_assert(sizeof(WaitGrant) == 32 && sizeof(ChildGrant) == 24 && sizeof(wani_wait_target) == 8);
+constexpr bool grants_wait_handle(std::uint32_t op)
+{
+    return op == WANI_EVENT_CREATE || op == WANI_EVENT_OPEN || op == WANI_SEMAPHORE_CREATE ||
+        op == WANI_SEMAPHORE_OPEN || op == WANI_MUTANT_CREATE || op == WANI_MUTANT_OPEN ||
+        op == WANI_TIMER_CREATE || op == WANI_OBJECT_IMPORT;
+}
 struct NamedSectionGrant {
     std::uint64_t worker_handle;
     std::uint32_t bytes, object, existed, access;

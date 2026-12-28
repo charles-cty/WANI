@@ -43,7 +43,9 @@ For a full build, supply `-NativeSdkDirectory C:\Temp\wani-sdk` to
 The `execution_targets` test compares the same `uppercase.c` source on
 Windows, Native WANI and both Wasm widths. It checks binary output, read-only
 mounts, handle limits and the exact prefix written at a 1 MiB quota.
-The SDK tests also check TLS, suspended threads, APCs, events and IOCP.
+The SDK tests also check TLS, suspended threads, events and IOCP. They
+wait on a primary thread handle and an event in one call, then use an APC
+to interrupt `SignalObjectAndWait`. See the [object wait contract](runtime-design.md#object-waits).
 
 ## Run
 

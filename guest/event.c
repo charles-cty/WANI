@@ -87,7 +87,6 @@ NTSTATUS WINAPI NtSetEvent(HANDLE handle, LONG* previous)
 {
     wani_object_state state;
     const NTSTATUS status = event_operation(handle, WANI_EVENT_SET, EVENT_MODIFY_STATE, &state);
-    if (!status) wani_notify_waiters();
     if (!status && previous) *previous = state.count;
     return status;
 }
@@ -117,69 +116,6 @@ NTSTATUS WINAPI NtQueryEvent(HANDLE handle, EVENT_INFORMATION_CLASS kind, void* 
     return status;
 }
 
-NTSTATUS WINAPI NtWaitForMultipleObjects(ULONG count, const HANDLE* handles, WAIT_TYPE type,
-    BOOLEAN alertable, const LARGE_INTEGER* timeout)
-{
-    if (!count || count > MAXIMUM_WAIT_OBJECTS || (type != WaitAll && type != WaitAny)) return STATUS_INVALID_PARAMETER;
-    if (!handles) return STATUS_ACCESS_VIOLATION;
-    struct { wani_object_request header; uint32_t ids[MAXIMUM_WAIT_OBJECTS]; } request = {
-        .header = {WANI_OBJECT_WAIT, 0, GetCurrentThreadId(), type == WaitAll, 0}};
-    ULONG indices[MAXIMUM_WAIT_OBJECTS], local[MAXIMUM_WAIT_OBJECTS], shared = 0, others = 0;
-    for (unsigned i = 0; i < count; ++i) {
-        for (unsigned j = 0; j < i; ++j) if (handles[i] == handles[j]) return STATUS_INVALID_PARAMETER;
-        NTSTATUS status = wani_wait_target(handles[i], &request.ids[shared]);
-        if (status) return status;
-        if (request.ids[shared]) indices[shared++] = i;
-        else local[others++] = i;
-    }
-    const LARGE_INTEGER deadline = wani_deadline(timeout), poll = {0};
-    for (;;) {
-        LONG epoch = wani_wait_epoch();
-        if (alertable && wani_dispatch_apcs()) return STATUS_USER_APC;
-        /* Poll non-consuming targets first. For WaitAny, only an earlier
-         * broker object can take precedence over a ready local target. */
-        ULONG selected = count, limit = shared;
-        NTSTATUS status = STATUS_SUCCESS;
-        {
-            /* Keep local file readiness stable through the broker acquisition. */
-            __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock =
-                others ? wani_inheritance_lock() : NULL;
-            for (ULONG i = 0; i < others; ++i) {
-                status = NtWaitForSingleObject(handles[local[i]], FALSE, &poll);
-                if (status && status != STATUS_TIMEOUT) return status;
-                if (type == WaitAll && status) break;
-                if (type == WaitAny && !status) {
-                    selected = local[i];
-                    while (limit && indices[limit - 1] > selected) --limit;
-                    break;
-                }
-            }
-            if (type == WaitAny || !status) {
-                if (limit) {
-                    wani_object_state state;
-                    request.header.name_bytes = limit * sizeof(uint32_t);
-                    status = (NTSTATUS)wani_object_service(&request, sizeof(request.header) + request.header.name_bytes, &state);
-                    if (!status) return state.flags ? STATUS_ABANDONED_WAIT_0 + indices[state.count] :
-                        type == WaitAll ? STATUS_SUCCESS : STATUS_WAIT_0 + indices[state.count];
-                    if (status != STATUS_TIMEOUT) return status;
-                } else if (type == WaitAll) return STATUS_SUCCESS;
-                if (selected < count) return STATUS_WAIT_0 + selected;
-            }
-        }
-        LARGE_INTEGER now, interval;
-        NtQuerySystemTime(&now);
-        if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
-        interval.QuadPart = -min(deadline.QuadPart - now.QuadPart, 10000);
-        status = wani_wait_change(epoch, &interval);
-        if (status) return status;
-    }
-}
-
-NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout)
-{
-    return NtWaitForMultipleObjects(1, &handle, WaitAny, FALSE, timeout);
-}
-
 NTSTATUS WINAPI NtCreateSemaphore(HANDLE* result, ACCESS_MASK access, const OBJECT_ATTRIBUTES* attributes,
     LONG initial, LONG maximum)
 {
@@ -200,7 +136,6 @@ NTSTATUS WINAPI NtReleaseSemaphore(HANDLE handle, LONG count, ULONG* previous)
     const wani_object_request request = {WANI_SEMAPHORE_RELEASE, id, GetCurrentThreadId(), count, 0};
     wani_object_state state;
     status = (NTSTATUS)wani_object_service(&request, sizeof(request), &state);
-    if (!status) wani_notify_waiters();
     if (!status && previous) *previous = state.count;
     return status;
 }
@@ -250,25 +185,4 @@ NTSTATUS WINAPI NtAllocateLocallyUniqueId(LUID* luid)
 BOOL WINAPI AllocateLocallyUniqueId(LUID* luid)
 {
     return set_ntstatus(NtAllocateLocallyUniqueId(luid));
-}
-
-NTSTATUS WINAPI NtSignalAndWaitForSingleObject(HANDLE signal, HANDLE wait, BOOLEAN alertable,
-    const LARGE_INTEGER* timeout)
-{
-    struct { wani_object_request header; uint32_t target; } call = {
-        .header = {WANI_SIGNAL_WAIT, 0, GetCurrentThreadId(), 0, sizeof(uint32_t)}};
-    NTSTATUS status = wani_wait_target(wait, &call.target);
-    if (status) return status;
-    status = wani_object_id(signal, WANI_OBJECT_EVENT, EVENT_MODIFY_STATE, &call.header.object);
-    if (status == STATUS_OBJECT_TYPE_MISMATCH)
-        status = wani_object_id(signal, WANI_OBJECT_SEMAPHORE, SEMAPHORE_MODIFY_STATE, &call.header.object);
-    if (status == STATUS_OBJECT_TYPE_MISMATCH)
-        status = wani_object_id(signal, WANI_OBJECT_MUTANT, 0, &call.header.object);
-    if (status) return status;
-    LARGE_INTEGER deadline = wani_deadline(timeout);
-    wani_object_state state;
-    status = (NTSTATUS)wani_object_service(&call, sizeof(call), &state);
-    if (!status || status == STATUS_TIMEOUT) wani_notify_waiters();
-    if (status == STATUS_TIMEOUT) return NtWaitForSingleObject(wait, alertable, timeout ? &deadline : NULL);
-    return !status && state.flags ? STATUS_ABANDONED_WAIT_0 : status;
 }

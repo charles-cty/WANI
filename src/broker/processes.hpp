@@ -24,6 +24,7 @@ struct GuestProcess {
     ProcessPhase phase = ProcessPhase::preparing;
     std::shared_ptr<host::Cancellation> cancellation = std::make_shared<host::Cancellation>();
     std::shared_ptr<host::Worker> worker;
+    host::Object completion;
     std::thread service;
     std::mutex join_mutex;
     std::uint32_t exit_code = 259;

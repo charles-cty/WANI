@@ -4,7 +4,7 @@
 #include <winternl.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
-#include "common/guest_abi.h"
+#include "host/worker.hpp"
 
 extern "C" uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument);
 
@@ -24,6 +24,7 @@ struct Thread {
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
+Thread primary;
 Thread threads[33]; // 32 application threads and one console dispatcher.
 thread_local uint32_t current_id = 1;
 uint32_t next_id = 2;
@@ -35,6 +36,7 @@ struct Guard {
 
 Thread* find(uint32_t id)
 {
+    if (id == 1) return &primary;
     for (auto& thread : threads)
         if (thread.handle && thread.id == id) return &thread;
     return nullptr;
@@ -58,11 +60,22 @@ uint32_t spawn(wani_thread_entry function, uintptr_t argument, uint32_t* id, boo
         thread = {nullptr, next_id++, function, argument};
         thread.handle = CreateThread(nullptr, 0, start, &thread, suspended ? CREATE_SUSPENDED : 0, nullptr);
         if (!thread.handle) return STATUS_NO_MEMORY;
+        if (wani::host::adopt_wait({WANI_TARGET_THREAD, thread.id}, 0, reinterpret_cast<uintptr_t>(thread.handle)))
+            __fastfail(7);
         *id = thread.id;
         return 0;
     }
     return STATUS_QUOTA_EXCEEDED;
 }
+}
+
+extern "C" bool wani_native_init_threads()
+{
+    const auto process = GetCurrentProcess();
+    if (!DuplicateHandle(process, GetCurrentThread(), process, &primary.handle,
+        SYNCHRONIZE | THREAD_QUERY_INFORMATION | THREAD_SET_INFORMATION, FALSE, 0)) return false;
+    primary.id = 1;
+    return !wani::host::adopt_wait({WANI_TARGET_THREAD, primary.id}, 0, reinterpret_cast<uintptr_t>(primary.handle));
 }
 
 extern "C" uint32_t wani_thread_spawn(wani_thread_entry fn, uintptr_t arg, uint32_t* id)
@@ -106,28 +119,19 @@ extern "C" uint32_t wani_thread_resume(uint32_t id, uint32_t* previous)
 
 extern "C" uint32_t wani_thread_close(uint32_t id)
 {
+    if (id == 1) return 0;
     Guard guard;
     auto* thread = find(id);
     if (!thread) return STATUS_INVALID_HANDLE;
-    CloseHandle(thread->handle);
+    wani::host::close_wait({WANI_TARGET_THREAD, id});
     *thread = {};
     return 0;
 }
 
 extern "C" uint32_t wani_thread_wait(uint32_t id, uint32_t timed, int64_t ticks)
 {
-    HANDLE handle;
-    {
-        Guard guard;
-        auto* thread = find(id);
-        if (!thread || !DuplicateHandle(GetCurrentProcess(), thread->handle, GetCurrentProcess(), &handle,
-                SYNCHRONIZE, FALSE, 0)) return STATUS_INVALID_HANDLE;
-    }
-    LARGE_INTEGER timeout{};
-    timeout.QuadPart = ticks;
-    const auto status = NtWaitForSingleObject(handle, FALSE, timed ? &timeout : nullptr);
-    CloseHandle(handle);
-    return status;
+    const wani_wait_target target{WANI_TARGET_THREAD, id};
+    return wani::host::objects_wait(nullptr, &target, 1, timed ? 0 : WANI_WAIT_INFINITE, ticks, current_id);
 }
 
 extern "C" uint32_t wani_thread_exit_code(uint32_t id, uint32_t* code)

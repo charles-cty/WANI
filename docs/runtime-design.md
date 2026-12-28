@@ -16,12 +16,12 @@ environment; the guest environment is a separate startup block.
 
 ## Internal guest ABI
 
-[`guest_abi.h`](../src/common/guest_abi.h) declares 87 `wani_v6` services.
+[`guest_abi.h`](../src/common/guest_abi.h) declares 91 `wani_v6` services.
 [`registry_service.h`](../src/common/registry_service.h) declares one more.
-Both targets share 75 C++ PAL handlers. Each target supplies its own thread
+Both targets share 79 C++ PAL handlers. Each target supplies its own thread
 and exit bindings. For Wasm, the Rust thread module binds thirteen imports. The runtime
 also binds the `wani_v6.translate` extension for host translation, for a total
-of 89 function imports. A module can import shared memory as `wani_v6.memory`
+of 93 function imports. A module can import shared memory as `wani_v6.memory`
 and export it as `memory`; memory is counted separately from functions.
 SDK modules use shared memory, atomics and bulk memory for thread support.
 Rebuild applications and SDK archives together when changing this internal ABI.
@@ -39,6 +39,7 @@ Only `wani_v6` is supported.
 | Host translation | `translate` |
 | Memory | `memory_usage`, `vm_allocate`, `vm_free`, `vm_offer`, `vm_protect`, `vm_pin`, `vm_reset`, `vm_query`, `vm_readable`, `vm_transfer` |
 | Sections | `section_create`, `section_map`, `section_unmap`, `section_close`, `section_query`, `view_flush` |
+| Object waits | `objects_wait`, `objects_signal_wait`, `wait_alert`, `wait_io` |
 | Address synchronization | `address_wait`, `address_wake` |
 | Threads | `thread_spawn`, `thread_spawn_suspended`, `thread_resume`, `thread_join`, `thread_id`, `thread_priority`, `thread_yield`, `thread_stack_bounds`, `thread_wait`, `thread_close`, `thread_exit_code`, `thread_exit` |
 | Control events | `event_start`, `event_wait`, `event_stop` |
@@ -170,16 +171,54 @@ so normal thread cleanup cannot be required to make progress on this path.
 16 bytes. `WANI_PORT_REMOVE` returns a 32-byte completion record with the
 key, context, information, status and packet ID. The worker converts a
 named section grant to guest IDs before it writes the 16-byte result.
-The broker serializes event, semaphore, timer and mutant state changes
-with packet registration and dispatch. WaitAny selects the first ready object. WaitAll checks
-the full set before it changes any state. The broker owns process-family names, grants, owner process
-and thread IDs, recursion and abandonment. Acquisition polls return timeout
-while owned by another thread; the guest implements timed waits between polls.
-The broker never blocks the session RPC path for a mutant wait. Thread exit
-reports abandonment; session cleanup also abandons all remaining ownership.
-Independent root sessions have separate object groups. Inheritance copies only
-granted object references and retains the parent's ownership until release or
-exit. A zero handle count does not release an owned mutant.
+
+### Object waits
+
+The broker owns the family namespace, quota and grant lifetime. The worker
+stores one host reference per object ID. Creation, open, inheritance and
+final close use the broker channel. Queries, event changes, releases,
+timer updates and waits use local host services. A blocked wait holds
+neither the channel nor the worker table lock.
+
+`objects_wait` takes up to 64 pairs of 32-bit type and ID fields. The type
+selects a family object, thread, child, asynchronous file or ready file.
+The worker copies the array once and pins the references. A zero count
+requests an alertable delay. Zero ticks poll, negative ticks give a relative
+interval and positive ticks give a UTC deadline in NT units. The infinite
+flag overrides the interval. WaitAny selects the first ready index. WaitAll
+consumes the complete set atomically. A timeout consumes no signals.
+`objects_signal_wait` validates both targets before it signals the first
+and enters the wait on the second. The host returns NT wait status values,
+including the index of an abandoned mutant.
+
+`wait_io` publishes the transitions between zero and one pending request
+for an open file description. Aliases share this state. `wait_alert`
+publishes a thread's guest APC queue state. A pending APC interrupts an
+alertable wait, including an alertable WaitAll. The guest runs callbacks
+on the waiting thread after the host returns. The single non-alertable
+thread wait also reclaims unused Wasm execution fuel.
+
+Windows uses NT dispatcher objects and kernel wait completion packets.
+The creating worker thread takes initial mutant ownership before the broker
+publishes its name. The kernel manages recursion and abandonment. A child
+completion event becomes ready after the broker records its exit status.
+Each thread target uses the host thread handle. For Wasm modules that
+can start threads, a dedicated host thread runs the primary guest entry.
+The worker joins it before it joins the remaining threads. This lets the
+kernel abandon owned mutants when the primary guest calls `ExitThread`.
+The SDK still polls the separate guest IOCP queue for packets and free
+consumer slots.
+
+A host can implement the same contract with a 32-bit completion word for
+each registered wait. For example, a Linux implementation could commit
+the selected acquisition under its object lock, publish the result with
+release ordering and call `FUTEX_WAKE`. The waiter would use `FUTEX_WAIT`
+with the pending value and recheck the word with acquire ordering. Timeout,
+cancellation and acquisition must compete for one completion. The word must
+stay live until the last publisher releases it. This design requires no
+guest pointers to host state and no vector futex operation.
+
+### Completion and notification
 
 A pending asynchronous transfer can reserve an IOCP slot through
 `WANI_PORT_POST`. The broker tracks I/O reservations separately from
@@ -223,7 +262,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 22 uses fixed-width little-endian records. `Request` is
+Transport version 23 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 96 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest
@@ -234,6 +273,10 @@ Data follows in artifact, argument,
 environment, namespace and inherited-handle order. Inheritance uses a 24-byte
 header and 36-byte handle records followed by padded UTF-16 names. Child-create
 requests use a 28-byte header and include that bounded inheritance block.
+The 24-byte child grant includes a wait-only completion handle. The 32-byte
+synchronization grant carries the guest state, a worker handle and its kind.
+Repeat opens reuse the worker handle. Only the guest state or child IDs
+reach guest memory.
 
 Each worker serializes short request and response exchanges. The broker
 returns a session-local ticket for a disk submission. Multiple requests can

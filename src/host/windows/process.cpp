@@ -744,6 +744,24 @@ void Worker::console_events(std::uint64_t (&events)[2]) const
 {
     std::copy(std::begin(state_->console_handles), std::end(state_->console_handles), events);
 }
+std::uint32_t Worker::grant_wait(const Object& object, std::uint32_t kind, std::uint64_t& worker_handle) const
+{
+    DWORD access = SYNCHRONIZE;
+    switch (kind) {
+    case 0: break; // Child completion is wait-only.
+    case WANI_MUTANT_CREATE: access |= 1 /* MUTANT_QUERY_STATE */; break;
+    case WANI_TIMER_CREATE: access |= TIMER_MODIFY_STATE | TIMER_QUERY_STATE; break;
+    case WANI_EVENT_CREATE: access |= EVENT_MODIFY_STATE | 1; break;
+    case WANI_SEMAPHORE_CREATE: access |= SEMAPHORE_MODIFY_STATE | 1; break;
+    default: return WANI_STATUS_INVALID_PARAMETER;
+    }
+    HANDLE handle = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), NativeAccess::get(object), state_->child->process.get(),
+        &handle, access, FALSE, 0)) return WANI_STATUS_WIN32 | (GetLastError() & UINT16_MAX);
+    worker_handle = reinterpret_cast<std::uintptr_t>(handle);
+    return 0;
+}
+
 std::uint32_t Worker::grant_section(const Object& section, bool writable, std::uint64_t& worker_handle) const
 {
     HANDLE handle = nullptr;

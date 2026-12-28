@@ -79,9 +79,9 @@ the SDK and tests and keep one supported ABI.
 
 - Stages 4 through 7 now support mixed waits, guest APC dispatch,
   [overlapped file, device and pipe operations](nt-coverage.md#asynchronous-io-subsystem)
-  and automatic IOCP delivery. The broker checks the signal and the first
-  wait on a shared object under one lock. Independent disk submissions
-  use [transport version 22](runtime-design.md#transport). The Windows
+  and automatic IOCP delivery. The host performs signal-and-wait
+  and atomic mixed waits. Synchronization grants and disk submissions
+  use [transport version 23](runtime-design.md#transport). The Windows
   backend delivers native completion notifications. Directory notifications
   and event-driven pipe readiness remain open.
 - Stage 10 queries registered image ranges and names at the PE pointer

@@ -71,6 +71,7 @@ static void finish(Request** link, NTSTATUS status)
         if (wani_io_post(owner->port.id, WANI_POST_COMMIT, &packet)) __builtin_trap();
     }
     if (item->apc) wani_apc_ready(item->apc);
+    if (!owner->pending && owner->wait_id && wani_wait_io(owner->wait_id, WANI_IO_READY)) __builtin_trap();
     wani_notify_waiters();
     wani_dereference(item->event);
     RtlFreeHeap(GetProcessHeap(), 0, item);
@@ -219,6 +220,7 @@ NTSTATUS wani_submit(WaniAsync* owner, uint32_t id, BOOL pipe, WaniOperation ope
     }
     io->Information = 0;
     io->Status = STATUS_PENDING;
+    if (!owner->pending && owner->wait_id && wani_wait_io(owner->wait_id, WANI_IO_BUSY)) __builtin_trap();
     ++owner->pending;
     *tail = item;
     wake_worker();
@@ -247,6 +249,7 @@ void wani_redirect(WaniAsync* owner, uint32_t from, uint32_t to)
 void wani_async_close(WaniAsync* owner)
 {
     if (owner->pending) wani_cancel(owner, NULL, 0);
+    if (owner->wait_id && wani_wait_io(owner->wait_id, WANI_IO_DESTROY)) __builtin_trap();
     wani_dereference(owner->port);
 }
 

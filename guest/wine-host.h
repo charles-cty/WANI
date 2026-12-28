@@ -91,16 +91,12 @@ BOOL wani_completion_pause(void);
 void wani_completion_resume(BOOL* paused);
 LARGE_INTEGER wani_deadline(const LARGE_INTEGER*);
 NTSTATUS wani_wait_slice(LARGE_INTEGER);
-void wani_abandon_thread_objects(uint32_t thread);
-NTSTATUS wani_wait_target(HANDLE, uint32_t*);
-NTSTATUS wani_event_wait_handle(HANDLE handle, const LARGE_INTEGER* timeout);
 NTSTATUS wani_debug_close(uint32_t id);
 BOOL wani_debug_exception(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments);
 NTSTATUS wani_child_close(uint32_t id);
 BOOL wani_is_child(HANDLE handle, BOOL thread);
 NTSTATUS wani_child_query(HANDLE handle, BOOL thread, ACCESS_MASK access, wani_process_state* state);
 NTSTATUS wani_child_resume(HANDLE handle, ULONG* previous);
-NTSTATUS wani_child_wait(HANDLE handle, BOOL thread, const LARGE_INTEGER* timeout);
 NTSTATUS wani_child_terminate(HANDLE handle, ULONG code);
 BOOL wani_pipe_name(const UNICODE_STRING* name);
 NTSTATUS wani_pipe_open(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUTES* attributes,

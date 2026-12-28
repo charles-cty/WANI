@@ -12,6 +12,7 @@ typedef struct {
     WaniReference port;
     ULONG_PTR key;
     unsigned pending;
+    uint32_t wait_id;
 } WaniAsync;
 
 typedef enum { AsyncRead, AsyncWrite, AsyncListen, AsyncControl, AsyncTransact, AsyncNullRead, AsyncNullWrite } WaniOperation;

@@ -55,12 +55,14 @@ DWORD WINAPI GetTickCount(void) { return NtGetTickCount(); }
 NTSTATUS WINAPI NtDelayExecution(BOOLEAN alertable, const LARGE_INTEGER* timeout)
 {
     if (alertable) {
-        LARGE_INTEGER deadline = wani_deadline(timeout);
-        for (;;) {
-            if (wani_dispatch_apcs()) return STATUS_USER_APC;
-            NTSTATUS status = wani_wait_slice(deadline);
-            if (status) return status == STATUS_TIMEOUT ? STATUS_SUCCESS : status;
+        NTSTATUS status;
+        {
+            __attribute__((cleanup(wani_completion_resume))) BOOL paused = wani_completion_pause();
+            status = (NTSTATUS)wani_objects_wait(NULL, 0, WANI_WAIT_ALERTABLE |
+                (timeout ? 0 : WANI_WAIT_INFINITE), timeout ? timeout->QuadPart : 0, GetCurrentThreadId());
         }
+        if (status == STATUS_USER_APC) wani_dispatch_apcs();
+        return status;
     }
     LONGLONG ticks = INT64_MIN;
     if (timeout) memcpy(&ticks, timeout, sizeof(ticks));

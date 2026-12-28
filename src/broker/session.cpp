@@ -83,6 +83,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     auto& files = *inherited_files;
     if (!inherited_objects) inherited_objects = std::make_unique<ObjectSession>(config.processes->objects(), config.process->id, config.handles);
     auto& objects = *inherited_objects;
+    objects.bind_worker(worker.process_id());
     host::RegistrySession registry(*config.registry);
     Children children(config, compiled.creates_processes, files, objects);
     const auto cwd = guest_path(config.current_directory);
@@ -179,7 +180,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
                 NamedSectionGrant grant{0, state.count, state.object, state.flags, state.abandoned};
                 result.status = worker.grant_section(*backing, (grant.access & 2) != 0, grant.worker_handle);
                 if (result.status) {
-                    wani_object_request close{WANI_MUTANT_CLOSE, grant.object, operation.thread, 0, 0};
+                    wani_object_request close{WANI_OBJECT_CLOSE, grant.object, operation.thread, 0, 0};
                     objects.request(&close, sizeof(close), state);
                     break;
                 }
@@ -193,7 +194,20 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
                 !operation.flags && !operation.object && operation.thread && !operation.name_bytes)
                 result = files.cancel_input();
             else result = objects.request(payload.data(), request.length, state, &completion);
-            if (!result.status && operation.operation == WANI_PORT_REMOVE) {
+            if (!result.status && grants_wait_handle(operation.operation)) {
+                WaitGrant grant{state, 0, 0, 0};
+                const auto object = objects.wait_object(state.object, grant.kind);
+                if (!object) { result.status = WANI_STATUS_INVALID_HANDLE; break; }
+                if (objects.first_reference(state.object) || operation.operation == WANI_OBJECT_IMPORT)
+                    result.status = worker.grant_wait(*object, grant.kind, grant.handle);
+                if (result.status) {
+                    const wani_object_request close{WANI_OBJECT_CLOSE, state.object, operation.thread, 0, 0};
+                    objects.request(&close, sizeof(close), state);
+                    break;
+                }
+                payload_size = sizeof(grant);
+                std::memcpy(payload.data(), &grant, sizeof(grant));
+            } else if (!result.status && operation.operation == WANI_PORT_REMOVE) {
                 payload_size = sizeof(completion);
                 std::memcpy(payload.data(), &completion, sizeof(completion));
             } else if (!result.status) {
@@ -203,8 +217,8 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             break;
         }
         case wani::Operation::process_spawn: {
-            wani_process_created created;
-            result = children.create(payload.data(), request.length, request.offset, created);
+            ChildGrant created{};
+            result = children.create(payload.data(), request.length, request.offset, created, worker);
             if (!result.status) { payload_size = sizeof(created); memcpy(payload.data(), &created, sizeof(created)); }
             break;
         }

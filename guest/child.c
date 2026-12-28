@@ -168,35 +168,6 @@ NTSTATUS wani_child_terminate(HANDLE handle, ULONG code)
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_children();
     return find_child(id) ? (NTSTATUS)wani_process_terminate(id, code) : STATUS_INVALID_HANDLE;
 }
-NTSTATUS wani_child_wait(HANDLE handle, BOOL thread, const LARGE_INTEGER* timeout)
-{
-    LARGE_INTEGER deadline;
-    if (timeout) {
-        deadline = *timeout;
-        if (timeout->QuadPart < 0) {
-            LARGE_INTEGER now;
-            NtQuerySystemTime(&now);
-            deadline.QuadPart = timeout->QuadPart == INT64_MIN || now.QuadPart > INT64_MAX + timeout->QuadPart ?
-                INT64_MAX : now.QuadPart - timeout->QuadPart;
-        }
-    }
-    for (;;) {
-        wani_process_state state;
-        NTSTATUS status = wani_child_query(handle, thread, SYNCHRONIZE, &state);
-        if (status) return status;
-        if (state.complete) return STATUS_SUCCESS;
-        LARGE_INTEGER delay = {.QuadPart = -10000};
-        if (timeout) {
-            LARGE_INTEGER now;
-            NtQuerySystemTime(&now);
-            if (now.QuadPart >= deadline.QuadPart) return STATUS_TIMEOUT;
-            if (deadline.QuadPart - now.QuadPart < -delay.QuadPart) delay.QuadPart = now.QuadPart - deadline.QuadPart;
-        }
-        status = NtDelayExecution(FALSE, &delay);
-        if (status) return status;
-    }
-}
-
 static const WCHAR* parameter_text(const RTL_USER_PROCESS_PARAMETERS* parameters, const UNICODE_STRING* text)
 {
     if (!text->Buffer) return NULL;

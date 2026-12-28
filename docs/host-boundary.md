@@ -52,6 +52,11 @@ Host services are linked at build time. Direct calls use owned opaque objects
 and caller-supplied buffers. The worker links the internal guest ABI and uses
 the transport records to send requests to the broker.
 
+The worker resolves [typed wait targets](runtime-design.md#object-waits)
+locally. A host supplies atomic acquisition and blocking for these targets.
+The guest ABI exposes object IDs and wait results. Host handles, wait queues
+and notification words stay inside the implementation.
+
 The worker also serves clock reads locally. The host contract supplies a time
 value and its tick rate. The guest builds NT time and counter outputs from
 those values.

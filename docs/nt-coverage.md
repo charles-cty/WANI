@@ -36,22 +36,22 @@ mappings, and WNF publication and notification.
 
 ## Synchronization and completion
 
-The broker owns the shared state. The guest checks access on each handle and
-waits between polls. No operation holds the broker channel while it waits for
-work. The interfaces use the existing `wani_v6` imports.
+The guest checks access on each handle. The broker authorizes object grants
+and the worker waits on the host objects. See the
+[object wait contract](runtime-design.md#object-waits).
 
 | Entry points | Supported behavior |
 | --- | --- |
 | `NtCreateSemaphore`, `NtOpenSemaphore`, `NtQuerySemaphore`, `NtReleaseSemaphore` | Counting semaphores accept a relative family name or no name. A missing name returns `STATUS_OBJECT_NAME_NOT_FOUND`. Release returns the prior count. Overflow leaves the count unchanged. |
-| `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Combine events, semaphores, timers and mutants with threads, child processes and files. WaitAny selects the first ready handle. WaitAll checks local targets before it consumes the shared objects under the broker lock. |
-| `NtSignalAndWaitForSingleObject`, `SignalObjectAndWait` | Validate both handles before setting an event, releasing a semaphore or releasing an owned mutant. The broker performs the signal and the initial check of a shared wait target under one lock. A local target uses the guest wait path after the signal. |
+| `NtWaitForSingleObject`, `NtWaitForMultipleObjects` | Combine events, semaphores, timers and mutants with threads, child processes and files. WaitAny selects the first ready handle. The host commits WaitAll in one operation across the mixed set. |
+| `NtSignalAndWaitForSingleObject`, `SignalObjectAndWait` | Validate both handles before setting an event, releasing a semaphore or releasing an owned mutant. The Windows worker calls `NtSignalAndWaitForSingleObject` directly. |
 | `NtAllocateLocallyUniqueId` | Allocate a 64-bit identifier in the process family. The allocation counter reserves the token identifiers. |
 | `NtOpenThread`, `OpenThread` | Open any live thread in the process, including suspended threads. A terminated thread remains available until the last handle closes. Check the process ID when present. A different process or unknown thread returns `STATUS_INVALID_CID`. |
 | `NtTestAlert` | Dispatch pending normal APCs on the calling guest thread. `NtQueueApcThread` returns `STATUS_THREAD_IS_TERMINATING` for an exited target without consuming queue capacity. |
 | `NtCancelSynchronousIoFile` | Match a pending standard input read or pipe transfer by thread and optional I/O status block. No match returns `STATUS_NOT_FOUND`. |
 | `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtQueryIoCompletion`, `NtRemoveIoCompletion`, `NtRemoveIoCompletionEx` | A FIFO holds 256 explicit posts or reserved packets. Dequeue supports batches and timeouts. Duplicates share the active consumer limit. Zero selects the guest processor count. Overlapped files, devices and pipes can reserve this queue and post one completion record when the request finishes. |
-| `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The broker checks deadlines during object requests. The clock has millisecond resolution. |
-| `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a one-shot wait on an event, semaphore or timer under the broker lock. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
+| `NtCreateTimer2`, `NtSetTimer2`, `NtCancelTimer2` | Relative and absolute deadlines, periodic expiry and cancellation. The Windows kernel schedules expiry. The worker rounds positive periods up to whole milliseconds. |
+| `NtCreateWaitCompletionPacket`, `NtAssociateWaitCompletionPacket`, `NtCancelWaitCompletionPacket` | Register a native one-shot wait on an event, semaphore or timer. Reserve queue capacity and report immediate delivery. Cancellation can remove a queued packet. |
 | `NtCreateWorkerFactory`, `NtSetInformationWorkerFactory`, `NtReleaseWorkerFactoryWorker`, `NtWorkerFactoryWorkerReady`, `NtWaitForWorkViaWorkerFactory` | Each factory retains a completion port and starts guest threads. A worker reports readiness before each batch. Close interrupts pending waits. The guest permits eight factories with up to eight workers each, subject to thread and fuel limits. |
 
 Use `NtOpenDirectoryObject` to open `\BaseNamedObjects` or
@@ -62,7 +62,7 @@ requires create-object access.
 
 An IOCP consumer holds a slot after a successful dequeue. Switching ports,
 waiting for more packets or exiting releases the slot. The SDK discounts
-consumers during blocking address, clock and thread waits. It polls for
+consumers during blocking address, clock, thread and object waits. It polls for
 available slots and has no guarantee of waiter order.
 
 The factory supports relative idle timeouts (class 2), binding count changes
@@ -809,7 +809,7 @@ changes while it reads the clock.
 [Windows shared clock data](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-kuser_shared_data)
 
 `NtDelayExecution` accepts NT relative intervals and absolute UTC deadlines.
-A null interval waits until the session deadline. An alertable delay checks the guest APC queue between one-millisecond waits.
+A null interval waits until the session deadline. An APC interrupts the host delay and the guest drains the queue on the waiting thread.
 
 The clock adjustment query accepts the 12-byte standard layout and the
 24-byte precise layout. Other lengths report an NT length mismatch.

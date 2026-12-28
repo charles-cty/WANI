@@ -189,15 +189,14 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_MUTANT_OPEN 2u
 #define WANI_MUTANT_QUERY 3u
 #define WANI_MUTANT_RELEASE 4u
-#define WANI_MUTANT_ACQUIRE 5u
-#define WANI_MUTANT_CLOSE 6u
-#define WANI_MUTANT_ABANDON 7u
+#define WANI_OBJECT_IMPORT 5u
+#define WANI_OBJECT_CLOSE 6u
+#define WANI_THREAD_DETACH 7u
 #define WANI_EVENT_CREATE 8u
 #define WANI_EVENT_OPEN 9u
 #define WANI_EVENT_QUERY 10u
 #define WANI_EVENT_SET 11u
 #define WANI_EVENT_RESET 12u
-#define WANI_OBJECT_WAIT 13u
 #define WANI_SEMAPHORE_CREATE 14u
 #define WANI_SEMAPHORE_OPEN 15u
 #define WANI_SEMAPHORE_QUERY 16u
@@ -219,7 +218,21 @@ typedef struct wani_object_state { uint32_t object, flags, count, abandoned; } w
 #define WANI_TIMER_SET 28u
 #define WANI_TIMER_CANCEL 29u
 #define WANI_SECTION_NAMED 30u
-#define WANI_SIGNAL_WAIT 31u
+/* A target is an ID in a typed, process-local namespace. Host handles
+ * never enter guest memory. A ready target represents an idle sync file. */
+typedef struct wani_wait_target { uint32_t type, id; } wani_wait_target;
+#define WANI_TARGET_OBJECT 1u
+#define WANI_TARGET_THREAD 2u
+#define WANI_TARGET_CHILD 3u
+#define WANI_TARGET_IO 4u
+#define WANI_TARGET_READY 5u
+#define WANI_WAIT_ALL 1u
+#define WANI_WAIT_ALERTABLE 2u
+#define WANI_WAIT_INFINITE 4u
+#define WANI_WAIT_MAX 64u
+#define WANI_IO_BUSY 1u
+#define WANI_IO_READY 2u
+#define WANI_IO_DESTROY 3u
 #define WANI_SECTION_NEW 1u
 #define WANI_SECTION_OPENIF 2u
 #define WANI_SECTION_INSENSITIVE 4u
@@ -414,6 +427,16 @@ WANI_SERVICE("file_rename") uint32_t wani_rename_file(uint32_t handle, const cha
 WANI_SERVICE("resize") uint32_t wani_resize(uint32_t handle, uint64_t size);
 WANI_SERVICE("file_allocate") uint32_t wani_file_allocate(uint32_t handle, uint64_t size);
 WANI_SERVICE("io_seek") uint32_t wani_io_seek(uint32_t handle, uint64_t position);
+/* Signed NT ticks. Zero polls unless INFINITE is set. WaitAny selects the
+ * first ready index. WaitAll commits all acquisitions together. A zero count
+ * is an alertable delay. USER_APC means the caller must drain its guest queue. */
+WANI_SERVICE("objects_wait") uint32_t wani_objects_wait(const wani_wait_target* targets, uint32_t count,
+    uint32_t flags, int64_t ticks, uint32_t thread);
+WANI_SERVICE("objects_signal_wait") uint32_t wani_objects_signal_wait(const wani_wait_target* signal,
+    const wani_wait_target* target, uint32_t flags, int64_t ticks, uint32_t thread);
+/* Publish guest APC queue state and async file readiness to the local host. */
+WANI_SERVICE("wait_alert") uint32_t wani_wait_alert(uint32_t thread, uint32_t pending);
+WANI_SERVICE("wait_io") uint32_t wani_wait_io(uint32_t id, uint32_t action);
 WANI_SERVICE("object_service") uint32_t wani_object_service(const void* request, uint32_t bytes, wani_object_state* result);
 WANI_SERVICE("pipe_service") uint32_t wani_pipe_service(const void* request, uint32_t bytes,
     void* output, uint32_t capacity, wani_pipe_result* result);

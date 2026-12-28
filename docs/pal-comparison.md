@@ -15,7 +15,7 @@ library OS that starts through its Platform Adaptation Layer (PAL).
 
 | System | Boundary and count |
 | --- | --- |
-| WANI `wani_v6` | 89 guest-to-worker function imports, including translation, and one optional shared memory import. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
+| WANI `wani_v6` | 93 guest-to-worker function imports, including translation, and one optional shared memory import. [Guest ABI](runtime-design.md#internal-guest-abi) · [Broker protocol](../src/common/protocol.hpp#L13) |
 | Drawbridge (2011) | 36 calls from the library OS to the security monitor. The 12 stream calls cover files, pipes, networking, and mappings. [Drawbridge §4](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/asplos2011-drawbridge.pdf#page=4) |
 | Bascule (2013) | 40 downcalls and three upcalls listed in Figure 3. Extensions can intercept calls in both directions. [Bascule §3.1 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/bascule_eurosys13.pdf#page=5) |
 | Haven (2014) | 40 downcalls and three upcalls at the Drawbridge interface used by the library OS. The shield uses 22 calls across the separate boundary to the untrusted runtime. [Haven §3.2](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=4) · [Haven §4.2 and Figure 3](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/02/osdi2014-haven.pdf#page=6) |

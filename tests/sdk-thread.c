@@ -16,7 +16,7 @@ static HANDLE output;
 static volatile LONG* section_value;
 static volatile LONG exit_ready, exit_counter, exit_release, exit_resumed, exit_begin, exit_owners;
 static HANDLE exit_suspended;
-static HANDLE primary_completion;
+static HANDLE primary_completion, primary_mutex;
 
 static DWORD WINAPI after_primary(void* argument)
 {
@@ -24,6 +24,8 @@ static DWORD WINAPI after_primary(void* argument)
     if (WaitForSingleObject(primary_completion, INFINITE) != WAIT_OBJECT_0) ExitProcess(86);
     if (!GetExitCodeThread(primary_completion, &code)) ExitProcess(87);
     if (code != 17) ExitProcess(88);
+    if (WaitForSingleObject(primary_mutex, 0) != WAIT_ABANDONED) ExitProcess(84);
+    if (!ReleaseMutex(primary_mutex) || !CloseHandle(primary_mutex)) ExitProcess(85);
     if (argument) ExitThread(83);
     return 81;
 }
@@ -35,6 +37,8 @@ static int check_primary_exit(char mode)
         &primary_completion, 0, FALSE, DUPLICATE_SAME_ACCESS));
     CHECK(DuplicateHandle(GetCurrentProcess(), primary_completion, GetCurrentProcess(),
         &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS) && CloseHandle(duplicate));
+    primary_mutex = CreateMutexW(NULL, TRUE, NULL);
+    CHECK(primary_mutex);
     CHECK(CreateThread(NULL, 0, after_primary, (void*)(uintptr_t)(mode == 'e'), 0, NULL));
     ExitThread(17);
     return 89;

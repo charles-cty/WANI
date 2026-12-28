@@ -45,9 +45,14 @@ static WaniApc* allocate(DWORD id)
 static void enqueue(WaniApc* item)
 {
     WaniApc** tail = &ready;
-    while (*tail) tail = &(*tail)->next;
+    BOOL first = TRUE;
+    while (*tail) {
+        if ((*tail)->target == item->target) first = FALSE;
+        tail = &(*tail)->next;
+    }
     *tail = item;
     item->next = NULL;
+    if (first && wani_wait_alert(item->target, TRUE)) __builtin_trap();
     wani_notify_waiters();
 }
 
@@ -148,6 +153,11 @@ static BOOL drain(BOOL deliver)
             return dispatched;
         }
         *link = item->next;
+        /* A callback can enter another alertable wait. Publish the empty
+         * queue before returning control to guest code. */
+        WaniApc* next = *link;
+        while (next && next->target != id) next = next->next;
+        if (!next && wani_wait_alert(id, FALSE)) __builtin_trap();
         --count;
         WaniApc call = *item;
         RtlFreeHeap(GetProcessHeap(), 0, item);

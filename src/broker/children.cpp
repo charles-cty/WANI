@@ -93,7 +93,7 @@ struct ChildStartup {
 };
 }
 
-FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t fuel, wani_process_created& result)
+FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t fuel, ChildGrant& result, host::Worker& parent)
 {
     if (!enabled_) return {0xc0000022u};
     if (bytes < sizeof(wani_process_start) || !fuel) return {WANI_STATUS_INVALID_PARAMETER};
@@ -189,13 +189,14 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         auto startup = std::make_shared<ChildStartup>(ChildStartup{std::move(compiled), std::move(limits),
             std::move(arguments), std::move(variables), std::move(inherited_files), std::move(inherited_objects),
             std::move(inherited_handles)});
+        if (const auto error = parent.grant_wait(process->completion, 0, result.handle)) return {error};
         config_.processes->start(process, (request.flags & 1) != 0, [startup, worker] {
             std::uint64_t unused = 0;
             const auto code = run_prepared(startup->compiled, startup->limits, startup->arguments, startup->environment,
                 *worker, nullptr, &unused, std::move(startup->files), startup->handles, std::move(startup->objects));
             return ProcessResult{static_cast<std::uint32_t>(code), unused};
         });
-        result = {process->id, process->id, 1};
+        result.created = {process->id, process->id, 1};
         creation.published = true;
         return {};
     } catch (const std::invalid_argument&) { return {WANI_STATUS_INVALID_PARAMETER}; }

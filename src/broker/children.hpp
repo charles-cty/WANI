@@ -12,7 +12,7 @@ class Children {
 public:
     Children(const Limits& config, bool enabled, Files& files, ObjectSession& objects);
     ~Children();
-    FileResult create(const void* data, std::uint32_t bytes, std::uint64_t fuel, wani_process_created& result);
+    FileResult create(const void* data, std::uint32_t bytes, std::uint64_t fuel, ChildGrant& result, host::Worker& parent);
     FileResult control(Operation operation, std::uint32_t handle, std::uint32_t argument, void* output);
     std::uint64_t unused_write_budget() const;
 private:

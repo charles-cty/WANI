@@ -5,10 +5,13 @@ CreateFileW
 CreateIoCompletionPort
 CreateSemaphoreW
 CreateThread
+DuplicateHandle
 ExitProcess
 FlushFileBuffers
 GetCommandLineW
+GetCurrentProcess
 GetCurrentProcessId
+GetCurrentThread
 GetCurrentThreadId
 GetExitCodeThread
 GetFileSizeEx
@@ -28,6 +31,7 @@ ResumeThread
 SetEvent
 SetFilePointerEx
 SetLastError
+SignalObjectAndWait
 Sleep
 SleepEx
 TlsAlloc
@@ -37,6 +41,8 @@ TlsSetValue
 VirtualAlloc
 VirtualFree
 VirtualQuery
+WaitForMultipleObjects
+WaitForMultipleObjectsEx
 WaitForSingleObject
 WaitForSingleObjectEx
 WriteFile

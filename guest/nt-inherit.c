@@ -136,6 +136,11 @@ void wani_nt_initialize_inherited_handles(void)
                 object = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
                 if (!object) __builtin_trap();
                 object->id = record.object;
+                if (type == WANI_OBJECT_EVENT || type == WANI_OBJECT_SEMAPHORE || type == WANI_OBJECT_MUTANT) {
+                    const wani_object_request request = {WANI_OBJECT_IMPORT, record.object, GetCurrentThreadId(), 0, 0};
+                    wani_object_state state;
+                    if (wani_object_service(&request, sizeof(request), &state)) __builtin_trap();
+                }
                 if (type == WANI_OBJECT_PIPE || type == WANI_OBJECT_DEVICE) object->subtype = record.mode;
                 object->type = type;
             }
