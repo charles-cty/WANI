@@ -701,21 +701,11 @@ UINT WINAPI GetDriveTypeW(const WCHAR* root)
         FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
     RtlFreeUnicodeString(&path);
     if (!set_ntstatus(opened)) return DRIVE_NO_ROOT_DIR;
-    FILE_FS_DEVICE_INFORMATION device;
-    const NTSTATUS queried = NtQueryVolumeInformationFile(handle, &io, &device, sizeof(device), FileFsDeviceInformation);
+    wani_volume_device device;
+    const NTSTATUS queried = wani_query_volume_device(handle, &device);
     NtClose(handle);
     if (!set_ntstatus(queried)) return DRIVE_UNKNOWN;
-    switch (device.DeviceType) {
-    case FILE_DEVICE_CD_ROM:
-    case FILE_DEVICE_CD_ROM_FILE_SYSTEM: return DRIVE_CDROM;
-    case FILE_DEVICE_VIRTUAL_DISK: return DRIVE_RAMDISK;
-    case FILE_DEVICE_NETWORK_FILE_SYSTEM: return DRIVE_REMOTE;
-    case FILE_DEVICE_DISK:
-    case FILE_DEVICE_DISK_FILE_SYSTEM:
-        if (device.Characteristics & FILE_REMOTE_DEVICE) return DRIVE_REMOTE;
-        return device.Characteristics & FILE_REMOVABLE_MEDIA ? DRIVE_REMOVABLE : DRIVE_FIXED;
-    default: return DRIVE_UNKNOWN;
-    }
+    return device.drive_type;
 }
 
 BOOL WINAPI GetVolumePathNameA(const char* source, char* result, DWORD capacity)

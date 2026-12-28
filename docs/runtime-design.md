@@ -304,7 +304,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 23 uses fixed-width little-endian records. `Request` is
+Transport version 24 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 96 bytes. Startup carries
 artifact size, limits, arguments, environment, address width, SDK ABI,
 namespace and inheritance byte sizes, inherited I/O IDs, broker-assigned guest

@@ -57,7 +57,7 @@ if(BUILD_TESTING)
     add_executable(native-drive "${PROJECT_SOURCE_DIR}/tests/native-drive.c")
     target_compile_options(native-drive PRIVATE /O2 /GS- /Zl /wd4055 /wd4054)
     target_link_options(native-drive PRIVATE /NODEFAULTLIB /ENTRY:pe_start /MANIFEST:NO)
-    target_link_libraries(native-drive PRIVATE mincore kernel32)
+    target_link_libraries(native-drive PRIVATE mincore)
     add_test(NAME native_drive COMMAND "${WANI_NATIVE_PWSH}" -File
         "${PROJECT_SOURCE_DIR}/tests/native-drive.ps1" -BuildDirectory "${PROJECT_BINARY_DIR}")
     set_tests_properties(native_drive PROPERTIES TIMEOUT 120)

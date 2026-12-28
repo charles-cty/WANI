@@ -562,12 +562,22 @@ FileResult File::filesystem(wani_filesystem_info& result) const
 
 FileResult File::volume_device(wani_volume_device& result) const
 {
-    wani_volume_device device{};
+    struct { ULONG type, characteristics; } device{};
     IO_STATUS_BLOCK io{};
-    const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
+    const auto handle = NativeAccess::get(object_);
+    const auto status = NtQueryVolumeInformationFile(handle, &io,
         &device, sizeof(device), 4);
-    if (!status) result = device;
-    return {static_cast<std::uint32_t>(status)};
+    if (status) return {static_cast<std::uint32_t>(status)};
+    wani_volume_device info{device.type, device.characteristics, DRIVE_UNKNOWN};
+    std::wstring path(32768, L'\0');
+    const auto length = GetFinalPathNameByHandleW(handle, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_OPENED);
+    if (length && length < path.size()) {
+        std::wstring root(path.size(), L'\0');
+        if (GetVolumePathNameW(path.c_str(), root.data(), static_cast<DWORD>(root.size())))
+            info.drive_type = GetDriveTypeW(root.c_str());
+    }
+    result = info;
+    return {};
 }
 
 FileResult File::volume_space(wani_volume_space& result) const

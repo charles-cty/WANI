@@ -10,7 +10,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 23;
+constexpr std::uint32_t transport_version = 24;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -43,7 +43,8 @@ static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, f
 static_assert(sizeof(wani_filesystem_info) == 8);
 static_assert(sizeof(wani_volume_space) == 40 && offsetof(wani_volume_space, sectors_per_unit) == 32);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
-static_assert(sizeof(wani_volume_device) == 8 && offsetof(wani_volume_device, characteristics) == 4);
+static_assert(sizeof(wani_volume_device) == 12 && offsetof(wani_volume_device, characteristics) == 4 &&
+    offsetof(wani_volume_device, drive_type) == 8);
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_summary) == 80 && offsetof(wani_file_summary, serial) == 72);
 static_assert(sizeof(wani_file_links) == 12 && offsetof(wani_file_links, delete_pending) == 8);

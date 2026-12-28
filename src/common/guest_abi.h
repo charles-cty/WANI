@@ -384,7 +384,7 @@ typedef struct wani_volume_sectors {
     uint32_t flags, sector_offset, partition_offset;
 } wani_volume_sectors;
 typedef struct wani_volume_device {
-    uint32_t type, characteristics;
+    uint32_t type, characteristics, drive_type;
 } wani_volume_device;
 /* The volume serial query is required. The filesystem query has its own status. */
 typedef struct wani_volume_attributes {

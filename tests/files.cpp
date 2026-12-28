@@ -613,6 +613,30 @@ static void rename_tests(const fs::path& root)
         "Final close retained the destination directory anchors");
 }
 
+static void volume_device_tests(const fs::path& root)
+{
+    const auto source = root / "input";
+    const auto host = wani::host::File::mount_root(source);
+    wani_volume_device expected{};
+    require(!host.volume_device(expected).status, "Cannot query host volume device");
+    std::wstring volume(32768, L'\0');
+    require(GetVolumePathNameW(source.c_str(), volume.data(), static_cast<DWORD>(volume.size())) != 0,
+        "Cannot locate host reference volume");
+    require(expected.drive_type == GetDriveTypeW(volume.c_str()), "Host drive type differs from Windows");
+    wani::Files files({{"I:/", source, false}}, 2, 0);
+    const auto directory = files.open(0, "I:/", WANI_OPEN_DIRECTORY);
+    require(!directory.status, "Cannot open remapped volume root");
+    wani_volume_device actual{};
+    require(!files.query_volume(directory.value, WANI_VOLUME_DEVICE, &actual).status &&
+        actual.type == expected.type && actual.characteristics == expected.characteristics &&
+        actual.drive_type == expected.drive_type, "Broker changed backing volume device information");
+    require(!files.close(directory.value).status, "Cannot close remapped volume root");
+    actual = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    require(files.query_volume(directory.value, WANI_VOLUME_DEVICE, &actual).status == WANI_STATUS_INVALID_HANDLE &&
+        actual.type == UINT32_MAX && actual.characteristics == UINT32_MAX && actual.drive_type == UINT32_MAX,
+        "Stale volume query changed its output");
+}
+
 int main()
 {
     const auto root = fs::temp_directory_path() / (L"wani-files-" + std::to_wstring(GetCurrentProcessId()));
@@ -636,6 +660,7 @@ int main()
         async_tests(root);
         copy_range_tests(root);
         rename_tests(root);
+        volume_device_tests(root);
         {
             wani::Files files({{"I:/", (root / "input").wstring(), false}, {"O:/", (root / "output").wstring(), true}}, 2, 3);
             for (const char* path : {"../outside", "/outside", "C:outside",

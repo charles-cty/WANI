@@ -103,10 +103,13 @@ number are deterministic functions of that letter. Use the mount manager
 to translate between the GUID, drive path and NT device name. These names
 do not reveal host disk names. A volume handle permits metadata queries
 only. A file handle selects its own backing mount for capacity, sector and
-write-policy queries. Device type and characteristics come from the backing
-volume. `GetDriveType` uses these values to identify fixed, removable, remote,
-optical and RAM drives. An external USB hard disk can report `DRIVE_FIXED`, as
-on Windows; the removable-media flag determines `DRIVE_REMOVABLE`.
+write-policy queries. One broker record supplies the backing volume's NT
+device type, characteristics and Windows `GetDriveTypeW` result. The broker
+locates the host volume through the granted file handle. Guest and Wine
+`GetDriveType` share the same guest entry and return the host result without
+local classification. NT device queries return the original two-field record.
+Each query reads current host information; drive types are not cached at mount
+setup. An external USB hard disk can report `DRIVE_FIXED`, as on Windows.
 A volume handle selects the root mount. Geometry uses
 one track per allocation unit. Disk length equals the reported unit count
 times the allocation unit size. A writable mount still enforces write quotas.

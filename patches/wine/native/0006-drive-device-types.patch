@@ -1,15 +1,27 @@
-diff --git a/dlls/kernelbase/volume.c b/dlls/kernelbase/volume.c
+Subject: [PATCH] kernelbase: share the WANI drive type query
+
 --- a/dlls/kernelbase/volume.c
 +++ b/dlls/kernelbase/volume.c
-@@ -578,9 +578,11 @@ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
-     {
-         switch (info.DeviceType)
-         {
-+        case FILE_DEVICE_CD_ROM:
-         case FILE_DEVICE_CD_ROM_FILE_SYSTEM:  ret = DRIVE_CDROM; break;
-         case FILE_DEVICE_VIRTUAL_DISK:        ret = DRIVE_RAMDISK; break;
-         case FILE_DEVICE_NETWORK_FILE_SYSTEM: ret = DRIVE_REMOTE; break;
-+        case FILE_DEVICE_DISK:
-         case FILE_DEVICE_DISK_FILE_SYSTEM:
-             if (info.Characteristics & FILE_REMOTE_DEVICE) ret = DRIVE_REMOTE;
-             else if (info.Characteristics & FILE_REMOVABLE_MEDIA) ret = DRIVE_REMOVABLE;
+@@ -551,6 +551,16 @@
+  */
+ UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
+ {
++#ifdef WANI_NATIVE_PE
++    UINT (WINAPI *query)(LPCWSTR) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
++                                                        "wani_native_GetDriveTypeW" );
++    if (!query)
++    {
++        SetLastError( ERROR_PROC_NOT_FOUND );
++        return DRIVE_UNKNOWN;
++    }
++    return query( root );
++#else
+     FILE_FS_DEVICE_INFORMATION info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+@@ -593,4 +603,5 @@
+     }
+     TRACE( "%s -> %d\n", debugstr_w(root), ret );
+     return ret;
++#endif
+ }

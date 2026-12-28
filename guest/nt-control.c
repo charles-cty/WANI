@@ -292,6 +292,12 @@ static NTSTATUS query_volume_record(HANDLE handle, ULONG kind, void* data)
     return status;
 }
 
+NTSTATUS wani_query_volume_device(HANDLE handle, wani_volume_device* result)
+{
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = wani_nt_lock_handles();
+    return query_volume_record(handle, WANI_VOLUME_DEVICE, result);
+}
+
 static NTSTATUS query_volume_capacity(HANDLE handle, IO_STATUS_BLOCK* io, void* buffer,
     ULONG length, FS_INFORMATION_CLASS kind)
 {
@@ -400,7 +406,7 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile(HANDLE handle, IO_STATUS_BLOCK* io,
     FILE_FS_DEVICE_INFORMATION device = {wani_nt_guest_disk_type, 0};
     if (stream < 0) {
         wani_volume_device host;
-        const NTSTATUS status = query_volume_record(handle, WANI_VOLUME_DEVICE, &host);
+        const NTSTATUS status = wani_query_volume_device(handle, &host);
         if (status) return io->Status = status;
         device.DeviceType = host.type;
         device.Characteristics = host.characteristics;

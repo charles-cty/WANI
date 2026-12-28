@@ -14,3 +14,4 @@
 @ stdcall wani_native_CloseHandle(ptr) guest_CloseHandle
 @ stdcall wani_native_GetFileSizeEx(ptr ptr) guest_GetFileSizeEx
 @ stdcall wani_native_GetLastError() guest_GetLastError
+@ stdcall wani_native_GetDriveTypeW(ptr) guest_GetDriveTypeW

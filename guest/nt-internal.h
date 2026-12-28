@@ -86,6 +86,7 @@ BOOL wani_nt_drive_exists(WCHAR letter);
 NTSTATUS wani_nt_utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size);
 UNICODE_STRING wani_nt_skip_name(const UNICODE_STRING* name, USHORT bytes);
 NTSTATUS wani_nt_split_guest_path(UNICODE_STRING name, GuestPath* path);
+NTSTATUS wani_query_volume_device(HANDLE handle, wani_volume_device* result);
 NTSTATUS wani_nt_query_file_object_name(unsigned slot, void* result, ULONG length, ULONG* required, BOOL normalized);
 typedef struct SyncIo {
     struct SyncIo* next;
