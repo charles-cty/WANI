@@ -8,6 +8,7 @@ typedef struct GuestImage {
     LDR_DATA_TABLE_ENTRY entry;
 } GuestImage;
 static GuestImage* images;
+static PEB_LDR_DATA loader;
 static LDR_DATA_TABLE_ENTRY application_image;
 static RTL_CRITICAL_SECTION loader_lock = {.LockCount = -1};
 
@@ -64,7 +65,14 @@ NTSTATUS WINAPI LdrFindEntryForAddress(const void* address, LDR_DATA_TABLE_ENTRY
 {
     RtlEnterCriticalSection(&loader_lock);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &loader_lock;
-    const uintptr_t pointer = (uintptr_t)address;
+    const uintptr_t pointer = (uintptr_t)(address ? address : GetModuleHandleW(NULL));
+    for (GuestImage* image = images; image; image = image->next) {
+        const uintptr_t base = (uintptr_t)image->entry.DllBase;
+        if (pointer >= base && pointer - base < image->entry.SizeOfImage) {
+            *result = &image->entry;
+            return STATUS_SUCCESS;
+        }
+    }
     if (!address || address == GetModuleHandleW(NULL)) {
         if (!application_image.FullDllName.Buffer) {
             WCHAR name[4096], path[4096];
@@ -79,13 +87,6 @@ NTSTATUS WINAPI LdrFindEntryForAddress(const void* address, LDR_DATA_TABLE_ENTRY
         }
         *result = &application_image;
         return STATUS_SUCCESS;
-    }
-    for (GuestImage* image = images; image; image = image->next) {
-        const uintptr_t base = (uintptr_t)image->entry.DllBase;
-        if (pointer >= base && pointer - base < image->entry.SizeOfImage) {
-            *result = &image->entry;
-            return STATUS_SUCCESS;
-        }
     }
     return STATUS_NO_MORE_ENTRIES;
 }
@@ -111,8 +112,8 @@ uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* p
         return ERROR_INVALID_PARAMETER;
     RtlEnterCriticalSection(&loader_lock);
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &loader_lock;
-    LDR_DATA_TABLE_ENTRY* existing;
-    if (!LdrFindEntryForAddress((void*)(uintptr_t)base, &existing)) return ERROR_ALREADY_EXISTS;
+    for (GuestImage* existing = images; existing; existing = existing->next)
+        if ((uintptr_t)existing->entry.DllBase == base) return ERROR_ALREADY_EXISTS;
     GuestImage* image = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*image));
     if (!image) return ERROR_NOT_ENOUGH_MEMORY;
     if (!RtlCreateUnicodeString(&image->entry.FullDllName, path)) {
@@ -124,6 +125,19 @@ uint32_t wani_pe_register_image(uint64_t base, uint64_t bytes, const uint16_t* p
     const WCHAR* name = path;
     for (const WCHAR* p = path; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
     RtlInitUnicodeString(&image->entry.BaseDllName, image->entry.FullDllName.Buffer + (name - path));
+    if (!loader.Initialized) {
+        loader.Length = sizeof(loader);
+        loader.Initialized = TRUE;
+        InitializeListHead(&loader.InLoadOrderModuleList);
+        InitializeListHead(&loader.InMemoryOrderModuleList);
+        InitializeListHead(&loader.InInitializationOrderModuleList);
+        NtCurrentTeb()->Peb->LdrData = &loader;
+        NtCurrentTeb()->Peb->LoaderLock = &loader_lock;
+    }
+    image->entry.LoadCount = 0xffff;
+    InsertTailList(&loader.InLoadOrderModuleList, &image->entry.InLoadOrderLinks);
+    InsertTailList(&loader.InMemoryOrderModuleList, &image->entry.InMemoryOrderLinks);
+    InsertTailList(&loader.InInitializationOrderModuleList, &image->entry.InInitializationOrderLinks);
     image->next = images;
     images = image;
     return ERROR_SUCCESS;
@@ -138,6 +152,9 @@ uint32_t wani_pe_unregister_image(uint64_t base)
     if (!*link) return ERROR_INVALID_HANDLE;
     GuestImage* image = *link;
     *link = image->next;
+    RemoveEntryList(&image->entry.InLoadOrderLinks);
+    RemoveEntryList(&image->entry.InMemoryOrderLinks);
+    RemoveEntryList(&image->entry.InInitializationOrderLinks);
     if (image->entry.ActivationContext) RtlReleaseActivationContext(image->entry.ActivationContext);
     RtlFreeUnicodeString(&image->entry.FullDllName);
     RtlFreeHeap(GetProcessHeap(), 0, image);

@@ -1,43 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "native_context.hpp"
+#include <windows.h>
 #include <intrin.h>
 #include <cstring>
 
 namespace {
 // Offsets are checked against Wine's x64 TEB in guest/native-entry.c.
 struct View {
-    std::uintptr_t process, thread, peb, tls, activation, expansion;
-    std::uint32_t error;
-    void* slots[64];
+#define WANI_TEB_FIELD(name, offset, bytes) unsigned char name[bytes];
+#include "common/native_teb.inc"
+#undef WANI_TEB_FIELD
 };
 thread_local View host_view{}, guest_view{};
 thread_local bool prepared = false, guest = false;
 
-template<class T> T& at(void* teb, unsigned offset)
-{
-    return *reinterpret_cast<T*>(static_cast<unsigned char*>(teb) + offset);
-}
 void read(void* teb, View& view)
 {
-    view.process = at<std::uintptr_t>(teb, 0x40);
-    view.thread = at<std::uintptr_t>(teb, 0x48);
-    view.tls = at<std::uintptr_t>(teb, 0x58);
-    view.peb = at<std::uintptr_t>(teb, 0x60);
-    view.error = at<std::uint32_t>(teb, 0x68);
-    view.activation = at<std::uintptr_t>(teb, 0x2c8);
-    memcpy(view.slots, static_cast<unsigned char*>(teb) + 0x1480, sizeof(view.slots));
-    view.expansion = at<std::uintptr_t>(teb, 0x1780);
+#define WANI_TEB_FIELD(name, offset, bytes) memcpy(view.name, static_cast<unsigned char*>(teb) + offset, bytes);
+#include "common/native_teb.inc"
+#undef WANI_TEB_FIELD
 }
 void write(void* teb, const View& view)
 {
-    at<std::uintptr_t>(teb, 0x40) = view.process;
-    at<std::uintptr_t>(teb, 0x48) = view.thread;
-    at<std::uintptr_t>(teb, 0x58) = view.tls;
-    at<std::uintptr_t>(teb, 0x60) = view.peb;
-    at<std::uint32_t>(teb, 0x68) = view.error;
-    at<std::uintptr_t>(teb, 0x2c8) = view.activation;
-    memcpy(static_cast<unsigned char*>(teb) + 0x1480, view.slots, sizeof(view.slots));
-    at<std::uintptr_t>(teb, 0x1780) = view.expansion;
+#define WANI_TEB_FIELD(name, offset, bytes) memcpy(static_cast<unsigned char*>(teb) + offset, view.name, bytes);
+#include "common/native_teb.inc"
+#undef WANI_TEB_FIELD
 }
 void switch_view(bool target)
 {
@@ -57,7 +44,7 @@ void prepare_thread(void* teb, void** tls)
 {
     if (guest || prepared) __fastfail(7);
     read(teb, guest_view);
-    if (tls) guest_view.tls = reinterpret_cast<std::uintptr_t>(tls);
+    if (tls) memcpy(guest_view.ThreadLocalStoragePointer, &tls, sizeof(tls));
     prepared = true;
 }
 void clear_thread()
@@ -70,4 +57,41 @@ void clear_thread()
 extern "C" void* wani_native_current_teb()
 {
     return guest ? reinterpret_cast<void*>(__readgsqword(0x30)) : nullptr;
+}
+
+extern "C" EXCEPTION_DISPOSITION __cdecl __C_specific_handler(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
+extern "C" EXCEPTION_DISPOSITION wani_native_seh(EXCEPTION_RECORD* record, void* frame,
+    CONTEXT* context, DISPATCHER_CONTEXT* dispatch)
+{
+    const wani::host::native::GuestScope guest;
+    return __C_specific_handler(record, frame, context, dispatch);
+}
+extern "C" void wani_native_raise_exception(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments)
+{
+    const wani::host::native::HostScope host;
+    RaiseException(code, flags, count, arguments);
+}
+extern "C" __declspec(noreturn) void wani_native_raise_status(LONG status)
+{
+    wani_native_raise_exception(status, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+    __fastfail(7);
+}
+
+extern "C" void wani_native_capture_context(CONTEXT* context) { RtlCaptureContext(context); }
+extern "C" PRUNTIME_FUNCTION wani_native_lookup_function(DWORD64 pc, DWORD64* base, UNWIND_HISTORY_TABLE* history)
+{
+    const wani::host::native::HostScope host;
+    return RtlLookupFunctionEntry(pc, base, history);
+}
+extern "C" PEXCEPTION_ROUTINE wani_native_virtual_unwind(DWORD type, DWORD64 base, DWORD64 pc,
+    RUNTIME_FUNCTION* function, CONTEXT* context, void** data, DWORD64* frame, KNONVOLATILE_CONTEXT_POINTERS* pointers)
+{
+    const wani::host::native::HostScope host;
+    return RtlVirtualUnwind(type, base, pc, function, context, data, frame, pointers);
+}
+extern "C" void wani_native_unwind(void* frame, void* target, EXCEPTION_RECORD* record, void* result,
+    CONTEXT* context, UNWIND_HISTORY_TABLE* history)
+{
+    const wani::host::native::HostScope host;
+    RtlUnwindEx(frame, target, record, result, context, history);
 }

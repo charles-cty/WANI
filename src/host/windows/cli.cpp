@@ -123,7 +123,7 @@ int wmain(int argc, wchar_t** argv)
             const std::wstring_view name = argv[index++];
             if ((native || native_pe) && (name == L"--cache" || name == L"--cache-dir" || name == L"--gas" ||
                 name == L"--translator" || name == L"--translation-model" || name == L"--translation-cache" ||
-                name == L"--metrics" || name == L"--workers"))
+                name == L"--metrics"))
                 throw std::invalid_argument("This option requires a Wasm module");
             if (name == L"--cache" || name == L"--cache-dir" || name == L"--metrics") {
                 check(index < argc, "Missing option value");

@@ -13,6 +13,7 @@ namespace wani {
 namespace host { class RegistryHive; }
 struct Limits {
     host::AotOptions aot;
+    host::ExecutionBackend backend = host::ExecutionBackend::wasm;
     std::vector<Mount> mounts;
     std::string current_directory = "C:/";
     std::uint32_t memory_bytes = 16 * 1024 * 1024;

@@ -56,6 +56,8 @@ static void initialize_namespace(void)
             offset += size + 1;
         }
         RtlFreeHeap(GetProcessHeap(), 0, data);
+        NtCurrentTeb()->Peb->ProcessParameters->CurrentDirectory.DosPath = (UNICODE_STRING){
+            current_directory_length * sizeof(WCHAR), sizeof(current_directory), current_directory};
         initialized = TRUE;
     }
     RtlLeaveCriticalSection(&directory_lock);
@@ -276,6 +278,7 @@ NTSTATUS WINAPI RtlSetCurrentDirectory_U(const UNICODE_STRING* directory)
     __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = lock_directory();
     memcpy(current_directory, path, (length + 1) * sizeof(WCHAR));
     current_directory_length = length;
+    NtCurrentTeb()->Peb->ProcessParameters->CurrentDirectory.DosPath.Length = length * sizeof(WCHAR);
     return STATUS_SUCCESS;
 }
 void WINAPI RtlFreeUnicodeString(UNICODE_STRING* string)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pal.hpp"
+#include "native-abi.h"
 #include "host/windows/vm.hpp"
 #include "host/windows/native_context.hpp"
 #include "host/windows/native_pe.hpp"
@@ -10,6 +11,7 @@ extern "C" void worker_main();
 extern "C" [[noreturn]] void wani_control_failure(const unsigned char*, std::size_t);
 using Application = int (*)(int, char**);
 extern "C" bool wani_native_init_threads();
+extern "C" const char* wani_native_sdk_identity();
 extern "C" std::uint32_t wani_native_main(Application);
 extern "C" __declspec(dllexport) void wani_run(Application);
 
@@ -37,7 +39,7 @@ bool initialize_heap() { return true; }
 void destroy_heap() {}
 
 namespace wani::worker {
-bool initialize_engine() { return application && wani_native_init_threads(); }
+bool initialize_engine() { return application && !strcmp(wani_native_sdk_identity(), WANI_NATIVE_SDK_ID) && wani_native_init_threads(); }
 
 bool valid_program(const Startup& startup)
 {

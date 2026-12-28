@@ -67,6 +67,17 @@ public:
         const void* mask, std::uint32_t mask_bytes, void* buffer, std::uint32_t capacity);
     std::size_t size() const noexcept { return files_.size() - inherited_count_; }
     void handle_limit(std::uint32_t limit) { max_handles_ = limit; }
+    void grant_write_budget(std::uint64_t bytes) {
+        stream_budget_ += bytes;
+        write_budget_ += bytes;
+        max_file_bytes_ = (std::max)(max_file_bytes_, write_budget_);
+    }
+    bool reserve_write_budget(std::uint64_t bytes) {
+        if (bytes > remaining_write_budget()) return false;
+        stream_budget_ -= bytes;
+        write_budget_ -= bytes;
+        return true;
+    }
     std::uint64_t remaining_write_budget() const noexcept { return (std::min)(stream_budget_, write_budget_); }
 private:
     struct SharedState {

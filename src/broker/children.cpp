@@ -96,7 +96,7 @@ struct ChildStartup {
 FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t fuel, ChildGrant& result, host::Worker& parent)
 {
     if (!enabled_) return {0xc0000022u};
-    if (bytes < sizeof(wani_process_start) || !fuel) return {WANI_STATUS_INVALID_PARAMETER};
+    if (bytes < sizeof(wani_process_start) || (config_.backend == host::ExecutionBackend::wasm && !fuel)) return {WANI_STATUS_INVALID_PARAMETER};
     wani_process_start request;
     std::memcpy(&request, data, sizeof(request));
     const std::uint64_t expected = sizeof(request) + std::uint64_t{request.image_bytes} + request.command_bytes +
@@ -117,6 +117,10 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
     std::vector<std::uint32_t> pipe_ids;
     if (!inherited_ids(cursor, request.handle_bytes, handles, object_ids, pipe_ids)) return {WANI_STATUS_INVALID_PARAMETER};
     std::vector<unsigned char> inherited_handles(cursor, cursor + request.handle_bytes);
+    // Move only unspent local credit to the process registry before a child reservation.
+    const auto child_credit = files_.remaining_write_budget() / 2;
+    if (!files_.reserve_write_budget(child_credit)) return {WANI_STATUS_QUOTA_EXCEEDED};
+    config_.processes->return_write(config_.process->id, child_credit);
     Creation creation{config_.processes, nullptr};
     if (const auto reserved = config_.processes->reserve(config_.process->id, fuel, creation.process); reserved.status)
         return reserved;
@@ -144,21 +148,28 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
             files_.close(file);
         } catch (...) { files_.close(file); throw; }
         if (module.size() < 8) return {0xc000007bu};
-        if (module[0] == 'M' && module[1] == 'Z') {
-            if (config_.translator.empty() || config_.translation_model.empty() || config_.translation_cache.empty())
-                return {0xc00000bbu};
-            host::TranslationCompiler compiler(config_.translator, config_.translation_model, config_.translation_cache, 64,
+        host::CompiledGuest compiled;
+        if (config_.backend != host::ExecutionBackend::wasm) {
+            if (module[0] != 'M' || module[1] != 'Z') return {0xc000007bu};
+            compiled = {64, std::move(module), true, host::ExecutionBackend::native_pe};
+        } else {
+            if (module[0] == 'M' && module[1] == 'Z') {
+                if (config_.translator.empty() || config_.translation_model.empty() || config_.translation_cache.empty())
+                    return {0xc00000bbu};
+                host::TranslationCompiler compiler(config_.translator, config_.translation_model, config_.translation_cache, 64,
+                    process->cancellation, config_.processes->host_group());
+                const auto basename = path.substr(path.find_last_of("/\\") + 1);
+                module = compiler.compile_image(module, basename, config_.timeout_ms);
+            }
+            if (module.size() < 8 || std::memcmp(module.data(), "\0asm\1\0\0\0", 8)) return {0xc000007bu};
+            host::RunMetrics metrics;
+            compiled = host::prepare_aot(module, config_.aot, metrics, config_.timeout_ms,
                 process->cancellation, config_.processes->host_group());
-            const auto basename = path.substr(path.find_last_of("/\\") + 1);
-            module = compiler.compile_image(module, basename, config_.timeout_ms);
         }
-        if (module.size() < 8 || std::memcmp(module.data(), "\0asm\1\0\0\0", 8)) return {0xc000007bu};
-        host::RunMetrics metrics;
-        auto compiled = host::prepare_aot(module, config_.aot, metrics, config_.timeout_ms,
-            process->cancellation, config_.processes->host_group());
         compilation.reset();
         Limits limits = config_;
         limits.process = process;
+        limits.backend = compiled.backend;
         limits.memory_bytes = process->resources.memory;
         limits.handles = process->resources.handles;
         limits.write_bytes = process->resources.write;
@@ -180,7 +191,8 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         if (encoded.size() > WANI_MAX_ENVIRONMENT_BYTES) return {WANI_STATUS_INVALID_PARAMETER};
         std::vector<char> variables(encoded.begin(), encoded.end());
         auto worker = std::make_shared<host::Worker>(limits.timeout_ms, compiled.address_bits, process->cancellation,
-            config_.processes->host_group());
+            config_.processes->host_group(), compiled.backend == host::ExecutionBackend::native_pe ?
+                std::filesystem::path{L"wani-worker-pe.exe"} : std::filesystem::path{});
         config_.processes->attach(process, worker);
         auto inherited_objects = std::make_unique<ObjectSession>(limits.processes->objects(), process->id, limits.handles);
         if (const auto inherited = inherited_objects->inherit_from(objects_, object_ids); inherited.status) return inherited;

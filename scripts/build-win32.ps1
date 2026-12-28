@@ -34,46 +34,13 @@ if ($AddressBits -eq 64) {
     $flags += '-D_WIN64'
 }
 $flags += $abiFlags
-$wineSources = "$OutputDirectory\generated\dlls"
-$wineUnits = @(Get-Content -LiteralPath "$source\sdk\wine-sources.txt" | ForEach-Object { Join-Path $wineSources $_ })
-$guestUnits = @(Get-Content -LiteralPath "$source\sdk\guest-sources.txt" | ForEach-Object { "$source\guest\$_.c" })
-$guestUnits += "$source\guest\entry.c"
+$plan = & uv.exe run --no-project python "$source\sdk\build-plan.py" --source $source `
+    --generated "$OutputDirectory\generated" --backend "wasm$AddressBits" | ConvertFrom-Json
 $objects = @()
-foreach ($unit in ($wineUnits + $guestUnits)) {
-    $name = [IO.Path]::GetFileNameWithoutExtension($unit)
-    $internal = @()
-    if ($unit -in $wineUnits) {
-        if ($name -eq 'main') { $name = 'bcryptprimitives' }
-        $name = "wine-$name"
-        $internal = @('-D__WINESRC__', '-include', "$source\guest\wine-platform.h")
-    } elseif ($name -like 'nt-*' -or $name -eq 'process') {
-        $internal = @('-D__WINESRC__')
-    } elseif ($name -in @('crt-thread', 'crt-signals', 'crt-format')) {
-        $internal = @('-D__WINESRC__', '-D_CORECRT_BUILD', '-D_MSVCR_VER=140', "-I$OutputDirectory\generated\dlls\msvcrt")
-    }
-    $object = Join-Path $OutputDirectory "$name.o"
-    & $compiler @flags @internal -c $unit -o $object
-    $objects += $object
-}
-foreach ($unit in Get-Content -LiteralPath "$source\sdk\crt-sources.txt") {
-    $name = $unit.Replace('/', '-').Replace('.c', '')
-    $object = Join-Path $OutputDirectory "$name.o"
-    $internal = @()
-    if ($unit -eq 'dlls/msvcrt/main.c') { $internal = @('-DDllMain=wani_crt_dll_main') }
-    & $compiler @flags @internal -D__WINESRC__ -D_CORECRT_BUILD -D_MSVCR_VER=140 `
-        "-I$OutputDirectory\generated\dlls\msvcrt" `
-        -include "$source\guest\crt-platform.h" -c "$OutputDirectory\generated\$unit" -o $object
-    $objects += $object
-}
-$mathSources = Get-Content -LiteralPath "$OutputDirectory\generated\libs\musl\Makefile.in"
-foreach ($line in $mathSources) {
-    if ($line -notmatch '^\s+(src/\S+\.c)') { continue }
-    $unit = $Matches[1]
-    $name = 'musl-' + $unit.Replace('/', '-').Replace('.c', '')
-    $object = Join-Path $OutputDirectory "$name.o"
-    & $compiler @flags -D_ACRTIMP= -D_NO_CRT_MATH_INLINE `
-        "-I$OutputDirectory\generated\libs\musl\src\internal" "-I$OutputDirectory\generated\libs\musl\arch\generic" `
-        -c "$OutputDirectory\generated\libs\musl\$unit" -o $object
+foreach ($unit in $plan) {
+    $object = Join-Path $OutputDirectory "$($unit.name).o"
+    [string[]]$unitFlags = $unit.flags
+    & $compiler @flags @unitFlags -c $unit.source -o $object
     $objects += $object
 }
 $sdk = Join-Path $OutputDirectory 'sdk'

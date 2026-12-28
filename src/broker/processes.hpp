@@ -64,6 +64,8 @@ public:
     FileResult control(std::uint32_t parent, std::uint32_t id, std::uint32_t operation,
         std::uint32_t argument, void* output);
     std::uint64_t unused_write(std::uint32_t id) const;
+    std::uint64_t claim_write(std::uint32_t id);
+    void return_write(std::uint32_t id, std::uint64_t bytes);
     FileResult report_fuel(std::uint32_t id, std::uint64_t unused);
     void write_report(const std::filesystem::path& path) const;
 private:

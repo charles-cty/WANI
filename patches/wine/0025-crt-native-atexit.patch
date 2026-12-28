@@ -1,0 +1,37 @@
+Subject: [PATCH] ucrtbase: use the WANI exit table for guest builds
+
+The shared WANI CRT wrapper owns atexit and process detach on all backends.
+Do not add the PE import-library exit table to a native guest SDK.
+
+--- a/dlls/ucrtbase/atexit.c
++++ b/dlls/ucrtbase/atexit.c
+@@ -31,7 +31,7 @@
+ #pragma makedep implib
+ #endif
+ 
+-#ifdef __WINE_PE_BUILD
++#if defined(__WINE_PE_BUILD) && !defined(WANI_GUEST)
+ 
+ #include <process.h>
+ #include <stdarg.h>
+
+--- a/dlls/msvcrt/main.c
++++ b/dlls/msvcrt/main.c
+@@ -111,7 +111,7 @@
+         msvcrt_destroy_heap();
+         return FALSE;
+     }
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && _MSVCR_VER>=140 && !defined(WANI_GUEST)
+     if(!msvcrt_init_handler4()) {
+         msvcrt_free_locks();
+         msvcrt_free_tls_mem();
+@@ -148,7 +148,7 @@
+     msvcrt_free_tls_mem();
+     if (!msvcrt_free_tls())
+       return FALSE;
+-#if defined(__x86_64__) && _MSVCR_VER>=140
++#if defined(__x86_64__) && _MSVCR_VER>=140 && !defined(WANI_GUEST)
+     msvcrt_free_handler4();
+ #endif
+     _free_locale(MSVCRT_locale);

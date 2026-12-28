@@ -35,6 +35,9 @@ void wani_crt_float_reset(void)
         state->x87_status = 0;
     }
     state->mxcsr = 0x1f80;
+#ifdef WANI_NATIVE_PE
+    if (!selected_state) __builtin_ia32_ldmxcsr(state->mxcsr);
+#endif
 }
 
 /* Windows CRT exception flags have a different order from x87 and MXCSR. */
@@ -64,6 +67,9 @@ void wani_crt_setfp(int sse, unsigned* control, unsigned control_mask,
     unsigned* status, unsigned status_mask)
 {
     wani_crt_float_state* state = current_state();
+#ifdef WANI_NATIVE_PE
+    if (sse && !selected_state) state->mxcsr = __builtin_ia32_stmxcsr();
+#endif
     unsigned raw = sse ? state->mxcsr : state->x87_control;
     if (control) {
         unsigned flags = decode_exceptions(sse ? raw >> 7 : raw);
@@ -137,8 +143,11 @@ void wani_crt_setfp(int sse, unsigned* control, unsigned control_mask,
         else
             state->x87_status = old_raw;
     }
-    if (sse)
+    if (sse) {
         state->mxcsr = raw;
-    else
+#ifdef WANI_NATIVE_PE
+        if (!selected_state) __builtin_ia32_ldmxcsr(raw);
+#endif
+    } else
         state->x87_control = raw;
 }

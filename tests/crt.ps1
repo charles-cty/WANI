@@ -1,7 +1,9 @@
-param([Parameter(Mandatory)][string]$BuildDirectory)
+param([Parameter(Mandatory)][string]$BuildDirectory, [string[]]$Backends = @())
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+$Backends = @($Backends | ForEach-Object { $_.Split(',') })
 $PSNativeCommandUseErrorActionPreference = $true
+. "$PSScriptRoot\backends.ps1"
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-crt-' + [guid]::NewGuid().ToString('N'))
 
@@ -26,6 +28,7 @@ function Invoke-CrtCase([string]$Executable, [string[]]$Arguments, [string]$Dire
 }
 
 try {
+    $targets = if ($Backends.Count) { $Backends } else { Get-WaniTestBackends $build }
     foreach ($mode in @('', 'return', 'exit', 'immediate', 'signal-default', 'signal-reset')) {
         $expectedCode = switch ($mode) { '' { 0 } 'return' { 43 } 'exit' { 37 } 'immediate' { 41 } 'signal-default' { 3 } 'signal-reset' { 3 } }
         $expectedOutput = switch ($mode) {
@@ -35,15 +38,18 @@ try {
             'signal-reset' { '' }
             default { "buffered`r`ncallback`r`n" }
         }
-        foreach ($width in @('native', '32', '64')) {
+        foreach ($width in $targets) {
             $directory = Join-Path $root "$width-$mode"
             New-Item -ItemType Directory -Path "$directory\output" -Force | Out-Null
             [string[]]$applicationArguments = @()
             if ($mode) { $applicationArguments = @($mode) }
-            if ($width -eq 'native') {
+            if ($width -eq 'windows-reference') {
                 $result = Invoke-CrtCase "$build\win32\crt-native.exe" $applicationArguments $directory
             } else {
-                $arguments = @('run', "$build\win$width\crt.wasm", '--memory-mib', '64',
+                if ($width -eq 'wani-native') { $modeName = 'run-native'; $image = "$build\crt-wani.exe" }
+                elseif ($width -eq 'wani-native-pe') { $modeName = 'run-pe'; $image = "$build\crt-pe.exe" }
+                else { $modeName = 'run'; $image = "$build\win$($width.Substring(4))\crt.wasm" }
+                $arguments = @($modeName, $image, '--memory-mib', '64',
                     '--mount', 'C:\', $directory, '--cwd', 'C:\', '--timeout-ms', '20000')
                 if ($applicationArguments.Count) { $arguments += @('--') + $applicationArguments }
                 $result = Invoke-CrtCase "$build\wani.exe" $arguments $directory
@@ -59,5 +65,5 @@ try {
             }
         }
     }
-    'CRT integration passed for native, wasm32, and wasm64.'
+    'CRT integration passed for all configured backends.'
 } finally { if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force } }

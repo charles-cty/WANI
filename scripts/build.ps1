@@ -21,7 +21,8 @@ foreach ($path in @($BuildDirectory, $WineDirectory, $WasiSdkDirectory)) {
 }
 if (!(Test-Path "$WasiSdkDirectory\bin\clang.exe")) { throw 'WASI SDK clang.exe not found.' }
 if (!(Test-Path "$WineDirectory\.git")) { throw 'Initialize the pinned WINE submodule with git submodule update --init.' }
-if ((git.exe -C $WineDirectory rev-parse HEAD) -ne '7384c8babcaa411a0014bf223068a633d7bfa899') { throw 'Unexpected WINE revision.' }
+$expectedWine = (Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'sdk\wine-revision.txt') -Raw).Trim()
+if ((git.exe -C $WineDirectory rev-parse HEAD) -ne $expectedWine) { throw 'Unexpected WINE revision.' }
 if (git.exe -C $WineDirectory status --porcelain) { throw 'The WINE checkout must be unmodified. Use patches in the generated build tree.' }
 Set-Location -LiteralPath $source
 [Environment]::CurrentDirectory = $source

@@ -52,8 +52,10 @@ void wani_crt_free_thread_data(void* data);
 #define initial_locale (wani_crt_current_locale()->initial)
 #define _stdio_common_vfprintf __stdio_common_vfprintf
 
+#ifndef WANI_NATIVE_PE
 /* Use Wasm square-root instructions in Wine's CPU-specific helpers. */
 static inline float asm_sqrtf(float value) { return __builtin_sqrtf(value); }
 static inline double asm_sqrt(double value) { return __builtin_sqrt(value); }
+#endif
 
 #endif

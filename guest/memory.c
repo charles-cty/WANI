@@ -383,6 +383,16 @@ _Static_assert(offsetof(WIN32_MEMORY_REGION_INFORMATION, CommitSize) + sizeof(SI
     offsetof(MEMORY_REGION_INFORMATION, PartitionId),
     "Win32 memory region record is a prefix of the NT record");
 
+static void classify_image_region(const void* address, wani_vm_region* region)
+{
+    MEMORY_IMAGE_INFORMATION image = {0};
+    if (!wani_image_snapshot(address, &image, NULL)) {
+        region->type = MEM_IMAGE;
+        region->allocation_base = (uintptr_t)image.ImageBase;
+        region->allocation_bytes = image.SizeOfImage;
+    }
+}
+
 static NTSTATUS query_memory_region(const void* address, void* buffer, SIZE_T length, SIZE_T* returned)
 {
     const SIZE_T prefix = offsetof(MEMORY_REGION_INFORMATION, CommitSize);
@@ -391,10 +401,12 @@ static NTSTATUS query_memory_region(const void* address, void* buffer, SIZE_T le
     wani_vm_region region;
     const NTSTATUS status = (NTSTATUS)wani_vm_query((uintptr_t)address, &region);
     if (status || region.state == MEM_FREE) return STATUS_INVALID_ADDRESS;
+    classify_image_region(address, &region);
     const MEMORY_REGION_INFORMATION info = {
         .AllocationBase = (void*)(uintptr_t)region.allocation_base,
         .AllocationProtect = region.allocation_protect,
         .Private = region.type == MEM_PRIVATE,
+        .MappedImage = region.type == MEM_IMAGE,
         .RegionSize = (SIZE_T)region.allocation_bytes,
         .CommitSize = (SIZE_T)region.committed_bytes
     };
@@ -417,6 +429,7 @@ static NTSTATUS query_native_region(HANDLE process, const void* address, MEMORY_
     wani_vm_region region;
     const NTSTATUS status = (NTSTATUS)wani_vm_query((uintptr_t)address, &region);
     if (status) return status;
+    classify_image_region(address, &region);
     const MEMORY_BASIC_INFORMATION info = {
         .BaseAddress = (void*)(uintptr_t)region.base,
         .AllocationBase = (void*)(uintptr_t)region.allocation_base,
@@ -459,6 +472,7 @@ NTSTATUS wani_query_memory(HANDLE process, const void* address, MEMORY_INFORMATI
         wani_vm_region region;
         status = wani_vm_query((uintptr_t)address, &region);
         if (status) return status;
+        classify_image_region(address, &region);
         const BOOL basic = kind == MemoryBasicInformation;
         const SIZE_T prefix = basic ? (width == 4 ? 28 : 48) : 2 * width + 8;
         if (length < prefix) return STATUS_INFO_LENGTH_MISMATCH;
@@ -476,7 +490,8 @@ NTSTATUS wani_query_memory(HANDLE process, const void* address, MEMORY_INFORMATI
             memcpy(data + 4 * width, tail, sizeof(tail));
         } else {
             store_size(data, width, region.allocation_base);
-            const ULONG attributes[] = {region.allocation_protect, region.type == MEM_PRIVATE};
+            const ULONG attributes[] = {region.allocation_protect,
+                region.type == MEM_IMAGE ? 4 : region.type == MEM_PRIVATE};
             memcpy(data + width, attributes, sizeof(attributes));
             store_size(data + width + 8, width, region.allocation_bytes);
             store_size(data + prefix, width, region.committed_bytes);

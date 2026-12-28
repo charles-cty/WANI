@@ -43,10 +43,15 @@ void wani_crt_report_error(const WCHAR* lead, const WCHAR* message)
 
 void WINAPI RaiseException(DWORD code, DWORD flags, DWORD count, const ULONG_PTR* arguments)
 {
+#ifdef WANI_NATIVE_PE
+    extern void wani_native_raise_exception(DWORD, DWORD, DWORD, const ULONG_PTR*);
+    wani_native_raise_exception(code, flags, count, arguments);
+#else
     if (count > EXCEPTION_MAXIMUM_PARAMETERS || (count && !arguments)) __builtin_trap();
     if (wani_debug_exception(code, flags, count, arguments) && !(flags & EXCEPTION_NONCONTINUABLE)) return;
     /* Native SEH frames cannot unwind a Wasm stack. Terminate with an engine trap. */
     __builtin_trap();
+#endif
 }
 
 int CDECL swprintf(WCHAR* output, size_t capacity, const WCHAR* format, ...)
@@ -60,8 +65,13 @@ int CDECL swprintf(WCHAR* output, size_t capacity, const WCHAR* format, ...)
 
 void WINAPI RtlRaiseStatus(NTSTATUS status)
 {
+#ifdef WANI_NATIVE_PE
+    extern DECLSPEC_NORETURN void wani_native_raise_status(NTSTATUS);
+    wani_native_raise_status(status);
+#else
     (void)status;
     __builtin_trap();
+#endif
 }
 
 BOOLEAN WINAPI RtlIsProcessorFeaturePresent(UINT feature)

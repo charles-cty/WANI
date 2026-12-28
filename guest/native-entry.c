@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "execution.h"
+#include "pe.h"
 
 extern void* wani_native_tls_base(void);
 
-_Static_assert(offsetof(TEB, ClientId) == 0x40 && offsetof(TEB, ThreadLocalStoragePointer) == 0x58 &&
-    offsetof(TEB, Peb) == 0x60 && offsetof(TEB, LastErrorValue) == 0x68 &&
-    offsetof(TEB, ActivationContextStackPointer) == 0x2c8 && offsetof(TEB, TlsSlots) == 0x1480 &&
-    offsetof(TEB, TlsExpansionSlots) == 0x1780, "Native PE TEB view offsets");
+#define WANI_TEB_FIELD(name, offset, bytes) \
+    _Static_assert(offsetof(TEB, name) == offset && sizeof(((TEB*)0)->name) == bytes, "Native TEB " #name);
+#include "common/native_teb.inc"
+#undef WANI_TEB_FIELD
 
 void* wani_native_guest_teb(void) { return NtCurrentTeb(); }
 BOOL wani_native_image_base(void* base, const WCHAR* image)
@@ -18,42 +19,15 @@ BOOL wani_native_image_base(void* base, const WCHAR* image)
     parameters->Flags |= PROCESS_PARAMS_FLAG_NORMALIZED;
     if (!RtlCreateUnicodeString(&parameters->ImagePathName, image) ||
         !RtlCreateUnicodeString(&parameters->CommandLine, GetCommandLineW())) return FALSE;
-    WCHAR directory[4096];
-    const DWORD length = GetCurrentDirectoryW(ARRAYSIZE(directory), directory);
-    return length && length < ARRAYSIZE(directory) &&
-        RtlCreateUnicodeString(&parameters->CurrentDirectory.DosPath, directory);
+    return TRUE;
 }
 
 ULONG wani_native_register_module(void* base, ULONG size, const WCHAR* path)
 {
-    static PEB_LDR_DATA loader;
-    if (!loader.Initialized) {
-        loader.Length = sizeof(loader);
-        loader.Initialized = TRUE;
-        InitializeListHead(&loader.InLoadOrderModuleList);
-        InitializeListHead(&loader.InMemoryOrderModuleList);
-        InitializeListHead(&loader.InInitializationOrderModuleList);
-        NtCurrentTeb()->Peb->LdrData = &loader;
-    }
-    LDR_DATA_TABLE_ENTRY* entry = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*entry));
-    if (!entry) return ERROR_NOT_ENOUGH_MEMORY;
-    if (!RtlCreateUnicodeString(&entry->FullDllName, path)) {
-        RtlFreeHeap(GetProcessHeap(), 0, entry);
-        return ERROR_NOT_ENOUGH_MEMORY;
-    }
-    WCHAR* name = entry->FullDllName.Buffer;
-    for (WCHAR* p = name; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
-    RtlInitUnicodeString(&entry->BaseDllName, name);
-    entry->DllBase = base;
-    entry->SizeOfImage = size;
-    entry->LoadCount = 0xffff;
-    InsertTailList(&loader.InLoadOrderModuleList, &entry->InLoadOrderLinks);
-    InsertTailList(&loader.InMemoryOrderModuleList, &entry->InMemoryOrderLinks);
-    InsertTailList(&loader.InInitializationOrderModuleList, &entry->InInitializationOrderLinks);
-    return 0;
+    return wani_pe_register_image((uintptr_t)base, size, path);
 }
 
-/* The native Win32 SDK uses the loader for TLS and has no guest CRT. */
+/* The worker loader owns the SDK static TLS block. */
 void wani_runtime_stack(TEB* teb, void** modules)
 {
     wani_stack_bounds stack;
@@ -64,14 +38,28 @@ void wani_runtime_stack(TEB* teb, void** modules)
     modules[0] = wani_native_tls_base();
 }
 
-void wani_runtime_init(void) {}
+void wani_runtime_init(void) { wani_crt_initialize(); }
 void wani_runtime_ready(void) {}
-void wani_runtime_detach(void) {}
+void wani_runtime_detach(void) { wani_crt_thread_detach(); }
 
 uint32_t wani_native_main(int (*application)(int, char**))
 {
     const int count = (int)wani_initialize_guest();
     const uint32_t result = application(count, wani_guest_arguments());
-    wani_console_shutdown();
+    extern int wani_native_pe_enabled(void);
+    if (!wani_native_pe_enabled()) wani_finish_guest();
     return result;
+}
+
+void wani_runtime_thread_leave(void)
+{
+    extern void wani_native_thread_notifications(void);
+    wani_native_thread_notifications();
+}
+
+EXCEPTION_DISPOSITION WINAPI __C_specific_handler(EXCEPTION_RECORD* record, void* frame,
+    CONTEXT* context, DISPATCHER_CONTEXT* dispatch)
+{
+    extern EXCEPTION_DISPOSITION wani_native_seh(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
+    return wani_native_seh(record, frame, context, dispatch);
 }

@@ -39,10 +39,13 @@ try {
     if ($reference.ExitCode) { throw "Windows reference failed. $($reference.Stderr)" }
     $expected = [IO.File]::ReadAllBytes($outputFile)
     if ($expected.Length -ne $data.Length) { throw 'Invalid reference length' }
-    foreach ($target in 'wasm32', 'wasm64', 'native') {
-        if ($target -eq 'native') {
+    foreach ($target in 'wasm32', 'wasm64', 'wani-native', 'wani-native-pe') {
+        if ($target -eq 'wani-native') {
             $mode = 'run-native'
             $image = "$build\uppercase-wani.exe"
+        } elseif ($target -eq 'wani-native-pe') {
+            $mode = 'run-pe'
+            $image = "$build\win32\uppercase-native.exe"
         } else {
             $mode = 'run'
             $image = "$build\win$($target.Substring(4))\uppercase.wasm"
@@ -55,6 +58,7 @@ try {
             throw "$image changed the read-only input"
         }
     }
+    $image = "$build\uppercase-wani.exe"
     $invalid = Invoke-TestProcess $runtime @('run-native', $image, '--gas', '1') $root
     if (!$invalid.ExitCode -or $invalid.Stderr -notmatch 'requires a Wasm module') {
         throw 'Native execution accepted a Wasm fuel limit'

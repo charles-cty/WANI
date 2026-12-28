@@ -7,7 +7,7 @@ $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) ('wani-native-pe-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$root\output" | Out-Null
 try {
-    Copy-Item -Path "$build\native-pe-test.exe", "$build\native-pe-delay.exe", "$build\native-pe-companion.dll", "$build\native-pe-missing.exe" -Destination $root
+    Copy-Item -Path "$build\native-pe-test.exe", "$build\native-pe-delay.exe", "$build\native-pe-companion.dll", "$build\native-pe-missing.exe", "$build\native-pe-process.exe" -Destination $root
     # These names must resolve to the built-in Wine/WANI modules even when a
     # conflicting image exists in the application directory.
     foreach ($name in @('ntdll.dll', 'kernel32.dll', 'kernelbase.dll', 'user32.dll')) {
@@ -37,6 +37,10 @@ try {
     if (!$result.ExitCode -or $result.Stderr -notmatch 'Missing Wine/WANI export user32.dll!MessageBoxW') {
         throw "Unsupported export did not fail through the Wine catalog. $($result.Stderr)"
     }
+    $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$build\native-pe-seh.exe") $root
+    if ($result.ExitCode) { throw "Native SEH failed: $($result.ExitCode). $($result.Stderr)" }
+    $result = Invoke-TestProcess "$build\wani.exe" (@('run-pe', "$root\native-pe-process.exe", '--workers', '4') + $options) $root
+    if ($result.ExitCode) { throw "Native child process failed: $($result.ExitCode). $($result.Stderr)" }
     # A malformed main image must fail before entry.
     [IO.File]::WriteAllBytes("$root\invalid.exe", [byte[]](77, 90, 0, 0))
     $result = Invoke-TestProcess "$build\wani.exe" @('run-pe', "$root\invalid.exe") $root

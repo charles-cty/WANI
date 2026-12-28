@@ -95,12 +95,12 @@ FileResult Processes::reserve(std::uint32_t parent_id, std::uint64_t fuel, std::
     const auto found = processes_.find(parent_id);
     if (found == processes_.end() || found->second->cancellation->cancelled()) return {0xc0000120u};
     auto& parent = *found->second;
-    if (!fuel || !parent.fuel_available || live_ >= worker_limit_ ||
+    if ((parent.resources.fuel && (!fuel || !parent.fuel_available)) || live_ >= worker_limit_ ||
         processes_.size() >= (std::max)(64u, worker_limit_ * 8) || next_id_ == UINT32_MAX)
         return {WANI_STATUS_QUOTA_EXCEEDED};
     const auto memory = (std::min)(parent.resources.memory, free_memory_) / 2;
     const auto handles = (std::min)(parent.resources.handles, free_handles_) / 2;
-    fuel = (std::min)(fuel, (std::max)(UINT64_C(1), parent.fuel_available / 2));
+    fuel = parent.resources.fuel ? (std::min)(fuel, (std::max)(UINT64_C(1), parent.fuel_available / 2)) : 0;
     if (memory < 2 * 1024 * 1024 || handles < 2) return {WANI_STATUS_QUOTA_EXCEEDED};
     auto process = std::make_shared<GuestProcess>();
     if (const auto error = host::create_wait_object(WANI_EVENT_CREATE, 8, 0, 0, process->completion))
@@ -245,6 +245,21 @@ std::uint64_t Processes::unused_write(std::uint32_t id) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return processes_.at(id)->write_available;
+}
+
+std::uint64_t Processes::claim_write(std::uint32_t id)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& available = processes_.at(id)->write_available;
+    const auto bytes = available;
+    available = 0;
+    return bytes;
+}
+
+void Processes::return_write(std::uint32_t id, std::uint64_t bytes)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    processes_.at(id)->write_available += bytes;
 }
 
 FileResult Processes::report_fuel(std::uint32_t id, std::uint64_t unused)

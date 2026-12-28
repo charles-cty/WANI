@@ -133,3 +133,37 @@ int CDECL __CppXcptFilter(NTSTATUS code, EXCEPTION_POINTERS* pointers)
     (void)pointers;
     return EXCEPTION_CONTINUE_SEARCH;
 }
+
+/* CRT startup uses these Wine per-thread exception and termination fields. */
+void** CDECL __current_exception(void) { return (void**)&msvcrt_get_thread_data()->exc_record; }
+void** CDECL __current_exception_context(void) { return (void**)&msvcrt_get_thread_data()->ctx_record; }
+int* CDECL __processing_throw(void) { return &msvcrt_get_thread_data()->processing_throw; }
+
+void CDECL terminate(void)
+{
+    thread_data_t* data = msvcrt_get_thread_data();
+    if (data->terminate_handler) data->terminate_handler();
+    abort();
+}
+void CDECL unexpected(void)
+{
+    thread_data_t* data = msvcrt_get_thread_data();
+    if (data->unexpected_handler) data->unexpected_handler();
+    terminate();
+}
+terminate_function CDECL set_terminate(terminate_function function)
+{
+    thread_data_t* data = msvcrt_get_thread_data();
+    terminate_function previous = data->terminate_handler;
+    data->terminate_handler = function;
+    return previous;
+}
+terminate_function CDECL _get_terminate(void) { return msvcrt_get_thread_data()->terminate_handler; }
+unexpected_function CDECL set_unexpected(unexpected_function function)
+{
+    thread_data_t* data = msvcrt_get_thread_data();
+    unexpected_function previous = data->unexpected_handler;
+    data->unexpected_handler = function;
+    return previous;
+}
+unexpected_function CDECL _get_unexpected(void) { return msvcrt_get_thread_data()->unexpected_handler; }

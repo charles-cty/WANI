@@ -251,3 +251,9 @@ uint32_t wani_initialize_guest(void)
 }
 
 char** wani_guest_arguments(void) { return argument_values; }
+
+void wani_finish_guest(void)
+{
+    wani_console_shutdown();
+    wani_crt_finish();
+}

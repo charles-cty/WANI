@@ -141,3 +141,73 @@ DWORD wani_message_module(HMODULE module)
     if (record->kind == win32_module) return 2;
     return UINT32_MAX;
 }
+
+HMODULE WINAPI LoadLibraryExW(const WCHAR* name, HANDLE file, DWORD flags)
+{
+    if (file || (flags & ~LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (flags & LOAD_LIBRARY_SEARCH_SYSTEM32) {
+        if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+        const WCHAR* base = name;
+        for (const WCHAR* p = name; *p; ++p) if (*p == '\\' || *p == '/') base = p + 1;
+        BOOL builtin = FALSE;
+        for (unsigned i = 1; i < ARRAYSIZE(modules); ++i)
+            if (!wcsicmp(base, modules[i].name)) { builtin = TRUE; break; }
+        if (!builtin) { SetLastError(ERROR_MOD_NOT_FOUND); return NULL; }
+    }
+    return LoadLibraryW(name);
+}
+
+HMODULE WINAPI LoadLibraryExA(const char* name, HANDLE file, DWORD flags)
+{
+    if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    WCHAR* wide = file_name_AtoW(name, TRUE);
+    if (!wide) return NULL;
+    HMODULE module = LoadLibraryExW(wide, file, flags);
+    RtlFreeHeap(GetProcessHeap(), 0, wide);
+    return module;
+}
+
+BOOL WINAPI GetModuleHandleExW(DWORD flags, const WCHAR* name, HMODULE* result)
+{
+    if (!result || (flags & ~(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT |
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS)) ||
+        ((flags & GET_MODULE_HANDLE_EX_FLAG_PIN) && (flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *result = NULL;
+    HMODULE module;
+    if (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) {
+        LDR_DATA_TABLE_ENTRY* entry;
+        if (!name || LdrFindEntryForAddress(name, &entry)) { SetLastError(ERROR_MOD_NOT_FOUND); return FALSE; }
+        module = entry->DllBase;
+    } else module = GetModuleHandleW(name);
+    if (!module) return FALSE;
+#ifdef WANI_NATIVE_PE
+    if (wani_native_pe_enabled()) { *result = module; return TRUE; }
+#endif
+    if (!(flags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)) {
+        RtlAcquirePebLock();
+        GuestModule* record = module_record(module);
+        if (!record || record->references == UINT32_MAX) {
+            RtlReleasePebLock(); SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE;
+        }
+        ++record->references;
+        RtlReleasePebLock();
+    }
+    *result = module;
+    return TRUE;
+}
+
+BOOL WINAPI GetModuleHandleExA(DWORD flags, const char* name, HMODULE* result)
+{
+    if (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) return GetModuleHandleExW(flags, (const WCHAR*)name, result);
+    WCHAR* wide = name ? file_name_AtoW(name, TRUE) : NULL;
+    if (name && !wide) return FALSE;
+    const BOOL success = GetModuleHandleExW(flags, wide, result);
+    RtlFreeHeap(GetProcessHeap(), 0, wide);
+    return success;
+}

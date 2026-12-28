@@ -2,6 +2,7 @@
 """Check the native SDK imports and emit typed C entry points for the shared PAL."""
 from pathlib import Path
 import re
+import os
 import subprocess
 import sys
 
@@ -14,8 +15,9 @@ services = set(re.findall(r"^WANI_PAL\((\w+),", (root / "src/worker/services.inc
 functions = {symbol for _, _, symbol, _ in declarations}
 helpers = {"wani_native_tls_base", "wani_native_current_teb", "wani_native_pe_enabled", "wani_native_module", "__chkstk", "_tls_index", "_wcsicmp", "_wcsnicmp", "memcmp", "memcpy", "memmove",
            "memset", "strlen", "wcscpy", "wcslen"}
+helpers.update({"wani_native_capture_context", "wani_native_lookup_function", "wani_native_virtual_unwind", "wani_native_unwind", "wani_native_thread_notifications", "wani_native_seh", "wani_native_raise_exception", "wani_native_raise_status"})
 helpers.update({"wani_native_ldr_load", "wani_native_ldr_get", "wani_native_ldr_proc", "wani_native_ldr_unload"})
-undefined = subprocess.check_output(["llvm-nm-18", "--undefined-only", sdk / "win32.obj"], text=True)
+undefined = subprocess.check_output([os.environ.get("WANI_LLVM_NM", "llvm-nm-18"), "--undefined-only", sdk / "win32.obj"], text=True)
 unexpected = set(re.findall(r" U (\S+)", undefined)) - functions - helpers
 if unexpected:
     sys.exit(f"Unresolved SDK calls outside the PAL: {sorted(unexpected)}")

@@ -125,7 +125,7 @@ BOOL WINAPI preserve_launcher(DWORD event)
     return TRUE;
 }
 
-int launch_control_case(wchar_t** args, bool translated)
+int launch_control_case(wchar_t** args, bool translated, const wchar_t* backend = L"run")
 {
     convert_control_break = std::wstring_view(args[2]) == L"break" || std::wstring_view(args[2]) == L"break-signal";
     check(SetConsoleCtrlHandler(preserve_launcher, TRUE), "Cannot register launcher control handler");
@@ -145,8 +145,9 @@ int launch_control_case(wchar_t** args, bool translated)
     std::wstring command = quote(args[0]);
     if (std::wstring_view(args[1]) != L"-") {
         const auto gas = std::wstring_view(args[2]) == L"fuel" ? L"10000000" : L"9223372036854775807";
-        command += L" run " + quote(args[1]) + L" --console-input --memory-mib 256 --timeout-ms " +
-            (translated ? L"60000" : L"10000") + L" --gas " + gas;
+        command += L" " + std::wstring(backend) + L" " + quote(args[1]) + L" --console-input --memory-mib 256 --timeout-ms " +
+            (translated ? L"60000" : L"10000");
+        if (std::wstring_view(backend) == L"run") command += L" --gas " + std::wstring(gas);
         if (translated) command += L" --translator " + quote(args[3]) + L" --translation-model " + quote(args[4]) +
             L" --translation-cache " + quote(args[5]);
         command += L" --";
@@ -162,6 +163,10 @@ int launch_control_case(wchar_t** args, bool translated)
 int wmain(int argc, wchar_t** argv)
 try {
     if (argc == 6 && std::wstring_view(argv[1]) == L"--attached") return launch_with_console_handles(argv + 2);
+    if (argc == 5 && std::wstring_view(argv[1]) == L"--native-events-attached")
+        return launch_control_case(argv + 2, false, L"run-native");
+    if (argc == 5 && std::wstring_view(argv[1]) == L"--native-pe-events-attached")
+        return launch_control_case(argv + 2, false, L"run-pe");
     if ((argc == 5 || argc == 8) && std::wstring_view(argv[1]) == L"--events-attached")
         return launch_control_case(argv + 2, argc == 8);
     if (argc >= 4 && std::wstring_view(argv[1]) == L"--disk-input") {
@@ -171,7 +176,9 @@ try {
     }
     const bool translated = argc == 8 && std::wstring_view(argv[1]) == L"--translated-events";
     check(argc == 5 || translated, "Expected runtime, module, input and output paths");
-    const bool control_case = translated || std::wstring_view(argv[1]) == L"--events";
+    const bool native_control = std::wstring_view(argv[1]) == L"--native-events";
+    const bool native_pe_control = std::wstring_view(argv[1]) == L"--native-pe-events";
+    const bool control_case = translated || native_control || native_pe_control || std::wstring_view(argv[1]) == L"--events";
     HANDLE read, write;
     check(CreatePipe(&read, &write, nullptr, 0), "Cannot create console input pipe");
     wani::UniqueHandle input(read), input_writer(write);
@@ -197,7 +204,8 @@ try {
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
-    std::wstring command = quote(argv[0]) + (control_case ? L" --events-attached" : L" --attached");
+    std::wstring command = quote(argv[0]) + (native_control ? L" --native-events-attached" :
+        native_pe_control ? L" --native-pe-events-attached" : control_case ? L" --events-attached" : L" --attached");
     for (int index = control_case ? 2 : 1; index < argc; ++index) command += L" " + quote(argv[index]);
     PROCESS_INFORMATION child{};
     check(CreateProcessW(argv[0], command.data(), nullptr, nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT,

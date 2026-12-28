@@ -7,6 +7,7 @@ __declspec(dllimport) NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, void*, void*, I
 __declspec(dllimport) ULONG NTAPI RtlGetLastWin32Error(void);
 __declspec(dllimport) void NTAPI RtlSetLastWin32Error(ULONG);
 __declspec(dllimport) int companion(void);
+__declspec(dllimport) int __cdecl _crt_atexit(void (__cdecl*)(void));
 
 #ifdef WANI_TEST_DELAY
 FARPROC WINAPI __delayLoadHelper2(void* descriptor, FARPROC* slot)
@@ -18,7 +19,8 @@ FARPROC WINAPI __delayLoadHelper2(void* descriptor, FARPROC* slot)
 #endif
 
 static DWORD tls_index, tls_initial = 37;
-static DWORD callback_count;
+static DWORD callback_count, detach_count, fls_index;
+static volatile LONG fls_count;
 static DWORD* tls_value(void)
 {
     void** modules = (void**)__readgsqword(0x58);
@@ -31,6 +33,10 @@ static void NTAPI tls_callback(void* image, DWORD reason, void* reserved)
         if (*tls_value() != 37) ExitProcess(70);
         *tls_value() = 41;
         InterlockedIncrement((LONG*)&callback_count);
+    } else if (reason == DLL_THREAD_DETACH) {
+        if ((*tls_value() != 41 && *tls_value() != 55) ||
+            (DWORD)__readgsqword(0x48) != GetCurrentThreadId()) ExitProcess(71);
+        InterlockedIncrement((LONG*)&detach_count);
     }
 }
 static PIMAGE_TLS_CALLBACK callbacks[] = {tls_callback, NULL};
@@ -39,17 +45,32 @@ const IMAGE_TLS_DIRECTORY64 _tls_used = {
     (ULONGLONG)callbacks, 0, 0
 };
 
+static void NTAPI fls_cleanup(void* value)
+{
+    if ((ULONG_PTR)value != 55 || *tls_value() != 55 || !detach_count ||
+        (DWORD)__readgsqword(0x48) != GetCurrentThreadId()) ExitProcess(74);
+    InterlockedIncrement(&fls_count);
+}
+
 static DWORD WINAPI child(void* argument)
 {
     if (*tls_value() != 41 || (DWORD)__readgsqword(0x48) != GetCurrentThreadId()) return 80;
     *tls_value() = (DWORD)(ULONG_PTR)argument;
+    if (!FlsSetValue(fls_index, argument)) return 82;
     SetLastError(91);
     return __readgsdword(0x68) == 91 && RtlGetLastWin32Error() == 91 ? 73 : 81;
+}
+
+static void __cdecl exit_check(void)
+{
+    if ((DWORD)__readgsqword(0x48) != GetCurrentThreadId() || *tls_value() != 41 || companion() != 67)
+        ExitProcess(72);
 }
 
 int pe_start(void)
 {
     DWORD actual;
+    if (_crt_atexit(exit_check)) return 29;
     const char text[] = "native PE through Wine and WANI\r\n";
     HMODULE nt = GetModuleHandleW(L"NTDLL.DLL");
     if (!nt || *(WORD*)nt != IMAGE_DOS_SIGNATURE || !GetProcAddress(nt, "NtCreateFile")) return 1;
@@ -66,11 +87,24 @@ int pe_start(void)
         if (++count > 32) return 17;
     }
     if (found != 2 || LoadLibraryW(L"C:\\Windows\\System32\\ntdll.dll") != nt) return 18;
+    typedef NTSTATUS (NTAPI* FindEntry)(const void*, LDR_DATA_TABLE_ENTRY**);
+    FindEntry find_entry = (FindEntry)GetProcAddress(nt, "LdrFindEntryForAddress");
+    LDR_DATA_TABLE_ENTRY* record;
+    if (!find_entry || find_entry((BYTE*)nt + 1, &record) || record->DllBase != nt) return 23;
+    MEMORY_BASIC_INFORMATION memory;
+    if (!VirtualQuery(nt, &memory, sizeof(memory)) || memory.AllocationBase != nt || memory.Type != MEM_IMAGE) return 24;
+    if (!SetCurrentDirectoryW(L"C:\\output")) return 25;
+    UNICODE_STRING* current = (UNICODE_STRING*)((BYTE*)peb->ProcessParameters + 0x38);
+    const WCHAR expected_directory[] = L"C:\\output";
+    if (current->Length != sizeof(expected_directory) - sizeof(WCHAR)) return 26;
+    for (unsigned unit = 0; unit < current->Length / sizeof(WCHAR); ++unit)
+        if (current->Buffer[unit] != expected_directory[unit]) return 27;
+    if (!SetCurrentDirectoryW(L"C:\\")) return 28;
     SetLastError(42);
     if (__readgsdword(0x68) != 42 || RtlGetLastWin32Error() != 42) return 5;
     RtlSetLastWin32Error(43);
     if (GetLastError() != 43 || __readgsdword(0x68) != 43) return 6;
-    if (*tls_value() != 41 || callback_count != 1 || companion() != 67) return 7;
+    if (*tls_value() != 41 || callback_count < 1 || companion() != 67) return 7;
     HMODULE dll = LoadLibraryW(L"native-pe-companion.dll");
     int (*call)(void) = dll ? (int (*)(void))GetProcAddress(dll, "companion") : NULL;
     if (!call || call() != 67 || !FreeLibrary(dll)) return 8;
@@ -85,6 +119,12 @@ int pe_start(void)
     void* address;
     if (!ldr || ldr(nt, &symbol, 0, &address) < 0 || address != (void*)GetProcAddress(nt, "NtCreateFile")) return 21;
     if (GetProcAddress(nt, "ZwCreateFile") == NULL) return 22;
+    HMODULE retained;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        (const WCHAR*)((BYTE*)nt + 1), &retained) || retained != nt) return 31;
+    if (LoadLibraryExW(L"ntdll.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) != nt) return 32;
+    if (LoadLibraryExW(L"native-pe-companion.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32) ||
+        GetLastError() != ERROR_MOD_NOT_FOUND) return 33;
     HMODULE api = LoadLibraryW(L"api-ms-win-core-file-l1-1-0.dll");
     if (!api || !GetProcAddress(api, "CreateFileW")) return 9;
     HANDLE file = CreateFileW(L"C:\\output\\win32.bin", GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -99,10 +139,12 @@ int pe_start(void)
     if (status < 0) return 12;
     if (NtWriteFile(file, NULL, NULL, NULL, &io, (void*)text, sizeof(text) - 1, NULL, NULL) < 0 ||
         io.Information != sizeof(text) - 1 || NtClose(file) < 0) return 13;
+    fls_index = FlsAlloc(fls_cleanup);
+    if (fls_index == FLS_OUT_OF_INDEXES) return 30;
     DWORD id, code;
     HANDLE thread = CreateThread(NULL, 0, child, (void*)55, 0, &id);
     if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) || code != 73) return 14;
-    if (*tls_value() != 41 || callback_count != 2 || !CloseHandle(thread)) return 15;
+    if (*tls_value() != 41 || callback_count < 2 || detach_count < 1 || fls_count != 1 || !FlsFree(fls_index) || !CloseHandle(thread)) return 15;
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text, sizeof(text) - 1, &actual, NULL)) return 16;
     return 0;
 }

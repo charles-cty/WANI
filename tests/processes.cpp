@@ -13,6 +13,17 @@ static void require(bool value, const char* text)
 
 int main()
 try {
+    {
+        wani::Processes native({128 * 1024 * 1024, 256, 65536, 0}, 4, true);
+        std::shared_ptr<wani::GuestProcess> child;
+        require(!native.reserve(1, 0, child).status && !child->resources.fuel,
+            "Native process creation required Wasm fuel");
+        native.rollback(child);
+        const auto returned = native.claim_write(1);
+        require(returned && !native.claim_write(1), "Write credit was claimed twice");
+        native.return_write(1, returned);
+        require(native.unused_write(1) == returned, "Write credit transfer changed the family budget");
+    }
     wani::Processes manager({128 * 1024 * 1024, 256, 65536, 1000000}, 4, true);
     const auto root = manager.root();
     const auto initial_fuel = root->fuel_available, initial_write = root->write_available;

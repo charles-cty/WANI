@@ -26,10 +26,12 @@ private:
     struct State;
     std::unique_ptr<State> state_;
 };
+enum class ExecutionBackend { wasm, native_sdk, native_pe };
 struct CompiledGuest {
     std::uint32_t address_bits;
     std::vector<unsigned char> artifact;
     bool creates_processes = false;
+    ExecutionBackend backend = ExecutionBackend::wasm;
 };
 CompiledGuest compile_aot(const std::vector<unsigned char>& module, std::uint32_t timeout_ms, bool code_module = false,
     std::shared_ptr<Cancellation> cancellation = nullptr, std::shared_ptr<ProcessGroup> group = nullptr);

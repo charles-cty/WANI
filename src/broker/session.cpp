@@ -41,7 +41,7 @@ int run(const std::filesystem::path& module,
     const Limits& config, const Arguments& arguments, const std::vector<char>& environment, bool native, bool native_pe)
 {
     host::RunMetrics metrics;
-    auto compiled = native || native_pe ? host::CompiledGuest{64, {}, false} : prepare_module(module, config.aot, metrics, config.timeout_ms);
+    auto compiled = native || native_pe ? host::CompiledGuest{64, {}, true, native_pe ? host::ExecutionBackend::native_pe : host::ExecutionBackend::native_sdk} : prepare_module(module, config.aot, metrics, config.timeout_ms);
     if (native_pe) {
         std::ifstream file(module, std::ios::binary | std::ios::ate);
         check(static_cast<bool>(file), "Cannot open native PE image");
@@ -52,9 +52,11 @@ int run(const std::filesystem::path& module,
         check(static_cast<bool>(file.read(reinterpret_cast<char*>(compiled.artifact.data()), length)), "Cannot read native PE image");
     }
     Limits family = config;
+    family.backend = compiled.backend;
+    if (compiled.backend != host::ExecutionBackend::wasm) family.gas = 0;
     family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
-        config.write_bytes, config.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);
+        config.write_bytes, family.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);
     family.process = family.processes->root();
     family.memory_bytes = family.process->resources.memory;
     family.handles = family.process->resources.handles;
@@ -137,6 +139,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
         check(sequence != UINT32_MAX && wani::valid_request(request, ++sequence), "Invalid worker request");
         if (wani::request_has_payload(request.operation))
             check(worker.receive(payload.data(), request.length), "Worker disconnected during request");
+        files.grant_write_budget(config.processes->claim_write(config.process->id));
         wani::FileResult result{};
         std::uint32_t payload_size = 0;
         const auto registry_limit = config.handles - static_cast<std::uint32_t>(files.size() + objects.size());

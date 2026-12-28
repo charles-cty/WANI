@@ -23,6 +23,7 @@ NTSTATUS wani_inheritance_pack(BOOL all, const HANDLE* selected, SIZE_T count,
 void wani_crt_initialize(void);
 void wani_crt_thread_detach(void);
 void wani_crt_finish(void);
+void wani_finish_guest(void);
 void wani_console_ready(void);
 void wani_console_shutdown(void);
 void wani_factory_close(uint32_t id);

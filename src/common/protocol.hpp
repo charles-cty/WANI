@@ -347,7 +347,7 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
         return request.handle == 0 && request.flags == 0 && request.length >= sizeof(wani_pipe_request) &&
             request.length <= WANI_MAX_TRANSFER_BYTES && request.offset <= WANI_MAX_TRANSFER_BYTES - sizeof(wani_pipe_result);
     case Operation::process_spawn:
-        return request.handle == 0 && request.flags == 0 && request.offset > 0 &&
+        return request.handle == 0 && request.flags == 0 &&
             request.length >= sizeof(wani_process_start) && request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::process_terminate:
         return request.offset == 0 && request.length == 0;

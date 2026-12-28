@@ -94,13 +94,21 @@ BOOL WINAPI SwitchToThread(void)
     return NtYieldExecution() == STATUS_SUCCESS;
 }
 
+static void finish_thread(void)
+{
+    extern void wani_fls_detach(void);
+    wani_runtime_thread_leave();
+    wani_fls_detach();
+    wani_runtime_detach();
+    wani_thread_detach();
+    RtlFreeThreadActivationContextStack();
+}
+
 uint32_t wani_thread_start(wani_thread_entry function, uintptr_t argument)
 {
     LPTHREAD_START_ROUTINE entry = (LPTHREAD_START_ROUTINE)(uintptr_t)function;
     const uint32_t result = entry((void*)argument);
-    wani_thread_detach();
-    RtlFreeThreadActivationContextStack();
-    wani_runtime_detach();
+    finish_thread();
     return result;
 }
 
@@ -217,9 +225,7 @@ HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES* attributes, SIZE_T stack_size, L
 
 void WINAPI ExitThread(DWORD code)
 {
-    wani_thread_detach();
-    RtlFreeThreadActivationContextStack();
-    wani_runtime_detach();
+    finish_thread();
     wani_thread_exit(code);
     __builtin_unreachable();
 }

@@ -23,6 +23,7 @@ struct Thread {
     uint32_t id;
     wani_thread_entry function;
     uintptr_t argument;
+    bool closed;
 };
 
 SRWLOCK lock = SRWLOCK_INIT;
@@ -40,17 +41,18 @@ Thread* find(uint32_t id)
 {
     if (id == 1) return &primary;
     for (auto& thread : threads)
-        if (thread.handle && thread.id == id) return &thread;
+        if (thread.handle && !thread.closed && thread.id == id) return &thread;
     return nullptr;
 }
 
 DWORD WINAPI start(void* context)
 {
     // The guest can release the last reference as soon as the routine completes.
-    const auto* thread = static_cast<Thread*>(context);
-    current_id = thread->id;
-    const auto function = thread->function;
-    const auto argument = thread->argument;
+    Thread startup;
+    { Guard guard; startup = *static_cast<Thread*>(context); }
+    current_id = startup.id;
+    const auto function = startup.function;
+    const auto argument = startup.argument;
     wani::host::native::pe_thread_enter();
     uint32_t result;
     {
@@ -67,13 +69,26 @@ uint32_t spawn(wani_thread_entry function, uintptr_t argument, uint32_t* id, boo
     if (!function || next_id >= 0x3ffffff0) return STATUS_INVALID_PARAMETER;
     for (unsigned i = control ? 32 : 0; i < (control ? 33u : 32u); ++i) {
         auto& thread = threads[i];
+        if (thread.handle && thread.closed && WaitForSingleObject(thread.handle, 0) == WAIT_OBJECT_0) {
+            CloseHandle(thread.handle);
+            thread = {};
+        }
         if (thread.handle) continue;
-        thread = {nullptr, next_id++, function, argument};
-        thread.handle = CreateThread(nullptr, 0, start, &thread, suspended ? CREATE_SUSPENDED : 0, nullptr);
+        thread = {nullptr, next_id++, function, argument, false};
+        thread.handle = CreateThread(nullptr, 0, start, &thread, CREATE_SUSPENDED, nullptr);
         if (!thread.handle) return STATUS_NO_MEMORY;
-        if (wani::host::adopt_wait({WANI_TARGET_THREAD, thread.id}, 0, reinterpret_cast<uintptr_t>(thread.handle)))
+        HANDLE wait_handle = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), thread.handle, GetCurrentProcess(), &wait_handle,
+            SYNCHRONIZE, FALSE, 0)) {
+            TerminateThread(thread.handle, STATUS_NO_MEMORY);
+            CloseHandle(thread.handle);
+            thread = {};
+            return STATUS_NO_MEMORY;
+        }
+        if (wani::host::adopt_wait({WANI_TARGET_THREAD, thread.id}, 0, reinterpret_cast<uintptr_t>(wait_handle)))
             __fastfail(7);
         *id = thread.id;
+        if (!suspended && ResumeThread(thread.handle) == UINT32_MAX) __fastfail(7);
         return 0;
     }
     return STATUS_QUOTA_EXCEEDED;
@@ -143,7 +158,7 @@ extern "C" uint32_t wani_thread_close(uint32_t id)
     auto* thread = find(id);
     if (!thread) return STATUS_INVALID_HANDLE;
     wani::host::close_wait({WANI_TARGET_THREAD, id});
-    *thread = {};
+    thread->closed = true;
     return 0;
 }
 

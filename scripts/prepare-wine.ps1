@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory)][string]$WineDirectory,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$Win64
 )
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandArgumentPassing = 'Standard'
 $PSNativeCommandUseErrorActionPreference = $true
 Get-Command widl.exe -ErrorAction Stop | Out-Null
-if ((git.exe -C $WineDirectory rev-parse HEAD) -ne '7384c8babcaa411a0014bf223068a633d7bfa899') {
+$expectedWine = (Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'sdk\wine-revision.txt') -Raw).Trim()
+if ((git.exe -C $WineDirectory rev-parse HEAD) -ne $expectedWine) {
     throw 'Unexpected WINE revision.'
 }
 if (git.exe -C $WineDirectory status --porcelain) {
@@ -44,5 +46,6 @@ try {
 }
 # Generate the COM type headers included by the complete WINE translation unit.
 foreach ($name in @('wtypesbase', 'wtypes', 'unknwn', 'objidlbase', 'objidl', 'shtypes', 'propidl', 'oaidl', 'oleidl', 'servprov', 'msxml', 'urlmon')) {
-    widl.exe --win32 --nostdinc -I "$OutputDirectory\include" -h -o "$OutputDirectory\include\$name.h" "$OutputDirectory\include\$name.idl"
+    $widlArchitecture = if ($Win64) { '--win64' } else { '--win32' }
+    widl.exe $widlArchitecture --nostdinc -I "$OutputDirectory\include" -h -o "$OutputDirectory\include\$name.h" "$OutputDirectory\include\$name.idl"
 }

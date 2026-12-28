@@ -6,3 +6,5 @@ void wani_runtime_stack(TEB* teb, void** modules);
 void wani_runtime_init(void);
 void wani_runtime_ready(void);
 void wani_runtime_detach(void);
+
+void wani_runtime_thread_leave(void);

@@ -2,6 +2,36 @@
 #include <windows.h>
 
 static DWORD slot;
+#ifdef WANI_TEST_NATIVE
+static HANDLE close_gate;
+static volatile LONG close_completed;
+static DWORD WINAPI closed_thread(void* argument)
+{
+    if (argument != &close_completed || WaitForSingleObject(close_gate, 5000)) ExitProcess(91);
+    InterlockedIncrement(&close_completed);
+    return 0;
+}
+static int closed_thread_checks(void)
+{
+    close_gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!close_gate) return 20;
+    for (unsigned i = 0; i < 32; ++i) {
+        HANDLE thread = CreateThread(NULL, 0, closed_thread, (void*)&close_completed, 0, NULL);
+        if (!thread || !CloseHandle(thread)) return 21;
+    }
+    HANDLE extra = CreateThread(NULL, 0, closed_thread, (void*)&close_completed, 0, NULL);
+    if (extra) return 22;
+    if (!SetEvent(close_gate)) return 23;
+    while (close_completed != 32) SwitchToThread();
+    HANDLE reused = NULL;
+    for (unsigned i = 0; i < 5000 && !reused; ++i) {
+        reused = CreateThread(NULL, 0, closed_thread, (void*)&close_completed, 0, NULL);
+        if (!reused) Sleep(1);
+    }
+    if (!reused || WaitForSingleObject(reused, 5000) || !CloseHandle(reused) || !CloseHandle(close_gate)) return 24;
+    return 0;
+}
+#endif
 static HANDLE ready, primary;
 static ULONG_PTR delivered;
 
@@ -23,6 +53,10 @@ static DWORD WINAPI child(void* context)
 int main(int argc, char** argv)
 {
     if (argc != 2 || argv[1][0] != 'x' || argv[1][1] || argv[2]) return 1;
+#ifdef WANI_TEST_NATIVE
+    const int lifetime = closed_thread_checks();
+    if (lifetime) return lifetime;
+#endif
     FILETIME time;
     GetSystemTimeAsFileTime(&time);
     if (!time.dwHighDateTime || !GetCurrentProcessId() || !GetCurrentThreadId()) return 2;
