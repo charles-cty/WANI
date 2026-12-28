@@ -212,6 +212,7 @@ int wmain(int argc, wchar_t** argv)
             guest_image = candidate;
         }
         if (!guest_image.empty()) {
+            if (native || native_pe) std::replace(guest_image.begin(), guest_image.end(), '/', '\\');
             const auto end = std::find(arguments.bytes.begin(), arguments.bytes.end(), '\0');
             std::vector<char> updated(guest_image.begin(), guest_image.end());
             updated.push_back('\0');

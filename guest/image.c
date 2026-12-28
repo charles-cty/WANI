@@ -11,6 +11,7 @@ static GuestImage* images;
 static PEB_LDR_DATA loader;
 static LDR_DATA_TABLE_ENTRY application_image;
 static RTL_CRITICAL_SECTION loader_lock = {.LockCount = -1};
+static void mui_forget(HMODULE module);
 
 NTSTATUS wani_activation_read_file(HANDLE file, void** output, SIZE_T* bytes)
 {
@@ -151,6 +152,7 @@ uint32_t wani_pe_unregister_image(uint64_t base)
     while (*link && (uintptr_t)(*link)->entry.DllBase != base) link = &(*link)->next;
     if (!*link) return ERROR_INVALID_HANDLE;
     GuestImage* image = *link;
+    mui_forget(image->entry.DllBase);
     *link = image->next;
     RemoveEntryList(&image->entry.InLoadOrderLinks);
     RemoveEntryList(&image->entry.InMemoryOrderLinks);
@@ -292,19 +294,24 @@ static NTSTATUS resource_lookup(HMODULE module, const LDR_RESOURCE_INFO* info, U
     return STATUS_SUCCESS;
 }
 
+#include "image-mui.inc"
+
 NTSTATUS WINAPI LdrFindResource_U(HMODULE module, const LDR_RESOURCE_INFO* info, ULONG levels,
     const IMAGE_RESOURCE_DATA_ENTRY** output)
 {
-    return resource_lookup(module, info, levels, FALSE, (const void**)output);
+    return mui_lookup(module, info, levels, FALSE, (const void**)output);
 }
 NTSTATUS WINAPI LdrFindResourceDirectory_U(HMODULE module, const LDR_RESOURCE_INFO* info, ULONG levels,
     const IMAGE_RESOURCE_DIRECTORY** output)
 {
-    return resource_lookup(module, info, levels, TRUE, (const void**)output);
+    return mui_lookup(module, info, levels, TRUE, (const void**)output);
 }
 NTSTATUS WINAPI LdrAccessResource(HMODULE module, const IMAGE_RESOURCE_DATA_ENTRY* entry, void** output, ULONG* bytes)
 {
     if (!entry || wani_vm_readable(entry, sizeof(*entry))) return STATUS_INVALID_PARAMETER;
+    RtlEnterCriticalSection(&loader_lock);
+    __attribute__((cleanup(wani_critical_section_release))) RTL_CRITICAL_SECTION* lock = &loader_lock;
+    module = mui_resource_owner(module, entry);
     void* data = image_rva(module, entry->OffsetToData, entry->Size);
     if (!data) return STATUS_INVALID_IMAGE_FORMAT;
     if (output) *output = data;
@@ -312,28 +319,28 @@ NTSTATUS WINAPI LdrAccessResource(HMODULE module, const IMAGE_RESOURCE_DATA_ENTR
     return STATUS_SUCCESS;
 }
 
-DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity)
+NTSTATUS WINAPI RtlFindMessage(HMODULE module, ULONG type, ULONG language, ULONG id,
+    const MESSAGE_RESOURCE_ENTRY** output)
 {
-    const LDR_RESOURCE_INFO resource = {11, 1, language};
+    if (!output) return STATUS_INVALID_PARAMETER;
+    const LDR_RESOURCE_INFO resource = {type, 1, language};
     const IMAGE_RESOURCE_DATA_ENTRY* entry;
     NTSTATUS status = LdrFindResource_U(module, &resource, 3, &entry);
-    if (status) { SetLastError(RtlNtStatusToDosError(status)); return 0; }
+    if (status) return status;
     void* content;
     ULONG bytes;
     status = LdrAccessResource(module, entry, &content, &bytes);
-    if (status) { SetLastError(RtlNtStatusToDosError(status)); return 0; }
-    if (bytes < sizeof(DWORD)) { SetLastError(ERROR_INVALID_DATA); return 0; }
+    if (status) return status;
+    if (bytes < sizeof(DWORD)) return STATUS_INVALID_IMAGE_FORMAT;
     const MESSAGE_RESOURCE_DATA* table = content;
-    if (table->NumberOfBlocks > (bytes - sizeof(DWORD)) / sizeof(MESSAGE_RESOURCE_BLOCK)) {
-        SetLastError(ERROR_INVALID_DATA);
-        return 0;
-    }
+    if (table->NumberOfBlocks > (bytes - sizeof(DWORD)) / sizeof(MESSAGE_RESOURCE_BLOCK))
+        return STATUS_INVALID_IMAGE_FORMAT;
     for (DWORD b = 0; b < table->NumberOfBlocks; ++b) {
         const MESSAGE_RESOURCE_BLOCK* block = &table->Blocks[b];
         if (id < block->LowId || id > block->HighId) continue;
         DWORD offset = block->OffsetToEntries;
         const DWORD count = id - block->LowId;
-        if (count > bytes / sizeof(WORD)) { SetLastError(ERROR_INVALID_DATA); return 0; }
+        if (count > bytes / sizeof(WORD)) return STATUS_INVALID_IMAGE_FORMAT;
         for (DWORD index = 0; index <= count; ++index) {
             if (offset > bytes || bytes - offset < offsetof(MESSAGE_RESOURCE_ENTRY, Text)) break;
             const MESSAGE_RESOURCE_ENTRY* message = (const void*)((const unsigned char*)content + offset);
@@ -341,25 +348,34 @@ DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output
             if (index == count) {
                 const DWORD text_bytes = message->Length - offsetof(MESSAGE_RESOURCE_ENTRY, Text);
                 if (message->Flags & MESSAGE_RESOURCE_UNICODE) {
+                    if (text_bytes & 1) return STATUS_INVALID_IMAGE_FORMAT;
                     const WCHAR* text = (const void*)message->Text;
                     DWORD units = 0;
                     while (units < text_bytes / sizeof(WCHAR) && text[units]) ++units;
-                    if (units == text_bytes / sizeof(WCHAR)) break;
-                    if (units >= capacity) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
-                    memcpy(output, text, (units + 1) * sizeof(WCHAR));
-                    return units;
-                }
-                DWORD length = 0;
-                while (length < text_bytes && message->Text[length]) ++length;
-                if (length == text_bytes) break;
-                const int units = MultiByteToWideChar(CP_ACP, 0, (const char*)message->Text, length + 1, output, capacity);
-                return units ? units - 1 : 0;
+                    if (units == text_bytes / sizeof(WCHAR)) return STATUS_INVALID_IMAGE_FORMAT;
+                } else if (!memchr(message->Text, 0, text_bytes)) return STATUS_INVALID_IMAGE_FORMAT;
+                *output = message;
+                return STATUS_SUCCESS;
             }
             offset += message->Length;
         }
-        SetLastError(ERROR_INVALID_DATA);
-        return 0;
+        return STATUS_INVALID_IMAGE_FORMAT;
     }
-    SetLastError(ERROR_MR_MID_NOT_FOUND);
-    return 0;
+    return STATUS_MESSAGE_NOT_FOUND;
+}
+
+DWORD wani_image_message(HMODULE module, DWORD id, DWORD language, WCHAR* output, DWORD capacity)
+{
+    const MESSAGE_RESOURCE_ENTRY* message;
+    const NTSTATUS status = RtlFindMessage(module, 11, language, id, &message);
+    if (status) { SetLastError(RtlNtStatusToDosError(status)); return 0; }
+    if (message->Flags & MESSAGE_RESOURCE_UNICODE) {
+        const WCHAR* text = (const void*)message->Text;
+        const SIZE_T units = wcslen(text);
+        if (units >= capacity) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return 0; }
+        memcpy(output, text, (units + 1) * sizeof(WCHAR));
+        return units;
+    }
+    const int units = MultiByteToWideChar(CP_ACP, 0, (const char*)message->Text, -1, output, capacity);
+    return units ? units - 1 : 0;
 }

@@ -67,6 +67,35 @@ outside the package need a mounted implementation that fits the NT contract.
 Search through `PATH`, side-by-side selection and native DLL overrides require
 further work.
 
+## MUI resources
+
+For a loaded PE with a language-neutral `MUI` configuration resource, resource
+lookup selects the resource types assigned to language files. An explicit
+language selects its locale directory. A neutral request uses the thread,
+process, user and system UI language list, then the fallback language recorded
+in the main image. The selected file is `<image-directory>/<language>/<image-name>.mui`.
+Other resource types continue to use the main image.
+
+The reader checks the satellite's PE bounds, MUI metadata, language and resource
+association checksum. The servicing checksum may differ, as on Windows.
+It reads the file as data and keeps resource pointers
+valid for the loaded image's lifetime. It does not initialize the satellite.
+Missing or invalid satellites leave the main-image resource lookup available.
+`FindResourceExW`, `LoadResource`, `LoadStringW` and `FormatMessageW` use this
+resource path. Merged resource-type enumeration and alternate MUI deployment
+paths remain outside the current contract.
+
+Satellite reads use the guest file API and require a mount. Selecting the main
+EXE does not grant access to its MUI files. To use the host command processor's
+installed resources, first create `C:\My\Temp\Windows`, then add this nested
+read-only mount:
+
+```bat
+.\build\wani.exe run-pe %comspec% --mount-ro C:\ C:\My\Temp --mount-ro C:\Windows C:\Windows --timeout-ms 3600000 -- /d
+```
+
+The image and its MUI files must be from the same Windows installation.
+
 ## Execution support
 
 The loader supports PE32+ x64 images, `DIR64` relocations, imports by name
@@ -124,6 +153,10 @@ The command processor also reads commands from an inherited pipe and returns the
 requested exit code. With Windows reference targets enabled,
 `native_pe_console` sends keyboard commands through a pseudoconsole and checks
 the output and exit code.
+`native_mui` checks messages, strings and named resources in English and French,
+thread language changes, fallback, main-image resources, invalid satellites and
+the command processor's version and directory output. It also checks that an
+unmounted host resource file remains unavailable.
 
 `native_crt` runs the CRT fixture through both native entry paths.
 `native_control_events` covers console callbacks in both paths when the
