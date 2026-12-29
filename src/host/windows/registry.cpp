@@ -106,6 +106,15 @@ std::wstring unique_name()
     return name;
 }
 
+void set_if_absent(HANDLE key, std::wstring_view name, ULONG type, const void* data, ULONG bytes)
+{
+    auto value_name = counted(name);
+    ULONG required = 0;
+    const auto status = NtQueryValueKey(key, &value_name, 1, nullptr, 0, &required);
+    if (status != STATUS_OBJECT_NAME_NOT_FOUND) return;
+    NtSetValueKey(key, &value_name, 0, type, data, bytes);
+}
+
 void copy_host_values(HKEY source, HANDLE destination, const wchar_t* const* whitelist, std::size_t whitelist_count)
 {
     wchar_t name[256];
@@ -123,18 +132,8 @@ void copy_host_values(HKEY source, HANDLE destination, const wchar_t* const* whi
                 if (_wcsicmp(name, whitelist[i]) == 0) { allowed = true; break; }
             if (!allowed) continue;
         }
-        auto value_name = counted(std::wstring_view(name, name_units));
-        NtSetValueKey(destination, &value_name, 0, type, data.data(), bytes);
+        set_if_absent(destination, std::wstring_view(name, name_units), type, data.data(), bytes);
     }
-}
-
-void set_if_absent(HANDLE key, std::wstring_view name, ULONG type, const void* data, ULONG bytes)
-{
-    auto value_name = counted(name);
-    ULONG required = 0;
-    const auto status = NtQueryValueKey(key, &value_name, 1, nullptr, 0, &required);
-    if (status != STATUS_OBJECT_NAME_NOT_FOUND) return;
-    NtSetValueKey(key, &value_name, 0, type, data, bytes);
 }
 
 void set_sz_if_absent(HANDLE key, std::wstring_view name, std::wstring_view value)

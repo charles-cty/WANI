@@ -16,6 +16,9 @@ The broker creates the file if it is absent. The broker opens the hive for
 exclusive use while the family runs. The path is a host path and is independent
 of the guest file mounts.
 
+On initialization, the broker fills missing hardware and OS profile values
+from its host whitelist. Values already in the hive keep their type and data.
+
 ## Roots and access
 
 | Predefined root | Path inside the guest NT registry |

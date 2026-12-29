@@ -30,29 +30,15 @@ int main()
         std::ostringstream difference;
         wani::diff_machine(difference, profile, decoded);
         require(difference.str().empty(), "Profile round trip differs");
-        std::istringstream observed("WANI-MACHINE 1\nprocessor.logical=32\n");
-        const auto hardware = wani::read_machine(observed);
-        require(hardware.processors == 32, "Observed topology was changed");
-        wani::validate_machine(hardware);
-        wani::diff_machine(difference, profile, hardware);
-        require(difference.str() == "processor.logical: 0 -> 32\n", "Property diff differs");
-        std::istringstream oversized("WANI-MACHINE 1\nprocessor.logical=128\n");
-        const auto too_many = wani::read_machine(oversized);
-        require(too_many.processors == 128, "Observed oversized topology was changed");
-        bool unsupported = false;
-        try { wani::validate_machine(too_many); }
-        catch (const std::invalid_argument&) { unsupported = true; }
-        require(unsupported, "Unsupported topology was accepted");
         std::istringstream bad_host("WANI-MACHINE 1\nidentity.computer=BAD NAME\n");
         bool bad_host_rejected = false;
         try { wani::read_machine(bad_host); }
         catch (const std::invalid_argument&) { bad_host_rejected = true; }
         require(bad_host_rejected, "Invalid computer name was accepted");
-        std::istringstream custom_profile("WANI-MACHINE 1\nprocessor.logical=4\nprocessor.numa_nodes=1\nidentity.computer=DESKTOP-TEST01\nos.build=22631\nnetwork.ip=10.0.0.42\nnetwork.dns=1.1.1.1\nnetwork.mac=02-11-22-33-44-55\n");
+        std::istringstream custom_profile("WANI-MACHINE 1\nidentity.computer=DESKTOP-TEST01\nos.build=22631\nnetwork.ip=10.0.0.42\nnetwork.dns=1.1.1.1\nnetwork.mac=02-11-22-33-44-55\n");
         const auto custom = wani::read_machine(custom_profile);
         wani::validate_machine(custom);
-        require(custom.processors == 4 &&
-            custom.computer_name == "DESKTOP-TEST01" && custom.os_build == 22631 &&
+        require(custom.computer_name == "DESKTOP-TEST01" && custom.os_build == 22631 &&
             custom.network_ip == "10.0.0.42" && custom.network_dns == "1.1.1.1" &&
             custom.network_mac == "02-11-22-33-44-55", "Custom profile fields differ");
         rejected("WANI-MACHINE 1\nnetwork.ip=999.0.0.1\n");
@@ -61,10 +47,10 @@ int main()
         rejected("");
         rejected("WANI-MACHINE 2\n");
         rejected("WANI-MACHINE 1\nunknown=value\n");
-        rejected("WANI-MACHINE 1\nprocessor.logical=1\nprocessor.logical=1\n");
-        rejected("WANI-MACHINE 1\nprocessor.logical=-1\n");
-        rejected("WANI-MACHINE 1\nprocessor.logical=\n");
-        rejected("WANI-MACHINE 1\nprocessor.logical=4294967296\n");
+        rejected("WANI-MACHINE 1\nos.build=1\nos.build=1\n");
+        rejected("WANI-MACHINE 1\nos.build=-1\n");
+        rejected("WANI-MACHINE 1\nos.build=\n");
+        rejected("WANI-MACHINE 1\nos.build=4294967296\n");
         rejected("WANI-MACHINE 1\nnls.user_locale=en-US!\n");
         rejected("WANI-MACHINE 1\nstorage.namespace=bad\n");
         rejected("WANI-MACHINE 1\nstorage.identity=physical\n");

@@ -1,6 +1,4 @@
 WANI-MACHINE 1
-processor.logical=1
-processor.numa_nodes=1
 memory.page_bytes=4096
 memory.allocation_granularity=65536
 nls.system_locale=zh-CN

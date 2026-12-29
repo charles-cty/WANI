@@ -1,5 +1,3 @@
-WANI_MACHINE_UINT(processors, "processor.logical", 0, 0, 64)
-WANI_MACHINE_UINT(numa_nodes, "processor.numa_nodes", 0, 0, 64)
 WANI_MACHINE_UINT(page_bytes, "memory.page_bytes", 4096, 4096, 4096)
 WANI_MACHINE_UINT(allocation_granularity, "memory.allocation_granularity", 65536, 65536, 65536)
 WANI_MACHINE_UINT(os_major, "os.major", 10, 10, 10)

@@ -25,7 +25,7 @@ static void sync_peb_from_machine(void)
     static unsigned synced;
     if (__atomic_load_n(&synced, __ATOMIC_ACQUIRE)) return;
     const wani_machine* machine = wani_machine_profile();
-    wani_nt_process_environment.NumberOfProcessors = machine->processors ? machine->processors : 1;
+    wani_nt_process_environment.NumberOfProcessors = machine->processors;
     wani_nt_process_environment.OSMajorVersion = machine->os_major ? machine->os_major : wani_guest_major_version;
     wani_nt_process_environment.OSMinorVersion = machine->os_minor;
     wani_nt_process_environment.OSBuildNumber = (USHORT)(machine->os_build ? machine->os_build : wani_guest_build_number);

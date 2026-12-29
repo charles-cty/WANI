@@ -23,6 +23,11 @@ void nls()
     profile.user_locale = "de-DE";
     profile.time_zone = "UTC";
     const auto machine = wani::host::resolve_machine(profile);
+    SYSTEM_INFO system{};
+    GetNativeSystemInfo(&system);
+    require(machine.guest.processors == system.dwNumberOfProcessors &&
+        machine.guest.processor_mask == system.dwActiveProcessorMask,
+        "Guest processors differ from the host");
     require(machine.guest.system_lcid == 0x0804 && machine.guest.user_lcid == 0x0407 &&
         machine.guest.ansi_code_page == 936 && machine.guest.oem_code_page == 936, "NLS defaults differ");
     require(machine.guest.identity_namespace[0] == 0, "Identity namespace reached the guest");

@@ -66,7 +66,6 @@ void validate_machine(const MachineProfile& profile, bool supported)
 #include "common/machine_fields.inc"
 #undef WANI_MACHINE_UINT
 #undef WANI_MACHINE_STRING
-    if (supported && profile.processors && profile.numa_nodes > profile.processors) field_error("processor.numa_nodes");
     if (profile.computer_name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != std::string::npos)
         field_error("identity.computer");
     if (profile.storage_identity != "backing" && profile.storage_identity != "scoped") field_error("storage.identity");

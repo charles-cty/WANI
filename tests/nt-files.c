@@ -838,62 +838,6 @@ static int check_file_locks(HANDLE input)
     return 0;
 }
 
-#ifdef __wasm__
-static int check_processor_topology(void)
-{
-    SYSTEM_INFO system;
-    GetSystemInfo(&system);
-    const DWORD_PTR expected_mask = system.dwNumberOfProcessors >= sizeof(DWORD_PTR) * 8
-        ? ~(DWORD_PTR)0 : ((DWORD_PTR)1 << system.dwNumberOfProcessors) - 1;
-    CHECK(system.dwNumberOfProcessors >= 1 && system.dwActiveProcessorMask == expected_mask);
-
-    unsigned char legacy_buf[8192];
-    DWORD length = 0;
-    CHECK(!GetLogicalProcessorInformation(NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
-    CHECK(length >= sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) && length <= sizeof(legacy_buf) &&
-        GetLogicalProcessorInformation((SYSTEM_LOGICAL_PROCESSOR_INFORMATION*)legacy_buf, &length));
-
-    unsigned char data_buf[16384];
-    length = 0;
-    CHECK(!GetLogicalProcessorInformationEx(RelationAll, NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
-    const DWORD required = length;
-    CHECK(required && required <= sizeof(data_buf));
-    ((SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf)->Size = 99;
-    --length;
-    CHECK(!GetLogicalProcessorInformationEx(RelationAll, (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf, &length) &&
-        GetLastError() == ERROR_INSUFFICIENT_BUFFER && length == required &&
-        ((SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf)->Size == 99);
-    CHECK(GetLogicalProcessorInformationEx(RelationAll, (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf, &length) &&
-        length == required);
-    DWORD seen = 0;
-    for (DWORD offset = 0; offset < length;) {
-        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* record = (void*)(data_buf + offset);
-        CHECK(record->Size && record->Size <= length - offset);
-        if (record->Relationship <= RelationGroup) seen |= 1u << record->Relationship;
-        offset += record->Size;
-    }
-    CHECK(seen == ((1u << RelationProcessorCore) | (1u << RelationNumaNode) |
-        (1u << RelationProcessorPackage) | (1u << RelationGroup)));
-
-    ULONG node = 99;
-    GROUP_AFFINITY affinity = {0};
-    CHECK(GetNumaHighestNodeNumber(&node) && node == 0);
-    CHECK(GetNumaNodeProcessorMaskEx(0, &affinity) && affinity.Mask == 1 && affinity.Group == 0);
-    CHECK(!GetNumaNodeProcessorMaskEx(1, &affinity) && GetLastError() == ERROR_INVALID_PARAMETER && affinity.Mask == 1);
-    SYSTEM_CPU_SET_INFORMATION cpu;
-    CHECK(GetSystemCpuSetInformation(&cpu, sizeof(cpu), &length, GetCurrentProcess(), 0));
-    CHECK(length == sizeof(cpu) && cpu.Size == sizeof(cpu) && cpu.Type == CpuSetInformation &&
-        cpu.CpuSet.Group == 0 && cpu.CpuSet.LogicalProcessorIndex == 0 && cpu.CpuSet.NumaNodeIndex == node);
-    PROCESSOR_NUMBER processor = {99, 99, 99};
-    GetCurrentProcessorNumberEx(&processor);
-    CHECK(processor.Group == cpu.CpuSet.Group && processor.Number == cpu.CpuSet.LogicalProcessorIndex &&
-        processor.Reserved == 0 && GetCurrentProcessorNumber() == processor.Number);
-    processor = (PROCESSOR_NUMBER){99, 99, 99};
-    CHECK(NtGetCurrentProcessorNumberEx(&processor) == NtGetCurrentProcessorNumber() &&
-        processor.Group == 0 && processor.Number == 0 && processor.Reserved == 0);
-    return 0;
-}
-#endif
 
 static int check_system_times(void)
 {
@@ -916,31 +860,6 @@ static int check_system_times(void)
     CHECK(cycles);
     ULONG actual = bytes;
     CHECK(QueryIdleProcessorCycleTime(&actual, cycles) && actual == bytes);
-#ifdef __wasm__
-    CHECK(bytes == sizeof(*cycles) && !cycles[0] && !file_ticks(idle));
-    ULONG64 result[2] = {123, 456};
-    ULONG required = 99;
-    const SYSTEM_INFORMATION_CLASS idle_class = SystemProcessorIdleCycleTimeInformation;
-    CHECK(QuerySystem(idle_class, result, sizeof(*result) - 1, &required) == (NTSTATUS)0xc0000023);
-    CHECK(required == sizeof(*result) && result[0] == 123);
-    actual = sizeof(result);
-    CHECK(QueryIdleProcessorCycleTimeEx(0, &actual, result) && actual == sizeof(*result));
-    CHECK(!result[0] && result[1] == 456);
-    USHORT group = 1;
-    CHECK(NtQuerySystemInformationEx(idle_class, &group, sizeof(group), result, sizeof(result), &required) ==
-        TEST_INVALID_PARAMETER && result[1] == 456);
-
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION info;
-    CHECK(QuerySystem(SystemProcessorPerformanceInformation, NULL, 0, &required) == TEST_LENGTH_MISMATCH &&
-        required == sizeof(info));
-    CHECK(QuerySystem(SystemProcessorPerformanceInformation, &info, sizeof(info), NULL) == 0);
-    CHECK(!info.IdleTime.QuadPart && (uint64_t)info.KernelTime.QuadPart >= file_ticks(kernel) &&
-        (uint64_t)info.UserTime.QuadPart >= file_ticks(user));
-    FILETIME creation, exit;
-    CHECK(GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user));
-    CHECK(file_ticks(kernel) >= (uint64_t)info.KernelTime.QuadPart &&
-        file_ticks(user) >= (uint64_t)info.UserTime.QuadPart);
-#endif
     CHECK(HeapFree(GetProcessHeap(), 0, cycles));
     return 0;
 }
@@ -1222,10 +1141,6 @@ int main(int argc, char** argv)
     if (process_times_error) return process_times_error;
     const int system_times_error = check_system_times();
     if (system_times_error) return system_times_error;
-#ifdef __wasm__
-    const int topology_error = check_processor_topology();
-    if (topology_error) return topology_error;
-#endif
     LARGE_INTEGER realtime, first, last, rate, frequency;
     FILETIME ordinary, precise;
     CHECK(QueryClock(&realtime) == 0);

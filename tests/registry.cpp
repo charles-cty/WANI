@@ -78,6 +78,46 @@ void remove_hive(const wchar_t* file)
     DeleteFileW((std::wstring(file) + L".LOG1").c_str());
     DeleteFileW((std::wstring(file) + L".LOG2").c_str());
 }
+
+void profile_values(const std::filesystem::path& hive_path, bool change)
+{
+    HKEY raw = nullptr, key = nullptr;
+    check(!RegLoadAppKeyW(hive_path.c_str(), &raw, KEY_READ | KEY_WRITE, REG_PROCESS_APPKEY, 0),
+        "Cannot reopen test hive");
+    wani::UniqueHandle hive(raw);
+    check(!RegOpenKeyExW(raw, L"Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion", 0,
+        KEY_READ | KEY_WRITE, &key), "Machine profile was not seeded");
+    wani::UniqueHandle version_key(key);
+    WCHAR value[256]{};
+    DWORD bytes = sizeof(value), type = 0;
+    check(!RegQueryValueExW(key, L"CurrentBuildNumber", nullptr, &type,
+        reinterpret_cast<BYTE*>(value), &bytes) && type == REG_SZ && bytes > sizeof(WCHAR),
+        "Missing machine profile value was not seeded");
+    const WCHAR marker[] = L"Saved guest product";
+    if (change) {
+        check(!RegSetValueExW(key, L"ProductName", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(marker), sizeof(marker)), "Cannot change machine profile value");
+        check(!RegDeleteValueW(key, L"CurrentBuildNumber"), "Cannot remove machine profile value");
+    } else {
+        bytes = sizeof(value);
+        check(!RegQueryValueExW(key, L"ProductName", nullptr, &type,
+            reinterpret_cast<BYTE*>(value), &bytes) && type == REG_SZ && bytes == sizeof(marker) &&
+            !std::memcmp(value, marker, sizeof(marker)), "Hive initialization replaced a saved value");
+    }
+}
+
+void seed_persistence(const std::filesystem::path& hive_path)
+{
+    profile_values(hive_path, true);
+    {
+        wani::host::RegistryHive hive(hive_path, 4096);
+        wani::host::RegistrySession session(hive);
+        check(!call(session, WANI_REGISTRY_OPEN, WANI_REGISTRY_LOCAL_MACHINE,
+            L"Software\\Microsoft\\Windows NT\\CurrentVersion", KEY_READ).result.status,
+            "Cannot initialize a saved hive");
+    }
+    profile_values(hive_path, false);
+}
 }
 
 int main()
@@ -88,6 +128,7 @@ int main()
         check(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"wnr", 0, file) && DeleteFileW(file),
             "Cannot prepare registry test path");
         run(file);
+        seed_persistence(file);
         remove_hive(file);
         return 0;
     } catch (const std::exception& error) {

@@ -2,7 +2,7 @@
 #define WANI_MACHINE_H
 #include <stdint.h>
 
-#define WANI_MACHINE_VERSION 3u
+#define WANI_MACHINE_VERSION 4u
 #define WANI_MACHINE_LOCALE_UNITS 85u
 
 typedef struct wani_machine {
@@ -12,9 +12,8 @@ typedef struct wani_machine {
 #include "machine_fields.inc"
 #undef WANI_MACHINE_UINT
 #undef WANI_MACHINE_STRING
-    uint32_t processor_architecture;
-    uint32_t processor_level;
-    uint32_t processor_revision;
+    uint64_t processor_mask;
+    uint32_t processors;
     uint32_t processor_features_low;
     uint32_t processor_features_high;
     uint32_t physical_pages;

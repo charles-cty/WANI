@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/worker.hpp"
 #include "host/smbios.hpp"
+#include "host/processor_info.hpp"
 #include "native.hpp"
 #include <winternl.h>
 #include <intrin.h>
 #include <cstring>
+
+static_assert(sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) == 32);
+static_assert(sizeof(GROUP_AFFINITY) == 16 && sizeof(PROCESSOR_GROUP_INFO) == 48);
+static_assert(offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor.GroupMask) == 32);
+static_assert(offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Cache.GroupMask) == 40);
+static_assert(offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Group.GroupInfo) == 32);
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE_T, PCWCH, SIZE_T, BOOLEAN);
@@ -221,6 +228,8 @@ std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* b
     NTSTATUS status = static_cast<NTSTATUS>(0xc0000003u);
     const auto info_class = static_cast<SYSTEM_INFORMATION_CLASS>(kind);
     switch (kind) {
+    case 1:
+    case 8:
     case 3:   /* SystemTimeOfDayInformation */
     case 35:  /* SystemKernelDebuggerInformation */
     case 55:  /* SystemNumaProcessorMap */
@@ -233,6 +242,34 @@ std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* b
     case 201:
         status = NtQuerySystemInformation(info_class, buffer, capacity, &length);
         break;
+    case WANI_SYSINFO_LOGICAL_PROCESSOR32:
+    case WANI_SYSINFO_NUMA_PROCESSOR_MAP32:
+    case WANI_SYSINFO_LOGICAL_PROCESSOR_EX32: {
+        const ULONG native_kind = kind == WANI_SYSINFO_LOGICAL_PROCESSOR32 ? 73u :
+            kind == WANI_SYSINFO_NUMA_PROCESSOR_MAP32 ? 55u : 107u;
+        const auto native_class = static_cast<SYSTEM_INFORMATION_CLASS>(native_kind);
+        const auto read = [&](void* output, ULONG bytes, ULONG& needed) {
+            if (native_kind != 107) return NtQuerySystemInformation(native_class, output, bytes, &needed);
+            auto relationship = static_cast<LOGICAL_PROCESSOR_RELATIONSHIP>(query);
+            return NtQuerySystemInformationEx(native_class, &relationship, sizeof(relationship), output, bytes, &needed);
+        };
+        ULONG highest = 0;
+        status = read(native_kind == 55 ? &highest : nullptr, native_kind == 55 ? sizeof(highest) : 0, length);
+        if (native_kind == 55) {
+            if (status < 0) break;
+            if (highest > (WANI_MAX_TRANSFER_BYTES - 8) / 16 - 1) return WANI_STATUS_INVALID_PARAMETER;
+            length = 8 + (highest + 1) * 16;
+        } else if (status != static_cast<NTSTATUS>(0xc0000004u)) break;
+        std::vector<unsigned char> native(length);
+        status = read(native.data(), length, length);
+        if (status < 0) break;
+        return processor_info32(native_kind, native.data(), length, buffer, capacity, required);
+    }
+    case 83: {
+        USHORT group = static_cast<USHORT>(query);
+        status = NtQuerySystemInformationEx(info_class, &group, sizeof(group), buffer, capacity, &length);
+        break;
+    }
     case 76: /* SystemFirmwareTableInformation */ {
         if (!buffer || capacity < 16) return 0xc000000du;
         std::uint32_t provider = 0, action = 0;

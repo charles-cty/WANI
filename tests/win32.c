@@ -118,10 +118,8 @@ static int check_system_memory(void)
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters),
         &returned) == 0 && returned == sizeof(counters), 40);
     const SIZE_T committed = counters.WorkingSetSize;
-    const DWORD_PTR expected_mask = system.dwNumberOfProcessors >= sizeof(DWORD_PTR) * 8
-        ? ~(DWORD_PTR)0 : ((DWORD_PTR)1 << system.dwNumberOfProcessors) - 1;
     CHECK(system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors >= 1 &&
-        system.dwActiveProcessorMask == expected_mask && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
+        system.dwActiveProcessorMask && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
     const uint64_t address_space = (uintptr_t)system.lpMaximumApplicationAddress -
         (uint64_t)(uintptr_t)system.lpMinimumApplicationAddress + 1;
     CHECK(memory.ullTotalPhys >= limit && memory.ullTotalPageFile == memory.ullTotalPhys &&

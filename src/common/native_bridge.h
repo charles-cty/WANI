@@ -43,7 +43,10 @@ enum {
 /* Extended read-only host query classes routed through wani_system_info. */
 enum {
     WANI_SYSINFO_POWER_CAPABILITIES = 0x10001u,
-    WANI_SYSINFO_BATTERY_STATE = 0x10002u
+    WANI_SYSINFO_BATTERY_STATE = 0x10002u,
+    WANI_SYSINFO_LOGICAL_PROCESSOR32 = 0x10003u,
+    WANI_SYSINFO_NUMA_PROCESSOR_MAP32 = 0x10004u,
+    WANI_SYSINFO_LOGICAL_PROCESSOR_EX32 = 0x10005u
 };
 
 #endif

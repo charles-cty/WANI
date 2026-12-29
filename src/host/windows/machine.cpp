@@ -12,18 +12,6 @@ void require(bool success, const char* message)
 {
     if (!success) throw std::invalid_argument(message);
 }
-std::uint32_t host_numa_nodes()
-{
-    std::uint32_t nodes = 0;
-    ULONG highest = 0;
-    if (GetNumaHighestNodeNumber(&highest) != 0) {
-        for (ULONG node = 0; node <= highest; ++node) {
-            GROUP_AFFINITY affinity{};
-            if (GetNumaNodeProcessorMaskEx(static_cast<USHORT>(node), &affinity) && affinity.Mask) ++nodes;
-        }
-    }
-    return nodes ? nodes : 1u;
-}
 std::uint32_t host_os_build()
 {
     using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOEXW*);
@@ -196,9 +184,9 @@ Machine resolve_machine(const MachineProfile& profile)
     effective.ui_locale = canonical(guest.ui_language);
     SYSTEM_INFO info{};
     GetNativeSystemInfo(&info);
-    guest.processor_architecture = info.wProcessorArchitecture;
-    guest.processor_level = info.wProcessorLevel;
-    guest.processor_revision = info.wProcessorRevision;
+    require(info.dwNumberOfProcessors && info.dwActiveProcessorMask, "Cannot query host processors");
+    guest.processors = info.dwNumberOfProcessors;
+    guest.processor_mask = info.dwActiveProcessorMask;
     std::uint64_t features = 0;
     for (DWORD feature = 0; feature < 64; ++feature)
         if (IsProcessorFeaturePresent(feature)) features |= UINT64_C(1) << feature;
@@ -227,11 +215,6 @@ Machine resolve_machine(const MachineProfile& profile)
             guest.audio_devs = fn();
         FreeLibrary(mod);
     }
-    if (!effective.processors)
-        effective.processors = std::clamp<std::uint32_t>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1u, 64u);
-    if (!effective.numa_nodes)
-        effective.numa_nodes = std::min(host_numa_nodes(), effective.processors);
-    require(effective.numa_nodes <= effective.processors, "Machine NUMA nodes exceed logical processors");
     if (!effective.os_build) effective.os_build = host_os_build();
     if (!effective.ansi_code_page) effective.ansi_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTANSICODEPAGE);
     if (!effective.oem_code_page) effective.oem_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTCODEPAGE);
@@ -270,8 +253,6 @@ MachineProfile probe_machine()
     MachineProfile profile;
     SYSTEM_INFO info{};
     GetNativeSystemInfo(&info);
-    profile.processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    profile.numa_nodes = host_numa_nodes();
     profile.os_build = host_os_build();
     profile.page_bytes = info.dwPageSize;
     profile.allocation_granularity = info.dwAllocationGranularity;

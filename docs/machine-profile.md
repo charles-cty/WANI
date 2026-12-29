@@ -44,8 +44,6 @@ and files larger than 64 KiB are rejected. Output uses ASCII and LF, without a B
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `processor.logical` | `0` | Guest logical processor count (`0` inherits host count; max 64) |
-| `processor.numa_nodes` | `0` | Guest NUMA node count (`0` inherits host count; max `processor.logical`) |
 | `memory.page_bytes` | `4096` | Supported NT page size |
 | `memory.allocation_granularity` | `65536` | Supported NT allocation granularity |
 | `os.major` | `10` | Reported Windows major version |
@@ -70,7 +68,12 @@ The locale resolver requires a Windows LCID supported by the current adapter.
 Custom locales and an initial UI language name longer than 38 characters are
 rejected. Supported legacy code pages are 437, 850, 866, 874, 932, 936, 949, 950,
 1250 through 1258, and 20127. UTF-8 uses code page 65001. Unsupported profiles
-fail; WANI does not silently reduce their processor counts or replace encodings.
+fail. WANI keeps the selected encodings.
+
+CPU counts, processor masks, core and cache topology, NUMA nodes, and CPU sets
+come directly from the host. These properties are outside the profile schema.
+The PEB and system information use the host processor count and active mask.
+The wasm32 adapter converts pointer-sized topology fields to the 32-bit ABI.
 
 Guest memory capacity and usage still come from the family resource budget.
 `--memory-mib` sets that budget. The profile does not duplicate live memory state.
@@ -85,17 +88,16 @@ Run the same binary on the authorized source machine:
 .\wani.exe machine validate observed.machine
 ```
 
-The probe records processor count, NUMA node count, page size, allocation
-granularity, system and user locales, one default UI language, ANSI and OEM
-code pages, and the time zone key. It selects scoped identity for later use.
+The probe records page size, allocation granularity, system and user locales,
+one default UI language, ANSI and OEM code pages, and the time zone key.
+It selects scoped identity for later use.
 It excludes hardware serial numbers, host paths, usernames, SIDs, credentials,
 and transient state. It probes the machine where the command runs. To inspect
 another machine, run the command there and transfer the output file.
 
 An observation can exceed WANI's execution support. Parsing and `diff` retain
-such values; `validate`, `effective`, and execution reject them. For example,
-a 32-processor observation remains 32 until the operator selects a supported
-guest model. The probe does not change the source machine.
+such values; `validate`, `effective`, and execution reject them. The probe does
+not change the source machine.
 
 The observed file is a configuration sample. It does not copy drivers,
 language resources, NLS tables, registry contents, or storage devices.
@@ -189,7 +191,7 @@ substitute for a bound physical device or a hardware-backed operation.
 
 The snapshot uses `WANI_STARTUP_MACHINE` over the existing `startup_read`
 service. It contains fixed-width values and UTF-16 arrays, with no pointers or
-namespace key. Transport version 28 carries the snapshot in `Startup`.
+namespace key. Transport version 29 carries the snapshot in `Startup`.
 Rebuild the broker, workers, and SDKs together.
 
 The machine profile controls supported WANI APIs. Native code still executes
