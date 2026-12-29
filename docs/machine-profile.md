@@ -62,6 +62,9 @@ and files larger than 64 KiB are rejected. Output uses ASCII and LF, without a B
 | `time.zone` | `host` | `host`, or a Windows time zone key such as `UTC` |
 | `storage.identity` | `backing` | `backing` or `scoped` |
 | `storage.namespace` | `session` | `session`, or 32 lowercase hexadecimal digits |
+| `network.ip` | `192.168.1.100` | Virtual IPv4 address reported by `iphlpapi` |
+| `network.dns` | `8.8.8.8` | Virtual DNS server IPv4 address reported by `iphlpapi` |
+| `network.mac` | `auto` | `auto` (derived locally-administered MAC) or `xx-xx-xx-xx-xx-xx` |
 
 The locale resolver requires a Windows LCID supported by the current adapter.
 Custom locales and an initial UI language name longer than 38 characters are
@@ -186,7 +189,7 @@ substitute for a bound physical device or a hardware-backed operation.
 
 The snapshot uses `WANI_STARTUP_MACHINE` over the existing `startup_read`
 service. It contains fixed-width values and UTF-16 arrays, with no pointers or
-namespace key. Transport version 27 carries the snapshot in `Startup`.
+namespace key. Transport version 28 carries the snapshot in `Startup`.
 Rebuild the broker, workers, and SDKs together.
 
 The machine profile controls supported WANI APIs. Native code still executes

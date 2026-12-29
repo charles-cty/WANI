@@ -138,6 +138,7 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
     case ProcessCycleTime: required = sizeof(PROCESS_CYCLE_TIME_INFORMATION); break;
     case ProcessHandleCount: required = sizeof(ULONG); break;
     case ProcessWow64Information: required = sizeof(ULONG_PTR); break;
+    case ProcessDebugPort: required = sizeof(ULONG_PTR); break;
     case ProcessSessionInformation: required = sizeof(ULONG); break;
     case ProcessImageFileName:
     case ProcessCommandLineInformation: return query_process_string(process, kind, result, length, returned_length);
@@ -200,9 +201,9 @@ NTSTATUS WINAPI NtQueryInformationProcess(HANDLE process, PROCESSINFOCLASS kind,
             .PrivateUsage = usage.committed_bytes
         };
         memcpy(result, &info, required);
-    } else if (kind == ProcessWow64Information) {
-        const ULONG_PTR wow64 = 0;
-        memcpy(result, &wow64, sizeof(wow64));
+    } else if (kind == ProcessWow64Information || kind == ProcessDebugPort) {
+        const ULONG_PTR value = 0;
+        memcpy(result, &value, sizeof(value));
     } else if (kind == ProcessSessionInformation) {
         const ULONG session = NtCurrentTeb()->Peb->SessionId;
         memcpy(result, &session, sizeof(session));
@@ -230,6 +231,15 @@ BOOL WINAPI GetProcessAffinityMask(HANDLE process, DWORD_PTR* process_mask, DWOR
     if (status) return set_ntstatus(status);
     *system_mask = wani_guest_processor_mask();
     return TRUE;
+}
+
+NTSTATUS WINAPI RtlWow64GetProcessMachines(HANDLE process, USHORT* machine, USHORT* native_machine)
+{
+    const NTSTATUS access = wani_check_process_access(process, PROCESS_QUERY_LIMITED_INFORMATION);
+    if (access) return access;
+    if (machine) *machine = IMAGE_FILE_MACHINE_UNKNOWN;
+    if (native_machine) *native_machine = IMAGE_FILE_MACHINE_AMD64;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS WINAPI NtSetInformationProcess(HANDLE process, PROCESSINFOCLASS kind, void* value, ULONG length)

@@ -48,11 +48,16 @@ int main()
         try { wani::read_machine(bad_host); }
         catch (const std::invalid_argument&) { bad_host_rejected = true; }
         require(bad_host_rejected, "Invalid computer name was accepted");
-        std::istringstream custom_profile("WANI-MACHINE 1\nprocessor.logical=4\nprocessor.numa_nodes=1\nidentity.computer=DESKTOP-TEST01\nos.build=22631\n");
+        std::istringstream custom_profile("WANI-MACHINE 1\nprocessor.logical=4\nprocessor.numa_nodes=1\nidentity.computer=DESKTOP-TEST01\nos.build=22631\nnetwork.ip=10.0.0.42\nnetwork.dns=1.1.1.1\nnetwork.mac=02-11-22-33-44-55\n");
         const auto custom = wani::read_machine(custom_profile);
         wani::validate_machine(custom);
         require(custom.processors == 4 &&
-            custom.computer_name == "DESKTOP-TEST01" && custom.os_build == 22631, "Custom profile fields differ");
+            custom.computer_name == "DESKTOP-TEST01" && custom.os_build == 22631 &&
+            custom.network_ip == "10.0.0.42" && custom.network_dns == "1.1.1.1" &&
+            custom.network_mac == "02-11-22-33-44-55", "Custom profile fields differ");
+        rejected("WANI-MACHINE 1\nnetwork.ip=999.0.0.1\n");
+        rejected("WANI-MACHINE 1\nnetwork.dns=not-an-ip\n");
+        rejected("WANI-MACHINE 1\nnetwork.mac=02-11-22\n");
         rejected("");
         rejected("WANI-MACHINE 2\n");
         rejected("WANI-MACHINE 1\nunknown=value\n");

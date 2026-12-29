@@ -1,0 +1,12 @@
+Subject: [PATCH] user32: report local session for remote desktop metrics under WANI
+
+--- a/dlls/user32/sysparams.c
++++ b/dlls/user32/sysparams.c
+@@ -399,4 +399,7 @@
+ INT WINAPI GetSystemMetrics( INT index )
+ {
++#ifdef WANI_NATIVE_PE
++    if (index == SM_REMOTESESSION || index == SM_REMOTECONTROL) return 0;
++#endif
+     return NtUserGetSystemMetrics( index );
+ }

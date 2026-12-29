@@ -1,5 +1,17 @@
 {
   "schema": 1,
+  "virtual_exports": {
+    "iphlpapi.dll": ["GetIfTable2", "FreeMibTable", "GetIpAddrTable", "GetNetworkParams", "GetExtendedTcpTable"],
+    "powrprof.dll": ["GetPwrCapabilities", "PowerDeterminePlatformRoleEx", "PowerDeterminePlatformRole"],
+    "wtsapi32.dll": ["WTSQuerySessionInformationW", "WTSFreeMemory"],
+    "wscapi.dll": ["WscGetSecurityProviderHealth"],
+    "slc.dll": ["SLGetWindowsInformationDWORD"],
+    "slwga.dll": ["SLIsGenuineLocal"],
+    "mdmregistration.dll": ["IsDeviceRegisteredWithManagement"],
+    "netapi32.dll": ["NetGetJoinInformation", "NetApiBufferFree", "NetGetAadJoinInformation", "NetFreeAadJoinInformation"],
+    "winmm.dll": ["waveOutGetNumDevs"],
+    "cfgmgr32.dll": ["CM_Get_Device_Interface_List_SizeW", "CM_Get_Device_Interface_ListW"]
+  },
   "required_exports": {
     "advapi32.dll": ["LookupPrivilegeDisplayNameA", "LookupPrivilegeDisplayNameW", "LookupPrivilegeNameW", "LookupAccountSidW"],
     "msvcrt.dll": ["__CxxFrameHandler3", "__CxxFrameHandler4", "_CxxThrowException", "_fmode", "_commode", "__iob_func"],

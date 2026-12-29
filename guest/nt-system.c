@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
 #include "nls-profile.h"
+#include "common/native_bridge.h"
 
 #include "wani-nt-error-table.h"
 
@@ -408,6 +409,7 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     case SystemDynamicTimeZoneInformation: return query_time_zone(WANI_CLOCK_ZONE_DYNAMIC, buffer, length, required);
     case 3:   /* SystemTimeOfDayInformation */
     case 35:  /* SystemKernelDebuggerInformation */
+    case 76:  /* SystemFirmwareTableInformation */
     case 90:  /* SystemBootEnvironmentInformation */
     case 103: /* SystemCodeIntegrityInformation */
     case 145: /* SystemSecureBootInformation */
@@ -461,6 +463,20 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
         memcpy(buffer, &info, sizeof(info));
     }
     return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI NtPowerInformation(POWER_INFORMATION_LEVEL level, PVOID input, ULONG input_length,
+    PVOID output, ULONG output_length)
+{
+    (void)input;
+    if (input_length) return STATUS_INVALID_PARAMETER;
+    if (output_length && !output) return STATUS_ACCESS_VIOLATION;
+    uint32_t kind = 0;
+    if (level == SystemPowerCapabilities) kind = WANI_SYSINFO_POWER_CAPABILITIES;
+    else if (level == SystemBatteryState) kind = WANI_SYSINFO_BATTERY_STATE;
+    else return STATUS_NOT_IMPLEMENTED;
+    uint32_t needed = 0;
+    return (NTSTATUS)wani_system_info(kind, 0, output, output_length, &needed);
 }
 
 BOOL WINAPI GetSystemTimeAdjustmentPrecise(DWORD64* adjustment, DWORD64* interval, BOOL* disabled)

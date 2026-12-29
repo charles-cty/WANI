@@ -195,5 +195,58 @@ class InspectorTests(unittest.TestCase):
             native_pe.Image(self.application / "invalid.exe")
 
 
+class PackageManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="wani-package-manifest-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.runtime = self.root / "runtime"
+        self.runtime.mkdir()
+        self.wine = self.root / "wine"
+        self.contract = json.loads((Path(__file__).resolve().parents[1] / "sdk/native-contract.json").read_text())
+        self.required = {**self.contract["required_exports"], **self.contract["virtual_exports"]}
+        for library, exports in self.required.items():
+            fixture(self.runtime / library, exports=dict.fromkeys(exports))
+            if library not in self.contract["virtual_exports"]:
+                specification = self.wine / "dlls" / Path(library).stem / (Path(library).stem + ".spec")
+                specification.parent.mkdir(parents=True)
+                specification.write_text("")
+
+    def manifest(self):
+        return native_pe.package_manifest(self.runtime, self.wine, "revision", "identity")
+
+    def test_virtual_modules_need_no_wine_specification(self):
+        manifest = self.manifest()
+        self.assertEqual(manifest["required_exports"], self.required)
+        for library in ("wscapi.dll", "slwga.dll", "mdmregistration.dll"):
+            self.assertEqual(manifest["modules"][library]["stubs"], [])
+
+    def test_virtual_exports_ignore_upstream_stub_annotations(self):
+        specification = self.wine / "dlls/slc/slc.spec"
+        specification.parent.mkdir(parents=True)
+        specification.write_text("@ stub SLGetWindowsInformationDWORD\n")
+        self.assertEqual(self.manifest()["modules"]["slc.dll"]["stubs"], [])
+
+    def test_virtual_export_is_required(self):
+        fixture(self.runtime / "wscapi.dll", exports={"unrelated": None})
+        with self.assertRaisesRegex(native_pe.PeError, "wscapi.dll!WscGetSecurityProviderHealth"):
+            self.manifest()
+
+    def test_virtual_module_is_required(self):
+        (self.runtime / "mdmregistration.dll").unlink()
+        with self.assertRaisesRegex(native_pe.PeError, "modules are missing: mdmregistration.dll"):
+            self.manifest()
+
+    def test_wine_module_still_requires_its_specification(self):
+        (self.wine / "dlls/advapi32/advapi32.spec").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.manifest()
+
+    def test_wine_stub_annotations_are_preserved(self):
+        (self.wine / "dlls/advapi32/advapi32.spec").write_text("@ stub LookupPrivilegeDisplayNameA\n")
+        with self.assertRaisesRegex(native_pe.PeError, "Required native export is missing or a stub"):
+            self.manifest()
+
+
 if __name__ == "__main__":
     unittest.main()

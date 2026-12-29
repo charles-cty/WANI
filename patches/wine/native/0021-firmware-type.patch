@@ -1,0 +1,24 @@
+Subject: [PATCH] kernel32: pass through host firmware type via WANI bridge
+
+--- a/dlls/kernel32/process.c
++++ b/dlls/kernel32/process.c
+@@ -750,8 +750,19 @@
+ BOOL WINAPI GetFirmwareType(FIRMWARE_TYPE *type)
+ {
+     if (!type)
+         return FALSE;
+ 
++#ifdef WANI_NATIVE_PE
++    {
++        void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++        unsigned int (CDECL *query)(void) = bridge ? bridge( 33 ) : NULL;
++        if (query)
++        {
++            *type = (FIRMWARE_TYPE)query();
++            return TRUE;
++        }
++    }
++#endif
+     *type = FirmwareTypeUnknown;
+     return TRUE;
+ }

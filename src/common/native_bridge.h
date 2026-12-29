@@ -34,7 +34,16 @@ enum {
     WANI_BRIDGE_SYS_TO_TZ_LOCAL_EX = 27,
     WANI_BRIDGE_TZ_LOCAL_TO_SYS_EX = 28,
     WANI_BRIDGE_EXCEPTION_HANDLER = 29,
-    WANI_BRIDGE_SEH = 30
+    WANI_BRIDGE_SEH = 30,
+    WANI_BRIDGE_MACHINE_PROFILE = 31,
+    WANI_BRIDGE_SYSTEM_INFO = 32,
+    WANI_BRIDGE_FIRMWARE_TYPE = 33
+};
+
+/* Extended read-only host query classes routed through wani_system_info. */
+enum {
+    WANI_SYSINFO_POWER_CAPABILITIES = 0x10001u,
+    WANI_SYSINFO_BATTERY_STATE = 0x10002u
 };
 
 #endif

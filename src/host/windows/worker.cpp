@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "host/worker.hpp"
+#include "host/smbios.hpp"
 #include "native.hpp"
 #include <winternl.h>
 #include <intrin.h>
+#include <cstring>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE_T, PCWCH, SIZE_T, BOOLEAN);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PVOID, ULONG, PULONG);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtPowerInformation(ULONG, PVOID, ULONG, PVOID, ULONG);
+#include "common/native_bridge.h"
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDelayExecution(BOOLEAN, const LARGE_INTEGER*);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtYieldExecution();
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
@@ -211,7 +215,7 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
 }
 
 std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* buffer,
-    std::uint32_t capacity, std::uint32_t& required)
+    std::uint32_t capacity, std::uint32_t& required, const std::uint8_t* firmware_seed)
 {
     ULONG length = 0;
     NTSTATUS status = static_cast<NTSTATUS>(0xc0000003u);
@@ -229,6 +233,16 @@ std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* b
     case 201:
         status = NtQuerySystemInformation(info_class, buffer, capacity, &length);
         break;
+    case 76: /* SystemFirmwareTableInformation */ {
+        if (!buffer || capacity < 16) return 0xc000000du;
+        std::uint32_t provider = 0, action = 0;
+        std::memcpy(&provider, buffer, 4);
+        std::memcpy(&action, static_cast<unsigned char*>(buffer) + 4, 4);
+        status = NtQuerySystemInformation(info_class, buffer, capacity, &length);
+        if (status == 0 && provider == 0x52534d42u && action == 1u && length > 16 && length <= capacity)
+            sanitize_smbios(static_cast<unsigned char*>(buffer) + 16, length - 16, firmware_seed);
+        break;
+    }
     case 107: /* SystemLogicalProcessorInformationEx */ {
         LOGICAL_PROCESSOR_RELATIONSHIP relationship = static_cast<LOGICAL_PROCESSOR_RELATIONSHIP>(query);
         status = NtQuerySystemInformationEx(info_class, &relationship, sizeof(relationship), buffer, capacity, &length);
@@ -239,6 +253,14 @@ std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* b
         status = NtQuerySystemInformationEx(info_class, &process, sizeof(process), buffer, capacity, &length);
         break;
     }
+    case WANI_SYSINFO_POWER_CAPABILITIES:
+        status = NtPowerInformation(4, nullptr, 0, buffer, capacity);
+        length = status == 0 ? capacity : 0;
+        break;
+    case WANI_SYSINFO_BATTERY_STATE:
+        status = NtPowerInformation(5, nullptr, 0, buffer, capacity);
+        length = status == 0 ? capacity : 0;
+        break;
     default:
         return 0xc0000003u; /* STATUS_INVALID_INFO_CLASS */
     }

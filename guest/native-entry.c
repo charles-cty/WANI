@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "execution.h"
 #include "pe.h"
+#include "nls-profile.h"
 #include "common/native_bridge.h"
 
 extern void* wani_native_tls_base(void);
@@ -80,6 +81,18 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler(EXCEPTION_RECORD* record, void
     return wani_native_seh(record, frame, context, dispatch);
 }
 
+static uint32_t CDECL native_bridge_system_info(uint32_t kind, uint32_t query,
+    void* buffer, uint32_t capacity, uint32_t* required)
+{
+    return wani_system_info(kind, query, buffer, capacity, required);
+}
+
+static uint32_t CDECL native_bridge_firmware_type(void)
+{
+    const uint32_t value = wani_machine_profile()->firmware_type;
+    return value ? value : 2u; /* FirmwareTypeUefi */
+}
+
 void* CDECL wani_native_bridge(uint32_t id)
 {
     extern uint32_t wani_thread_start(uint32_t, uintptr_t);
@@ -124,6 +137,9 @@ void* CDECL wani_native_bridge(uint32_t id)
     case WANI_BRIDGE_TZ_LOCAL_TO_SYS_EX: return (void*)TzSpecificLocalTimeToSystemTimeEx;
     case WANI_BRIDGE_EXCEPTION_HANDLER: return (void*)wani_native_exception_handler;
     case WANI_BRIDGE_SEH: return (void*)wani_native_seh;
+    case WANI_BRIDGE_MACHINE_PROFILE: return (void*)wani_machine_profile;
+    case WANI_BRIDGE_SYSTEM_INFO: return (void*)native_bridge_system_info;
+    case WANI_BRIDGE_FIRMWARE_TYPE: return (void*)native_bridge_firmware_type;
     default: return NULL;
     }
 }

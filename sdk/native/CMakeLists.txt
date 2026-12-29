@@ -22,6 +22,9 @@ if(BUILD_TESTING)
     set_tests_properties(machine_native_guest PROPERTIES TIMEOUT 90)
     add_test(NAME native_pe_inspector COMMAND "${WANI_NATIVE_PYTHON}"
         "${PROJECT_SOURCE_DIR}/tests/native-pe-inspector.py")
+    wani_native_application(native-virtual-tests tests/native-virtual.c)
+    add_test(NAME native_virtual_dlls COMMAND wani run-pe "$<TARGET_FILE:native-virtual-tests>")
+    set_tests_properties(native_virtual_dlls PROPERTIES TIMEOUT 30)
     add_test(NAME native_package COMMAND "${WANI_NATIVE_PYTHON}"
         "${PROJECT_SOURCE_DIR}/sdk/native-pe.py" --runtime "${PROJECT_BINARY_DIR}/wine" --verify-package)
     add_test(NAME native_whoami COMMAND "${WANI_NATIVE_PWSH}" -File

@@ -92,7 +92,8 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
                "bcryptprimitives", "shlwapi", "advapi32", "sechost", "user32", "win32u",
                "gdi32", "version", "apisetschema", "ws2_32", "authz", "sspicli", "wkscli", "netutils",
                "cryptbase", "shcore")
-    run("make", f"-j{jobs}", *(f"dlls/{name}/x86_64-windows/{name}.dll" for name in modules), cwd=wine_build)
+    run("make", f"-j{jobs}", *(f"dlls/{name}/x86_64-windows/{name}.dll" for name in modules),
+        "dlls/kernel32/x86_64-windows/libkernel32.a", "dlls/ntdll/x86_64-windows/libntdll.a", cwd=wine_build)
     winebuild = wine_build / "tools/winebuild/winebuild"
     winegcc = wine_build / "tools/winegcc/winegcc"
     nt_spec = wine / "dlls/ntdll/ntdll.spec"
@@ -171,6 +172,17 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
     for name in modules:
         if name != "ntdll":
             shutil.copyfile(wine_build / f"dlls/{name}/x86_64-windows/{name}.dll", runtime / f"{name}.dll")
+    virtual_exports = json.loads((root / "sdk/native-contract.json").read_text())["virtual_exports"]
+    for library in virtual_exports:
+        name = Path(library).stem
+        run(tool("clang"), "--target=x86_64-w64-windows-gnu", "-fuse-ld=" + tool("ld.lld"),
+            "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fshort-wchar",
+            "-shared", "-nostdlib", "-Wl,--entry,DllMain",
+            "-I", str(root / "src"), "-I", str(root / "sdk/virtual"),
+            str(root / "sdk/virtual" / f"{name}.c"),
+            str(wine_build / "dlls/kernel32/x86_64-windows/libkernel32.a"),
+            str(wine_build / "dlls/ntdll/x86_64-windows/libntdll.a"),
+            "-o", str(runtime / f"{name}.dll"))
     inspector = module("native_pe", root / "sdk/native-pe.py")
     manifest = inspector.package_manifest(runtime, wine, revision, identity)
     (runtime / "native-package.json").write_text(json.dumps(manifest, indent=2) + "\n")

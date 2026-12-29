@@ -49,6 +49,9 @@ sets the read and execute grants needed by the LPAC worker.
 The build checks the required exports in `sdk/native-contract.json` and the
 ordinary import closure of every packaged DLL. It resolves named and ordinal
 imports, API sets and export forwarding. A required Wine stub fails the build.
+The `virtual_exports` map selects the WANI DLLs built from `sdk/virtual` and
+lists their required exports. These DLLs use WANI metadata. Wine DLLs retain
+the stub annotations from their upstream specifications.
 `native-package.json` records each DLL's digest, Wine stub exports, explicit
 unsupported entry points, source identity and Wine revision.
 `native-package.sha256` lets the broker check the deployed DLL set and bytes

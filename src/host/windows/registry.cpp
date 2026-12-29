@@ -301,6 +301,36 @@ void seed_host_hardware_and_os(HANDLE machine_root, const wani::host::ResourceId
 
         auto windefend = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Services\\WinDefend", KEY_READ | KEY_WRITE, true, 0, disposition);
         set_dword_if_absent(windefend.get(), L"Start", 2);
+
+        auto sig_updates = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates", KEY_READ | KEY_WRITE, true, 0, disposition);
+        FILETIME now_ft{};
+        GetSystemTimeAsFileTime(&now_ft);
+        set_if_absent(sig_updates.get(), L"SignaturesLastUpdated", REG_BINARY, &now_ft, sizeof(now_ft));
+
+        auto control = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(control.get(), L"SystemStartOptions", L" NOEXECUTE=OPTIN");
+
+        auto ci_policy = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\CI\\Policy", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(ci_policy.get(), L"VerifiedAndReputablePolicyState", 0);
+
+        auto setup = open_path(machine_root, L"SYSTEM\\Setup", KEY_READ | KEY_WRITE, true, 0, disposition);
+        (void)setup;
+
+        auto profile_list = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\" WANI_REGISTRY_USER_SID, KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(profile_list.get(), L"State", 0);
+
+        const auto hwcfg_guid = format_guid(derive_registry_bytes(identities, 5), true, false);
+        auto hwcfg = open_path(machine_root, L"SYSTEM\\HardwareConfig", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(hwcfg.get(), L"LastConfig", hwcfg_guid);
+        auto hwcfg_sub = open_path(machine_root, L"SYSTEM\\HardwareConfig\\" + hwcfg_guid, KEY_READ | KEY_WRITE, true, 0, disposition);
+        (void)hwcfg_sub;
+
+        std::array<unsigned char, 1272> dpid4{};
+        const std::uint32_t dpid4_size = static_cast<std::uint32_t>(dpid4.size());
+        std::memcpy(dpid4.data(), &dpid4_size, sizeof(dpid4_size));
+        const auto dpid_seed = derive_registry_bytes(identities, 6);
+        std::memcpy(dpid4.data() + 8, dpid_seed.data(), dpid_seed.size());
+        set_if_absent(current_ver.get(), L"DigitalProductId4", REG_BINARY, dpid4.data(), static_cast<ULONG>(dpid4.size()));
     } catch (...) {}
 }
 }

@@ -188,10 +188,13 @@ def module_name(name):
 
 def package_manifest(runtime, wine, revision, identity):
     contract = json.loads((Path(__file__).with_name("native-contract.json")).read_text())
+    virtual_exports = contract.get("virtual_exports", {})
+    required_exports = {**contract["required_exports"], **virtual_exports}
     modules = {}
     for path in sorted(runtime.glob("*.dll")):
         image = Image(path)
-        specification = (wine / "dlls" / path.stem / (path.stem + ".spec")).read_text()
+        specification = "" if path.name in virtual_exports else (
+            wine / "dlls" / path.stem / (path.stem + ".spec")).read_text()
         stubs = set()
         for name in re.findall(r"^\s*(?:@|\d+)\s+stub\s+(?:-\S+\s+)*(\S+)", specification, re.M):
             if name in image.exports:
@@ -200,14 +203,14 @@ def package_manifest(runtime, wine, revision, identity):
         modules[path.name] = {"sha256": hashlib.sha256(image.data).hexdigest(), "stubs": sorted(stubs),
                               "unsupported": contract["unsupported_exports"].get(path.name, []),
                               "limits": contract.get("limited_exports", {}).get(path.name, {})}
-        for symbol in contract["required_exports"].get(path.name, []):
+        for symbol in required_exports.get(path.name, []):
             if symbol not in image.exports or str(symbol) in stubs:
                 raise PeError("Required native export is missing or a stub: " + path.name + "!" + str(symbol))
-    missing = set(contract["required_exports"]) - set(modules)
+    missing = set(required_exports) - set(modules)
     if missing:
         raise PeError("Required native modules are missing: " + ", ".join(sorted(missing)))
     return {"schema": 1, "wine_revision": revision, "sdk_identity": identity, "modules": modules,
-            "required_exports": contract["required_exports"]}
+            "required_exports": required_exports}
 
 
 class Inspector:

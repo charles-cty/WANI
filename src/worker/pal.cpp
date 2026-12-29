@@ -446,13 +446,18 @@ const char* system_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32
     const auto buffer = arguments[2];
     const auto capacity = static_cast<std::uint32_t>(arguments[3]);
     const auto required_out = arguments[4];
-    if (capacity > WANI_MAX_TRANSFER_BYTES) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    const std::uint32_t max_bytes = kind == 76 ? 256u * 1024u : WANI_MAX_TRANSFER_BYTES;
+    if (capacity > max_bytes) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
     if ((capacity && !vm.can_access(buffer, capacity, true)) ||
         (required_out && !vm.can_access(required_out, sizeof(std::uint32_t), true)))
         return invalid_memory;
     std::vector<unsigned char> scratch(capacity);
+    if (kind == 76 && capacity >= 16) {
+        if (vm.read(buffer, scratch.data(), 16) < 0) return invalid_memory;
+    }
     std::uint32_t required = 0;
-    const auto status = wani::host::query_system_info(kind, query, capacity ? scratch.data() : nullptr, capacity, required);
+    const auto status = wani::host::query_system_info(kind, query, capacity ? scratch.data() : nullptr,
+        capacity, required, session.startup.machine.firmware_seed);
     if (required_out && !write_word(vm, required_out, required)) return invalid_memory;
     if (!status && capacity) {
         const auto bytes = required && required <= capacity ? required : capacity;

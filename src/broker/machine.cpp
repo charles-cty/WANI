@@ -22,6 +22,37 @@ bool in_range(std::uint32_t value, std::uint32_t minimum, std::uint32_t maximum)
 {
     return value >= minimum && value <= maximum;
 }
+bool valid_ipv4(std::string_view text)
+{
+    unsigned octets = 0;
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        const auto dot = text.find('.', pos);
+        const auto part = dot == text.npos ? text.substr(pos) : text.substr(pos, dot - pos);
+        if (part.empty() || part.size() > 3) return false;
+        unsigned value = 0;
+        const auto parsed = std::from_chars(part.data(), part.data() + part.size(), value);
+        if (parsed.ec != std::errc{} || parsed.ptr != part.data() + part.size() || value > 255) return false;
+        ++octets;
+        if (dot == text.npos) break;
+        pos = dot + 1;
+    }
+    return octets == 4;
+}
+bool valid_mac(std::string_view text)
+{
+    if (text == "auto") return true;
+    if (text.size() != 17) return false;
+    for (std::size_t i = 0; i < 17; ++i) {
+        if ((i % 3) == 2) {
+            if (text[i] != '-') return false;
+        } else {
+            const char c = text[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+        }
+    }
+    return true;
+}
 }
 
 void validate_machine(const MachineProfile& profile, bool supported)
@@ -42,6 +73,9 @@ void validate_machine(const MachineProfile& profile, bool supported)
     if (profile.identity_namespace != "session" && (profile.identity_namespace.size() != 32 ||
         profile.identity_namespace.find_first_not_of("0123456789abcdef") != std::string::npos)) field_error("storage.namespace");
     if (profile.storage_identity == "backing" && profile.identity_namespace != "session") field_error("storage.namespace requires scoped identity");
+    if (!valid_ipv4(profile.network_ip)) field_error("network.ip");
+    if (!valid_ipv4(profile.network_dns)) field_error("network.dns");
+    if (!valid_mac(profile.network_mac)) field_error("network.mac");
 }
 
 MachineProfile read_machine(std::istream& input)

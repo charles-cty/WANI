@@ -25,7 +25,7 @@ std::uint32_t current_process_cycles(wani_process_cycles& cycles);
 std::uint32_t yield_thread();
 std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result);
 std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* buffer,
-    std::uint32_t capacity, std::uint32_t& required);
+    std::uint32_t capacity, std::uint32_t& required, const std::uint8_t* firmware_seed);
 std::uint32_t wait_clock(std::uint32_t mode, std::uint64_t ticks);
 std::uint32_t read_clock_adjustment(std::uint32_t precision, wani_clock_adjustment& result);
 std::uint32_t read_system_time_zone(bool dynamic, wani_time_zone& result);

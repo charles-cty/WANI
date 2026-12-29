@@ -86,6 +86,30 @@ void check_page(UINT page)
     require(std::find(std::begin(supported), std::end(supported), page) != std::end(supported) && IsValidCodePage(page),
         "Machine code page has no packaged NLS data");
 }
+std::uint32_t parse_ipv4(const std::string& text)
+{
+    unsigned char octets[4]{};
+    std::size_t pos = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto dot = text.find('.', pos);
+        const auto part = dot == std::string::npos ? text.substr(pos) : text.substr(pos, dot - pos);
+        octets[i] = static_cast<unsigned char>(std::stoul(part));
+        if (dot != std::string::npos) pos = dot + 1;
+    }
+    std::uint32_t value = 0;
+    std::memcpy(&value, octets, sizeof(value));
+    return value;
+}
+void parse_mac(const std::string& text, std::uint8_t (&out)[6])
+{
+    const auto hex = [](char c) -> std::uint8_t {
+        if (c >= '0' && c <= '9') return static_cast<std::uint8_t>(c - '0');
+        if (c >= 'a' && c <= 'f') return static_cast<std::uint8_t>(c - 'a' + 10);
+        return static_cast<std::uint8_t>(c - 'A' + 10);
+    };
+    for (unsigned i = 0; i < 6; ++i)
+        out[i] = static_cast<std::uint8_t>((hex(text[i * 3]) << 4) | hex(text[i * 3 + 1]));
+}
 }
 
 ResourceIdentity::ResourceIdentity(const MachineProfile& profile) : scoped_(profile.storage_identity == "scoped")
@@ -186,6 +210,23 @@ Machine resolve_machine(const MachineProfile& profile)
         const auto pages = memory.ullTotalPhys / 4096;
         guest.physical_pages = pages > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(pages);
     }
+    FIRMWARE_TYPE fw = FirmwareTypeUefi;
+    if (!GetFirmwareType(&fw) || fw == FirmwareTypeUnknown) fw = FirmwareTypeUefi;
+    guest.firmware_type = static_cast<std::uint32_t>(fw);
+    guest.platform_role = 1; /* PlatformRoleDesktop */
+    if (const auto mod = LoadLibraryW(L"powrprof.dll")) {
+        using RoleFn = ULONG(WINAPI*)(ULONG);
+        if (const auto fn = reinterpret_cast<RoleFn>(GetProcAddress(mod, "PowerDeterminePlatformRoleEx")))
+            guest.platform_role = fn(2u);
+        FreeLibrary(mod);
+    }
+    guest.audio_devs = 1;
+    if (const auto mod = LoadLibraryW(L"winmm.dll")) {
+        using AudioFn = UINT(WINAPI*)();
+        if (const auto fn = reinterpret_cast<AudioFn>(GetProcAddress(mod, "waveOutGetNumDevs")))
+            guest.audio_devs = fn();
+        FreeLibrary(mod);
+    }
     if (!effective.processors)
         effective.processors = std::clamp<std::uint32_t>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1u, 64u);
     if (!effective.numa_nodes)
@@ -205,6 +246,19 @@ Machine resolve_machine(const MachineProfile& profile)
 #undef WANI_MACHINE_STRING
     std::fill(std::begin(guest.identity_namespace), std::end(guest.identity_namespace), std::uint16_t{0});
     machine.identities = std::make_shared<ResourceIdentity>(profile);
+    guest.network_ip_v4 = parse_ipv4(effective.network_ip);
+    guest.network_dns_v4 = parse_ipv4(effective.network_dns);
+    const std::uint32_t mac_tag = 1;
+    const auto mac_digest = machine.identities->derive(0x2200u, &mac_tag, sizeof(mac_tag));
+    if (effective.network_mac == "auto") {
+        std::memcpy(guest.network_mac_bytes, mac_digest.data(), 6);
+        guest.network_mac_bytes[0] = static_cast<std::uint8_t>((guest.network_mac_bytes[0] & 0xfeu) | 0x02u);
+    } else {
+        parse_mac(effective.network_mac, guest.network_mac_bytes);
+    }
+    const std::uint32_t fw_tag = 1;
+    const auto fw_digest = machine.identities->derive(0x2100u, &fw_tag, sizeof(fw_tag));
+    std::memcpy(guest.firmware_seed, fw_digest.data(), sizeof(guest.firmware_seed));
     if (machine.identities->scoped()) {
         for (unsigned drive = 0; drive < 26; ++drive) machine.identities->volume_guid(drive, guest.volume_guids[drive]);
     }
