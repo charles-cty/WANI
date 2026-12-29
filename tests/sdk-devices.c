@@ -128,7 +128,7 @@ static int volumes(void)
         CHECK(DeviceIoControl(disk, IOCTL_STORAGE_QUERY_PROPERTY, query, sizeof(query), NULL, 0, &count, NULL) && !count);
     }
     CHECK(DeviceIoControl(disk, 0x4d0008, NULL, 0, path, sizeof(path), &count, NULL));
-    CHECK(path[0] == 38 && !memcmp(path + 1, L"\\Device\\WaniVolumeC", 38));
+    CHECK(path[0] == 46 && !memcmp(path + 1, L"\\Device\\HarddiskVolumeC", 46));
     CHECK(CloseHandle(disk));
     disk = CreateFileW(L"\\\\.\\C:", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     CHECK(disk != INVALID_HANDLE_VALUE);
@@ -180,7 +180,7 @@ static int views(void)
         record, sizeof(UNICODE_STRING), &size) == (NTSTATUS)0x80000005 && size > sizeof(UNICODE_STRING));
     CHECK(!NtQueryVirtualMemory(GetCurrentProcess(), view, MemoryMappedFilenameInformation, record, size, &size));
     UNICODE_STRING* name = (void*)record;
-    CHECK(name->Buffer == (WCHAR*)(name + 1) && !wcscmp(name->Buffer, L"\\Device\\WaniVolumeC\\output\\mapped.bin"));
+    CHECK(name->Buffer == (WCHAR*)(name + 1) && !wcscmp(name->Buffer, L"\\Device\\HarddiskVolumeC\\output\\mapped.bin"));
     CHECK(UnmapViewOfFile(view));
     CHECK(NtQueryVirtualMemory(GetCurrentProcess(), view, MemoryMappedFilenameInformation, record,
         sizeof(record), &size) == (NTSTATUS)0xc0000141);

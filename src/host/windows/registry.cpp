@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #define WIN32_NO_STATUS
 #include "host/registry.hpp"
+#include "host/machine.hpp"
 #include "handle.hpp"
 #include <winternl.h>
+#include <bcrypt.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <cstring>
+#include <cwchar>
 #include <objbase.h>
 #include <algorithm>
 #include <array>
@@ -102,12 +105,211 @@ std::wstring unique_name()
     if (!StringFromGUID2(id, name, 40)) throw std::runtime_error("Cannot format registry hive name");
     return name;
 }
+
+void copy_host_values(HKEY source, HANDLE destination, const wchar_t* const* whitelist, std::size_t whitelist_count)
+{
+    wchar_t name[256];
+    std::array<unsigned char, 4096> data{};
+    for (DWORD index = 0;; ++index) {
+        DWORD name_units = static_cast<DWORD>(std::size(name));
+        DWORD type = 0;
+        DWORD bytes = static_cast<DWORD>(data.size());
+        const auto error = RegEnumValueW(source, index, name, &name_units, nullptr, &type, data.data(), &bytes);
+        if (error == ERROR_NO_MORE_ITEMS) break;
+        if (error != ERROR_SUCCESS) continue;
+        if (whitelist) {
+            bool allowed = false;
+            for (std::size_t i = 0; i < whitelist_count; ++i)
+                if (_wcsicmp(name, whitelist[i]) == 0) { allowed = true; break; }
+            if (!allowed) continue;
+        }
+        auto value_name = counted(std::wstring_view(name, name_units));
+        NtSetValueKey(destination, &value_name, 0, type, data.data(), bytes);
+    }
+}
+
+void set_if_absent(HANDLE key, std::wstring_view name, ULONG type, const void* data, ULONG bytes)
+{
+    auto value_name = counted(name);
+    ULONG required = 0;
+    const auto status = NtQueryValueKey(key, &value_name, 1, nullptr, 0, &required);
+    if (status != STATUS_OBJECT_NAME_NOT_FOUND) return;
+    NtSetValueKey(key, &value_name, 0, type, data, bytes);
+}
+
+void set_sz_if_absent(HANDLE key, std::wstring_view name, std::wstring_view value)
+{
+    std::wstring terminated(value);
+    terminated.push_back(L'\0');
+    set_if_absent(key, name, REG_SZ, terminated.data(), static_cast<ULONG>(terminated.size() * sizeof(wchar_t)));
+}
+
+void set_dword_if_absent(HANDLE key, std::wstring_view name, DWORD value)
+{
+    set_if_absent(key, name, REG_DWORD, &value, sizeof(value));
+}
+
+std::array<unsigned char, 32> derive_registry_bytes(const wani::host::ResourceIdentity* identities, std::uint32_t domain)
+{
+    if (identities) {
+        const std::uint32_t tag = domain;
+        return identities->derive(0x2000u + domain, &tag, sizeof(tag));
+    }
+    std::array<unsigned char, 32> output{};
+    BCryptGenRandom(nullptr, output.data(), static_cast<ULONG>(output.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    return output;
+}
+
+std::wstring format_guid(const std::array<unsigned char, 32>& bytes, bool braces, bool uppercase)
+{
+    auto raw = bytes;
+    raw[6] = static_cast<unsigned char>((raw[6] & 0x0f) | 0x40);
+    raw[8] = static_cast<unsigned char>((raw[8] & 0x3f) | 0x80);
+    const wchar_t* hex = uppercase ? L"0123456789ABCDEF" : L"0123456789abcdef";
+    const wchar_t* pattern = L"00000000-0000-0000-0000-000000000000";
+    std::wstring result;
+    if (braces) result.push_back(L'{');
+    unsigned digit = 0;
+    for (unsigned pos = 0; pattern[pos]; ++pos) {
+        if (pattern[pos] == L'0') {
+            const unsigned byte = raw[digit / 2];
+            result.push_back(hex[(digit & 1) ? (byte & 0x0f) : (byte >> 4)]);
+            ++digit;
+        } else {
+            result.push_back(pattern[pos]);
+        }
+    }
+    if (braces) result.push_back(L'}');
+    return result;
+}
+
+void seed_host_hardware_and_os(HANDLE machine_root, const wani::host::ResourceIdentity* identities)
+{
+    static constexpr const wchar_t* cpu_values[] = {
+        L"Component Information", L"Configuration Data", L"FeatureSet", L"Identifier",
+        L"Platform Specific Field 1", L"Previous Update Revision", L"ProcessorNameString",
+        L"Update Revision", L"Update Status", L"VendorIdentifier", L"~MHz"
+    };
+    HKEY cpu_root = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor", 0, KEY_READ, &cpu_root) == ERROR_SUCCESS) {
+        wchar_t subkey_name[64];
+        for (DWORD index = 0;; ++index) {
+            DWORD units = static_cast<DWORD>(std::size(subkey_name));
+            if (RegEnumKeyExW(cpu_root, index, subkey_name, &units, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            HKEY source_cpu = nullptr;
+            if (RegOpenKeyExW(cpu_root, subkey_name, 0, KEY_READ, &source_cpu) != ERROR_SUCCESS) continue;
+            try {
+                ULONG disposition = 0;
+                const std::wstring dest_path = L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\" + std::wstring(subkey_name, units);
+                auto dest = open_path(machine_root, dest_path, KEY_READ | KEY_WRITE, true, 0, disposition);
+                copy_host_values(source_cpu, dest.get(), cpu_values, std::size(cpu_values));
+            } catch (...) {}
+            RegCloseKey(source_cpu);
+        }
+        RegCloseKey(cpu_root);
+    }
+
+    static constexpr const wchar_t* bios_values[] = {
+        L"BIOSReleaseDate", L"BIOSVendor", L"BIOSVersion",
+        L"BaseBoardManufacturer", L"BaseBoardProduct",
+        L"SystemFamily", L"SystemManufacturer", L"SystemProductName"
+    };
+    HKEY bios_key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", 0, KEY_READ, &bios_key) == ERROR_SUCCESS) {
+        try {
+            ULONG disposition = 0;
+            auto dest = open_path(machine_root, L"HARDWARE\\DESCRIPTION\\System\\BIOS", KEY_READ | KEY_WRITE, true, 0, disposition);
+            copy_host_values(bios_key, dest.get(), bios_values, std::size(bios_values));
+        } catch (...) {}
+        RegCloseKey(bios_key);
+    }
+
+    static constexpr const wchar_t* os_values[] = {
+        L"CurrentMajorVersionNumber", L"CurrentMinorVersionNumber", L"CurrentBuildNumber",
+        L"CurrentBuild", L"UBR", L"EditionID", L"BuildLabEx", L"ProductName",
+        L"InstallationType", L"SystemRoot"
+    };
+    HKEY os_key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &os_key) == ERROR_SUCCESS) {
+        try {
+            ULONG disposition = 0;
+            auto dest = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", KEY_READ | KEY_WRITE, true, 0, disposition);
+            copy_host_values(os_key, dest.get(), os_values, std::size(os_values));
+        } catch (...) {}
+        RegCloseKey(os_key);
+    }
+
+    HKEY fonts_key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, KEY_READ, &fonts_key) == ERROR_SUCCESS) {
+        try {
+            ULONG disposition = 0;
+            auto dest = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", KEY_READ | KEY_WRITE, true, 0, disposition);
+            copy_host_values(fonts_key, dest.get(), nullptr, 0);
+        } catch (...) {}
+        RegCloseKey(fonts_key);
+    }
+
+    // Derived per-namespace device identifiers (never copied from host).
+    try {
+        ULONG disposition = 0;
+        auto crypto = open_path(machine_root, L"SOFTWARE\\Microsoft\\Cryptography", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(crypto.get(), L"MachineGuid", format_guid(derive_registry_bytes(identities, 1), false, false));
+
+        auto sqm = open_path(machine_root, L"SOFTWARE\\Microsoft\\SQMClient", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(sqm.get(), L"MachineId", format_guid(derive_registry_bytes(identities, 2), true, true));
+
+        auto hwprof = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0001", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(hwprof.get(), L"HwProfileGuid", format_guid(derive_registry_bytes(identities, 3), true, false));
+
+        const auto prod_bytes = derive_registry_bytes(identities, 4);
+        std::uint32_t p1 = 0, p2 = 0, install_offset = 0, boot_id = 0;
+        std::memcpy(&p1, prod_bytes.data(), sizeof(p1));
+        std::memcpy(&p2, prod_bytes.data() + 4, sizeof(p2));
+        std::memcpy(&install_offset, prod_bytes.data() + 8, sizeof(install_offset));
+        std::memcpy(&boot_id, prod_bytes.data() + 12, sizeof(boot_id));
+        wchar_t product_id[32];
+        swprintf(product_id, std::size(product_id), L"00330-%05u-%05u-AAOEM", p1 % 100000u, p2 % 100000u);
+        auto current_ver = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(current_ver.get(), L"ProductId", product_id);
+        set_dword_if_absent(current_ver.get(), L"InstallDate", 1704067200u + (install_offset % 63072000u));
+
+        auto prefetch = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(prefetch.get(), L"BootId", 12u + (boot_id % 240u));
+
+        auto secure_boot = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(secure_boot.get(), L"UEFISecureBootEnabled", 1);
+
+        auto bitlocker = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\BitlockerStatus", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(bitlocker.get(), L"BootStatus", 1);
+
+        auto ts = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(ts.get(), L"fDenyTSConnections", 1);
+
+        auto w32time = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_sz_if_absent(w32time.get(), L"Type", L"NTP");
+        set_sz_if_absent(w32time.get(), L"NtpServer", L"time.windows.com,0x9");
+
+        auto defender = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(defender.get(), L"IsServiceRunning", 1);
+        set_dword_if_absent(defender.get(), L"PassiveMode", 0);
+
+        auto rtp = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(rtp.get(), L"DisableRealtimeMonitoring", 0);
+
+        auto features = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Features", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(features.get(), L"TamperProtection", 5);
+
+        auto windefend = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Services\\WinDefend", KEY_READ | KEY_WRITE, true, 0, disposition);
+        set_dword_if_absent(windefend.get(), L"Start", 2);
+    } catch (...) {}
+}
 }
 
 namespace wani::host {
 struct RegistryHive::State {
-    explicit State(std::filesystem::path path, std::uint64_t write_budget)
-        : path(std::move(path)), write_budget(write_budget) {}
+    explicit State(std::filesystem::path path, std::uint64_t write_budget,
+        std::shared_ptr<const ResourceIdentity> identities)
+        : path(std::move(path)), write_budget(write_budget), identities(std::move(identities)) {}
     ~State();
     void initialize();
     bool charge(std::uint32_t bytes);
@@ -117,6 +319,7 @@ struct RegistryHive::State {
     std::array<UniqueHandle, WANI_REGISTRY_ROOTS> roots;
     std::mutex mutex;
     std::uint64_t write_budget;
+    std::shared_ptr<const ResourceIdentity> identities;
 };
 
 struct RegistrySession::State {
@@ -138,8 +341,9 @@ struct RegistrySession::State {
     std::uint32_t next_key = WANI_REGISTRY_FIRST_KEY;
 };
 
-RegistryHive::RegistryHive(std::filesystem::path path, std::uint64_t write_budget)
-    : state_(std::make_unique<State>(std::move(path), write_budget)) {}
+RegistryHive::RegistryHive(std::filesystem::path path, std::uint64_t write_budget,
+    std::shared_ptr<const ResourceIdentity> identities)
+    : state_(std::make_unique<State>(std::move(path), write_budget, std::move(identities))) {}
 RegistryHive::~RegistryHive() = default;
 
 RegistrySession::RegistrySession(RegistryHive& hive) : state_(std::make_unique<State>(*hive.state_)) {}
@@ -190,6 +394,7 @@ void RegistryHive::State::initialize()
         ULONG disposition = 0;
         opened[index] = open_path(loaded.get(), root_paths[index], KEY_READ | KEY_WRITE, true, 0, disposition);
     }
+    seed_host_hardware_and_os(opened[0].get(), identities.get());
     roots = std::move(opened);
     hive = std::move(loaded);
 }

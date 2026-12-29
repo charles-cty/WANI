@@ -6,10 +6,13 @@
 #include <memory>
 
 namespace wani::host {
+class ResourceIdentity;
+
 class RegistryHive {
     friend class RegistrySession;
 public:
-    RegistryHive(std::filesystem::path path, std::uint64_t write_budget);
+    RegistryHive(std::filesystem::path path, std::uint64_t write_budget,
+        std::shared_ptr<const ResourceIdentity> identities = nullptr);
     ~RegistryHive();
 private:
     struct State;

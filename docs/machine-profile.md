@@ -44,10 +44,16 @@ and files larger than 64 KiB are rejected. Output uses ASCII and LF, without a B
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `processor.logical` | `1` | Supported guest processor count: 1 |
-| `processor.numa_nodes` | `1` | Supported guest NUMA node count: 1 |
+| `processor.logical` | `0` | Guest logical processor count (`0` inherits host count; max 64) |
+| `processor.numa_nodes` | `0` | Guest NUMA node count (`0` inherits host count; max `processor.logical`) |
 | `memory.page_bytes` | `4096` | Supported NT page size |
 | `memory.allocation_granularity` | `65536` | Supported NT allocation granularity |
+| `os.major` | `10` | Reported Windows major version |
+| `os.minor` | `0` | Reported Windows minor version |
+| `os.build` | `0` | Reported Windows build number (`0` inherits host build, fallback `26100`) |
+| `identity.computer` | `WORKSTATION` | Guest NetBIOS/DNS computer name (1–15 ASCII identifier chars) |
+| `identity.user` | `User` | Guest local user account name |
+| `storage.volume_label` | `Windows` | Guest volume label reported by volume queries |
 | `nls.system_locale` | `en-US` | System default locale name |
 | `nls.user_locale` | `en-US` | User default locale name |
 | `nls.ui_locale` | `en-US` | Initial install and default UI language |
@@ -180,7 +186,7 @@ substitute for a bound physical device or a hardware-backed operation.
 
 The snapshot uses `WANI_STARTUP_MACHINE` over the existing `startup_read`
 service. It contains fixed-width values and UTF-16 arrays, with no pointers or
-namespace key. Transport version 26 carries the snapshot in `Startup`.
+namespace key. Transport version 27 carries the snapshot in `Startup`.
 Rebuild the broker, workers, and SDKs together.
 
 The machine profile controls supported WANI APIs. Native code still executes

@@ -843,32 +843,33 @@ static int check_processor_topology(void)
 {
     SYSTEM_INFO system;
     GetSystemInfo(&system);
-    CHECK(system.dwNumberOfProcessors == 1 && system.dwActiveProcessorMask == 1);
+    const DWORD_PTR expected_mask = system.dwNumberOfProcessors >= sizeof(DWORD_PTR) * 8
+        ? ~(DWORD_PTR)0 : ((DWORD_PTR)1 << system.dwNumberOfProcessors) - 1;
+    CHECK(system.dwNumberOfProcessors >= 1 && system.dwActiveProcessorMask == expected_mask);
 
-    SYSTEM_LOGICAL_PROCESSOR_INFORMATION legacy[3];
+    unsigned char legacy_buf[8192];
     DWORD length = 0;
     CHECK(!GetLogicalProcessorInformation(NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
-    CHECK(length == sizeof(legacy) && GetLogicalProcessorInformation(legacy, &length));
-    CHECK(legacy[0].Relationship == RelationProcessorCore && legacy[0].ProcessorMask == 1);
-    CHECK(legacy[1].Relationship == RelationNumaNode && legacy[1].NumaNode.NodeNumber == 0);
+    CHECK(length >= sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) && length <= sizeof(legacy_buf) &&
+        GetLogicalProcessorInformation((SYSTEM_LOGICAL_PROCESSOR_INFORMATION*)legacy_buf, &length));
 
-    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX data[4];
+    unsigned char data_buf[16384];
     length = 0;
     CHECK(!GetLogicalProcessorInformationEx(RelationAll, NULL, &length) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
     const DWORD required = length;
-    CHECK(required && required <= sizeof(data));
-    data[0].Size = 99;
+    CHECK(required && required <= sizeof(data_buf));
+    ((SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf)->Size = 99;
     --length;
-    CHECK(!GetLogicalProcessorInformationEx(RelationAll, data, &length) &&
-        GetLastError() == ERROR_INSUFFICIENT_BUFFER && length == required && data[0].Size == 99);
-    CHECK(GetLogicalProcessorInformationEx(RelationAll, data, &length) && length == required);
+    CHECK(!GetLogicalProcessorInformationEx(RelationAll, (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf, &length) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER && length == required &&
+        ((SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf)->Size == 99);
+    CHECK(GetLogicalProcessorInformationEx(RelationAll, (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)data_buf, &length) &&
+        length == required);
     DWORD seen = 0;
     for (DWORD offset = 0; offset < length;) {
-        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* record = (void*)((unsigned char*)data + offset);
-        CHECK(record->Size && record->Size <= length - offset && record->Relationship <= RelationGroup);
-        seen |= 1u << record->Relationship;
-        if (record->Relationship == RelationGroup)
-            CHECK(record->Group.ActiveGroupCount == 1 && record->Group.GroupInfo[0].ActiveProcessorMask == 1);
+        const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* record = (void*)(data_buf + offset);
+        CHECK(record->Size && record->Size <= length - offset);
+        if (record->Relationship <= RelationGroup) seen |= 1u << record->Relationship;
         offset += record->Size;
     }
     CHECK(seen == ((1u << RelationProcessorCore) | (1u << RelationNumaNode) |

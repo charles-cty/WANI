@@ -2,6 +2,7 @@
 #include "wine-host.h"
 #include "wani-nt.h"
 #include "nt-internal.h"
+#include "nls-profile.h"
 #include "common/registry_service.h"
 
 _Static_assert(sizeof(TOKEN_STATISTICS) == 56, "Windows token statistics layout");
@@ -14,8 +15,9 @@ BOOL WINAPI wani_native_computer_name(COMPUTER_NAME_FORMAT kind, WCHAR* name, DW
         return FALSE;
     }
     const BOOL domain = kind == ComputerNameDnsDomain || kind == ComputerNamePhysicalDnsDomain;
-    const WCHAR* value = domain ? L"" : L"WANI";
-    const DWORD length = domain ? 0 : 4;
+    const WCHAR* configured = (const WCHAR*)wani_machine_profile()->computer_name;
+    const WCHAR* value = domain ? L"" : (configured[0] ? configured : L"WORKSTATION");
+    const DWORD length = (DWORD)wcslen(value);
     if (!name || *size <= length) {
         *size = length + 1;
         SetLastError(ERROR_MORE_DATA);
@@ -24,6 +26,12 @@ BOOL WINAPI wani_native_computer_name(COMPUTER_NAME_FORMAT kind, WCHAR* name, DW
     memcpy(name, value, (length + 1) * sizeof(WCHAR));
     *size = length;
     return TRUE;
+}
+
+const WCHAR* WINAPI wani_native_user_name(void)
+{
+    const WCHAR* configured = (const WCHAR*)wani_machine_profile()->user_name;
+    return configured[0] ? configured : L"User";
 }
 #endif
 

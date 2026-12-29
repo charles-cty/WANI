@@ -4,6 +4,7 @@
 #include <winternl.h>
 #undef WIN32_NO_STATUS
 #include "native_pe.hpp"
+#include "common/native_bridge.h"
 #include <condition_variable>
 #include "native_context.hpp"
 #include "vm.hpp"
@@ -639,24 +640,27 @@ int pe_run()
         }
 
         nt_runtime = load(L"ntdll.dll");
-        const auto procedure = [&](const char* name) {
-            const auto address = resolve(*nt_runtime, name);
-            if (!address) fail(std::string("Missing Wine runtime bootstrap ") + name);
+        const auto bridge = reinterpret_cast<void* (*)(std::uint32_t)>(
+            resolve(*nt_runtime, reinterpret_cast<const char*>(static_cast<std::uintptr_t>(WANI_NATIVE_BRIDGE_ORDINAL))));
+        if (!bridge) fail("Missing Wine runtime bootstrap bridge");
+        const auto procedure = [&](std::uint32_t id) {
+            const auto address = bridge(id);
+            if (!address) fail("Missing Wine runtime bootstrap entry " + std::to_string(id));
             return address;
         };
-        runtime_main = reinterpret_cast<decltype(runtime_main)>(procedure("wani_native_main"));
-        runtime_ready = reinterpret_cast<decltype(runtime_ready)>(procedure("wani_native_runtime_ready"));
-        runtime_thread_start = reinterpret_cast<decltype(runtime_thread_start)>(procedure("wani_thread_start"));
-        wani_native_guest_teb = reinterpret_cast<decltype(wani_native_guest_teb)>(procedure("wani_native_guest_teb"));
-        wani_native_image_base = reinterpret_cast<decltype(wani_native_image_base)>(procedure("wani_native_image_base"));
-        wani_native_register_module = reinterpret_cast<decltype(wani_native_register_module)>(procedure("wani_native_register_module"));
-        guest_wani_finish_guest = reinterpret_cast<decltype(guest_wani_finish_guest)>(procedure("wani_finish_guest"));
-        guest_CreateFileW = reinterpret_cast<decltype(guest_CreateFileW)>(procedure("wani_native_CreateFileW"));
-        guest_ReadFile = reinterpret_cast<decltype(guest_ReadFile)>(procedure("wani_native_ReadFile"));
-        guest_CloseHandle = reinterpret_cast<decltype(guest_CloseHandle)>(procedure("wani_native_CloseHandle"));
-        guest_GetFileSizeEx = reinterpret_cast<decltype(guest_GetFileSizeEx)>(procedure("wani_native_GetFileSizeEx"));
-        guest_GetLastError = reinterpret_cast<decltype(guest_GetLastError)>(procedure("wani_native_GetLastError"));
-        const auto identity = reinterpret_cast<const char* (*)()>(procedure("wani_native_sdk_identity"));
+        runtime_main = reinterpret_cast<decltype(runtime_main)>(procedure(WANI_BRIDGE_MAIN));
+        runtime_ready = reinterpret_cast<decltype(runtime_ready)>(procedure(WANI_BRIDGE_RUNTIME_READY));
+        runtime_thread_start = reinterpret_cast<decltype(runtime_thread_start)>(procedure(WANI_BRIDGE_THREAD_START));
+        wani_native_guest_teb = reinterpret_cast<decltype(wani_native_guest_teb)>(procedure(WANI_BRIDGE_GUEST_TEB));
+        wani_native_image_base = reinterpret_cast<decltype(wani_native_image_base)>(procedure(WANI_BRIDGE_IMAGE_BASE));
+        wani_native_register_module = reinterpret_cast<decltype(wani_native_register_module)>(procedure(WANI_BRIDGE_REGISTER_MODULE));
+        guest_wani_finish_guest = reinterpret_cast<decltype(guest_wani_finish_guest)>(procedure(WANI_BRIDGE_FINISH_GUEST));
+        guest_CreateFileW = reinterpret_cast<decltype(guest_CreateFileW)>(procedure(WANI_BRIDGE_CREATE_FILE_W));
+        guest_ReadFile = reinterpret_cast<decltype(guest_ReadFile)>(procedure(WANI_BRIDGE_READ_FILE));
+        guest_CloseHandle = reinterpret_cast<decltype(guest_CloseHandle)>(procedure(WANI_BRIDGE_CLOSE_HANDLE));
+        guest_GetFileSizeEx = reinterpret_cast<decltype(guest_GetFileSizeEx)>(procedure(WANI_BRIDGE_GET_FILE_SIZE_EX));
+        guest_GetLastError = reinterpret_cast<decltype(guest_GetLastError)>(procedure(WANI_BRIDGE_GET_LAST_ERROR));
+        const auto identity = reinterpret_cast<const char* (*)()>(procedure(WANI_BRIDGE_SDK_IDENTITY));
         check(!strcmp(identity(), WANI_NATIVE_SDK_ID), "Wine runtime and PAL build identities differ");
         std::uintptr_t vector = 0;
         check(memory->reserve(vector, 4096, PAGE_READWRITE, true) >= 0, "Cannot allocate the static TLS vector");
@@ -667,7 +671,7 @@ int pe_run()
         // Bootstrap the manually mapped runtime's TLS before its first C call.
         bootstrap_host_tls = reinterpret_cast<void**>(__readgsqword(0x58));
         __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(thread_tls));
-        const auto set_api_set = reinterpret_cast<void (*)(void*)>(procedure("wani_native_api_set"));
+        const auto set_api_set = reinterpret_cast<void (*)(void*)>(procedure(WANI_BRIDGE_API_SET));
         set_api_set(api_data);
         const auto result = runtime_main(pe_main);
         __writegsqword(0x58, reinterpret_cast<std::uintptr_t>(bootstrap_host_tls));

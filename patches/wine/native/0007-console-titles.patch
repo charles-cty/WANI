@@ -5,8 +5,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -942,2 +942,8 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_GetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = bridge ? bridge( 17 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, size, 0x102 );
 +#else
@@ -18,8 +18,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -961,3 +968,10 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_GetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = bridge ? bridge( 17 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, size, 2 );
 +#else
@@ -29,8 +29,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -1087,2 +1101,8 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_GetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = bridge ? bridge( 17 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, size, 0x101 );
 +#else
@@ -42,8 +42,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -1106,3 +1127,10 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    DWORD (WINAPI *call)(void *, DWORD, DWORD) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_GetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    DWORD (WINAPI *call)(void *, DWORD, DWORD) = bridge ? bridge( 17 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, size, 1 );
 +#else
@@ -53,8 +53,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -1712,2 +1740,8 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    BOOL (WINAPI *call)(const void *, BOOL) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_SetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    BOOL (WINAPI *call)(const void *, BOOL) = bridge ? bridge( 18 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, TRUE );
 +#else
@@ -66,8 +66,8 @@ Subject: [PATCH] kernelbase: share console title APIs with the WANI guest adapte
 @@ -1728,2 +1763,8 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    BOOL (WINAPI *call)(const void *, BOOL) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+        "wani_native_SetConsoleTitle" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    BOOL (WINAPI *call)(const void *, BOOL) = bridge ? bridge( 18 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return 0; }
 +    return call( title, FALSE );
 +#else

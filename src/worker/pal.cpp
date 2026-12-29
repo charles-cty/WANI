@@ -439,6 +439,28 @@ const char* clock_read(GuestVm& vm, const std::uint64_t* arguments, std::uint32_
     return complete(result_status, status);
 }
 
+const char* system_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32_t& result_status)
+{
+    const auto kind = static_cast<std::uint32_t>(arguments[0]);
+    const auto query = static_cast<std::uint32_t>(arguments[1]);
+    const auto buffer = arguments[2];
+    const auto capacity = static_cast<std::uint32_t>(arguments[3]);
+    const auto required_out = arguments[4];
+    if (capacity > WANI_MAX_TRANSFER_BYTES) return complete(result_status, WANI_STATUS_INVALID_PARAMETER);
+    if ((capacity && !vm.can_access(buffer, capacity, true)) ||
+        (required_out && !vm.can_access(required_out, sizeof(std::uint32_t), true)))
+        return invalid_memory;
+    std::vector<unsigned char> scratch(capacity);
+    std::uint32_t required = 0;
+    const auto status = wani::host::query_system_info(kind, query, capacity ? scratch.data() : nullptr, capacity, required);
+    if (required_out && !write_word(vm, required_out, required)) return invalid_memory;
+    if (!status && capacity) {
+        const auto bytes = required && required <= capacity ? required : capacity;
+        if (vm.write(buffer, scratch.data(), bytes) < 0) return invalid_memory;
+    }
+    return complete(result_status, status);
+}
+
 const char* clock_wait(GuestVm&, const std::uint64_t* arguments, std::uint32_t& result_status)
 {
     const auto mode = static_cast<std::uint32_t>(arguments[0]);

@@ -20,7 +20,7 @@ ULONG wani_device_name(const UNICODE_STRING* name)
     if (equal(name, L"\\Device\\ConDrv") || equal(name, L"\\Device\\ConDrv\\Connect")) return DevConsole;
     if (equal(name, L"\\Device\\ConDrv\\Input")) return DevInput;
     if (equal(name, L"\\Device\\ConDrv\\Output")) return DevOutput;
-    static const WCHAR prefix[] = L"\\Device\\WaniVolume";
+    static const WCHAR prefix[] = L"\\Device\\HarddiskVolume";
     if (name->Length == sizeof(prefix) && !wcsnicmp(name->Buffer, prefix, ARRAYSIZE(prefix)-1))
         return wani_drive_letter(name->Buffer[ARRAYSIZE(prefix)-1]);
     if (name->Length < 8 || wcsnicmp(name->Buffer, L"\\??\\", 4)) return 0;

@@ -5,8 +5,8 @@ Subject: [PATCH] native: expose the guest local identity and explicit LSA limits
 @@ -3313,5 +3313,11 @@
  {
 +#ifdef WANI_NATIVE_PE
-+    BOOL (WINAPI *call)(COMPUTER_NAME_FORMAT, WCHAR *, DWORD *) = (void *)GetProcAddress(
-+        GetModuleHandleW( L"ntdll.dll" ), "wani_native_computer_name" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    BOOL (WINAPI *call)(COMPUTER_NAME_FORMAT, WCHAR *, DWORD *) = bridge ? bridge( 19 ) : NULL;
 +    if (!call) { SetLastError( ERROR_PROC_NOT_FOUND ); return FALSE; }
 +    return call( type, name, len );
 +#else
@@ -21,15 +21,17 @@ Subject: [PATCH] native: expose the guest local identity and explicit LSA limits
  }
 --- a/dlls/advapi32/security.c
 +++ b/dlls/advapi32/security.c
-@@ -920,4 +920,7 @@
+@@ -920,4 +920,9 @@
                          case 1000:	/* first user account */
                          {
 +#ifdef WANI_NATIVE_PE
-+                            ac = L"User";
++                            void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++                            const WCHAR *(WINAPI *call)(void) = bridge ? bridge( 20 ) : NULL;
++                            ac = call ? call() : L"User";
 +#else
                              DWORD length;
  
-@@ -930,4 +933,5 @@
+@@ -930,4 +935,5 @@
                              else
                                  dm = NULL;
 +#endif

@@ -1,10 +1,28 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "wine-host.h"
 #include "version.h"
+#include "nls-profile.h"
+
+static uint32_t guest_os_major(void)
+{
+    const uint32_t value = wani_machine_profile()->os_major;
+    return value ? value : wani_guest_major_version;
+}
+
+static uint32_t guest_os_minor(void)
+{
+    return wani_machine_profile()->os_minor;
+}
+
+static uint32_t guest_os_build(void)
+{
+    const uint32_t value = wani_machine_profile()->os_build;
+    return value ? value : wani_guest_build_number;
+}
 
 DWORD WINAPI GetVersion(void)
 {
-    return wani_guest_version;
+    return guest_os_major() | (guest_os_minor() << 8) | (guest_os_build() << 16);
 }
 
 NTSTATUS WINAPI RtlGetVersion(RTL_OSVERSIONINFOEXW* info)
@@ -13,9 +31,9 @@ NTSTATUS WINAPI RtlGetVersion(RTL_OSVERSIONINFOEXW* info)
         info->dwOSVersionInfoSize != sizeof(*info))) return STATUS_INVALID_PARAMETER;
     const OSVERSIONINFOEXW version = {
         .dwOSVersionInfoSize = info->dwOSVersionInfoSize,
-        .dwMajorVersion = wani_guest_major_version,
-        .dwMinorVersion = wani_guest_minor_version,
-        .dwBuildNumber = wani_guest_build_number,
+        .dwMajorVersion = guest_os_major(),
+        .dwMinorVersion = guest_os_minor(),
+        .dwBuildNumber = guest_os_build(),
         .dwPlatformId = VER_PLATFORM_WIN32_NT,
         .wProductType = VER_NT_WORKSTATION
     };
@@ -42,9 +60,9 @@ BOOL WINAPI GetVersionExA(OSVERSIONINFOA* info)
     const DWORD size = info->dwOSVersionInfoSize;
     const OSVERSIONINFOEXA version = {
         .dwOSVersionInfoSize = size,
-        .dwMajorVersion = wani_guest_major_version,
-        .dwMinorVersion = wani_guest_minor_version,
-        .dwBuildNumber = wani_guest_build_number,
+        .dwMajorVersion = guest_os_major(),
+        .dwMinorVersion = guest_os_minor(),
+        .dwBuildNumber = guest_os_build(),
         .dwPlatformId = VER_PLATFORM_WIN32_NT,
         .wProductType = VER_NT_WORKSTATION
     };

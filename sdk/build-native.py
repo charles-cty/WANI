@@ -96,7 +96,13 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
     winebuild = wine_build / "tools/winebuild/winebuild"
     winegcc = wine_build / "tools/winegcc/winegcc"
     nt_spec = wine / "dlls/ntdll/ntdll.spec"
-    definition = subprocess.check_output([winebuild, "-b", "x86_64-w64-mingw32", "--def", "-E", nt_spec], text=True)
+    stripped_exports = {"wine_get_version", "wine_get_build_id", "wine_get_host_version"}
+    nt_spec_filtered = sdk / "ntdll-upstream.spec"
+    nt_spec_filtered.write_text("".join(
+        line for line in nt_spec.read_text().splitlines(keepends=True)
+        if not any(re.search(r'(?<![A-Za-z0-9_])' + name + r'\s*\(', line) for name in stripped_exports)
+    ))
+    definition = subprocess.check_output([winebuild, "-b", "x86_64-w64-mingw32", "--def", "-E", nt_spec_filtered], text=True)
     # This is a linker namespace operation. Wine's specification remains the
     # authority for every public NT export, including aliases and data.
     public = set()
@@ -122,11 +128,11 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
     run(tool("llvm-link"), *implementation, "-o", sdk / "implementation.bc")
     run(tool("llvm-link"), *math, "--override=" + str(sdk / "implementation.bc"), "-o", sdk / "guest.bc")
     spec = sdk / "ntdll.spec"
-    spec.write_text(nt_spec.read_text() + "\n" + (root / "sdk/native-runtime.spec").read_text())
+    spec.write_text(nt_spec_filtered.read_text() + "\n" + (root / "sdk/native-runtime.spec").read_text())
     roots = set(public)
     roots.add("wani_nls_code_pages")
     for line in (root / "sdk/native-runtime.spec").read_text().splitlines():
-        match = re.match(r'@ \w+ (\w+)\([^)]*\)(?: (\w+))?', line)
+        match = re.match(r'(?:@|\d+)\s+\w+(?:\s+-\w+)*\s+(\w+)\([^)]*\)(?:\s+(\w+))?', line)
         if match:
             roots.add((match[2] or match[1]).removeprefix("guest_"))
     ir = subprocess.check_output([tool("llvm-dis"), sdk / "guest.bc", "-o", "-"], text=True)

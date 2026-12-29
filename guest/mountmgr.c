@@ -17,7 +17,7 @@ void wani_volume_link(WCHAR drive, WCHAR link[49])
         memcpy(link, machine->volume_guids[drive - 'A'], 49 * sizeof(WCHAR));
         return;
     }
-    static const WCHAR pattern[] = L"\\??\\Volume{57414e49-0000-4000-8000-000000000000}";
+    static const WCHAR pattern[] = L"\\??\\Volume{a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c00}";
     static const WCHAR hex[] = L"0123456789abcdef";
     memcpy(link, pattern, sizeof(pattern));
     link[45] = hex[(drive >> 4) & 15];
@@ -60,7 +60,7 @@ NTSTATUS wani_mount_control(const DeviceControl* request, void* output, ULONG si
 {
     const BYTE* input = request->input;
     const ULONG length = request->input_bytes, code = request->code;
-    WCHAR device[] = L"\\Device\\WaniVolumeX", dos[] = L"\\DosDevices\\X:", link[49];
+    WCHAR device[] = L"\\Device\\HarddiskVolumeX", dos[] = L"\\DosDevices\\X:", link[49];
     if (request->device != DevMount) {
         if (code != QUERY_NAME && code != QUERY_ID) return STATUS_INVALID_DEVICE_REQUEST;
         device[ARRAYSIZE(device)-2] = request->device;

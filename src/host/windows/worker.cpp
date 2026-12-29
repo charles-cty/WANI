@@ -8,6 +8,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 extern "C" __declspec(dllimport) LONG NTAPI RtlCompareUnicodeStrings(PCWCH, SIZE_T, PCWCH, SIZE_T, BOOLEAN);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtTerminateProcess(HANDLE, NTSTATUS);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER, PLARGE_INTEGER);
+extern "C" __declspec(dllimport) NTSTATUS NTAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PVOID, ULONG, PULONG);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtDelayExecution(BOOLEAN, const LARGE_INTEGER*);
 extern "C" __declspec(dllimport) NTSTATUS NTAPI NtYieldExecution();
 extern "C" __declspec(dllimport) LONGLONG NTAPI RtlGetSystemTimePrecise();
@@ -206,6 +207,42 @@ std::uint32_t read_clock(std::uint32_t clock, wani_clock_reading& result)
         return WANI_STATUS_INVALID_PARAMETER;
     }
     if (status == 0) result = {ticks.QuadPart, rate.QuadPart};
+    return static_cast<std::uint32_t>(status);
+}
+
+std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* buffer,
+    std::uint32_t capacity, std::uint32_t& required)
+{
+    ULONG length = 0;
+    NTSTATUS status = static_cast<NTSTATUS>(0xc0000003u);
+    const auto info_class = static_cast<SYSTEM_INFORMATION_CLASS>(kind);
+    switch (kind) {
+    case 3:   /* SystemTimeOfDayInformation */
+    case 35:  /* SystemKernelDebuggerInformation */
+    case 55:  /* SystemNumaProcessorMap */
+    case 73:  /* SystemLogicalProcessorInformation */
+    case 90:  /* SystemBootEnvironmentInformation */
+    case 103: /* SystemCodeIntegrityInformation */
+    case 145: /* SystemSecureBootInformation */
+    case 165:
+    case 196:
+    case 201:
+        status = NtQuerySystemInformation(info_class, buffer, capacity, &length);
+        break;
+    case 107: /* SystemLogicalProcessorInformationEx */ {
+        LOGICAL_PROCESSOR_RELATIONSHIP relationship = static_cast<LOGICAL_PROCESSOR_RELATIONSHIP>(query);
+        status = NtQuerySystemInformationEx(info_class, &relationship, sizeof(relationship), buffer, capacity, &length);
+        break;
+    }
+    case 175: /* SystemCpuSetInformation */ {
+        HANDLE process = nullptr;
+        status = NtQuerySystemInformationEx(info_class, &process, sizeof(process), buffer, capacity, &length);
+        break;
+    }
+    default:
+        return 0xc0000003u; /* STATUS_INVALID_INFO_CLASS */
+    }
+    required = length;
     return static_cast<std::uint32_t>(status);
 }
 

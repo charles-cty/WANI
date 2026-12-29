@@ -632,6 +632,8 @@ typedef struct wani_clock_reading {
     int64_t ticks, ticks_per_second;
 } wani_clock_reading;
 WANI_SERVICE("clock_read") uint32_t wani_clock_read(uint32_t clock, wani_clock_reading* result);
+WANI_SERVICE("system_info") uint32_t wani_system_info(uint32_t kind, uint32_t query,
+    void* buffer, uint32_t capacity, uint32_t* required);
 /* Relative duration or absolute UTC time since 1601, in 100 ns units. */
 WANI_SERVICE("clock_wait") uint32_t wani_clock_wait(uint32_t mode, uint64_t ticks);
 typedef struct wani_clock_adjustment {

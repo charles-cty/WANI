@@ -50,7 +50,7 @@ NTSTATUS WINAPI NtCopyFileChunk(HANDLE source, HANDLE destination, HANDLE event,
 LONG wani_process_base_priority(void);
 uint64_t wani_pointer_transform(uint64_t value, unsigned bits, BOOL decode);
 BOOL wani_heap_address32(BOOL enabled);
-extern const ULONG_PTR wani_guest_affinity;
+ULONG_PTR wani_guest_processor_mask(void);
 typedef enum {
     WANI_OBJECT_THREAD,
     WANI_OBJECT_SECTION,

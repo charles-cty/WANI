@@ -29,8 +29,8 @@ Subject: [PATCH] kernelbase: expose the WANI dynamic calendar conversions
 +BOOL WINAPI SystemTimeToTzSpecificLocalTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION *zone,
 +                                             const SYSTEMTIME *utc, SYSTEMTIME *local)
 +{
-+    BOOL (WINAPI *call)(const void *, const void *, void *) =
-+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wani_native_SystemTimeToTzSpecificLocalTimeEx");
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char *)(ULONG_PTR)4096);
++    BOOL (WINAPI *call)(const void *, const void *, void *) = bridge ? bridge(27) : NULL;
 +    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
 +    return call(zone, utc, local);
 +}
@@ -38,8 +38,8 @@ Subject: [PATCH] kernelbase: expose the WANI dynamic calendar conversions
 +BOOL WINAPI TzSpecificLocalTimeToSystemTimeEx(const DYNAMIC_TIME_ZONE_INFORMATION *zone,
 +                                             const SYSTEMTIME *local, SYSTEMTIME *utc)
 +{
-+    BOOL (WINAPI *call)(const void *, const void *, void *) =
-+        (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wani_native_TzSpecificLocalTimeToSystemTimeEx");
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char *)(ULONG_PTR)4096);
++    BOOL (WINAPI *call)(const void *, const void *, void *) = bridge ? bridge(28) : NULL;
 +    if (!call) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
 +    return call(zone, local, utc);
 +}

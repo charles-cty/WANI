@@ -10,7 +10,8 @@ typedef UINT (WINAPI* DriveTypeA)(const char*);
 
 static int check_shared(const WCHAR* root)
 {
-    DriveTypeW shared = (DriveTypeW)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wani_native_GetDriveTypeW");
+    void* (*bridge)(unsigned) = (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char*)(ULONG_PTR)4096);
+    DriveTypeW shared = bridge ? (DriveTypeW)bridge(16) : NULL;
     if (!shared) return 10;
     const UINT expected = shared(root);
     const char narrow[] = {(char)root[0], ':', '\\', 0};

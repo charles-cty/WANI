@@ -51,8 +51,8 @@ during dispatch, and apply the ignore flag only to CTRL_C_EVENT.
 +#ifdef WANI_NATIVE_PE
 +    /* The PAL event source enters Wine's CtrlRoutine on a guest thread. */
 +    {
-+        NTSTATUS (WINAPI *start)(void) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+                                                               "wani_native_console_start" );
++        void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++        NTSTATUS (WINAPI *start)(void) = bridge ? bridge( 10 ) : NULL;
 +        if (!start) { SetLastError( ERROR_PROC_NOT_FOUND ); return FALSE; }
 +        if (!set_ntstatus( start() )) return FALSE;
 +    }

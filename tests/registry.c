@@ -144,7 +144,11 @@ int main(int argc, char** argv)
     if (!strcmp(argv[1], "isolated")) {
         HKEY key;
         CHECK(RegOpenKeyW(HKEY_CURRENT_USER, test_key, &key) == ERROR_FILE_NOT_FOUND);
-        CHECK(RegOpenKeyW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion", &key) == ERROR_FILE_NOT_FOUND);
+        CHECK(RegOpenKeyW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", &key) == ERROR_FILE_NOT_FOUND);
+        WCHAR guid[64];
+        DWORD bytes = sizeof(guid);
+        CHECK(!RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Cryptography",
+            L"MachineGuid", RRF_RT_REG_SZ, NULL, guid, &bytes) && bytes == 37 * sizeof(WCHAR));
         return 0;
     }
     return exercise(argc > 2 ? argv[2] : NULL);

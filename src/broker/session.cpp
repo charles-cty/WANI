@@ -57,7 +57,7 @@ int run(const std::filesystem::path& module,
     family.machine = std::make_shared<host::Machine>(host::resolve_machine(config.machine_profile));
     family.backend = compiled.backend;
     if (compiled.backend != host::ExecutionBackend::wasm) family.gas = 0;
-    family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes);
+    family.registry = std::make_shared<host::RegistryHive>(config.registry_path, config.write_bytes, family.machine->identities);
     family.processes = std::make_shared<Processes>(ProcessResources{config.memory_bytes, config.handles,
         config.write_bytes, family.gas}, config.workers, compiled.creates_processes, config.host_memory_bytes);
     family.process = family.processes->root();

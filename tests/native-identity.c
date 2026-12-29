@@ -31,10 +31,10 @@ int pe_start(void)
     if (!user_name || !connect || !disconnect || !lookup_package || !call_package ||
         !free_response || !initialize_claims || !startup) return 2;
     ULONG units = 0;
-    if (user_name(NameSamCompatible, NULL, &units) || GetLastError() != ERROR_MORE_DATA || units != 10) return 3;
+    if (user_name(NameSamCompatible, NULL, &units) || GetLastError() != ERROR_MORE_DATA || units != 17) return 3;
     WCHAR name[32];
     units = ARRAYSIZE(name);
-    if (!user_name(NameSamCompatible, name, &units) || units != 9 || lstrcmpW(name, L"WANI\\User")) return 4;
+    if (!user_name(NameSamCompatible, name, &units) || units != 16 || lstrcmpW(name, L"WORKSTATION\\User")) return 4;
     if (user_name(NameUserPrincipal, name, &units) || GetLastError() != ERROR_NONE_MAPPED) return 5;
     HANDLE connection = (HANDLE)1;
     if (connect(&connection) || !connection) return 6;
@@ -66,19 +66,21 @@ int pe_start(void)
     if (initialize_claims(NULL, 0, &dictionary) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) || dictionary) return 7;
     if (startup(0x202, NULL) != 10091) return 8;
     DWORD size = 0;
-    if (GetComputerNameExW(ComputerNameNetBIOS, NULL, &size) || GetLastError() != ERROR_MORE_DATA || size != 5) return 9;
+    if (GetComputerNameExW(ComputerNameNetBIOS, NULL, &size) || GetLastError() != ERROR_MORE_DATA || size != 12) return 9;
     size = ARRAYSIZE(name);
-    if (!GetComputerNameExW(ComputerNameNetBIOS, name, &size) || size != 4 || lstrcmpW(name, L"WANI")) return 10;
+    if (!GetComputerNameExW(ComputerNameNetBIOS, name, &size) || size != 11 || lstrcmpW(name, L"WORKSTATION")) return 10;
     size = ARRAYSIZE(name);
     if (!GetComputerNameExW(ComputerNameDnsDomain, name, &size) || size || name[0]) return 11;
     HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    if (GetProcAddress(nt, "wine_get_version") || GetProcAddress(nt, "wani_native_bridge") ||
+        GetProcAddress(nt, "wani_native_main") || GetProcAddress(nt, "wani_native_computer_name")) return 12;
     LONG (WINAPI* version)(OSVERSIONINFOEXW*) = (void*)GetProcAddress(nt, "RtlGetVersion");
     LONG (WINAPI* verify)(const OSVERSIONINFOEXW*, DWORD, ULONGLONG) =
         (void*)GetProcAddress(nt, "RtlVerifyVersionInfo");
     ULONGLONG (WINAPI* condition)(ULONGLONG, DWORD, BYTE) = (void*)GetProcAddress(nt, "VerSetConditionMask");
     if (!version || !verify || !condition) return 13;
     OSVERSIONINFOEXW info = {sizeof(info)};
-    if (version(&info) || info.dwMajorVersion != 10 || info.dwMinorVersion || info.dwBuildNumber) return 14;
+    if (version(&info) || info.dwMajorVersion != 10 || info.dwMinorVersion || !info.dwBuildNumber) return 14;
     ULONGLONG mask = condition(0, VER_MAJORVERSION, VER_EQUAL);
     mask = condition(mask, VER_MINORVERSION, VER_EQUAL);
     if (verify(&info, VER_MAJORVERSION | VER_MINORVERSION, mask)) return 15;

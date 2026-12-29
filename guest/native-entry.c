@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "execution.h"
 #include "pe.h"
+#include "common/native_bridge.h"
 
 extern void* wani_native_tls_base(void);
 
@@ -77,4 +78,52 @@ EXCEPTION_DISPOSITION WINAPI __C_specific_handler(EXCEPTION_RECORD* record, void
 {
     extern EXCEPTION_DISPOSITION wani_native_seh(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
     return wani_native_seh(record, frame, context, dispatch);
+}
+
+void* CDECL wani_native_bridge(uint32_t id)
+{
+    extern uint32_t wani_thread_start(uint32_t, uintptr_t);
+    extern const char* wani_native_sdk_identity(void);
+    extern NTSTATUS WINAPI wani_native_console_start(void);
+    extern DWORD WINAPI wani_get_console_title(void*, DWORD, DWORD);
+    extern BOOL WINAPI wani_set_console_title(const void*, BOOL);
+    extern BOOL WINAPI wani_native_computer_name(COMPUTER_NAME_FORMAT, WCHAR*, DWORD*);
+    extern const WCHAR* WINAPI wani_native_user_name(void);
+    extern EXCEPTION_DISPOSITION CDECL wani_native_exception_handler(PEXCEPTION_ROUTINE,
+        EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
+    extern EXCEPTION_DISPOSITION CDECL wani_native_seh(EXCEPTION_RECORD*, void*, CONTEXT*, DISPATCHER_CONTEXT*);
+
+    switch (id) {
+    case WANI_BRIDGE_MAIN: return (void*)wani_native_main;
+    case WANI_BRIDGE_THREAD_START: return (void*)wani_thread_start;
+    case WANI_BRIDGE_GUEST_TEB: return (void*)wani_native_guest_teb;
+    case WANI_BRIDGE_API_SET: return (void*)wani_native_api_set;
+    case WANI_BRIDGE_RUNTIME_READY: return (void*)wani_native_runtime_ready;
+    case WANI_BRIDGE_IMAGE_BASE: return (void*)wani_native_image_base;
+    case WANI_BRIDGE_REGISTER_MODULE: return (void*)wani_native_register_module;
+    case WANI_BRIDGE_FINISH_GUEST: return (void*)wani_finish_guest;
+    case WANI_BRIDGE_SDK_IDENTITY: return (void*)wani_native_sdk_identity;
+    case WANI_BRIDGE_CONSOLE_START: return (void*)wani_native_console_start;
+    case WANI_BRIDGE_CREATE_FILE_W: return (void*)CreateFileW;
+    case WANI_BRIDGE_READ_FILE: return (void*)ReadFile;
+    case WANI_BRIDGE_CLOSE_HANDLE: return (void*)CloseHandle;
+    case WANI_BRIDGE_GET_FILE_SIZE_EX: return (void*)GetFileSizeEx;
+    case WANI_BRIDGE_GET_LAST_ERROR: return (void*)GetLastError;
+    case WANI_BRIDGE_GET_DRIVE_TYPE_W: return (void*)GetDriveTypeW;
+    case WANI_BRIDGE_GET_CONSOLE_TITLE: return (void*)wani_get_console_title;
+    case WANI_BRIDGE_SET_CONSOLE_TITLE: return (void*)wani_set_console_title;
+    case WANI_BRIDGE_COMPUTER_NAME: return (void*)wani_native_computer_name;
+    case WANI_BRIDGE_USER_NAME: return (void*)wani_native_user_name;
+    case WANI_BRIDGE_GET_DYNAMIC_TZ: return (void*)GetDynamicTimeZoneInformation;
+    case WANI_BRIDGE_ENUM_DYNAMIC_TZ: return (void*)EnumDynamicTimeZoneInformation;
+    case WANI_BRIDGE_GET_TZ_FOR_YEAR: return (void*)GetTimeZoneInformationForYear;
+    case WANI_BRIDGE_GET_TZ_EFFECTIVE_YEARS: return (void*)GetDynamicTimeZoneInformationEffectiveYears;
+    case WANI_BRIDGE_SYS_TO_TZ_LOCAL: return (void*)SystemTimeToTzSpecificLocalTime;
+    case WANI_BRIDGE_TZ_LOCAL_TO_SYS: return (void*)TzSpecificLocalTimeToSystemTime;
+    case WANI_BRIDGE_SYS_TO_TZ_LOCAL_EX: return (void*)SystemTimeToTzSpecificLocalTimeEx;
+    case WANI_BRIDGE_TZ_LOCAL_TO_SYS_EX: return (void*)TzSpecificLocalTimeToSystemTimeEx;
+    case WANI_BRIDGE_EXCEPTION_HANDLER: return (void*)wani_native_exception_handler;
+    case WANI_BRIDGE_SEH: return (void*)wani_native_seh;
+    default: return NULL;
+    }
 }

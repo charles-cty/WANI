@@ -12,6 +12,30 @@ void require(bool success, const char* message)
 {
     if (!success) throw std::invalid_argument(message);
 }
+std::uint32_t host_numa_nodes()
+{
+    std::uint32_t nodes = 0;
+    ULONG highest = 0;
+    if (GetNumaHighestNodeNumber(&highest) != 0) {
+        for (ULONG node = 0; node <= highest; ++node) {
+            GROUP_AFFINITY affinity{};
+            if (GetNumaNodeProcessorMaskEx(static_cast<USHORT>(node), &affinity) && affinity.Mask) ++nodes;
+        }
+    }
+    return nodes ? nodes : 1u;
+}
+std::uint32_t host_os_build()
+{
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOEXW*);
+    if (const auto nt = GetModuleHandleW(L"ntdll.dll")) {
+        if (const auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(nt, "RtlGetVersion"))) {
+            OSVERSIONINFOEXW info{};
+            info.dwOSVersionInfoSize = sizeof(info);
+            if (fn(&info) == 0 && info.dwBuildNumber) return info.dwBuildNumber;
+        }
+    }
+    return 26100u;
+}
 std::wstring wide(const std::string& text)
 {
     return {text.begin(), text.end()};
@@ -67,8 +91,7 @@ void check_page(UINT page)
 ResourceIdentity::ResourceIdentity(const MachineProfile& profile) : scoped_(profile.storage_identity == "scoped")
 {
     validate_machine(profile);
-    if (!scoped_) return;
-    if (profile.identity_namespace == "session") {
+    if (!scoped_ || profile.identity_namespace == "session") {
         require(BCryptGenRandom(nullptr, key_.data(), static_cast<ULONG>(key_.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0,
             "Cannot create resource identity namespace");
     } else {
@@ -147,6 +170,28 @@ Machine resolve_machine(const MachineProfile& profile)
     effective.system_locale = canonical(guest.system_lcid);
     effective.user_locale = canonical(guest.user_lcid);
     effective.ui_locale = canonical(guest.ui_language);
+    SYSTEM_INFO info{};
+    GetNativeSystemInfo(&info);
+    guest.processor_architecture = info.wProcessorArchitecture;
+    guest.processor_level = info.wProcessorLevel;
+    guest.processor_revision = info.wProcessorRevision;
+    std::uint64_t features = 0;
+    for (DWORD feature = 0; feature < 64; ++feature)
+        if (IsProcessorFeaturePresent(feature)) features |= UINT64_C(1) << feature;
+    guest.processor_features_low = static_cast<std::uint32_t>(features);
+    guest.processor_features_high = static_cast<std::uint32_t>(features >> 32);
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    if (GlobalMemoryStatusEx(&memory) && memory.ullTotalPhys >= 4096) {
+        const auto pages = memory.ullTotalPhys / 4096;
+        guest.physical_pages = pages > UINT32_MAX ? UINT32_MAX : static_cast<std::uint32_t>(pages);
+    }
+    if (!effective.processors)
+        effective.processors = std::clamp<std::uint32_t>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1u, 64u);
+    if (!effective.numa_nodes)
+        effective.numa_nodes = std::min(host_numa_nodes(), effective.processors);
+    require(effective.numa_nodes <= effective.processors, "Machine NUMA nodes exceed logical processors");
+    if (!effective.os_build) effective.os_build = host_os_build();
     if (!effective.ansi_code_page) effective.ansi_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTANSICODEPAGE);
     if (!effective.oem_code_page) effective.oem_code_page = locale_page(profile.system_locale, LOCALE_IDEFAULTCODEPAGE);
     check_page(effective.ansi_code_page);
@@ -172,13 +217,8 @@ MachineProfile probe_machine()
     SYSTEM_INFO info{};
     GetNativeSystemInfo(&info);
     profile.processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    profile.numa_nodes = 0;
-    ULONG highest;
-    require(GetNumaHighestNodeNumber(&highest) != 0, "Cannot query NUMA topology");
-    for (ULONG node = 0; node <= highest; ++node) {
-        GROUP_AFFINITY affinity{};
-        if (GetNumaNodeProcessorMaskEx(static_cast<USHORT>(node), &affinity) && affinity.Mask) ++profile.numa_nodes;
-    }
+    profile.numa_nodes = host_numa_nodes();
+    profile.os_build = host_os_build();
     profile.page_bytes = info.dwPageSize;
     profile.allocation_granularity = info.dwAllocationGranularity;
     wchar_t name[LOCALE_NAME_MAX_LENGTH];

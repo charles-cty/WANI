@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #define _NO_CRT_STDIO_INLINE
 #include "wine-host.h"
+#include "nls-profile.h"
 #include "crt-hooks.h"
 #include <stdlib.h>
 #include <process.h>
@@ -76,8 +77,10 @@ void WINAPI RtlRaiseStatus(NTSTATUS status)
 
 BOOLEAN WINAPI RtlIsProcessorFeaturePresent(UINT feature)
 {
-    (void)feature;
-    return FALSE;
+    if (feature >= 64) return FALSE;
+    const wani_machine* machine = wani_machine_profile();
+    const uint32_t word = feature < 32 ? machine->processor_features_low : machine->processor_features_high;
+    return (word >> (feature & 31u)) & 1u;
 }
 
 BOOL WINAPI VerifyConsoleIoHandle(HANDLE handle)

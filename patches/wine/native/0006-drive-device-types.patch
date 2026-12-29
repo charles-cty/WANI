@@ -7,8 +7,8 @@ Subject: [PATCH] kernelbase: share the WANI drive type query
  UINT WINAPI DECLSPEC_HOTPATCH GetDriveTypeW( LPCWSTR root )
  {
 +#ifdef WANI_NATIVE_PE
-+    UINT (WINAPI *query)(LPCWSTR) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ),
-+                                                        "wani_native_GetDriveTypeW" );
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), (const char *)(ULONG_PTR)4096 );
++    UINT (WINAPI *query)(LPCWSTR) = bridge ? bridge( 16 ) : NULL;
 +    if (!query)
 +    {
 +        SetLastError( ERROR_PROC_NOT_FOUND );

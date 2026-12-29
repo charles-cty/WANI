@@ -245,46 +245,81 @@ void WINAPI RtlGetCurrentProcessorNumberEx(PROCESSOR_NUMBER* processor) { NtGetC
 DWORD WINAPI GetCurrentProcessorNumber(void) { return NtGetCurrentProcessorNumber(); }
 void WINAPI GetCurrentProcessorNumberEx(PROCESSOR_NUMBER* processor) { RtlGetCurrentProcessorNumberEx(processor); }
 
+ULONG_PTR wani_guest_processor_mask(void)
+{
+    uint32_t count = wani_machine_profile()->processors;
+    const uint32_t bits = (uint32_t)(sizeof(ULONG_PTR) * 8u);
+    if (!count) count = 1;
+    if (count >= bits) return ~(ULONG_PTR)0;
+    return ((ULONG_PTR)1 << count) - 1;
+}
+
+static NTSTATUS forward_system_info(uint32_t kind, uint32_t query, void* buffer, ULONG length, ULONG* required)
+{
+    if (length && !buffer) return STATUS_ACCESS_VIOLATION;
+    uint32_t needed = 0;
+    const NTSTATUS status = (NTSTATUS)wani_system_info(kind, query, buffer, length, &needed);
+    if (required) *required = needed;
+    return status;
+}
+
 static NTSTATUS query_legacy_topology(void* buffer, ULONG length, ULONG* required)
 {
-    static const SYSTEM_LOGICAL_PROCESSOR_INFORMATION records[] = {
-        {.ProcessorMask = 1, .Relationship = RelationProcessorCore},
-        {.ProcessorMask = 1, .Relationship = RelationNumaNode},
-        {.ProcessorMask = 1, .Relationship = RelationProcessorPackage}
+#if defined(_WIN64) || defined(__wasm64__)
+    return forward_system_info(SystemLogicalProcessorInformation, 0, buffer, length, required);
+#else
+    const ULONG_PTR mask = wani_guest_processor_mask();
+    const SYSTEM_LOGICAL_PROCESSOR_INFORMATION records[] = {
+        {.ProcessorMask = mask, .Relationship = RelationProcessorCore},
+        {.ProcessorMask = mask, .Relationship = RelationNumaNode},
+        {.ProcessorMask = mask, .Relationship = RelationProcessorPackage}
     };
     return copy_system_information(buffer, length, required, records, sizeof(records));
+#endif
 }
 
 static NTSTATUS query_numa_map(void* buffer, ULONG length, ULONG* required)
 {
-    static const SYSTEM_NUMA_INFORMATION map = {.ActiveProcessorsGroupAffinity = {{.Mask = 1}}};
+#if defined(_WIN64) || defined(__wasm64__)
+    return forward_system_info(SystemNumaProcessorMap, 0, buffer, length, required);
+#else
+    const SYSTEM_NUMA_INFORMATION map = {.ActiveProcessorsGroupAffinity = {{.Mask = wani_guest_processor_mask()}}};
     const ULONG full_size = offsetof(SYSTEM_NUMA_INFORMATION, ActiveProcessorsGroupAffinity) + sizeof(GROUP_AFFINITY);
     return copy_system_information(buffer, length, required, &map, length >= full_size ? full_size : sizeof(ULONG));
+#endif
 }
 
 static NTSTATUS query_topology(LOGICAL_PROCESSOR_RELATIONSHIP kind, void* buffer, ULONG length, ULONG* required)
 {
-    static const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records[] = {
+#if defined(_WIN64) || defined(__wasm64__)
+    return forward_system_info(SystemLogicalProcessorInformationEx, (uint32_t)kind, buffer, length, required);
+#else
+    const ULONG_PTR mask = wani_guest_processor_mask();
+    uint32_t count = wani_machine_profile()->processors;
+    if (!count) count = 1;
+    if (count > 32) count = 32;
+    const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records[] = {
         {
             .Relationship = RelationProcessorCore,
             .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) + sizeof(PROCESSOR_RELATIONSHIP),
-            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = 1}}}
+            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = mask}}}
         },
         {
             .Relationship = RelationNumaNode,
             .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, NumaNode) + sizeof(NUMA_NODE_RELATIONSHIP),
-            .NumaNode = {.GroupCount = 1, .GroupMask = {.Mask = 1}}
+            .NumaNode = {.GroupCount = 1, .GroupMask = {.Mask = mask}}
         },
         {
             .Relationship = RelationProcessorPackage,
             .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor) + sizeof(PROCESSOR_RELATIONSHIP),
-            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = 1}}}
+            .Processor = {.GroupCount = 1, .GroupMask = {{.Mask = mask}}}
         },
         {
             .Relationship = RelationGroup,
             .Size = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Group) + sizeof(GROUP_RELATIONSHIP),
             .Group = {.MaximumGroupCount = 1, .ActiveGroupCount = 1,
-                .GroupInfo = {{.MaximumProcessorCount = 1, .ActiveProcessorCount = 1, .ActiveProcessorMask = 1}}}
+                .GroupInfo = {{.MaximumProcessorCount = (BYTE)count, .ActiveProcessorCount = (BYTE)count,
+                    .ActiveProcessorMask = mask}}}
         }
     };
 
@@ -302,6 +337,7 @@ static NTSTATUS query_topology(LOGICAL_PROCESSOR_RELATIONSHIP kind, void* buffer
         cursor += records[i].Size;
     }
     return STATUS_SUCCESS;
+#endif
 }
 
 static NTSTATUS query_processor_times(void* buffer, ULONG length, ULONG* required)
@@ -344,10 +380,7 @@ NTSTATUS WINAPI NtQuerySystemInformationEx(SYSTEM_INFORMATION_CLASS kind, void* 
         if (!query || query_length < sizeof(process)) return STATUS_INVALID_PARAMETER;
         memcpy(&process, query, sizeof(process));
         if (process && process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
-        const SYSTEM_CPU_SET_INFORMATION cpu = {.Size = sizeof(cpu), .Type = CpuSetInformation,
-            .CpuSet = {.Id = 0x100}};
-        const NTSTATUS status = copy_system_information(buffer, length, required, &cpu, sizeof(cpu));
-        return status == STATUS_INFO_LENGTH_MISMATCH ? STATUS_BUFFER_TOO_SMALL : status;
+        return forward_system_info(SystemCpuSetInformation, 0, buffer, length, required);
     }
     if (kind == SystemProcessorIdleCycleTimeInformation) {
         USHORT group;
@@ -373,6 +406,15 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     case SystemTimeAdjustmentInformation: return query_time_adjustment(buffer, length, required);
     case SystemCurrentTimeZoneInformation: return query_time_zone(0, buffer, length, required);
     case SystemDynamicTimeZoneInformation: return query_time_zone(WANI_CLOCK_ZONE_DYNAMIC, buffer, length, required);
+    case 3:   /* SystemTimeOfDayInformation */
+    case 35:  /* SystemKernelDebuggerInformation */
+    case 90:  /* SystemBootEnvironmentInformation */
+    case 103: /* SystemCodeIntegrityInformation */
+    case 145: /* SystemSecureBootInformation */
+    case 165:
+    case 196:
+    case 201:
+        return forward_system_info((uint32_t)kind, 0, buffer, length, required);
     default: return STATUS_INVALID_INFO_CLASS;
     }
     if (required) *required = size;
@@ -380,9 +422,12 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     if (!buffer) return STATUS_ACCESS_VIOLATION;
 
     if (kind == SystemCpuInformation) {
+        const wani_machine* machine = wani_machine_profile();
         const SYSTEM_CPU_INFORMATION info = {
-            .ProcessorArchitecture = PROCESSOR_ARCHITECTURE_UNKNOWN,
-            .MaximumProcessors = wani_machine_profile()->processors
+            .ProcessorArchitecture = (WORD)machine->processor_architecture,
+            .ProcessorLevel = (WORD)machine->processor_level,
+            .ProcessorRevision = (WORD)machine->processor_revision,
+            .MaximumProcessors = machine->processors ? (WORD)machine->processors : 1
         };
         memcpy(buffer, &info, sizeof(info));
         return STATUS_SUCCESS;
@@ -391,25 +436,26 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     wani_memory_usage usage;
     const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
     if (status) return status;
-    const ULONG limit_pages = usage.limit_bytes / WANI_VM_PAGE_BYTES;
+    const ULONG quota_pages = usage.limit_bytes / WANI_VM_PAGE_BYTES;
+    const ULONG physical_pages = wani_machine_profile()->physical_pages ? wani_machine_profile()->physical_pages : quota_pages;
     if (kind == SystemBasicInformation) {
         const SYSTEM_BASIC_INFORMATION info = {
             .PageSize = WANI_VM_PAGE_BYTES,
-            .MmNumberOfPhysicalPages = limit_pages,
-            .MmHighestPhysicalPage = limit_pages - 1,
+            .MmNumberOfPhysicalPages = physical_pages,
+            .MmHighestPhysicalPage = physical_pages - 1,
             .AllocationGranularity = WANI_VM_ALLOCATION_GRANULARITY,
             .LowestUserAddress = (void*)(uintptr_t)WANI_VM_ALLOCATION_GRANULARITY,
             .HighestUserAddress = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x7ffffffeffff) : UINT32_MAX),
-            .ActiveProcessorsAffinityMask = wani_guest_affinity,
-            .NumberOfProcessors = wani_machine_profile()->processors
+            .ActiveProcessorsAffinityMask = wani_guest_processor_mask(),
+            .NumberOfProcessors = wani_machine_profile()->processors ? wani_machine_profile()->processors : 1
         };
         memcpy(buffer, &info, sizeof(info));
     } else {
         const ULONG committed_pages = usage.committed_bytes / WANI_VM_PAGE_BYTES;
         const SYSTEM_PERFORMANCE_INFORMATION info = {
-            .AvailablePages = limit_pages - committed_pages,
+            .AvailablePages = physical_pages > committed_pages ? physical_pages - committed_pages : 0,
             .TotalCommittedPages = committed_pages,
-            .TotalCommitLimit = limit_pages,
+            .TotalCommitLimit = physical_pages,
             .PeakCommitment = usage.peak_bytes / WANI_VM_PAGE_BYTES
         };
         memcpy(buffer, &info, sizeof(info));

@@ -45,7 +45,7 @@ static void initialize_namespace(void)
                     if (index == 26) __builtin_trap();
                     guest_drives[index].name[0] = letter;
                     guest_drives[index].name[1] = ':';
-                    static const WCHAR prefix[] = L"\\Device\\WaniVolume";
+                    static const WCHAR prefix[] = L"\\Device\\HarddiskVolume";
                     memcpy(drive_devices[index], prefix, sizeof(prefix));
                     drive_devices[index][ARRAYSIZE(prefix) - 1] = letter;
                     drive_devices[index][ARRAYSIZE(prefix)] = 0;

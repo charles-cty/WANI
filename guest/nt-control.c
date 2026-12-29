@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
+#include "nls-profile.h"
 
 const ULONG wani_nt_guest_disk_type = FILE_DEVICE_DISK;
 static NTSTATUS cancel_file_io(HANDLE handle, IO_STATUS_BLOCK* result, IO_STATUS_BLOCK* request, BOOL current)
@@ -240,17 +241,18 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
         output, output_length, &io->Information);
 }
 
-static const WCHAR volume_name[] = L"WANI";
-
 static NTSTATUS format_volume_info(uint32_t serial, IO_STATUS_BLOCK* io, void* buffer, ULONG length)
 {
+    const WCHAR* label = (const WCHAR*)wani_machine_profile()->volume_label;
+    if (!label[0]) label = L"Windows";
+    const ULONG label_bytes = (ULONG)(wcslen(label) * sizeof(WCHAR));
     const ULONG header_bytes = offsetof(FILE_FS_VOLUME_INFORMATION, VolumeLabel);
     const FILE_FS_VOLUME_INFORMATION header = {
-        .VolumeSerialNumber = serial, .VolumeLabelLength = sizeof(volume_name) - sizeof(WCHAR)
+        .VolumeSerialNumber = serial, .VolumeLabelLength = label_bytes
     };
     const ULONG copied = min(length - header_bytes, header.VolumeLabelLength);
     memcpy(buffer, &header, header_bytes);
-    memcpy((unsigned char*)buffer + header_bytes, volume_name, copied);
+    memcpy((unsigned char*)buffer + header_bytes, label, copied);
     io->Information = header_bytes + copied;
     return io->Status = copied == header.VolumeLabelLength ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }

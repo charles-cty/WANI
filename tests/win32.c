@@ -118,12 +118,16 @@ static int check_system_memory(void)
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters),
         &returned) == 0 && returned == sizeof(counters), 40);
     const SIZE_T committed = counters.WorkingSetSize;
-    CHECK(system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors == 1 &&
-        system.dwActiveProcessorMask == 1 && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
+    const DWORD_PTR expected_mask = system.dwNumberOfProcessors >= sizeof(DWORD_PTR) * 8
+        ? ~(DWORD_PTR)0 : ((DWORD_PTR)1 << system.dwNumberOfProcessors) - 1;
+    CHECK(system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors >= 1 &&
+        system.dwActiveProcessorMask == expected_mask && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
     const uint64_t address_space = (uintptr_t)system.lpMaximumApplicationAddress -
         (uint64_t)(uintptr_t)system.lpMinimumApplicationAddress + 1;
-    CHECK(memory.ullTotalPhys == limit && memory.ullTotalPageFile == limit && memory.ullTotalVirtual == address_space, 37);
-    CHECK(memory.ullAvailPhys == limit - committed && memory.ullAvailPageFile == limit - committed &&
+    CHECK(memory.ullTotalPhys >= limit && memory.ullTotalPageFile == memory.ullTotalPhys &&
+        memory.ullTotalVirtual == address_space, 37);
+    CHECK(memory.ullAvailPhys == memory.ullTotalPhys - committed &&
+        memory.ullAvailPageFile == memory.ullTotalPageFile - committed &&
         memory.ullAvailVirtual == address_space - committed, 38);
 
     void* allocation = HeapAlloc(GetProcessHeap(), 0, committed);

@@ -6,7 +6,7 @@
 enum {
     wani_guest_major_version = 10,
     wani_guest_minor_version = 0,
-    wani_guest_build_number = 0,
+    wani_guest_build_number = 26100,
     wani_guest_version = wani_guest_major_version | (wani_guest_minor_version << 8) |
         (wani_guest_build_number << 16)
 };

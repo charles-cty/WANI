@@ -349,13 +349,13 @@ NTSTATUS WINAPI NtQueryInformationThread(HANDLE handle, THREADINFOCLASS kind, vo
             .ExitStatus = (NTSTATUS)code,
             .TebBaseAddress = is_current ? current : NULL,
             .ClientId = {current->ClientId.UniqueProcess, ULongToHandle(id)},
-            .AffinityMask = wani_guest_affinity,
+            .AffinityMask = wani_guest_processor_mask(),
             .Priority = wani_process_base_priority() + priority,
             .BasePriority = priority,
         };
         memcpy(result, &info, size);
     } else if (kind == ThreadGroupInformation) {
-        const GROUP_AFFINITY affinity = {.Mask = wani_guest_affinity};
+        const GROUP_AFFINITY affinity = {.Mask = wani_guest_processor_mask()};
         memcpy(result, &affinity, size);
     } else {
         const PROCESSOR_NUMBER processor = {0};
@@ -386,7 +386,7 @@ NTSTATUS WINAPI NtSetInformationThread(HANDLE handle, THREADINFOCLASS kind, cons
         if (!value) return STATUS_ACCESS_VIOLATION;
         ULONG_PTR mask;
         memcpy(&mask, value, sizeof(mask));
-        if (mask != wani_guest_affinity) return STATUS_INVALID_PARAMETER;
+        if (!mask || (mask & ~wani_guest_processor_mask())) return STATUS_INVALID_PARAMETER;
         break;
     }
     case ThreadGroupInformation: {
@@ -394,7 +394,7 @@ NTSTATUS WINAPI NtSetInformationThread(HANDLE handle, THREADINFOCLASS kind, cons
         if (!value) return STATUS_ACCESS_VIOLATION;
         GROUP_AFFINITY affinity;
         memcpy(&affinity, value, sizeof(affinity));
-        if ((affinity.Mask & ~wani_guest_affinity) || affinity.Group ||
+        if ((affinity.Mask & ~wani_guest_processor_mask()) || affinity.Group ||
             affinity.Reserved[0] || affinity.Reserved[1] || affinity.Reserved[2])
             return STATUS_INVALID_PARAMETER;
         break;
@@ -458,12 +458,12 @@ BOOL WINAPI GetThreadIdealProcessorEx(HANDLE handle, PROCESSOR_NUMBER* processor
 DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE handle, DWORD_PTR mask)
 {
     if (!set_ntstatus(NtSetInformationThread(handle, ThreadAffinityMask, &mask, sizeof(mask)))) return 0;
-    return wani_guest_affinity;
+    return wani_guest_processor_mask();
 }
 
 BOOL WINAPI SetThreadGroupAffinity(HANDLE handle, const GROUP_AFFINITY* affinity, GROUP_AFFINITY* previous)
 {
     if (!set_ntstatus(NtSetInformationThread(handle, ThreadGroupInformation, affinity, sizeof(*affinity)))) return FALSE;
-    if (previous) *previous = (GROUP_AFFINITY){.Mask = wani_guest_affinity};
+    if (previous) *previous = (GROUP_AFFINITY){.Mask = wani_guest_processor_mask()};
     return TRUE;
 }

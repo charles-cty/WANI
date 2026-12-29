@@ -1,66 +1,64 @@
 Subject: [PATCH] native: enter the guest TEB for CRT language handler callbacks
 
---- a/dlls/ntdll/ntdll.spec
-+++ b/dlls/ntdll/ntdll.spec
-@@ -1,3 +1,5 @@
-+@ cdecl wani_native_exception_handler(ptr ptr ptr ptr ptr) wani-pal.wani_native_exception_handler
-+@ cdecl wani_native_seh(ptr ptr ptr ptr) wani-pal.wani_native_seh
- #note that the Zw... functions are alternate names for the
- #Nt... functions.  (see www.sysinternals.com for details)
- #if you change a Nt.. function DON'T FORGET to change the
 --- a/dlls/msvcrt/except.c
 +++ b/dlls/msvcrt/except.c
-@@ -505,5 +505,18 @@
+@@ -505,5 +505,20 @@
  /*********************************************************************
   *		__CxxFrameHandler (MSVCRT.@)
   */
 +#ifdef WANI_NATIVE_PE
 +static EXCEPTION_DISPOSITION CDECL native_cxx_frame_handler(EXCEPTION_RECORD *, ULONG_PTR,
 +        CONTEXT *, DISPATCHER_CONTEXT *);
-+extern EXCEPTION_DISPOSITION CDECL wani_native_exception_handler(PEXCEPTION_ROUTINE,
-+        EXCEPTION_RECORD *, void *, CONTEXT *, DISPATCHER_CONTEXT *);
 +EXCEPTION_DISPOSITION CDECL __CxxFrameHandler(EXCEPTION_RECORD *record, ULONG_PTR frame,
 +        CONTEXT *context, DISPATCHER_CONTEXT *dispatch)
 +{
-+    return wani_native_exception_handler((PEXCEPTION_ROUTINE)native_cxx_frame_handler,
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char *)(ULONG_PTR)4096);
++    EXCEPTION_DISPOSITION (CDECL *handler)(PEXCEPTION_ROUTINE, EXCEPTION_RECORD *, void *,
++            CONTEXT *, DISPATCHER_CONTEXT *) = bridge ? bridge(29) : NULL;
++    if (!handler) return ExceptionContinueSearch;
++    return handler((PEXCEPTION_ROUTINE)native_cxx_frame_handler,
 +            record, (void *)frame, context, dispatch);
 +}
 +#define __CxxFrameHandler native_cxx_frame_handler
 +#endif
  EXCEPTION_DISPOSITION CDECL __CxxFrameHandler( EXCEPTION_RECORD *rec, ULONG_PTR frame,
                                                 CONTEXT *context, DISPATCHER_CONTEXT *dispatch )
-@@ -1258,5 +1271,14 @@
+@@ -1258,5 +1273,16 @@
  #ifdef __x86_64__
  
 +#ifdef WANI_NATIVE_PE
-+extern EXCEPTION_DISPOSITION CDECL wani_native_seh(EXCEPTION_RECORD *, void *,
-+        CONTEXT *, DISPATCHER_CONTEXT *);
 +EXCEPTION_DISPOSITION WINAPI __C_specific_handler(EXCEPTION_RECORD *record, void *frame,
 +        CONTEXT *context, DISPATCHER_CONTEXT *dispatch)
 +{
-+    return wani_native_seh(record, frame, context, dispatch);
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char *)(ULONG_PTR)4096);
++    EXCEPTION_DISPOSITION (CDECL *handler)(EXCEPTION_RECORD *, void *,
++            CONTEXT *, DISPATCHER_CONTEXT *) = bridge ? bridge(30) : NULL;
++    if (!handler) return ExceptionContinueSearch;
++    return handler(record, frame, context, dispatch);
 +}
 +#else
  EXCEPTION_DISPOSITION WINAPI __C_specific_handler( EXCEPTION_RECORD *rec, void *frame, CONTEXT *context,
                                                     DISPATCHER_CONTEXT *dispatch )
  {
-@@ -1335,3 +1357,4 @@
+@@ -1335,3 +1361,4 @@
  }
  
 +#endif
  #endif /* __x86_64__ */
 --- a/dlls/msvcrt/handler4.c
 +++ b/dlls/msvcrt/handler4.c
-@@ -684,3 +684,16 @@
+@@ -684,3 +684,18 @@
 +#ifdef WANI_NATIVE_PE
 +static EXCEPTION_DISPOSITION CDECL native_cxx_frame_handler4(EXCEPTION_RECORD *, ULONG64,
 +        CONTEXT *, DISPATCHER_CONTEXT *);
-+extern EXCEPTION_DISPOSITION CDECL wani_native_exception_handler(PEXCEPTION_ROUTINE,
-+        EXCEPTION_RECORD *, void *, CONTEXT *, DISPATCHER_CONTEXT *);
 +EXCEPTION_DISPOSITION CDECL __CxxFrameHandler4(EXCEPTION_RECORD *record, ULONG64 frame,
 +        CONTEXT *context, DISPATCHER_CONTEXT *dispatch)
 +{
-+    return wani_native_exception_handler((PEXCEPTION_ROUTINE)native_cxx_frame_handler4,
++    void *(CDECL *bridge)(unsigned) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), (const char *)(ULONG_PTR)4096);
++    EXCEPTION_DISPOSITION (CDECL *handler)(PEXCEPTION_ROUTINE, EXCEPTION_RECORD *, void *,
++            CONTEXT *, DISPATCHER_CONTEXT *) = bridge ? bridge(29) : NULL;
++    if (!handler) return ExceptionContinueSearch;
++    return handler((PEXCEPTION_ROUTINE)native_cxx_frame_handler4,
 +            record, (void *)frame, context, dispatch);
 +}
 +#define __CxxFrameHandler4 native_cxx_frame_handler4
