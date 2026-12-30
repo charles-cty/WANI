@@ -1,8 +1,3 @@
-WANI_MACHINE_UINT(page_bytes, "memory.page_bytes", 4096, 4096, 4096)
-WANI_MACHINE_UINT(allocation_granularity, "memory.allocation_granularity", 65536, 65536, 65536)
-WANI_MACHINE_UINT(os_major, "os.major", 10, 10, 10)
-WANI_MACHINE_UINT(os_minor, "os.minor", 0, 0, 0)
-WANI_MACHINE_UINT(os_build, "os.build", 0, 0, 99999)
 WANI_MACHINE_STRING(computer_name, "identity.computer", "WORKSTATION", 16)
 WANI_MACHINE_STRING(user_name, "identity.user", "User", 64)
 WANI_MACHINE_STRING(volume_label, "storage.volume_label", "Windows", 33)

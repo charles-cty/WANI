@@ -6,6 +6,7 @@
 #include <winternl.h>
 #include <intrin.h>
 #include <cstring>
+#include <stdlib.h>
 
 static_assert(sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) == 32);
 static_assert(sizeof(GROUP_AFFINITY) == 16 && sizeof(PROCESSOR_GROUP_INFO) == 48);
@@ -260,10 +261,15 @@ std::uint32_t query_system_info(std::uint32_t kind, std::uint32_t query, void* b
             if (highest > (WANI_MAX_TRANSFER_BYTES - 8) / 16 - 1) return WANI_STATUS_INVALID_PARAMETER;
             length = 8 + (highest + 1) * 16;
         } else if (status != static_cast<NTSTATUS>(0xc0000004u)) break;
-        std::vector<unsigned char> native(length);
-        status = read(native.data(), length, length);
-        if (status < 0) break;
-        return processor_info32(native_kind, native.data(), length, buffer, capacity, required);
+        const auto bytes = length;
+        auto* native = static_cast<unsigned char*>(calloc(bytes ? bytes : 1, 1));
+        if (!native) return 0xc0000017u;
+        status = read(native, bytes, length);
+        if (status >= 0) status = length <= bytes
+            ? static_cast<NTSTATUS>(processor_info32(native_kind, native, length, buffer, capacity, required))
+            : static_cast<NTSTATUS>(WANI_STATUS_INVALID_PARAMETER);
+        free(native);
+        return static_cast<std::uint32_t>(status);
     }
     case 83: {
         USHORT group = static_cast<USHORT>(query);

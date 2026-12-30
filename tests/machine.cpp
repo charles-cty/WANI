@@ -1,8 +1,14 @@
 #include "broker/files.hpp"
 #include "common/file_modes.h"
+#include "common/network.h"
+#include "common/native_bridge.h"
 #include "host/machine.hpp"
 #include "host/text.hpp"
+#include <winsock2.h>
+#include <ws2ipdef.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -23,11 +29,6 @@ void nls()
     profile.user_locale = "de-DE";
     profile.time_zone = "UTC";
     const auto machine = wani::host::resolve_machine(profile);
-    SYSTEM_INFO system{};
-    GetNativeSystemInfo(&system);
-    require(machine.guest.processors == system.dwNumberOfProcessors &&
-        machine.guest.processor_mask == system.dwActiveProcessorMask,
-        "Guest processors differ from the host");
     require(machine.guest.system_lcid == 0x0804 && machine.guest.user_lcid == 0x0407 &&
         machine.guest.ansi_code_page == 936 && machine.guest.oem_code_page == 936, "NLS defaults differ");
     require(machine.guest.identity_namespace[0] == 0, "Identity namespace reached the guest");
@@ -69,6 +70,61 @@ void nls()
     try { wani::host::resolve_machine(profile); }
     catch (const std::invalid_argument&) { rejected = true; }
     require(rejected, "Unknown time zone was accepted");
+}
+
+void host_queries()
+{
+    const auto machine = wani::host::resolve_machine(wani::MachineProfile{});
+    MIB_IF_TABLE2* native = nullptr;
+    require(!GetIfTable2(&native), "Cannot query host interfaces");
+    std::unique_ptr<MIB_IF_TABLE2, decltype(&FreeMibTable)> release(native, FreeMibTable);
+    std::uint32_t required = 0;
+    require(wani::host::query_machine(machine, WANI_SYSINFO_NETWORK_INTERFACES, 0, nullptr, 0, required) ==
+        static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)), "Network size query differs");
+    std::vector<unsigned char> data(required);
+    require(!wani::host::query_machine(machine, WANI_SYSINFO_NETWORK_INTERFACES, 0, data.data(),
+        static_cast<std::uint32_t>(data.size()), required), "Cannot query guest interfaces");
+    std::vector<unsigned char> chunks(data.size());
+    for (std::uint32_t offset = 0; offset < chunks.size();) {
+        const auto capacity = static_cast<std::uint32_t>(std::min<std::size_t>(8192, chunks.size() - offset));
+        std::uint32_t copied = 0;
+        require(!wani::host::query_machine(machine, WANI_SYSINFO_NETWORK_INTERFACES, offset + 1,
+            chunks.data() + offset, capacity, copied) && copied == capacity, "Network chunk query differs");
+        offset += copied;
+    }
+    require(chunks == data, "Network chunks changed the snapshot");
+    const auto* table = reinterpret_cast<const wani_network_interfaces*>(data.data());
+    require(table->count == native->NumEntries &&
+        required == offsetof(wani_network_interfaces, rows) + table->count * sizeof(*table->rows), "Interface count differs");
+    for (ULONG index = 0; index < table->count; ++index) {
+        const auto& actual = table->rows[index];
+        const auto& expected = native->Table[index];
+        require(actual.mtu == expected.Mtu && actual.type == expected.Type &&
+            actual.transmit_speed == expected.TransmitLinkSpeed && actual.receive_speed == expected.ReceiveLinkSpeed &&
+            actual.oper_status == static_cast<std::uint32_t>(expected.OperStatus) &&
+            actual.admin_status == static_cast<std::uint32_t>(expected.AdminStatus) &&
+            actual.media_connect_state == static_cast<std::uint32_t>(expected.MediaConnectState) &&
+            !std::memcmp(actual.description, expected.Description, sizeof(actual.description)), "Interface properties differ");
+        require(actual.index == index + 1 && !std::memcmp(actual.address, actual.permanent_address, actual.address_length),
+            "Guest interface identity differs");
+    }
+    const auto security = LoadLibraryW(L"wscapi.dll");
+    if (!security) {
+        const auto error = static_cast<std::uint32_t>(HRESULT_FROM_WIN32(GetLastError()));
+        DWORD health = 99;
+        require(wani::host::query_machine(machine, WANI_SYSINFO_SECURITY_HEALTH, 1, &health, sizeof(health), required) == error,
+            "Missing security provider error was discarded");
+        return;
+    }
+    using HealthFn = HRESULT(WINAPI*)(DWORD, DWORD*);
+    const auto health = reinterpret_cast<HealthFn>(GetProcAddress(security, "WscGetSecurityProviderHealth"));
+    require(health != nullptr, "Cannot resolve security health query");
+    DWORD expected = 99, actual = 99;
+    const auto status = health(1, &expected);
+    const auto received = wani::host::query_machine(machine, WANI_SYSINFO_SECURITY_HEALTH, 1, &actual, sizeof(actual), required);
+    FreeLibrary(security);
+    require(received == static_cast<std::uint32_t>(status) && (FAILED(status) || actual == expected),
+        "Security health differs from the host");
 }
 
 void resources(const std::filesystem::path& root)
@@ -115,6 +171,18 @@ void resources(const std::filesystem::path& root)
     wani_volume_attributes attributes{};
     require(!files.query_volume(opened.value, WANI_VOLUME_ATTRIBUTES, &attributes).status && attributes.serial == serial,
         "Volume attributes identity differs");
+    const HANDLE backing_file = CreateFileW((root / "data").c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    require(backing_file != INVALID_HANDLE_VALUE, "Cannot open backing file for filesystem query");
+    WCHAR filesystem_name[256]{};
+    DWORD filesystem_flags = 0, maximum_component = 0;
+    const BOOL filesystem_ok = GetVolumeInformationByHandleW(backing_file, nullptr, 0, nullptr,
+        &maximum_component, &filesystem_flags, filesystem_name, static_cast<DWORD>(std::size(filesystem_name)));
+    CloseHandle(backing_file);
+    const auto name_bytes = wcslen(filesystem_name) * sizeof(WCHAR);
+    require(filesystem_ok && !attributes.filesystem_status && attributes.filesystem.attributes == filesystem_flags &&
+        attributes.filesystem.max_component_units == maximum_component && attributes.filesystem.name_bytes == name_bytes &&
+        !std::memcmp(attributes.filesystem.name, filesystem_name, name_bytes), "Filesystem facts differ from the host");
     wani::Files child(mounts, 32, 4096, {false, false, false}, nullptr, machine.identities);
     require(!child.inherit_from(files, {opened.value}).status &&
         !child.query_file(opened.value, WANI_FILE_IDENTITY, &after).status && !std::memcmp(&identity, &after, sizeof(identity)),
@@ -169,6 +237,7 @@ int main()
         (L"wani-machine-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
     try {
         nls();
+        host_queries();
         require(std::filesystem::create_directory(root), "Cannot create resource test directory");
         resources(root);
         std::filesystem::remove_all(root);

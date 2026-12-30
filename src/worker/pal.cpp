@@ -2,6 +2,7 @@
 #include "pal.hpp"
 #include "transport.hpp"
 #include <string.h>
+#include <stdlib.h>
 #define WIN32_NO_STATUS
 #include "host/windows/vm.hpp"
 #undef WIN32_NO_STATUS
@@ -451,18 +452,37 @@ const char* system_info(GuestVm& vm, const std::uint64_t* arguments, std::uint32
     if ((capacity && !vm.can_access(buffer, capacity, true)) ||
         (required_out && !vm.can_access(required_out, sizeof(std::uint32_t), true)))
         return invalid_memory;
-    std::vector<unsigned char> scratch(capacity);
+    if (kind == WANI_SYSINFO_NETWORK_INTERFACES || kind == WANI_SYSINFO_SECURITY_HEALTH) {
+        const BrokerCall locked;
+        Request request{};
+        request.operation = Operation::machine_query;
+        request.handle = kind;
+        request.flags = query;
+        request.length = capacity;
+        Response response{};
+        if (!exchange(request, response)) return failed_channel;
+        if (required_out && !write_word(vm, required_out, response.value)) return invalid_memory;
+        if (response.payload_bytes && vm.write(buffer, channel.payload, response.payload_bytes) < 0) return invalid_memory;
+        return complete(result_status, response.status);
+    }
+    auto* scratch = capacity ? static_cast<unsigned char*>(calloc(capacity, 1)) : nullptr;
+    if (capacity && !scratch) return complete(result_status, STATUS_NO_MEMORY);
     if (kind == 76 && capacity >= 16) {
-        if (vm.read(buffer, scratch.data(), 16) < 0) return invalid_memory;
+        if (vm.read(buffer, scratch, 16) < 0) {
+            free(scratch);
+            return invalid_memory;
+        }
     }
     std::uint32_t required = 0;
-    const auto status = wani::host::query_system_info(kind, query, capacity ? scratch.data() : nullptr,
+    const auto status = wani::host::query_system_info(kind, query, scratch,
         capacity, required, session.startup.machine.firmware_seed);
-    if (required_out && !write_word(vm, required_out, required)) return invalid_memory;
-    if (!status && capacity) {
+    bool copied = !required_out || write_word(vm, required_out, required);
+    if (copied && !status && capacity) {
         const auto bytes = required && required <= capacity ? required : capacity;
-        if (vm.write(buffer, scratch.data(), bytes) < 0) return invalid_memory;
+        copied = vm.write(buffer, scratch, bytes) >= 0;
     }
+    free(scratch);
+    if (!copied) return invalid_memory;
     return complete(result_status, status);
 }
 

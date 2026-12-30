@@ -18,6 +18,8 @@ of the guest file mounts.
 
 On initialization, the broker fills missing hardware and OS profile values
 from its host whitelist. Values already in the hive keep their type and data.
+The whitelist includes security and service state. Missing or unreadable host
+values remain absent. Security health APIs query the host directly.
 
 ## Roots and access
 

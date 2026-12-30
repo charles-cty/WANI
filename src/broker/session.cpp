@@ -410,6 +410,11 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
             }
             break;
         }
+        case wani::Operation::machine_query:
+            result.status = host::query_machine(*config.machine, request.handle, request.flags,
+                payload.data(), request.length, result.value);
+            if (!(result.status & 0x80000000u)) payload_size = result.value;
+            break;
         case wani::Operation::clock_calendar: {
             wani_calendar_time calendar, converted{};
             wani_time_zone zone{};

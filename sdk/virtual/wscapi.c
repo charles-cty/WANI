@@ -3,8 +3,7 @@
 
 DLL_EXPORT HRESULT WINAPI WscGetSecurityProviderHealth(DWORD providers, DWORD* health)
 {
-    (void)providers;
     if (!health) return E_INVALIDARG;
-    *health = 0; /* WSC_SECURITY_PROVIDER_HEALTH_GOOD */
-    return S_OK;
+    uint32_t required = 0;
+    return vdll_system_info(WANI_SYSINFO_SECURITY_HEALTH, providers, health, sizeof(*health), &required);
 }

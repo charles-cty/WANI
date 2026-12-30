@@ -68,7 +68,6 @@ def build(root, sdk, llvm_bin, wine, wine_build, jobs):
             run("git", "-C", wine_source, "--git-dir=" + str(wine_source / ".git"), "apply", "--no-index", patch)
         stamp.write_text(source_id + "\n")
     wine = wine_source
-    shutil.copyfile(root / "guest/version.h", wine / "dlls/ntdll/wani-native-version.h")
 
     # Wine owns each module's complete source plan, exports and import libraries.
     toolchain = sdk / "toolchain"

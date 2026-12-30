@@ -22,7 +22,7 @@ try {
     }
     foreach ($width in 32, 64) {
         $other = 96 - $width
-        $common = @('run', "$root\registry$width.wasm", '--mount-ro', 'C:\', $root, '--handles', '128')
+        $common = @('run', "$root\registry$width.wasm", '--mount-ro', 'C:\', $root, '--handles', '128', '--memory-mib', '128')
         $hive = "$root\registry$width.hiv"
         & "$build\wani.exe" @common --registry-hive $hive -- parent "C:\registry$other.wasm"
         & "$build\wani.exe" @common --registry-hive $hive -- read

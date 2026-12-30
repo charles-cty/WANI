@@ -7,7 +7,7 @@ New-Item -ItemType Directory "$root\input", "$root\output" | Out-Null
 try {
     $runtime = "$BuildDirectory\wani.exe"
     $unicode = [string][char]0x03a9 + [char]::ConvertFromUtf32(0x1f600)
-    $arguments = @('run', "$BuildDirectory\arguments.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
+    $arguments = @('run', "$BuildDirectory\arguments.wasm", '--no-stdin', '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\',
         '--env', "WANI_FIRST=$unicode", '--env', 'WANI_EMPTY=', '--', '', 'two words', 'a"b\', $unicode, '--gas')
     $result = Invoke-TestProcess $runtime $arguments -CaptureOutput
     if ($result.ExitCode) { throw "Argument transport failed: $($result.ExitCode) $($result.Stderr)" }

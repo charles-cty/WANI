@@ -78,7 +78,7 @@ static int fuel_repeat(const WCHAR* image)
     static const unsigned modes[] = {
         FUEL_RETURN, FUEL_EXIT_THREAD, FUEL_WAIT_TWICE, FUEL_WAIT_AND_CLOSE, FUEL_SUSPENDED
     };
-    for (unsigned iteration = 0; iteration < 100; ++iteration) {
+    for (unsigned iteration = 0; iteration < 2 * ARRAYSIZE(modes); ++iteration) {
         WCHAR command[1024];
         CHECK(swprintf(command, ARRAYSIZE(command), L"\"%ls\" fuel-child %u", image, modes[iteration % ARRAYSIZE(modes)]) > 0);
         STARTUPINFOW startup = {.cb = sizeof(startup)};

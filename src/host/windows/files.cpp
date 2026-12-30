@@ -553,8 +553,14 @@ FileResult File::filesystem(wani_filesystem_info& result) const
     const auto status = NtQueryVolumeInformationFile(NativeAccess::get(object_), &io,
         &info, sizeof(info), 5 /* FileFsAttributeInformation */);
     if (status) return {static_cast<std::uint32_t>(status)};
-    if (info.max_component_units <= 0) return {WANI_STATUS_INVALID_PARAMETER};
-    result = {0, static_cast<std::uint32_t>(info.max_component_units)};
+    if (info.max_component_units <= 0 || !info.name_bytes || (info.name_bytes & 1) ||
+        info.name_bytes > sizeof(info.name) || io.Information < offsetof(Attributes, name) + info.name_bytes)
+        return {WANI_STATUS_INVALID_PARAMETER};
+    result = {};
+    result.max_component_units = static_cast<std::uint32_t>(info.max_component_units);
+    result.attributes = info.flags;
+    result.name_bytes = info.name_bytes;
+    std::memcpy(result.name, info.name, info.name_bytes);
     if (info.flags & FILE_SUPPORTS_SPARSE_FILES) result.features |= WANI_FILESYSTEM_SPARSE;
     if (info.flags & FILE_READ_ONLY_VOLUME) result.features |= WANI_FILESYSTEM_READ_ONLY;
     return {};

@@ -61,6 +61,8 @@ void wani_runtime_detach(void) { wani_crt_thread_detach(); }
 
 uint32_t wani_native_main(int (*application)(int, char**))
 {
+    extern void CDECL wani_native_version_init(const wani_os_version*);
+    wani_native_version_init(&wani_machine_profile()->os);
     const int count = (int)wani_initialize_guest();
     const uint32_t result = application(count, wani_guest_arguments());
     extern int wani_native_pe_enabled(void);
@@ -87,10 +89,12 @@ static uint32_t CDECL native_bridge_system_info(uint32_t kind, uint32_t query,
     return wani_system_info(kind, query, buffer, capacity, required);
 }
 
-static uint32_t CDECL native_bridge_firmware_type(void)
+static uint32_t CDECL native_bridge_firmware_type(uint32_t* type)
 {
-    const uint32_t value = wani_machine_profile()->firmware_type;
-    return value ? value : 2u; /* FirmwareTypeUefi */
+    const wani_machine* machine = wani_machine_profile();
+    if (machine->firmware_error) return machine->firmware_error;
+    *type = machine->firmware_type;
+    return 0;
 }
 
 void* CDECL wani_native_bridge(uint32_t id)

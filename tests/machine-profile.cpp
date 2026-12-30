@@ -35,10 +35,10 @@ int main()
         try { wani::read_machine(bad_host); }
         catch (const std::invalid_argument&) { bad_host_rejected = true; }
         require(bad_host_rejected, "Invalid computer name was accepted");
-        std::istringstream custom_profile("WANI-MACHINE 1\nidentity.computer=DESKTOP-TEST01\nos.build=22631\nnetwork.ip=10.0.0.42\nnetwork.dns=1.1.1.1\nnetwork.mac=02-11-22-33-44-55\n");
+        std::istringstream custom_profile("WANI-MACHINE 1\nidentity.computer=DESKTOP-TEST01\nnetwork.ip=10.0.0.42\nnetwork.dns=1.1.1.1\nnetwork.mac=02-11-22-33-44-55\n");
         const auto custom = wani::read_machine(custom_profile);
         wani::validate_machine(custom);
-        require(custom.computer_name == "DESKTOP-TEST01" && custom.os_build == 22631 &&
+        require(custom.computer_name == "DESKTOP-TEST01" &&
             custom.network_ip == "10.0.0.42" && custom.network_dns == "1.1.1.1" &&
             custom.network_mac == "02-11-22-33-44-55", "Custom profile fields differ");
         rejected("WANI-MACHINE 1\nnetwork.ip=999.0.0.1\n");
@@ -47,10 +47,15 @@ int main()
         rejected("");
         rejected("WANI-MACHINE 2\n");
         rejected("WANI-MACHINE 1\nunknown=value\n");
-        rejected("WANI-MACHINE 1\nos.build=1\nos.build=1\n");
-        rejected("WANI-MACHINE 1\nos.build=-1\n");
-        rejected("WANI-MACHINE 1\nos.build=\n");
-        rejected("WANI-MACHINE 1\nos.build=4294967296\n");
+        rejected("WANI-MACHINE 1\nnls.ansi_code_page=1\nnls.ansi_code_page=1\n");
+        rejected("WANI-MACHINE 1\nnls.ansi_code_page=-1\n");
+        rejected("WANI-MACHINE 1\nnls.ansi_code_page=\n");
+        rejected("WANI-MACHINE 1\nnls.ansi_code_page=4294967296\n");
+        rejected("WANI-MACHINE 1\nos.major=10\n");
+        rejected("WANI-MACHINE 1\nos.minor=0\n");
+        rejected("WANI-MACHINE 1\nos.build=22631\n");
+        rejected("WANI-MACHINE 1\nmemory.page_bytes=4096\n");
+        rejected("WANI-MACHINE 1\nmemory.allocation_granularity=65536\n");
         rejected("WANI-MACHINE 1\nnls.user_locale=en-US!\n");
         rejected("WANI-MACHINE 1\nstorage.namespace=bad\n");
         rejected("WANI-MACHINE 1\nstorage.identity=physical\n");

@@ -1,42 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "common.h"
+#include "common/network.h"
 
-typedef struct VirtualMibIfRow2 {
-    uint64_t InterfaceLuid;
-    uint32_t InterfaceIndex;
-    uint8_t InterfaceGuid[16];
-    uint16_t Alias[257];
-    uint16_t Description[257];
-    uint32_t PhysicalAddressLength;
-    uint8_t PhysicalAddress[32];
-    uint8_t PermanentPhysicalAddress[32];
-    uint32_t Mtu;
-    uint32_t Type;
-    uint32_t TunnelType;
-    uint32_t MediaType;
-    uint32_t PhysicalMediumType;
-    uint32_t AccessType;
-    uint32_t DirectionType;
-    uint8_t Flags;
-    uint8_t Pad1[3];
-    uint32_t OperStatus;
-    uint32_t AdminStatus;
-    uint32_t MediaConnectState;
-    uint8_t NetworkGuid[16];
-    uint32_t ConnectionType;
-    uint32_t Pad2;
-    uint64_t TransmitLinkSpeed;
-    uint64_t ReceiveLinkSpeed;
-    uint64_t Counters[18];
-} VirtualMibIfRow2;
-
-_Static_assert(sizeof(VirtualMibIfRow2) == 1352, "MIB_IF_ROW2 x64 size");
-
-typedef struct VirtualMibIfTable2 {
-    uint32_t NumEntries;
-    uint32_t Pad;
-    VirtualMibIfRow2 Table[2];
-} VirtualMibIfTable2;
+_Static_assert(sizeof(wani_network_interface) == 1352, "MIB_IF_ROW2 x64 size");
 
 typedef struct VirtualIpAddrRow {
     DWORD dwAddr;
@@ -74,66 +40,38 @@ typedef struct VirtualFixedInfo {
     UINT Pad;
 } VirtualFixedInfo;
 
-static void copy_wstr(uint16_t* dst, size_t cap, const WCHAR* src)
+static DWORD network_error(uint32_t status)
 {
-    size_t i = 0;
-    while (src[i] && i + 1 < cap) { dst[i] = src[i]; ++i; }
-    dst[i] = 0;
+    return (status & 0xffff0000u) == 0x80070000u ? status & 0xffffu : 31u;
 }
 
-DLL_EXPORT DWORD WINAPI GetIfTable2(VirtualMibIfTable2** table)
+DLL_EXPORT DWORD WINAPI GetIfTable2(wani_network_interfaces** table)
 {
     if (!table) return ERROR_INVALID_PARAMETER;
-    VirtualMibIfTable2* out = (VirtualMibIfTable2*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*out));
-    if (!out) return 8u; /* ERROR_NOT_ENOUGH_MEMORY */
-    const wani_machine* machine = vdll_machine();
-    out->NumEntries = 2;
-
-    /* Row 0: Loopback */
-    VirtualMibIfRow2* lo = &out->Table[0];
-    lo->InterfaceLuid = 0x0018000000000000ULL | 1ULL;
-    lo->InterfaceIndex = 1;
-    copy_wstr(lo->Alias, 257, L"Loopback Pseudo-Interface 1");
-    copy_wstr(lo->Description, 257, L"Software Loopback Interface 1");
-    lo->Mtu = 0xffffffffu;
-    lo->Type = 24; /* IF_TYPE_SOFTWARE_LOOPBACK */
-    lo->AccessType = 1;
-    lo->DirectionType = 0;
-    lo->Flags = 0x02; /* FilterInterface=0, ConnectorPresent=0 */
-    lo->OperStatus = 1; /* IfOperStatusUp */
-    lo->AdminStatus = 1;
-    lo->MediaConnectState = 1;
-    lo->ConnectionType = 1;
-    lo->TransmitLinkSpeed = 1073741824ULL;
-    lo->ReceiveLinkSpeed = 1073741824ULL;
-
-    /* Row 1: Virtual Ethernet with derived/configured MAC */
-    VirtualMibIfRow2* eth = &out->Table[1];
-    eth->InterfaceLuid = 0x0006000000000000ULL | 2ULL;
-    eth->InterfaceIndex = 2;
-    copy_wstr(eth->Alias, 257, L"Ethernet");
-    copy_wstr(eth->Description, 257, L"Intel(R) Ethernet Connection");
-    eth->PhysicalAddressLength = 6;
-    if (machine) {
-        vdll_copy(eth->PhysicalAddress, machine->network_mac_bytes, 6);
-        vdll_copy(eth->PermanentPhysicalAddress, machine->network_mac_bytes, 6);
-    } else {
-        static const uint8_t fallback[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
-        vdll_copy(eth->PhysicalAddress, fallback, 6);
-        vdll_copy(eth->PermanentPhysicalAddress, fallback, 6);
+    *table = NULL;
+    uint32_t bytes = 0;
+    uint32_t status = vdll_system_info(WANI_SYSINFO_NETWORK_INTERFACES, 0, NULL, 0, &bytes);
+    if (status != 0x8007007au) return network_error(status);
+    if (bytes < offsetof(wani_network_interfaces, rows) ||
+        (bytes - offsetof(wani_network_interfaces, rows)) % sizeof(wani_network_interface)) return 13u;
+    wani_network_interfaces* out = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
+    if (!out) return 8u;
+    for (uint32_t offset = 0; offset < bytes;) {
+        const uint32_t remaining = bytes - offset;
+        const uint32_t capacity = remaining < 65536u ? remaining : 65536u;
+        uint32_t copied = 0;
+        status = vdll_system_info(WANI_SYSINFO_NETWORK_INTERFACES, offset + 1,
+            (unsigned char*)out + offset, capacity, &copied);
+        if (status || copied != capacity) {
+            HeapFree(GetProcessHeap(), 0, out);
+            return status ? network_error(status) : 13u;
+        }
+        offset += copied;
     }
-    eth->Mtu = 1500;
-    eth->Type = 6; /* IF_TYPE_ETHERNET_CSMACD */
-    eth->PhysicalMediumType = 14; /* NdisPhysicalMedium802_3 */
-    eth->AccessType = 2; /* NET_IF_ACCESS_BROADCAST */
-    eth->Flags = 0x05; /* HardwareInterface | ConnectorPresent */
-    eth->OperStatus = 1;
-    eth->AdminStatus = 1;
-    eth->MediaConnectState = 1;
-    eth->ConnectionType = 1;
-    eth->TransmitLinkSpeed = 1000000000ULL;
-    eth->ReceiveLinkSpeed = 1000000000ULL;
-
+    if (out->count != (bytes - offsetof(wani_network_interfaces, rows)) / sizeof(*out->rows)) {
+        HeapFree(GetProcessHeap(), 0, out);
+        return 13u;
+    }
     *table = out;
     return ERROR_SUCCESS;
 }
@@ -147,27 +85,41 @@ DLL_EXPORT DWORD WINAPI GetIpAddrTable(VirtualIpAddrTable* table, ULONG* size, B
 {
     (void)order;
     if (!size) return ERROR_INVALID_PARAMETER;
-    const ULONG needed = (ULONG)sizeof(VirtualIpAddrTable);
+    const wani_machine* machine = vdll_machine();
+    if (!machine) return ERROR_NOT_SUPPORTED;
+    wani_network_interfaces* interfaces = NULL;
+    const DWORD error = GetIfTable2(&interfaces);
+    if (error) return error;
+    DWORD loopback = 0, primary = 0;
+    for (DWORD index = 0; index < interfaces->count; ++index) {
+        if (interfaces->rows[index].type == 24 && !loopback) loopback = interfaces->rows[index].index;
+        else if (interfaces->rows[index].type != 24 && !primary) primary = interfaces->rows[index].index;
+    }
+    FreeMibTable(interfaces);
+    const ULONG count = (loopback != 0) + (primary != 0);
+    const ULONG needed = offsetof(VirtualIpAddrTable, table) + count * sizeof(VirtualIpAddrRow);
     if (!table || *size < needed) {
         *size = needed;
         return ERROR_INSUFFICIENT_BUFFER;
     }
-    const wani_machine* machine = vdll_machine();
     vdll_zero(table, needed);
-    table->dwNumEntries = 2;
-    table->table[0].dwAddr = 0x0100007fu; /* 127.0.0.1 */
-    table->table[0].dwIndex = 1;
-    table->table[0].dwMask = 0x000000ffu;
-    table->table[0].dwBCastAddr = 1;
-    table->table[0].dwReasmSize = 65535;
-    table->table[0].wType = 0x0001; /* MIB_IPADDR_PRIMARY */
-
-    table->table[1].dwAddr = machine && machine->network_ip_v4 ? machine->network_ip_v4 : 0x6401a8c0u; /* 192.168.1.100 */
-    table->table[1].dwIndex = 2;
-    table->table[1].dwMask = 0x00ffffffu; /* 255.255.255.0 */
-    table->table[1].dwBCastAddr = 1;
-    table->table[1].dwReasmSize = 65535;
-    table->table[1].wType = 0x0001;
+    table->dwNumEntries = count;
+    DWORD cursor = 0;
+    if (loopback) {
+        table->table[cursor].dwAddr = 0x0100007fu;
+        table->table[cursor].dwIndex = loopback;
+        table->table[cursor++].dwMask = 0x000000ffu;
+    }
+    if (primary) {
+        table->table[cursor].dwAddr = machine->network_ip_v4;
+        table->table[cursor].dwIndex = primary;
+        table->table[cursor].dwMask = 0x00ffffffu;
+    }
+    for (DWORD index = 0; index < count; ++index) {
+        table->table[index].dwBCastAddr = 1;
+        table->table[index].dwReasmSize = 65535;
+        table->table[index].wType = 1;
+    }
     *size = needed;
     return ERROR_SUCCESS;
 }
@@ -181,15 +133,10 @@ DLL_EXPORT DWORD WINAPI GetNetworkParams(VirtualFixedInfo* info, ULONG* size)
         return ERROR_BUFFER_OVERFLOW;
     }
     const wani_machine* machine = vdll_machine();
+    if (!machine) return ERROR_NOT_SUPPORTED;
     vdll_zero(info, needed);
-    if (machine && machine->computer_name[0])
-        vdll_wide_to_ascii(machine->computer_name, info->HostName, sizeof(info->HostName));
-    else
-        vdll_copy(info->HostName, "WORKSTATION", 12);
-    if (machine && machine->network_dns[0])
-        vdll_wide_to_ascii(machine->network_dns, info->DnsServerList.IpAddress, sizeof(info->DnsServerList.IpAddress));
-    else
-        vdll_copy(info->DnsServerList.IpAddress, "8.8.8.8", 8);
+    vdll_wide_to_ascii(machine->computer_name, info->HostName, sizeof(info->HostName));
+    vdll_wide_to_ascii(machine->network_dns, info->DnsServerList.IpAddress, sizeof(info->DnsServerList.IpAddress));
     info->CurrentDnsServer = &info->DnsServerList;
     info->NodeType = 1; /* BROADCAST_NODETYPE */
     *size = needed;

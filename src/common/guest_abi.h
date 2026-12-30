@@ -380,6 +380,8 @@ typedef struct wani_file_stat {
 #define WANI_FILESYSTEM_READ_ONLY 2u
 typedef struct wani_filesystem_info {
     uint32_t features, max_component_units;
+    uint32_t attributes, name_bytes;
+    uint16_t name[256];
 } wani_filesystem_info;
 /* Filesystem capacity and caller limits, in allocation units. */
 typedef struct wani_volume_space {

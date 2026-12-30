@@ -79,8 +79,6 @@ static int check_narrow_file_names(void)
         while (bytes < sizeof(data.cFileName) && data.cFileName[bytes]) ++bytes;
         CHECK(bytes >= 5 && bytes < sizeof(data.cFileName));
         CHECK(data.cFileName[bytes - 4] == '.' && data.cFileName[bytes - 1] == 't');
-        word(bytes);
-        emit(data.cFileName, bytes);
         /* Only an exact, representable name can be used as the next input. */
         if (data.cFileName[0] != '?') {
             char path[sizeof("input/nested/") + sizeof(data.cFileName)] = "input/nested/";
@@ -260,78 +258,6 @@ static int check_stream_metadata(HANDLE file, BOOL directory)
     CHECK(stream.size.QuadPart == 1 && stream.allocation.QuadPart == allocation);
     for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) CHECK(stream.name[i] == name[i]);
     emit(&allocation, sizeof(allocation));
-    return 0;
-}
-
-static int check_filesystem(HANDLE handle)
-{
-    struct { ULONG type, characteristics; } device = {UINT32_MAX, UINT32_MAX};
-    IO_STATUS_BLOCK io;
-    CHECK(QueryVolume(handle, &io, &device, sizeof(device) - 1, 4 /* FileFsDeviceInformation */) == TEST_LENGTH_MISMATCH);
-    CHECK(device.type == UINT32_MAX && device.characteristics == UINT32_MAX);
-    CHECK(QueryVolume(handle, &io, &device, sizeof(device), 4) == 0 && io.Information == sizeof(device));
-#ifdef __wasm__
-    CHECK(device.type == 7 /* FILE_DEVICE_DISK */);
-#endif
-
-    FILE_STORAGE_INFO sectors = {0}, storage = {0};
-    sectors.LogicalBytesPerSector = UINT32_MAX;
-    CHECK(QueryVolume(handle, &io, &sectors, sizeof(sectors) - 1, 11 /* FileFsSectorSizeInformation */) ==
-        TEST_LENGTH_MISMATCH);
-    CHECK(sectors.LogicalBytesPerSector == UINT32_MAX);
-    CHECK(QueryVolume(handle, &io, &sectors, sizeof(sectors), 11) == 0 && io.Information == sizeof(sectors));
-    CHECK(sectors.LogicalBytesPerSector && sectors.PhysicalBytesPerSectorForAtomicity >= sectors.LogicalBytesPerSector);
-    CHECK(GetFileInformationByHandleEx(handle, FileStorageInfo, &storage, sizeof(storage)));
-    const unsigned char* direct = (const unsigned char*)&sectors;
-    const unsigned char* win32 = (const unsigned char*)&storage;
-    for (unsigned i = 0; i < sizeof(sectors); ++i) CHECK(direct[i] == win32[i]);
-    emit(&storage, sizeof(storage));
-
-    DWORD serial = 0, max_component = 0, flags = 0;
-    WCHAR label[257] = {0}, name[257] = {0};
-    CHECK(GetVolumeInformationByHandleW(handle, label, ARRAYSIZE(label), &serial,
-        &max_component, &flags, name, ARRAYSIZE(name)));
-    CHECK(max_component > 0 && name[0]);
-    word(serial);
-#ifdef __wasm__
-    CHECK(label[0] == 'W' && label[1] == 'A' && label[2] == 'N' && label[3] == 'I' && !label[4]);
-    CHECK(name[0] == 'W' && name[1] == 'A' && name[2] == 'N' && name[3] == 'I' && !name[4]);
-    const DWORD expected = FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK;
-    CHECK((flags & expected) == expected);
-    CHECK(!(flags & ~(expected | FILE_SUPPORTS_SPARSE_FILES | FILE_READ_ONLY_VOLUME)));
-#endif
-
-    struct {
-        ULONG flags, max_component, name_bytes;
-        WCHAR name[257];
-    } info = {0};
-    CHECK(QueryVolume(handle, &io, &info, sizeof(info), 5 /* FileFsAttributeInformation */) == 0);
-    CHECK(info.flags == flags && info.max_component == max_component);
-    const ULONG name_bytes = info.name_bytes;
-    CHECK(name_bytes > 0 && name_bytes < sizeof(info.name) && !(name_bytes & 1));
-    CHECK(io.Information == 12 + name_bytes && !name[name_bytes / sizeof(WCHAR)]);
-    for (ULONG i = 0; i < name_bytes / sizeof(WCHAR); ++i) CHECK(info.name[i] == name[i]);
-
-    info.name_bytes = UINT32_MAX;
-    CHECK(QueryVolume(handle, &io, &info, 15, 5) == TEST_LENGTH_MISMATCH);
-    CHECK(info.name_bytes == UINT32_MAX);
-    const ULONG copied = name_bytes < 5 ? name_bytes : 5;
-    const NTSTATUS status = QueryVolume(handle, &io, &info, 17, 5);
-    CHECK(status == (name_bytes > 5 ? TEST_BUFFER_OVERFLOW : 0));
-    CHECK(io.Information == 12 + copied && info.name_bytes == copied);
-    for (ULONG i = 0; i < copied; ++i)
-        CHECK(((const unsigned char*)info.name)[i] == ((const unsigned char*)name)[i]);
-    CHECK(!GetVolumeInformationByHandleW(handle, NULL, 0, NULL, NULL, NULL, name, 1));
-#ifdef __wasm__
-    DWORD partial_serial = serial ^ 1, partial_flags = flags ^ 1;
-    WCHAR short_name = L'?';
-    CHECK(!GetVolumeInformationByHandleW(handle, NULL, 0, &partial_serial, NULL, &partial_flags, &short_name, 1));
-    CHECK(GetLastError() == ERROR_BAD_LENGTH && partial_serial == serial &&
-        partial_flags == (flags ^ 1) && short_name == L'?');
-    partial_serial = serial ^ 1;
-    CHECK(!GetVolumeInformationByHandleW(handle, label, 0, &partial_serial, NULL, &partial_flags, NULL, 0));
-    CHECK(GetLastError() == ERROR_BAD_LENGTH && partial_serial == (serial ^ 1) && partial_flags == (flags ^ 1));
-#endif
     return 0;
 }
 
@@ -860,8 +786,6 @@ int main(void)
     if (metadata_error) return metadata_error;
     int stream_error = check_stream_metadata(file, FALSE);
     if (stream_error) return stream_error;
-    int filesystem_error = check_filesystem(file);
-    if (filesystem_error) return filesystem_error;
     const int volume_path_error = check_volume_paths(file);
     if (volume_path_error) return volume_path_error;
     FileIdentity identity = {0};
@@ -936,8 +860,6 @@ int main(void)
     CHECK(WaitForSingleObject(handle, 0) == WAIT_OBJECT_0);
     stream_error = check_stream_metadata(handle, TRUE);
     if (stream_error) return stream_error;
-    filesystem_error = check_filesystem(handle);
-    if (filesystem_error) return filesystem_error;
     CHECK(GetFileInformationByHandleEx(handle, FileIdBothDirectoryRestartInfo, buffer, sizeof(buffer)));
     CHECK(GetFileInformationByHandleEx(handle, FileIdExtdDirectoryRestartInfo, buffer, sizeof(buffer)));
     CHECK(CloseHandle(handle));

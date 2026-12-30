@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "nt-internal.h"
 #include "nls-profile.h"
-#include "version.h"
 #include "execution.h"
 
 static _Thread_local TEB thread_environment;
@@ -14,10 +13,7 @@ RTL_USER_PROCESS_PARAMETERS wani_nt_process_parameters = {
     .dwFlags = STARTF_USESTDHANDLES, .Environment = empty_environment
 };
 PEB wani_nt_process_environment = {
-    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &wani_nt_process_parameters,
-    .NumberOfProcessors = 1, .OSMajorVersion = wani_guest_major_version,
-    .OSMinorVersion = wani_guest_minor_version, .OSBuildNumber = wani_guest_build_number,
-    .OSPlatformId = VER_PLATFORM_WIN32_NT
+    .ProcessHeap = (HANDLE)(uintptr_t)1, .ProcessParameters = &wani_nt_process_parameters
 };
 
 static void sync_peb_from_machine(void)
@@ -26,10 +22,14 @@ static void sync_peb_from_machine(void)
     if (__atomic_load_n(&synced, __ATOMIC_ACQUIRE)) return;
     const wani_machine* machine = wani_machine_profile();
     wani_nt_process_environment.NumberOfProcessors = machine->processors;
-    wani_nt_process_environment.OSMajorVersion = machine->os_major ? machine->os_major : wani_guest_major_version;
-    wani_nt_process_environment.OSMinorVersion = machine->os_minor;
-    wani_nt_process_environment.OSBuildNumber = (USHORT)(machine->os_build ? machine->os_build : wani_guest_build_number);
-    wani_nt_process_environment.OSPlatformId = VER_PLATFORM_WIN32_NT;
+    wani_nt_process_environment.OSMajorVersion = machine->os.major;
+    wani_nt_process_environment.OSMinorVersion = machine->os.minor;
+    const ULONG service_pack = (machine->os.service_pack_major << 8) | machine->os.service_pack_minor;
+    wani_nt_process_environment.OSBuildNumber = (USHORT)machine->os.build | (service_pack << 16);
+    wani_nt_process_environment.OSPlatformId = machine->os.platform;
+    wani_nt_process_environment.CSDVersion = (UNICODE_STRING){
+        (USHORT)(wcslen((const WCHAR*)machine->os.service_pack) * sizeof(WCHAR)),
+        sizeof(machine->os.service_pack), (WCHAR*)machine->os.service_pack};
     __atomic_store_n(&synced, 1, __ATOMIC_RELEASE);
 }
 

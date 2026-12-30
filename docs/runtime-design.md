@@ -322,7 +322,7 @@ native host paths or handles.
 
 ## Transport
 
-Transport version 26 uses fixed-width little-endian records. `Request` is
+Transport version 31 uses fixed-width little-endian records. `Request` is
 40 bytes, `Response` is 24 bytes, and `Startup` is 3,552 bytes. Startup includes
 the 3,452-byte [machine snapshot](machine-profile.md) at offset 100 and carries
 artifact size, limits, arguments, environment, address width, SDK ABI,

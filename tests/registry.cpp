@@ -118,6 +118,35 @@ void seed_persistence(const std::filesystem::path& hive_path)
     }
     profile_values(hive_path, false);
 }
+
+void host_security_values(const std::filesystem::path& hive_path)
+{
+    HKEY raw = nullptr;
+    check(!RegLoadAppKeyW(hive_path.c_str(), &raw, KEY_READ, REG_PROCESS_APPKEY, 0), "Cannot open security state hive");
+    wani::UniqueHandle hive(raw);
+    static constexpr struct { const wchar_t* path; const wchar_t* name; } values[] = {
+        {L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", L"UEFISecureBootEnabled"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\BitlockerStatus", L"BootStatus"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender", L"IsServiceRunning"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender", L"PassiveMode"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender\\Features", L"TamperProtection"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates", L"SignaturesLastUpdated"}
+    };
+    for (const auto& value : values) {
+        unsigned char expected[4096]{}, actual[4096]{};
+        DWORD expected_bytes = sizeof(expected), actual_bytes = sizeof(actual), expected_type = 0, actual_type = 0;
+        const auto host_status = RegGetValueW(HKEY_LOCAL_MACHINE, value.path, value.name, RRF_RT_ANY | RRF_NOEXPAND,
+            &expected_type, expected, &expected_bytes);
+        const auto path = L"Machine\\" + std::wstring(value.path);
+        const auto guest_status = RegGetValueW(raw, path.c_str(), value.name, RRF_RT_ANY | RRF_NOEXPAND,
+            &actual_type, actual, &actual_bytes);
+        if (host_status == ERROR_SUCCESS)
+            check(guest_status == ERROR_SUCCESS && expected_type == actual_type && expected_bytes == actual_bytes &&
+                !std::memcmp(expected, actual, expected_bytes), "Guest security state differs from the host");
+        else check(guest_status == ERROR_FILE_NOT_FOUND || guest_status == ERROR_PATH_NOT_FOUND,
+            "An unreadable host security value was fabricated");
+    }
+}
 }
 
 int main()
@@ -128,6 +157,7 @@ int main()
         check(GetTempPathW(MAX_PATH, temp) && GetTempFileNameW(temp, L"wnr", 0, file) && DeleteFileW(file),
             "Cannot prepare registry test path");
         run(file);
+        host_security_values(file);
         seed_persistence(file);
         remove_hive(file);
         return 0;

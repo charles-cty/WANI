@@ -441,6 +441,9 @@ enum ConsumerAction { exit_consumer, block_consumer, switch_port };
 
 static int port_concurrency(ULONG limit, enum ConsumerAction action)
 {
+    SYSTEM_INFO system;
+    GetSystemInfo(&system);
+    const ULONG concurrency = limit ? limit : system.dwNumberOfProcessors;
     PortTest test = {.port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, limit),
         .ready = CreateEventW(NULL, TRUE, FALSE, NULL)};
     if (action == block_consumer) {
@@ -463,7 +466,7 @@ static int port_concurrency(ULONG limit, enum ConsumerAction action)
     BOOL second = GetQueuedCompletionStatus(alias, &bytes, &key, &op, 30);
     DWORD error = GetLastError();
     __atomic_store_n(&test.release, 1, __ATOMIC_RELEASE);
-    if (limit == 2) CHECK(second && key == 2);
+    if (concurrency > 1) CHECK(second && key == 2);
     else {
         CHECK(!second && error == WAIT_TIMEOUT);
         second = GetQueuedCompletionStatus(alias, &bytes, &key, &op, 3000);
@@ -1082,9 +1085,10 @@ int main(void)
     if (!status) status = cancellation();
     if (!status) status = completion();
     if (!status) status = port_concurrency(1, exit_consumer);
-    if (!status) status = port_concurrency(0, block_consumer);
+    if (!status) status = port_concurrency(1, block_consumer);
     if (!status) status = port_concurrency(1, switch_port);
     if (!status) status = port_concurrency(2, exit_consumer);
+    if (!status) status = port_concurrency(0, exit_consumer);
     if (!status) status = worker_factory();
     if (!status) status = named_semaphore();
     if (!status) status = pool_timer();

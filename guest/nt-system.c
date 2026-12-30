@@ -328,14 +328,13 @@ NTSTATUS WINAPI NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS kind, void* bu
     wani_memory_usage usage;
     const NTSTATUS status = (NTSTATUS)wani_get_memory_usage(&usage);
     if (status) return status;
-    const ULONG quota_pages = usage.limit_bytes / WANI_VM_PAGE_BYTES;
-    const ULONG physical_pages = wani_machine_profile()->physical_pages ? wani_machine_profile()->physical_pages : quota_pages;
+    const ULONG physical_pages = wani_machine_profile()->physical_pages;
     if (kind == SystemBasicInformation) {
         const SYSTEM_BASIC_INFORMATION info = {
-            .PageSize = WANI_VM_PAGE_BYTES,
+            .PageSize = wani_machine_profile()->page_bytes,
             .MmNumberOfPhysicalPages = physical_pages,
             .MmHighestPhysicalPage = physical_pages - 1,
-            .AllocationGranularity = WANI_VM_ALLOCATION_GRANULARITY,
+            .AllocationGranularity = wani_machine_profile()->allocation_granularity,
             .LowestUserAddress = (void*)(uintptr_t)WANI_VM_ALLOCATION_GRANULARITY,
             .HighestUserAddress = (void*)(uintptr_t)(sizeof(void*) == 8 ? UINT64_C(0x7ffffffeffff) : UINT32_MAX),
             .ActiveProcessorsAffinityMask = wani_guest_processor_mask(),

@@ -27,6 +27,7 @@ function Invoke-Wani([string]$Module, [bool]$Success, [switch]$Deadline, [string
         $start.ArgumentList.Add('1')
     }
     if ($Module -in @('abi_tests.wasm', 'abi_tests64.wasm')) {
+        $start.ArgumentList.Add('--no-stdin')
         $start.ArgumentList.Add('--handles')
         $start.ArgumentList.Add('2')
     }

@@ -57,6 +57,9 @@ bool exchange(wani::Request request, wani::Response& response)
     } else if (request.operation == wani::Operation::file_section) {
         if (response.value || response.payload_bytes != (response.status ? 0 : sizeof(wani::FileSectionGrant)))
             return false;
+    } else if (request.operation == wani::Operation::machine_query) {
+        if (response.payload_bytes > request.length ||
+            response.payload_bytes != ((response.status & 0x80000000u) ? 0 : response.value)) return false;
     } else if (request.operation == wani::Operation::clock_zone) {
         if (response.payload_bytes != (response.status ? 0 : sizeof(wani_time_zone))) return false;
     } else if (request.operation == wani::Operation::clock_calendar) {

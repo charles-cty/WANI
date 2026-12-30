@@ -117,8 +117,13 @@ static int pe_registry(void)
     const uint64_t close_args[] = {result.key};
     CHECK(!wani_pe_invoke(&context, close, close_args, ARRAYSIZE(close_args), &status) && !status);
 #ifdef _WIN64
-    WCHAR* location = VirtualAlloc((void*)0x3000000, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    CHECK(location);
+    const uint32_t allocate = wani_pe_find_export("kernel32.dll", "VirtualAlloc", 32);
+    CHECK(allocate != UINT32_MAX);
+    const uint64_t allocation_args[] = {0, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE};
+    uint64_t address = 0;
+    CHECK(!wani_pe_invoke(&context, allocate, allocation_args, ARRAYSIZE(allocation_args), &address));
+    CHECK(address && address <= UINT32_MAX - 4095);
+    WCHAR* location = (WCHAR*)(uintptr_t)address;
     const WCHAR path[] = L"\\Registry\\User\\S-1-5-21-0-0-0-1000\\PeRegistry";
     memcpy(location, path, sizeof(path));
     uint32_t* unicode = (uint32_t*)(location + 128);

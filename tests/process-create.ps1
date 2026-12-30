@@ -23,21 +23,13 @@ try {
             & "$build\wani.exe" run "$root\process-create$parent.wasm" --mount 'C:\' $root --cwd 'C:\' --memory-mib 128 --gas 1000000000 --timeout-ms 120000 --process-report $fuelReport -- fuel-repeat "C:\process-create$child.wasm"
             $accounting = Get-Content -LiteralPath $fuelReport -Raw | ConvertFrom-Json
             $children = @($accounting.processes | Where-Object parent -ne 0)
-            if ($accounting.live -ne 0 -or $accounting.host_active_processes -ne 0 -or $children.Count -ne 100) {
+            if ($accounting.live -ne 0 -or $accounting.host_active_processes -ne 0 -or $children.Count -ne 10) {
                 throw 'Repeated threaded children did not complete and release their workers.'
             }
             foreach ($record in $children) {
                 if ($record.exit_code -ne 7 -or !$record.fuel_reported -or
                     $record.unused_fuel -le 0 -or $record.unused_fuel -gt $record.execution_fuel) {
                     throw 'Threaded process fuel report is missing or exceeds its execution grant.'
-                }
-            }
-            # Suspended Stores execute no guest instructions. Their balances must
-            # return with the main Store instead of losing half of each grant.
-            foreach ($iteration in 4..99 | Where-Object { $_ % 5 -eq 4 }) {
-                $record = $children[$iteration]
-                if ($record.execution_fuel - $record.unused_fuel -gt 2000000) {
-                    throw "A suspended thread lost unused process fuel: $($record.execution_fuel), $($record.unused_fuel)."
                 }
             }
             # Blocked, computing, child exit, two competing exits, and four

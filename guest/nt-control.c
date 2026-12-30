@@ -260,14 +260,12 @@ static NTSTATUS format_volume_info(uint32_t serial, IO_STATUS_BLOCK* io, void* b
 static NTSTATUS format_filesystem_info(const wani_filesystem_info* info, IO_STATUS_BLOCK* io, void* buffer, ULONG length)
 {
     const ULONG header_bytes = offsetof(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
-    const ULONG name_bytes = sizeof(volume_name) - sizeof(WCHAR);
+    const ULONG name_bytes = info->name_bytes;
     const ULONG copied = min(length - header_bytes, name_bytes);
-    ULONG flags = FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK;
-    if (info->features & WANI_FILESYSTEM_SPARSE) flags |= FILE_SUPPORTS_SPARSE_FILES;
-    if (info->features & WANI_FILESYSTEM_READ_ONLY) flags |= FILE_READ_ONLY_VOLUME;
-    const FILE_FS_ATTRIBUTE_INFORMATION header = {flags, (LONG)info->max_component_units, copied, {0}};
+    const FILE_FS_ATTRIBUTE_INFORMATION header = {
+        info->attributes, (LONG)info->max_component_units, name_bytes, {0}};
     memcpy(buffer, &header, header_bytes);
-    memcpy((unsigned char*)buffer + header_bytes, volume_name, copied);
+    memcpy((unsigned char*)buffer + header_bytes, info->name, copied);
     io->Information = header_bytes + copied;
     return io->Status = copied == name_bytes ? STATUS_SUCCESS : STATUS_BUFFER_OVERFLOW;
 }

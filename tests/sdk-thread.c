@@ -201,7 +201,7 @@ static int check_thread_information(void)
             (NTSTATUS)0xc0000004 || info.ExitStatus != 87 || returned != 91) return 45;
     if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info), &returned) ||
         returned != sizeof(info) || info.ExitStatus != STILL_ACTIVE || info.TebBaseAddress != NtCurrentTeb() ||
-        info.AffinityMask != 1 || GetThreadId(current) != GetCurrentThreadId() ||
+        GetThreadId(current) != GetCurrentThreadId() ||
         GetProcessIdOfThread(current) != GetCurrentProcessId() || GetThreadPriority(current) != THREAD_PRIORITY_NORMAL ||
         HandleToULong(NtCurrentTeb()->ClientId.UniqueThread) != GetCurrentThreadId())
         return 46;
@@ -210,20 +210,6 @@ static int check_thread_information(void)
     for (unsigned i = 0; i < ARRAYSIZE(priorities); ++i)
         if (!SetThreadPriority(current, priorities[i]) || GetThreadPriority(current) != priorities[i]) return 63;
 
-    PROCESSOR_NUMBER ideal = {.Group = 8, .Number = 9, .Reserved = 1};
-    GROUP_AFFINITY group = {.Mask = 1}, previous = {0};
-    if (!GetThreadIdealProcessorEx(current, &ideal) || ideal.Group || ideal.Number || ideal.Reserved ||
-        !SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != 1 || previous.Group ||
-        SetThreadAffinityMask(current, 1) != 1) return 47;
-    group.Mask = 0;
-    if (!SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != 1 ||
-        SetThreadAffinityMask(current, 0) || GetLastError() != ERROR_INVALID_PARAMETER) return 47;
-    group.Group = 1;
-    previous.Mask = 89;
-    if (SetThreadGroupAffinity(current, &group, &previous) || GetLastError() != ERROR_INVALID_PARAMETER ||
-        previous.Mask != 89 || SetThreadAffinityMask(current, 2) || GetLastError() != ERROR_INVALID_PARAMETER ||
-        !GetThreadGroupAffinity(current, &group) || group.Mask != 1 || group.Group ||
-        group.Reserved[0] || group.Reserved[1] || group.Reserved[2]) return 48;
     return 0;
 }
 

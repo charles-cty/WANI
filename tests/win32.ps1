@@ -77,7 +77,7 @@ try {
             $directory = "$root\$case-wasm$width"
             New-ApplicationFixture $directory $case
             $arguments = @('run', "$BuildDirectory\win$width\$case.wasm", '--mount-ro', 'C:\', "$directory", '--mount', 'C:\output', "$directory\output", '--mount-ro', 'I:\', "$directory\input", '--mount', 'O:\', "$directory\output", '--cwd', 'C:\')
-            if ($case -eq 'win32-tests') { $arguments += '--memory-mib', '3' }
+            if ($case -eq 'win32-tests') { $arguments += '--memory-mib', '64' }
             Invoke-Application $Runtime $arguments $directory
             $guest = Read-ApplicationOutput $directory $case $true
             if ($guest.ClockZone -cne $native.ClockZone) { throw "Time zone records differ in wasm$width" }

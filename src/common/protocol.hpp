@@ -7,10 +7,11 @@
 #include "common/text_service.h"
 #include "common/registry_service.h"
 #include "common/file_modes.h"
+#include "common/native_bridge.h"
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 29;
+constexpr std::uint32_t transport_version = 31;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -21,7 +22,7 @@ enum class Operation : std::uint32_t {
     translation_compile, translation_read, text_service, terminal_set_attributes,
     process_spawn, process_query, process_resume, process_terminate, process_close, io_seek, object_service, process_fuel, pipe_service,
     terminal_set_mode, registry_service, async_read, async_write, async_collect, async_cancel,
-    console_title_read, console_title_set
+    console_title_read, console_title_set, machine_query
 };
 static_assert(sizeof(wani_calendar_time) == 16);
 static_assert(sizeof(wani_process_start) == 28 && sizeof(wani_process_created) == 12 && sizeof(wani_process_state) == 20);
@@ -42,7 +43,7 @@ static_assert(sizeof(wani_file_standard) == 24 && offsetof(wani_file_standard, d
 static_assert(sizeof(wani_file_stat) == 88 && offsetof(wani_file_stat, identity) == 56 &&
     offsetof(wani_file_stat, index) == 80);
 static_assert(sizeof(wani_file_identity) == 24 && offsetof(wani_file_identity, file) == 8);
-static_assert(sizeof(wani_filesystem_info) == 8);
+static_assert(sizeof(wani_filesystem_info) == 528 && offsetof(wani_filesystem_info, name) == 16);
 static_assert(sizeof(wani_volume_space) == 40 && offsetof(wani_volume_space, sectors_per_unit) == 32);
 static_assert(sizeof(wani_volume_sectors) == 28 && offsetof(wani_volume_sectors, flags) == 16);
 static_assert(sizeof(wani_volume_device) == 12 && offsetof(wani_volume_device, characteristics) == 4 &&
@@ -50,7 +51,7 @@ static_assert(sizeof(wani_volume_device) == 12 && offsetof(wani_volume_device, c
 static_assert(sizeof(wani_file_storage) == 24 && offsetof(wani_file_storage, compression_format) == 16);
 static_assert(sizeof(wani_file_summary) == 80 && offsetof(wani_file_summary, serial) == 72);
 static_assert(sizeof(wani_file_links) == 12 && offsetof(wani_file_links, delete_pending) == 8);
-static_assert(sizeof(wani_volume_attributes) == 16 && offsetof(wani_volume_attributes, filesystem) == 8);
+static_assert(sizeof(wani_volume_attributes) == 536 && offsetof(wani_volume_attributes, filesystem) == 8);
 static_assert(sizeof(wani_file_basic_update) == 40 && offsetof(wani_file_basic_update, change) == 24 &&
     offsetof(wani_file_basic_update, attributes) == 32);
 
@@ -186,7 +187,7 @@ inline bool valid_calendar_mode(std::uint32_t mode)
     return !(mode & ~(WANI_CALENDAR_TO_UTC | WANI_CALENDAR_DYNAMIC | WANI_CALENDAR_EXPLICIT_ZONE));
 }
 static_assert(sizeof(Request) == 40 && offsetof(Request, offset) == 24);
-static_assert(sizeof(Response) == 24 && offsetof(Startup, machine) == 100 && offsetof(Startup, sdk_abi) == 40);
+static_assert(sizeof(Response) == 24 && offsetof(Startup, machine) == 104 && offsetof(Startup, sdk_abi) == 40);
 static_assert(sizeof(Startup) < 8192 && sizeof(wani_machine) % 4 == 0);
 static_assert(std::is_trivially_copyable_v<Request>);
 
@@ -433,6 +434,9 @@ inline bool valid_request(const Request& request, std::uint32_t expected_sequenc
     case Operation::random_bytes:
         return request.handle == 0 && request.flags == 0 && request.offset == 0 &&
             request.length <= WANI_MAX_TRANSFER_BYTES;
+    case Operation::machine_query:
+        return (request.handle == WANI_SYSINFO_NETWORK_INTERFACES || request.handle == WANI_SYSINFO_SECURITY_HEALTH) &&
+            !request.offset && request.length <= WANI_MAX_TRANSFER_BYTES;
     case Operation::console_title_read:
     case Operation::console_title_set:
         return request.handle == 0 && request.offset == 0 &&

@@ -1,0 +1,73 @@
+diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -688,6 +688,16 @@
+ BOOL WINAPI IsBadStringPtrA( LPCSTR str, UINT_PTR max )
+ {
+     if (!str) return TRUE;
++#ifdef __wasm__
++    while (max--)
++    {
++        char value;
++        if (NtReadVirtualMemory( GetCurrentProcess(), str, &value, sizeof(value), NULL )) return TRUE;
++        if (!value) break;
++        if (max && (ULONG_PTR)str == ~(ULONG_PTR)0) return TRUE;
++        str = (LPCSTR)((ULONG_PTR)str + 1);
++    }
++#else
+     __TRY
+     {
+         volatile const char *p = str;
+@@ -698,6 +709,7 @@
+         return TRUE;
+     }
+     __ENDTRY
++#endif
+     return FALSE;
+ }
+ 
+@@ -706,6 +717,16 @@
+ BOOL WINAPI IsBadStringPtrW( LPCWSTR str, UINT_PTR max )
+ {
+     if (!str) return TRUE;
++#ifdef __wasm__
++    while (max--)
++    {
++        WCHAR value;
++        if (NtReadVirtualMemory( GetCurrentProcess(), str, &value, sizeof(value), NULL )) return TRUE;
++        if (!value) break;
++        if (max && (ULONG_PTR)str > ~(ULONG_PTR)0 - sizeof(value)) return TRUE;
++        str = (LPCWSTR)((ULONG_PTR)str + sizeof(value));
++    }
++#else
+     __TRY
+     {
+         volatile const WCHAR *p = str;
+@@ -716,6 +739,7 @@
+         return TRUE;
+     }
+     __ENDTRY
++#endif
+     return FALSE;
+ }
+ 
+@@ -1151,6 +1175,11 @@
+     if (!handle) return NULL;
+     if ((ret = unsafe_ptr_from_HLOCAL( handle )))
+     {
++#ifdef __wasm__
++        char value;
++        if (NtReadVirtualMemory( GetCurrentProcess(), ret, &value, sizeof(value), NULL ) ||
++            NtWriteVirtualMemory( GetCurrentProcess(), ret, &value, sizeof(value), NULL )) return NULL;
++#else
+         __TRY
+         {
+             volatile char *p = ret;
+@@ -1161,6 +1190,7 @@
+             return NULL;
+         }
+         __ENDTRY
++#endif
+         return ret;
+     }
+ 

@@ -104,7 +104,20 @@ static int volumes(void)
     CHECK(!NtQueryVolumeInformationFile(disk, &io, &space, sizeof(space), FileFsSizeInformation));
     CHECK(io.Information == sizeof(space) && space.TotalAllocationUnits.QuadPart > 0);
     DWORD serial, flags, maximum;
-    CHECK(GetVolumeInformationByHandleW(disk, NULL, 0, &serial, &maximum, &flags, NULL, 0) && maximum);
+    WCHAR filesystem_name[256];
+    CHECK(GetVolumeInformationByHandleW(disk, NULL, 0, &serial, &maximum, &flags,
+        filesystem_name, ARRAYSIZE(filesystem_name)) && maximum && filesystem_name[0]);
+    unsigned char filesystem_data[sizeof(FILE_FS_ATTRIBUTE_INFORMATION) + sizeof(filesystem_name)];
+    FILE_FS_ATTRIBUTE_INFORMATION* filesystem = (void*)filesystem_data;
+    CHECK(!NtQueryVolumeInformationFile(disk, &io, filesystem_data, sizeof(filesystem_data), FileFsAttributeInformation));
+    CHECK(filesystem->FileSystemAttributes == flags && filesystem->MaximumComponentNameLength == (LONG)maximum &&
+        filesystem->FileSystemNameLength == wcslen(filesystem_name) * sizeof(WCHAR) &&
+        !memcmp(filesystem->FileSystemName, filesystem_name, filesystem->FileSystemNameLength));
+    const ULONG full_name_bytes = filesystem->FileSystemNameLength;
+    const ULONG short_bytes = offsetof(FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName) + full_name_bytes - sizeof(WCHAR);
+    if (short_bytes >= sizeof(FILE_FS_ATTRIBUTE_INFORMATION))
+        CHECK(NtQueryVolumeInformationFile(disk, &io, filesystem_data, short_bytes, FileFsAttributeInformation) ==
+            (NTSTATUS)0x80000005 && filesystem->FileSystemNameLength == full_name_bytes && io.Information == short_bytes);
     LARGE_INTEGER length;
     CHECK(DeviceIoControl(disk, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &length, 8, &count, NULL) && count == 8);
     DISK_GEOMETRY_EX geometry;

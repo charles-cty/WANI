@@ -22,7 +22,8 @@ DLL_EXPORT ULONG WINAPI PowerDeterminePlatformRoleEx(ULONG version)
 {
     (void)version;
     const wani_machine* machine = vdll_machine();
-    return machine && machine->platform_role ? machine->platform_role : 1u;
+    if (version != 1 && version != 2) return 0;
+    return machine ? machine->platform_role : 0;
 }
 
 DLL_EXPORT ULONG WINAPI PowerDeterminePlatformRole(void)

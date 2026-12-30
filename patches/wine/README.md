@@ -14,6 +14,9 @@ varargs, floating state and PE argument adapters (0001, 0012 and 0020 to
 
 ## C runtime boundary
 
+`0026-wasm-memory-probes.patch` uses checked NT memory copies for string and
+fixed local-memory probes on Wasm. Native builds keep Wine's SEH probes.
+
 PE termination exports use explicit engine contracts for guest handler
 addresses. Discovery keeps decorated MSVCRT names and permits an explicitly
 declared calling convention for a Wine stub implemented by the engine.
@@ -85,8 +88,7 @@ The following upstream files remain unchanged by the CRT port:
 - `include/wine/debug.h`: `guest/wine-debug.h` selects the WANI build's logging
   policy after including the upstream header.
 - `dlls/msvcrt/data.c`: SDK `GetVersion`, `GetVersionExA` and `GetVersionExW`
-  provide the guest NT contract through `guest/version.c`. `guest/version.h`
-  is also used by the Wine preinclude to eliminate Win9x branches at compile time.
+  provide the host version snapshot through `guest/version.c`.
 - `dlls/msvcrt/except.c`: native SEH and C++ unwinding are excluded at the source
   manifest boundary. Explicit C signals use the small Wine-derived
   `guest/crt-signals.c` adapter, which also supplies per-thread exception state

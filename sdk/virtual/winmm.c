@@ -4,5 +4,9 @@
 DLL_EXPORT UINT WINAPI waveOutGetNumDevs(void)
 {
     const wani_machine* machine = vdll_machine();
-    return machine ? machine->audio_devs : 1u;
+    if (!machine || machine->audio_error) {
+        SetLastError(machine ? machine->audio_error : ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    return machine->audio_devs;
 }

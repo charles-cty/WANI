@@ -9,7 +9,7 @@ function Run([string]$Name, [bool]$Guest, [int]$AddressBits = 32) {
     $arguments = @()
     if ($Guest) {
         $arguments = @('run', "$BuildDirectory\win$AddressBits\$Name.wasm", '--mount-ro', 'C:\', "$root", '--mount', 'C:\output', "$root\output", '--mount-ro', 'I:\', "$root\input", '--mount', 'O:\', "$root\output", '--cwd', 'C:\')
-        if ($Name -eq 'directory-policy') { $arguments += '--memory-mib', '1', '--handles', '4096' }
+        if ($Name -eq 'directory-policy') { $arguments += '--memory-mib', '8', '--handles', '4096' }
     }
     $result = Invoke-TestProcess $executable $arguments $root -TimeoutMilliseconds 20000 -CaptureOutput
     if ($result.ExitCode) { throw "$Name guest=$Guest address_bits=$AddressBits failed: exit=$($result.ExitCode) $($result.Stderr)" }

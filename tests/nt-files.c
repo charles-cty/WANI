@@ -276,16 +276,7 @@ static int check_process_io_accounting(void)
 {
     const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
     CHECK(process);
-    DWORD_PTR affinity, system_affinity;
-    CHECK(GetProcessAffinityMask(process, &affinity, &system_affinity));
-    CHECK(affinity && (affinity & system_affinity) == affinity);
-    DWORD_PTR direct_affinity;
     ULONG used = 99;
-    CHECK(QueryProcess(process, (PROCESSINFOCLASS)21, &direct_affinity, sizeof(direct_affinity), &used) == 0);
-    CHECK(used == sizeof(direct_affinity) && direct_affinity == affinity);
-#ifdef __wasm__
-    CHECK(affinity == 1 && system_affinity == 1);
-#endif
     const HANDLE file = CreateFileW(L"output/io-accounting.tmp", GENERIC_READ | GENERIC_WRITE | DELETE,
         0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
@@ -539,14 +530,14 @@ static int check_time_zone(void)
     clear_name_tail(raw_dynamic.info.TimeZoneKeyName, ARRAYSIZE(raw_dynamic.info.TimeZoneKeyName));
     for (SIZE_T i = 0; i < ARRAYSIZE(win32_dynamic.TimeZoneKeyName); ++i)
         CHECK(win32_dynamic.TimeZoneKeyName[i] == raw_dynamic.info.TimeZoneKeyName[i]);
-    clear_name_tail(raw_current.StandardName, ARRAYSIZE(raw_current.StandardName));
-    clear_name_tail(raw_current.DaylightName, ARRAYSIZE(raw_current.DaylightName));
-    clear_name_tail(raw_dynamic.info.StandardName, ARRAYSIZE(raw_dynamic.info.StandardName));
-    clear_name_tail(raw_dynamic.info.DaylightName, ARRAYSIZE(raw_dynamic.info.DaylightName));
-    clear_name_tail(win32_current.StandardName, ARRAYSIZE(win32_current.StandardName));
-    clear_name_tail(win32_current.DaylightName, ARRAYSIZE(win32_current.DaylightName));
-    clear_name_tail(win32_dynamic.StandardName, ARRAYSIZE(win32_dynamic.StandardName));
-    clear_name_tail(win32_dynamic.DaylightName, ARRAYSIZE(win32_dynamic.DaylightName));
+    memset(raw_current.StandardName, 0, sizeof(raw_current.StandardName));
+    memset(raw_current.DaylightName, 0, sizeof(raw_current.DaylightName));
+    memset(raw_dynamic.info.StandardName, 0, sizeof(raw_dynamic.info.StandardName));
+    memset(raw_dynamic.info.DaylightName, 0, sizeof(raw_dynamic.info.DaylightName));
+    memset(win32_current.StandardName, 0, sizeof(win32_current.StandardName));
+    memset(win32_current.DaylightName, 0, sizeof(win32_current.DaylightName));
+    memset(win32_dynamic.StandardName, 0, sizeof(win32_dynamic.StandardName));
+    memset(win32_dynamic.DaylightName, 0, sizeof(win32_dynamic.DaylightName));
 
     HANDLE output = CreateFileW(L"output/clock-zone.bin", GENERIC_WRITE, FILE_SHARE_READ, NULL,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -568,8 +559,8 @@ static int check_time_zone(void)
     CHECK(WriteFile(output, converted, sizeof(converted), &count, NULL) && count == sizeof(converted));
     TIME_ZONE_INFORMATION annual;
     CHECK(GetTimeZoneInformationForYear(timestamp.wYear, NULL, &annual));
-    clear_name_tail(annual.StandardName, ARRAYSIZE(annual.StandardName));
-    clear_name_tail(annual.DaylightName, ARRAYSIZE(annual.DaylightName));
+    memset(annual.StandardName, 0, sizeof(annual.StandardName));
+    memset(annual.DaylightName, 0, sizeof(annual.DaylightName));
     CHECK(WriteFile(output, &annual, sizeof(annual), &count, NULL) && count == sizeof(annual));
     CHECK(CloseHandle(output));
     return check_calendar_conversion();

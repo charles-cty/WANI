@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <stdint.h>
+#include "../src/common/guest_abi.h"
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (0)
 #define MIB (1024u * 1024u)
@@ -13,6 +14,13 @@ static SIZE_T committed_bytes(void)
             &counters, sizeof(counters), NULL)) __builtin_trap();
     /* WANI reports guest commitment here, not the Windows resident set. */
     return counters.PrivateUsage;
+}
+
+static SIZE_T budget_bytes(void)
+{
+    wani_memory_usage usage;
+    if (wani_get_memory_usage(&usage)) __builtin_trap();
+    return usage.limit_bytes;
 }
 
 static void mark(unsigned char* data, SIZE_T size, unsigned char value)
@@ -166,9 +174,7 @@ static int quota_recovery(void)
         mark(cached[i], 48 * 1024, 31);
     }
     for (unsigned i = 0; i < 3; ++i) CHECK(HeapFree(heap, 0, cached[i]));
-    MEMORYSTATUSEX memory = {.dwLength = sizeof(memory)};
-    CHECK(GlobalMemoryStatusEx(&memory));
-    const SIZE_T bytes = (SIZE_T)memory.ullAvailPhys & ~(SIZE_T)65535;
+    const SIZE_T bytes = (budget_bytes() - committed_bytes()) & ~(SIZE_T)65535;
     void* blocker = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     CHECK(blocker);
     /* No individual cached block fits. Recovery must return backing before
@@ -188,8 +194,7 @@ static int quota_recovery(void)
     data = HeapAlloc(fixed, 0, 65537);
     CHECK(data);
     mark(data, 65537, 113);
-    CHECK(GlobalMemoryStatusEx(&memory));
-    blocker = VirtualAlloc(NULL, (SIZE_T)memory.ullAvailPhys & ~(SIZE_T)65535,
+    blocker = VirtualAlloc(NULL, (budget_bytes() - committed_bytes()) & ~(SIZE_T)65535,
         MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     CHECK(blocker);
     CHECK(!HeapAlloc(fixed, 0, MIB));
@@ -244,9 +249,7 @@ static int bounded_sparse_cache(void)
 static int reused_backing(void)
 {
     if (sizeof(void*) == 4) return 0;
-    MEMORYSTATUSEX memory = {.dwLength = sizeof(memory)};
-    CHECK(GlobalMemoryStatusEx(&memory));
-    const SIZE_T limit = (SIZE_T)memory.ullTotalPhys;
+    const SIZE_T limit = budget_bytes();
     const SIZE_T cache_bound = limit / 8 < 8 * MIB ? limit / 8 : 8 * MIB;
     const SIZE_T bytes = limit / 32 < 2 * MIB ? limit / 32 : 2 * MIB;
     const SIZE_T baseline = committed_bytes();
@@ -272,8 +275,6 @@ static int reused_backing(void)
     CHECK(HeapValidate(heap, 0, NULL));
     /* Fill the remaining quota outside the heap. A larger request cannot fit
      * any cached block and must release warm backing before it can succeed. */
-    CHECK(GlobalMemoryStatusEx(&memory));
-    /* GlobalMemoryStatusEx can cache its sample; use current VM counters. */
     const SIZE_T available = (limit - committed_bytes()) & ~(SIZE_T)65535;
     void* blocker = VirtualAlloc(NULL, available, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     CHECK(blocker);
@@ -289,9 +290,7 @@ static int exact_commit_budget(void)
     HANDLE heap = GetProcessHeap();
     unsigned char* data = HeapAlloc(heap, 0, 4 * MIB);
     CHECK(data && HeapFree(heap, 0, data));
-    MEMORYSTATUSEX memory = {.dwLength = sizeof(memory)};
-    CHECK(GlobalMemoryStatusEx(&memory));
-    const SIZE_T available = (SIZE_T)memory.ullTotalPhys - committed_bytes();
+    const SIZE_T available = budget_bytes() - committed_bytes();
     const SIZE_T leave = 4 * MIB + 5 * 4096;
     CHECK(available > leave);
     void* blocker = VirtualAlloc(NULL, available, MEM_RESERVE, PAGE_READWRITE);
@@ -307,13 +306,15 @@ static int exact_commit_budget(void)
 static int external_pressure(void)
 {
     HANDLE heap = GetProcessHeap();
+    const SIZE_T baseline = committed_bytes();
     for (unsigned cycle = 0; cycle < 2; ++cycle) {
         unsigned char* data = HeapAlloc(heap, 0, 4 * MIB);
         CHECK(data);
         mark(data, 4 * MIB, 173);
         CHECK(HeapFree(heap, 0, data));
     }
-    void* external = VirtualAlloc(NULL, 61 * MIB, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    const SIZE_T bytes = (budget_bytes() - baseline) & ~(SIZE_T)65535;
+    void* external = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     CHECK(external && VirtualFree(external, 0, MEM_RELEASE));
     unsigned char* data = HeapAlloc(heap, HEAP_ZERO_MEMORY, 4 * MIB);
     CHECK(data);
@@ -343,6 +344,38 @@ static int private_reservation(void)
     return 0;
 }
 
+static int memory_probes(void)
+{
+    CHECK(IsBadStringPtrA(NULL, 0) && IsBadStringPtrW(NULL, 0));
+    CHECK(!IsBadStringPtrA("text", 0) && !IsBadStringPtrW(L"text", 0));
+    CHECK(!IsBadStringPtrA("text", 4) && !IsBadStringPtrW(L"text", 4));
+    HLOCAL fixed = LocalAlloc(LMEM_FIXED | LMEM_ZEROINIT, 16);
+    CHECK(fixed && LocalLock(fixed) == fixed && !LocalFree(fixed));
+    const uintptr_t invalid = ~(uintptr_t)0;
+    CHECK(IsBadStringPtrA((const char*)invalid, 1));
+    CHECK(IsBadStringPtrW((const WCHAR*)(invalid - 1), 1));
+    CHECK(!LocalLock((HLOCAL)(invalid & ~(uintptr_t)15)));
+    if (sizeof(void*) == 8) {
+        char* page = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        CHECK(page);
+        WCHAR* wide = (WCHAR*)(page + 4096 - sizeof(WCHAR));
+        *wide = 0;
+        CHECK(!IsBadStringPtrW(wide, 2));
+        *wide = 1;
+        CHECK(!IsBadStringPtrW(wide, 1) && IsBadStringPtrW(wide, 2));
+        page[4095] = 0;
+        CHECK(!IsBadStringPtrA(page + 4095, 2));
+        page[4095] = 1;
+        CHECK(!IsBadStringPtrA(page + 4095, 1) && IsBadStringPtrA(page + 4095, 2));
+        DWORD previous;
+        CHECK(VirtualProtect(page, 4096, PAGE_NOACCESS, &previous));
+        CHECK(IsBadStringPtrA(page, 1) && IsBadStringPtrW((const WCHAR*)page, 1));
+        CHECK(!LocalLock(page));
+        CHECK(VirtualFree(page, 0, MEM_RELEASE));
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc == 2 && argv[1][0] == 'p') return private_reservation();
@@ -350,7 +383,8 @@ int main(int argc, char** argv)
     if (argc == 2 && argv[1][0] == 'q') return quota_recovery();
     if (argc == 2 && argv[1][0] == 'r') return reused_backing();
     if (argc == 2 && argv[1][0] == 'e') return exact_commit_budget();
-    int error = release_and_shrink();
+    int error = memory_probes();
+    if (!error) error = release_and_shrink();
     if (!error) error = fixed_capacity();
     if (!error) error = shared_arena();
     if (!error) error = interleaved_allocations();

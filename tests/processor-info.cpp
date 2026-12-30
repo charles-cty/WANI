@@ -105,6 +105,35 @@ void extended()
         require(wani::host::processor_info32(107, source.data(), source_bytes, target.data(), 160, required) == 0xc000003eu);
     }
 }
+
+void multiple_records()
+{
+    std::array<unsigned char, 96> source{};
+    field(source, 0, UINT32_C(0));
+    field(source, 4, UINT32_C(48));
+    field(source, 32, UINT64_C(0x100000001));
+    field(source, 48, UINT32_C(1));
+    field(source, 52, UINT32_C(48));
+    field(source, 80, UINT64_C(0x200000002));
+    std::array<unsigned char, 96> target;
+    target.fill(0xa5);
+    std::uint32_t required = 0;
+    require(wani::host::processor_info32(107, source.data(), 96, nullptr, 0, required) == 0xc0000004u && required == 88);
+    require(wani::host::processor_info32(107, source.data(), 96, target.data(), 87, required) == 0xc0000004u);
+    for (auto value : target) require(value == 0xa5);
+    require(!wani::host::processor_info32(107, source.data(), 96, target.data(), 88, required));
+    require(required == 88 && target[88] == 0xa5);
+    require(wani::host::processor_field<std::uint32_t>(target.data() + 4) == 44);
+    require(wani::host::processor_field<std::uint32_t>(target.data() + 32) == 1);
+    require(wani::host::processor_field<std::uint32_t>(target.data() + 44) == 1);
+    require(wani::host::processor_field<std::uint32_t>(target.data() + 48) == 44);
+    require(wani::host::processor_field<std::uint32_t>(target.data() + 76) == 2);
+    target.fill(0xa5);
+    field(source, 52, UINT32_C(0));
+    require(wani::host::processor_info32(107, source.data(), 96, target.data(), 96, required) == 0xc000003eu);
+    for (auto value : target) require(value == 0xa5);
+    require(!wani::host::processor_info32(107, nullptr, 0, nullptr, 0, required) && !required);
+}
 }
 
 int main()
@@ -113,6 +142,7 @@ int main()
         legacy();
         numa();
         extended();
+        multiple_records();
         std::cout << "Processor ABI tests passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -2,16 +2,31 @@ Subject: [PATCH] native: initialize Wine version state from the shared guest con
 
 --- a/dlls/ntdll/version.c
 +++ b/dlls/ntdll/version.c
-@@ -213,3 +213,12 @@
-+#ifdef WANI_NATIVE_PE
-+#include "wani-native-version.h"
-+static const RTL_OSVERSIONINFOEXW native_version = {
-+    sizeof(RTL_OSVERSIONINFOEXW), wani_guest_major_version, wani_guest_minor_version,
-+    wani_guest_build_number, VER_PLATFORM_WIN32_NT, L"", 0, 0, 0, VER_NT_WORKSTATION, 0
-+};
-+static const RTL_OSVERSIONINFOEXW *current_version = &native_version;
-+#else
+@@ -213,3 +213,10 @@
  static const RTL_OSVERSIONINFOEXW *current_version;
++#ifdef WANI_NATIVE_PE
++void CDECL wani_native_version_init(const RTL_OSVERSIONINFOEXW *version)
++{
++    current_version = version;
++}
 +#endif
++
  
  static char wine_version[256];
+@@ -472,3 +479,6 @@
+ void version_init(void)
+ {
++#ifdef WANI_NATIVE_PE
++    return;
++#endif
+     OBJECT_ATTRIBUTES attr;
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -187,4 +187,7 @@
+     current_version.dwOSVersionInfoSize = sizeof(current_version);
+     if (!set_ntstatus( RtlGetVersion(&current_version) )) return FALSE;
++#ifdef WANI_NATIVE_PE
++    return TRUE;
++#endif
+ 
+     for (idx = ARRAY_SIZE(version_data); idx--;)

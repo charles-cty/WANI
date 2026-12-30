@@ -248,7 +248,35 @@ void seed_host_hardware_and_os(HANDLE machine_root, const wani::host::ResourceId
         RegCloseKey(fonts_key);
     }
 
-    // Derived per-namespace device identifiers (never copied from host).
+    static constexpr struct { const wchar_t* path; const wchar_t* name; } host_state[] = {
+        {L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", L"UEFISecureBootEnabled"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\BitlockerStatus", L"BootStatus"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections"},
+        {L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"Type"},
+        {L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"NtpServer"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender", L"IsServiceRunning"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender", L"PassiveMode"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection", L"DisableRealtimeMonitoring"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender\\Features", L"TamperProtection"},
+        {L"SYSTEM\\CurrentControlSet\\Services\\WinDefend", L"Start"},
+        {L"SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates", L"SignaturesLastUpdated"},
+        {L"SYSTEM\\CurrentControlSet\\Control", L"SystemStartOptions"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\CI\\Policy", L"VerifiedAndReputablePolicyState"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\ProductOptions", L"ProductType"},
+        {L"SYSTEM\\CurrentControlSet\\Control\\ProductOptions", L"ProductSuite"}
+    };
+    for (const auto& value : host_state) {
+        std::array<unsigned char, 4096> data{};
+        DWORD bytes = static_cast<DWORD>(data.size()), type = 0;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, value.path, value.name, RRF_RT_ANY | RRF_NOEXPAND,
+            &type, data.data(), &bytes) != ERROR_SUCCESS) continue;
+        try {
+            ULONG disposition = 0;
+            auto destination = open_path(machine_root, value.path, KEY_READ | KEY_WRITE, true, 0, disposition);
+            set_if_absent(destination.get(), value.name, type, data.data(), bytes);
+        } catch (...) {}
+    }
+
     try {
         ULONG disposition = 0;
         auto crypto = open_path(machine_root, L"SOFTWARE\\Microsoft\\Cryptography", KEY_READ | KEY_WRITE, true, 0, disposition);
@@ -274,46 +302,6 @@ void seed_host_hardware_and_os(HANDLE machine_root, const wani::host::ResourceId
 
         auto prefetch = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters", KEY_READ | KEY_WRITE, true, 0, disposition);
         set_dword_if_absent(prefetch.get(), L"BootId", 12u + (boot_id % 240u));
-
-        auto secure_boot = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(secure_boot.get(), L"UEFISecureBootEnabled", 1);
-
-        auto bitlocker = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\BitlockerStatus", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(bitlocker.get(), L"BootStatus", 1);
-
-        auto ts = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(ts.get(), L"fDenyTSConnections", 1);
-
-        auto w32time = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_sz_if_absent(w32time.get(), L"Type", L"NTP");
-        set_sz_if_absent(w32time.get(), L"NtpServer", L"time.windows.com,0x9");
-
-        auto defender = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(defender.get(), L"IsServiceRunning", 1);
-        set_dword_if_absent(defender.get(), L"PassiveMode", 0);
-
-        auto rtp = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(rtp.get(), L"DisableRealtimeMonitoring", 0);
-
-        auto features = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Features", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(features.get(), L"TamperProtection", 5);
-
-        auto windefend = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Services\\WinDefend", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(windefend.get(), L"Start", 2);
-
-        auto sig_updates = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates", KEY_READ | KEY_WRITE, true, 0, disposition);
-        FILETIME now_ft{};
-        GetSystemTimeAsFileTime(&now_ft);
-        set_if_absent(sig_updates.get(), L"SignaturesLastUpdated", REG_BINARY, &now_ft, sizeof(now_ft));
-
-        auto control = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_sz_if_absent(control.get(), L"SystemStartOptions", L" NOEXECUTE=OPTIN");
-
-        auto ci_policy = open_path(machine_root, L"SYSTEM\\CurrentControlSet\\Control\\CI\\Policy", KEY_READ | KEY_WRITE, true, 0, disposition);
-        set_dword_if_absent(ci_policy.get(), L"VerifiedAndReputablePolicyState", 0);
-
-        auto setup = open_path(machine_root, L"SYSTEM\\Setup", KEY_READ | KEY_WRITE, true, 0, disposition);
-        (void)setup;
 
         auto profile_list = open_path(machine_root, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\" WANI_REGISTRY_USER_SID, KEY_READ | KEY_WRITE, true, 0, disposition);
         set_dword_if_absent(profile_list.get(), L"State", 0);

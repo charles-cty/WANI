@@ -44,11 +44,6 @@ and files larger than 64 KiB are rejected. Output uses ASCII and LF, without a B
 
 | Property | Default | Meaning |
 | --- | --- | --- |
-| `memory.page_bytes` | `4096` | Supported NT page size |
-| `memory.allocation_granularity` | `65536` | Supported NT allocation granularity |
-| `os.major` | `10` | Reported Windows major version |
-| `os.minor` | `0` | Reported Windows minor version |
-| `os.build` | `0` | Reported Windows build number (`0` inherits host build, fallback `26100`) |
 | `identity.computer` | `WORKSTATION` | Guest NetBIOS/DNS computer name (1–15 ASCII identifier chars) |
 | `identity.user` | `User` | Guest local user account name |
 | `storage.volume_label` | `Windows` | Guest volume label reported by volume queries |
@@ -75,6 +70,20 @@ come directly from the host. These properties are outside the profile schema.
 The PEB and system information use the host processor count and active mask.
 The wasm32 adapter converts pointer-sized topology fields to the 32-bit ABI.
 
+OS version, product type, suite and service pack, page size, and allocation
+granularity also come from a read-only host snapshot. The broker rejects a
+host memory geometry that the runtime cannot implement. Version APIs, the PEB,
+and Wine version helpers use the same snapshot, including applications without
+OS compatibility manifests. These properties have no profile overrides or
+fabricated defaults.
+
+Firmware queries preserve host errors. An unavailable platform role is
+unspecified; an unavailable audio query reports zero devices and its error.
+The broker reads network interface models, MTUs, types, link speeds and state
+from the host. Interface indices, aliases, GUIDs and physical addresses use
+guest identities. Virtual IP and DNS settings remain application configuration.
+Network interface queries and security health queries return host query errors.
+
 Guest memory capacity and usage still come from the family resource budget.
 `--memory-mib` sets that budget. The profile does not duplicate live memory state.
 
@@ -88,8 +97,8 @@ Run the same binary on the authorized source machine:
 .\wani.exe machine validate observed.machine
 ```
 
-The probe records page size, allocation granularity, system and user locales,
-one default UI language, ANSI and OEM code pages, and the time zone key.
+The probe records system and user locales, one default UI language, ANSI and
+OEM code pages, and the time zone key.
 It selects scoped identity for later use.
 It excludes hardware serial numbers, host paths, usernames, SIDs, credentials,
 and transient state. It probes the machine where the command runs. To inspect
@@ -191,7 +200,7 @@ substitute for a bound physical device or a hardware-backed operation.
 
 The snapshot uses `WANI_STARTUP_MACHINE` over the existing `startup_read`
 service. It contains fixed-width values and UTF-16 arrays, with no pointers or
-namespace key. Transport version 29 carries the snapshot in `Startup`.
+namespace key. Transport version 31 carries the snapshot in `Startup`.
 Rebuild the broker, workers, and SDKs together.
 
 The machine profile controls supported WANI APIs. Native code still executes

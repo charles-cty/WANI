@@ -160,7 +160,7 @@ int main(void) { return wani_test_missing_symbol(); }
     [IO.File]::WriteAllBytes("$root\input\mapped.bin", $mapped)
     $memoryTest = if ($AddressBits -eq 32) { 'standard-memory.c' } else { 'sdk-mapping.c' }
     & $compile -SourceFiles "$source\tests\$memoryTest" -OutputFile "$root\mapping.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
+    & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 128
     if ($AddressBits -eq 32) {
         & $compile -SourceFiles "$source\tests\sdk-mapping.c" -OutputFile "$root\file-mapping.wasm" @compileOptions
         & "$build\wani.exe" run "$root\file-mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\'
@@ -185,7 +185,7 @@ int main(void) { return wani_test_missing_symbol(); }
         & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --cwd 'C:\' --memory-mib 8 -- quota
     }
     & $compile -SourceFiles "$source\tests\sdk-heap.c" -OutputFile "$root\heap.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 64 --gas 10000000000
+    & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 128 --gas 10000000000
     if ($AddressBits -eq 64) {
         & "$build\wani.exe" run "$root\mapping.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --handles 2 -- quota
         & "$build\wani.exe" run "$root\heap.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount-ro 'I:\' "$root\input" --mount 'O:\' "$root\output" --cwd 'C:\' --memory-mib 8 -- quota

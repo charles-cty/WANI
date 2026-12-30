@@ -133,7 +133,7 @@ system error message.
 
 The [patch maintenance guide](../patches/wine/README.md) records the small CRT
 platform hooks, independent varargs patch and Wine update procedure. SDK version
-queries live in `guest/version.c`, with shared constants in `guest/version.h`;
+queries live in `guest/version.c` and use the read-only host version snapshot;
 logging policy lives in `guest/wine-debug.h`.
 The CRT port uses WANI hooks for invalid parameters, thread state and execution
 callbacks. The patched sources remain in the SDK build directory.

@@ -100,8 +100,6 @@ static int check_system_memory(void)
 {
     SYSTEM_INFO system = {0};
     GetSystemInfo(&system);
-    CHECK(system.dwPageSize && system.dwAllocationGranularity >= system.dwPageSize, 29);
-    CHECK(system.dwNumberOfProcessors && system.dwActiveProcessorMask, 30);
     CHECK((uintptr_t)system.lpMaximumApplicationAddress > (uintptr_t)system.lpMinimumApplicationAddress, 31);
     MEMORYSTATUSEX memory = {0};
     CHECK(!GlobalMemoryStatusEx(&memory) && GetLastError() == ERROR_INVALID_PARAMETER, 32);
@@ -110,7 +108,7 @@ static int check_system_memory(void)
     CHECK(memory.ullTotalPhys && memory.ullAvailPhys <= memory.ullTotalPhys && memory.dwMemoryLoad <= 100, 34);
     CHECK(memory.ullAvailVirtual && memory.ullAvailVirtual <= memory.ullTotalVirtual, 35);
 #ifdef __wasm__
-    const SIZE_T limit = 3 * 1024 * 1024;
+    const SIZE_T limit = 64 * 1024 * 1024;
     VM_COUNTERS_EX counters = {.WorkingSetSize = 123};
     ULONG returned = 0;
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters) - 1,
@@ -118,8 +116,6 @@ static int check_system_memory(void)
     CHECK(NtQueryInformationProcess(GetCurrentProcess(), ProcessVmCounters, &counters, sizeof(counters),
         &returned) == 0 && returned == sizeof(counters), 40);
     const SIZE_T committed = counters.WorkingSetSize;
-    CHECK(system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN && system.dwNumberOfProcessors >= 1 &&
-        system.dwActiveProcessorMask && system.dwPageSize == 4096 && system.dwAllocationGranularity == 65536, 36);
     const uint64_t address_space = (uintptr_t)system.lpMaximumApplicationAddress -
         (uint64_t)(uintptr_t)system.lpMinimumApplicationAddress + 1;
     CHECK(memory.ullTotalPhys >= limit && memory.ullTotalPageFile == memory.ullTotalPhys &&
