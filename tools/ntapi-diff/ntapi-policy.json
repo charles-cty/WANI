@@ -1,0 +1,1178 @@
+{
+  "schema_version": 1,
+  "max_capture_bytes": 512,
+  "defaults": {
+    "status_capture_output_codes": [
+      "00000000",
+      "80000005",
+      "c0000004",
+      "c0000023"
+    ],
+    "async_pending_status": "00000103"
+  },
+  "families": {
+    "guest/nt-open.c": "file",
+    "guest/nt-io.c": "file",
+    "guest/nt-metadata.c": "file",
+    "guest/nt-directory.c": "file",
+    "guest/nt-control.c": "file",
+    "guest/nt-handles.c": "object",
+    "guest/nt-namespace.c": "object",
+    "guest/memory.c": "memory",
+    "guest/nt-process.c": "process",
+    "guest/child.c": "process",
+    "guest/thread.c": "thread",
+    "guest/apc.c": "thread",
+    "guest/token.c": "token",
+    "guest/event.c": "sync",
+    "guest/nt-wait.c": "sync",
+    "guest/completion.c": "sync",
+    "guest/factory.c": "sync",
+    "guest/registry.c": "registry",
+    "guest/nt-system.c": "system",
+    "guest/nt-nls.c": "nls",
+    "guest/wnf.c": "wnf",
+    "guest/alpc.c": "alpc",
+    "guest/pipe.c": "pipe",
+    "guest/debug.c": "debug",
+    "guest/nt-compat.c": "compat",
+    "guest/nt-teb.c": "teb",
+    "guest/native-loader.c": "control_transfer",
+    "guest/modules.c": "file",
+    "sdk/pe/exports.inc": "control_transfer"
+  },
+  "apis": {
+    "NtContinue": {
+      "skip_trampoline": true,
+      "control_transfer": true
+    },
+    "NtContinueEx": {
+      "skip_trampoline": true,
+      "control_transfer": true
+    },
+    "NtCallbackReturn": {
+      "skip_trampoline": true,
+      "control_transfer": true
+    },
+    "NtCurrentTeb": {
+      "user_mode_only": true,
+      "non_ntstatus": true,
+      "return_semantic": "ptr_shape"
+    },
+    "NtGetTickCount": {
+      "user_mode_only": true,
+      "non_ntstatus": true,
+      "return_semantic": "volatile"
+    },
+    "NtGetCurrentProcessorNumber": {
+      "user_mode_only": true,
+      "non_ntstatus": true,
+      "return_semantic": "volatile"
+    },
+    "NtGetCurrentProcessorNumberEx": {
+      "user_mode_only": true,
+      "non_ntstatus": true,
+      "return_semantic": "volatile",
+      "params": {
+        "0": { "kind": "out_buffer", "dir": "out", "fixed_size": 4, "semantic": "volatile" }
+      }
+    },
+    "NtCreateFile": {
+      "creates_handle_arg": 0,
+      "handle_kind": "file",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "access_mask" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "3": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "4": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "file_attributes" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "share_access" },
+        "7": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "create_disposition" },
+        "8": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "create_options" },
+        "9": { "kind": "in_buffer", "dir": "in", "len_arg": 10, "optional": true, "semantic": "exact" },
+        "10": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtOpenFile": {
+      "creates_handle_arg": 0,
+      "handle_kind": "file",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "access_mask" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "3": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "share_access" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "open_options" }
+      }
+    },
+    "NtReadFile": {
+      "async_capable": true,
+      "mutates_handle_arg": 0,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "2": { "kind": "pointer", "dir": "in", "optional": true, "semantic": "ptr_shape" },
+        "3": { "kind": "pointer", "dir": "in", "optional": true, "semantic": "ptr_shape" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "out_buffer", "dir": "out", "len_arg": 6, "actual_len_arg": 4, "actual_from_iosb": true, "semantic": "exact" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "7": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "8": { "kind": "u32_out", "dir": "in", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtWriteFile": {
+      "async_capable": true,
+      "mutates_handle_arg": 0,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "2": { "kind": "pointer", "dir": "in", "optional": true, "semantic": "ptr_shape" },
+        "3": { "kind": "pointer", "dir": "in", "optional": true, "semantic": "ptr_shape" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "in_buffer", "dir": "in", "len_arg": 6, "semantic": "exact" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "7": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "8": { "kind": "u32_out", "dir": "in", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtClose": {
+      "closes_handle_arg": 0,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" }
+      }
+    },
+    "NtDuplicateObject": {
+      "creates_handle_arg": 3,
+      "handle_kind": "duplicate",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "3": { "kind": "handle_out", "dir": "out", "optional": true, "semantic": "handle_ref" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtCompareObjects": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "semantic": "handle_ref" }
+      }
+    },
+    "NtQueryAttributesFile": {
+      "params": {
+        "0": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "1": { "kind": "out_buffer", "dir": "out", "fixed_size": 40, "struct": "FILE_BASIC_INFORMATION", "semantic": "struct" }
+      }
+    },
+    "NtQueryFullAttributesFile": {
+      "params": {
+        "0": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "1": { "kind": "out_buffer", "dir": "out", "fixed_size": 56, "struct": "FILE_NETWORK_OPEN_INFORMATION", "semantic": "struct" }
+      }
+    },
+    "NtQueryInformationFile": {
+      "info_class_arg": 4,
+      "info_class_table": "FILE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 1, "actual_from_iosb": true, "info_class_arg": 4, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" }
+      }
+    },
+    "NtSetInformationFile": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 4,
+      "info_class_table": "FILE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "info_class_arg": 4, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" }
+      }
+    },
+    "NtQueryInformationByName": {
+      "info_class_arg": 4,
+      "info_class_table": "FILE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "1": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 1, "actual_from_iosb": true, "info_class_arg": 4, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" }
+      }
+    },
+    "NtQueryVolumeInformationFile": {
+      "info_class_arg": 4,
+      "info_class_table": "FS_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 1, "actual_from_iosb": true, "info_class_arg": 4, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" }
+      }
+    },
+    "NtQueryDirectoryFile": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 7,
+      "info_class_table": "FILE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "out_buffer", "dir": "out", "len_arg": 6, "actual_len_arg": 4, "actual_from_iosb": true, "semantic": "exact" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "7": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "9": { "kind": "unicode_string", "dir": "in", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQueryDirectoryFileEx": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 7,
+      "info_class_table": "FILE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "out_buffer", "dir": "out", "len_arg": 6, "actual_len_arg": 4, "actual_from_iosb": true, "semantic": "exact" },
+        "6": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "7": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "9": { "kind": "unicode_string", "dir": "in", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtDeviceIoControlFile": {
+      "async_capable": true,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "ioctl" },
+        "6": { "kind": "in_buffer", "dir": "in", "len_arg": 7, "optional": true, "semantic": "exact" },
+        "7": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "8": { "kind": "out_buffer", "dir": "out", "len_arg": 9, "actual_len_arg": 4, "actual_from_iosb": true, "optional": true, "semantic": "exact" },
+        "9": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtFsControlFile": {
+      "async_capable": true,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "fsctl" },
+        "6": { "kind": "in_buffer", "dir": "in", "len_arg": 7, "optional": true, "semantic": "exact" },
+        "7": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "8": { "kind": "out_buffer", "dir": "out", "len_arg": 9, "actual_len_arg": 4, "actual_from_iosb": true, "optional": true, "semantic": "exact" },
+        "9": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtFlushBuffersFile": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "io_status_block", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtFlushBuffersFileEx": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "optional": true, "semantic": "exact" },
+        "4": { "kind": "io_status_block", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtAllocateVirtualMemory": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "ptr_inout", "dir": "inout", "semantic": "ptr_shape" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "3": { "kind": "u64_inout", "dir": "inout", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "alloc_type" },
+        "5": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "page_protect" }
+      }
+    },
+    "NtAllocateVirtualMemoryEx": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "ptr_inout", "dir": "inout", "semantic": "ptr_shape" },
+        "2": { "kind": "u64_inout", "dir": "inout", "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtFreeVirtualMemory": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "ptr_inout", "dir": "inout", "semantic": "ptr_shape" },
+        "2": { "kind": "u64_inout", "dir": "inout", "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtProtectVirtualMemory": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "ptr_inout", "dir": "inout", "semantic": "ptr_shape" },
+        "2": { "kind": "u64_inout", "dir": "inout", "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtQueryVirtualMemory": {
+      "info_class_arg": 2,
+      "info_class_table": "MEMORY_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "pointer", "dir": "in", "semantic": "ptr_shape" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "info_class_arg": 2, "semantic": "struct" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "5": { "kind": "u64_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtReadVirtualMemory": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "pointer", "dir": "in", "semantic": "ptr_shape" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u64_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtWriteVirtualMemory": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "pointer", "dir": "in", "semantic": "ptr_shape" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u64_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtCreateSection": {
+      "creates_handle_arg": 0,
+      "handle_kind": "section",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "3": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "6": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" }
+      }
+    },
+    "NtCreateSectionEx": {
+      "creates_handle_arg": 0,
+      "handle_kind": "section",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "3": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "6": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" }
+      }
+    },
+    "NtMapViewOfSection": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "ptr_inout", "dir": "inout", "semantic": "ptr_shape" },
+        "5": { "kind": "large_integer", "dir": "in", "optional": true, "semantic": "exact" },
+        "6": { "kind": "u64_inout", "dir": "inout", "semantic": "exact" }
+      }
+    },
+    "NtUnmapViewOfSection": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "pointer", "dir": "in", "semantic": "ptr_shape" }
+      }
+    },
+    "NtQuerySection": {
+      "info_class_arg": 1,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u64_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQueryInformationProcess": {
+      "info_class_arg": 1,
+      "info_class_table": "PROCESSINFOCLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtSetInformationProcess": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 1,
+      "info_class_table": "PROCESSINFOCLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtQueryInformationThread": {
+      "info_class_arg": 1,
+      "info_class_table": "THREADINFOCLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtSetInformationThread": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 1,
+      "info_class_table": "THREADINFOCLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtOpenProcessToken": {
+      "creates_handle_arg": 2,
+      "handle_kind": "token",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "2": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtOpenProcessTokenEx": {
+      "creates_handle_arg": 3,
+      "handle_kind": "token",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "3": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtOpenThreadToken": {
+      "creates_handle_arg": 3,
+      "handle_kind": "token",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "3": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtOpenThreadTokenEx": {
+      "creates_handle_arg": 4,
+      "handle_kind": "token",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "4": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtDuplicateToken": {
+      "creates_handle_arg": 5,
+      "handle_kind": "token",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "5": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtQueryInformationToken": {
+      "info_class_arg": 1,
+      "info_class_table": "TOKEN_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtQuerySecurityAttributesToken": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "unicode_string", "dir": "in", "optional": true, "semantic": "exact" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "optional": true, "semantic": "exact" },
+        "5": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtQueryObject": {
+      "info_class_arg": 1,
+      "info_class_table": "OBJECT_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "optional": true, "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtSetInformationObject": {
+      "mutates_handle_arg": 0,
+      "info_class_arg": 1,
+      "info_class_table": "OBJECT_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "in_buffer", "dir": "in", "len_arg": 3, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtQuerySystemInformation": {
+      "info_class_arg": 0,
+      "info_class_table": "SYSTEM_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "1": { "kind": "out_buffer", "dir": "out", "len_arg": 2, "actual_len_arg": 3, "info_class_arg": 0, "semantic": "struct" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "3": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQuerySystemInformationEx": {
+      "info_class_arg": 0,
+      "info_class_table": "SYSTEM_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "1": { "kind": "in_buffer", "dir": "in", "len_arg": 2, "optional": true, "semantic": "exact" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "info_class_arg": 0, "semantic": "struct" },
+        "5": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQuerySystemTime": {
+      "params": {
+        "0": { "kind": "large_integer_out", "dir": "out", "semantic": "volatile" }
+      }
+    },
+    "NtQueryPerformanceCounter": {
+      "params": {
+        "0": { "kind": "large_integer_out", "dir": "out", "semantic": "volatile" },
+        "1": { "kind": "large_integer_out", "dir": "out", "optional": true, "semantic": "volatile" }
+      }
+    },
+    "NtAllocateLocallyUniqueId": {
+      "params": {
+        "0": { "kind": "luid_out", "dir": "out", "semantic": "volatile" }
+      }
+    },
+    "NtOpenKey": {
+      "creates_handle_arg": 0,
+      "handle_kind": "key",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtOpenKeyEx": {
+      "creates_handle_arg": 0,
+      "handle_kind": "key",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" }
+      }
+    },
+    "NtCreateKey": {
+      "creates_handle_arg": 0,
+      "handle_kind": "key",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" },
+        "4": { "kind": "unicode_string", "dir": "in", "optional": true, "semantic": "exact" },
+        "6": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQueryValueKey": {
+      "info_class_arg": 2,
+      "info_class_table": "KEY_VALUE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "unicode_string", "dir": "in", "semantic": "exact" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "info_class_arg": 2, "semantic": "struct" },
+        "4": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "5": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtQueryKey": {
+      "info_class_arg": 1,
+      "info_class_table": "KEY_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "info_class_arg": 1, "semantic": "struct" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtEnumerateKey": {
+      "info_class_arg": 2,
+      "info_class_table": "KEY_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "info_class_arg": 2, "semantic": "struct" },
+        "5": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtEnumerateValueKey": {
+      "info_class_arg": 2,
+      "info_class_table": "KEY_VALUE_INFORMATION_CLASS",
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact", "role": "info_class" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "info_class_arg": 2, "semantic": "struct" },
+        "5": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtSetValueKey": {
+      "mutates_handle_arg": 0,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "unicode_string", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "in_buffer", "dir": "in", "len_arg": 5, "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtCreateEvent": {
+      "creates_handle_arg": 0,
+      "handle_kind": "event",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" }
+      }
+    },
+    "NtOpenEvent": {
+      "creates_handle_arg": 0,
+      "handle_kind": "event",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtCreateMutant": {
+      "creates_handle_arg": 0,
+      "handle_kind": "mutant",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" }
+      }
+    },
+    "NtOpenMutant": {
+      "creates_handle_arg": 0,
+      "handle_kind": "mutant",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtCreateSemaphore": {
+      "creates_handle_arg": 0,
+      "handle_kind": "semaphore",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" }
+      }
+    },
+    "NtOpenSemaphore": {
+      "creates_handle_arg": 0,
+      "handle_kind": "semaphore",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtCreateIoCompletion": {
+      "creates_handle_arg": 0,
+      "handle_kind": "iocp",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" }
+      }
+    },
+    "NtCreateTimer": {
+      "creates_handle_arg": 0,
+      "handle_kind": "timer",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" }
+      }
+    },
+    "NtCreateTimer2": {
+      "creates_handle_arg": 0,
+      "handle_kind": "timer",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" }
+      }
+    },
+    "NtOpenDirectoryObject": {
+      "creates_handle_arg": 0,
+      "handle_kind": "directory_object",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtOpenSymbolicLinkObject": {
+      "creates_handle_arg": 0,
+      "handle_kind": "symlink",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "semantic": "path_canonical" }
+      }
+    },
+    "NtQueryDirectoryObject": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "out_buffer", "dir": "out", "len_arg": 2, "actual_len_arg": 6, "semantic": "exact" },
+        "2": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "5": { "kind": "u32_inout", "dir": "inout", "semantic": "exact" },
+        "6": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtAdjustPrivilegesToken": {
+      "mutates_handle_arg": 0,
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "4": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 5, "optional": true, "semantic": "exact" },
+        "5": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtQuerySymbolicLinkObject": {
+      "params": {
+        "0": { "kind": "handle", "dir": "in", "semantic": "handle_ref" },
+        "1": { "kind": "unicode_string_out", "dir": "inout", "semantic": "path_canonical" },
+        "2": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtOpenProcess": {
+      "creates_handle_arg": 0,
+      "handle_kind": "process",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "3": { "kind": "client_id", "dir": "in", "optional": true, "semantic": "volatile" }
+      }
+    },
+    "NtOpenThread": {
+      "creates_handle_arg": 0,
+      "handle_kind": "thread",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "3": { "kind": "client_id", "dir": "in", "optional": true, "semantic": "volatile" }
+      }
+    },
+    "NtCreateThreadEx": {
+      "creates_handle_arg": 0,
+      "handle_kind": "thread",
+      "params": {
+        "0": { "kind": "handle_out", "dir": "out", "semantic": "handle_ref" },
+        "2": { "kind": "object_attributes", "dir": "in", "optional": true, "semantic": "path_canonical" },
+        "3": { "kind": "handle", "dir": "in", "semantic": "handle_ref" }
+      }
+    },
+    "NtQueryLicenseValue": {
+      "params": {
+        "0": { "kind": "unicode_string", "dir": "in", "semantic": "exact" },
+        "1": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 3, "actual_len_arg": 4, "optional": true, "semantic": "exact" },
+        "3": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "4": { "kind": "u32_out", "dir": "out", "semantic": "exact" }
+      }
+    },
+    "NtQueryDefaultLocale": {
+      "params": {
+        "0": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "1": { "kind": "u32_out", "dir": "out", "semantic": "contract_override" }
+      }
+    },
+    "NtQueryDefaultUILanguage": {
+      "params": {
+        "0": { "kind": "u16_out", "dir": "out", "semantic": "contract_override" }
+      }
+    },
+    "NtQueryInstallUILanguage": {
+      "params": {
+        "0": { "kind": "u16_out", "dir": "out", "semantic": "contract_override" }
+      }
+    },
+    "NtQueryWnfStateData": {
+      "params": {
+        "0": { "kind": "in_buffer", "dir": "in", "fixed_size": 8, "semantic": "exact" },
+        "3": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "volatile" },
+        "4": { "kind": "out_buffer", "dir": "out", "len_arg": 5, "len_is_ptr": true, "actual_len_arg": 5, "optional": true, "semantic": "exact" },
+        "5": { "kind": "u32_inout", "dir": "inout", "semantic": "exact" }
+      }
+    },
+    "NtUpdateWnfStateData": {
+      "params": {
+        "0": { "kind": "in_buffer", "dir": "in", "fixed_size": 8, "semantic": "exact" },
+        "1": { "kind": "in_buffer", "dir": "in", "len_arg": 2, "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtGetMUIRegistryInfo": {
+      "params": {
+        "0": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "1": { "kind": "u32_inout", "dir": "inout", "semantic": "exact" },
+        "2": { "kind": "out_buffer", "dir": "out", "len_arg": 1, "len_is_ptr": true, "actual_len_arg": 1, "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtPowerInformation": {
+      "params": {
+        "0": { "kind": "scalar", "dir": "in", "semantic": "exact" },
+        "1": { "kind": "in_buffer", "dir": "in", "len_arg": 2, "optional": true, "semantic": "exact" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "optional": true, "semantic": "exact" }
+      }
+    },
+    "NtTraceControl": {
+      "params": {
+        "1": { "kind": "in_buffer", "dir": "in", "len_arg": 2, "optional": true, "semantic": "exact" },
+        "3": { "kind": "out_buffer", "dir": "out", "len_arg": 4, "actual_len_arg": 5, "optional": true, "semantic": "exact" },
+        "5": { "kind": "u32_out", "dir": "out", "optional": true, "semantic": "exact" }
+      }
+    }
+  },
+  "structs": {
+    "FILE_BASIC_INFORMATION": {
+      "min_size": 40,
+      "fields": [
+        { "name": "CreationTime", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "LastAccessTime", "offset": 8, "type": "i64", "semantic": "volatile" },
+        { "name": "LastWriteTime", "offset": 16, "type": "i64", "semantic": "volatile" },
+        { "name": "ChangeTime", "offset": 24, "type": "i64", "semantic": "volatile" },
+        { "name": "FileAttributes", "offset": 32, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_STANDARD_INFORMATION": {
+      "min_size": 24,
+      "fields": [
+        { "name": "AllocationSize", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "EndOfFile", "offset": 8, "type": "i64", "semantic": "exact" },
+        { "name": "NumberOfLinks", "offset": 16, "type": "u32", "semantic": "exact" },
+        { "name": "DeletePending", "offset": 20, "type": "u8", "semantic": "exact" },
+        { "name": "Directory", "offset": 21, "type": "u8", "semantic": "exact" }
+      ]
+    },
+    "FILE_POSITION_INFORMATION": {
+      "min_size": 8,
+      "fields": [
+        { "name": "CurrentByteOffset", "offset": 0, "type": "i64", "semantic": "exact" }
+      ]
+    },
+    "FILE_ACCESS_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "AccessFlags", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_MODE_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "Mode", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_ALIGNMENT_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "AlignmentRequirement", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_EA_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "EaSize", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_NAME_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "FileNameLength", "offset": 0, "type": "u32", "semantic": "path_canonical" },
+        { "name": "FileName", "offset": 4, "type": "utf16_counted_u32", "len_field": "FileNameLength", "semantic": "path_canonical" }
+      ]
+    },
+    "FILE_NETWORK_OPEN_INFORMATION": {
+      "min_size": 56,
+      "fields": [
+        { "name": "CreationTime", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "LastAccessTime", "offset": 8, "type": "i64", "semantic": "volatile" },
+        { "name": "LastWriteTime", "offset": 16, "type": "i64", "semantic": "volatile" },
+        { "name": "ChangeTime", "offset": 24, "type": "i64", "semantic": "volatile" },
+        { "name": "AllocationSize", "offset": 32, "type": "i64", "semantic": "volatile" },
+        { "name": "EndOfFile", "offset": 40, "type": "i64", "semantic": "exact" },
+        { "name": "FileAttributes", "offset": 48, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_ATTRIBUTE_TAG_INFORMATION": {
+      "min_size": 8,
+      "fields": [
+        { "name": "FileAttributes", "offset": 0, "type": "u32", "semantic": "exact" },
+        { "name": "ReparseTag", "offset": 4, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_END_OF_FILE_INFORMATION": {
+      "min_size": 8,
+      "fields": [
+        { "name": "EndOfFile", "offset": 0, "type": "i64", "semantic": "exact" }
+      ]
+    },
+    "FILE_DISPOSITION_INFORMATION": {
+      "min_size": 1,
+      "fields": [
+        { "name": "DeleteFile", "offset": 0, "type": "u8", "semantic": "exact" }
+      ]
+    },
+    "FILE_DISPOSITION_INFORMATION_EX": {
+      "min_size": 4,
+      "fields": [
+        { "name": "Flags", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_IO_PRIORITY_HINT_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "PriorityHint", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_STAT_INFORMATION": {
+      "min_size": 72,
+      "fields": [
+        { "name": "FileId", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "CreationTime", "offset": 8, "type": "i64", "semantic": "volatile" },
+        { "name": "LastAccessTime", "offset": 16, "type": "i64", "semantic": "volatile" },
+        { "name": "LastWriteTime", "offset": 24, "type": "i64", "semantic": "volatile" },
+        { "name": "ChangeTime", "offset": 32, "type": "i64", "semantic": "volatile" },
+        { "name": "AllocationSize", "offset": 40, "type": "i64", "semantic": "volatile" },
+        { "name": "EndOfFile", "offset": 48, "type": "i64", "semantic": "exact" },
+        { "name": "FileAttributes", "offset": 56, "type": "u32", "semantic": "exact" },
+        { "name": "ReparseTag", "offset": 60, "type": "u32", "semantic": "exact" },
+        { "name": "NumberOfLinks", "offset": 64, "type": "u32", "semantic": "exact" },
+        { "name": "EffectiveAccess", "offset": 68, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_CASE_SENSITIVE_INFORMATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "Flags", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_FS_DEVICE_INFORMATION": {
+      "min_size": 8,
+      "fields": [
+        { "name": "DeviceType", "offset": 0, "type": "u32", "semantic": "exact" },
+        { "name": "Characteristics", "offset": 4, "type": "u32", "semantic": "contract_override" }
+      ]
+    },
+    "FILE_FS_SIZE_INFORMATION": {
+      "min_size": 24,
+      "fields": [
+        { "name": "TotalAllocationUnits", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "AvailableAllocationUnits", "offset": 8, "type": "i64", "semantic": "volatile" },
+        { "name": "SectorsPerAllocationUnit", "offset": 16, "type": "u32", "semantic": "exact" },
+        { "name": "BytesPerSector", "offset": 20, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "FILE_FS_ATTRIBUTE_INFORMATION": {
+      "min_size": 12,
+      "fields": [
+        { "name": "FileSystemAttributes", "offset": 0, "type": "u32", "semantic": "contract_override" },
+        { "name": "MaximumComponentNameLength", "offset": 4, "type": "i32", "semantic": "exact" },
+        { "name": "FileSystemNameLength", "offset": 8, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "PROCESS_BASIC_INFORMATION": {
+      "min_size": 48,
+      "fields": [
+        { "name": "ExitStatus", "offset": 0, "type": "u32", "semantic": "exact" },
+        { "name": "PebBaseAddress", "offset": 8, "type": "u64", "semantic": "ptr_shape" },
+        { "name": "AffinityMask", "offset": 16, "type": "u64", "semantic": "contract_override" },
+        { "name": "BasePriority", "offset": 24, "type": "i32", "semantic": "exact" },
+        { "name": "UniqueProcessId", "offset": 32, "type": "u64", "semantic": "volatile" },
+        { "name": "InheritedFromUniqueProcessId", "offset": 40, "type": "u64", "semantic": "volatile" }
+      ]
+    },
+    "KERNEL_USER_TIMES": {
+      "min_size": 32,
+      "fields": [
+        { "name": "CreateTime", "offset": 0, "type": "i64", "semantic": "volatile" },
+        { "name": "ExitTime", "offset": 8, "type": "i64", "semantic": "exact" },
+        { "name": "KernelTime", "offset": 16, "type": "i64", "semantic": "volatile" },
+        { "name": "UserTime", "offset": 24, "type": "i64", "semantic": "volatile" }
+      ]
+    },
+    "U32_VALUE": {
+      "min_size": 4,
+      "fields": [
+        { "name": "Value", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "U32_VOLATILE": {
+      "min_size": 4,
+      "fields": [
+        { "name": "Value", "offset": 0, "type": "u32", "semantic": "volatile" }
+      ]
+    },
+    "U64_PTR_SHAPE": {
+      "min_size": 8,
+      "fields": [
+        { "name": "Value", "offset": 0, "type": "u64", "semantic": "ptr_shape" }
+      ]
+    },
+    "PROCESS_PRIORITY_CLASS": {
+      "min_size": 2,
+      "fields": [
+        { "name": "Foreground", "offset": 0, "type": "u8", "semantic": "exact" },
+        { "name": "PriorityClass", "offset": 1, "type": "u8", "semantic": "exact" }
+      ]
+    },
+    "UNICODE_STRING_INLINE_PATH": {
+      "min_size": 16,
+      "fields": [
+        { "name": "Length", "offset": 0, "type": "u16", "semantic": "path_canonical" },
+        { "name": "MaximumLength", "offset": 2, "type": "u16", "semantic": "path_canonical" },
+        { "name": "Buffer", "offset": 8, "type": "u64", "semantic": "ptr_shape" },
+        { "name": "Text", "offset": 16, "type": "utf16_counted_u16", "len_field": "Length", "semantic": "path_canonical" }
+      ]
+    },
+    "THREAD_BASIC_INFORMATION": {
+      "min_size": 48,
+      "fields": [
+        { "name": "ExitStatus", "offset": 0, "type": "u32", "semantic": "exact" },
+        { "name": "TebBaseAddress", "offset": 8, "type": "u64", "semantic": "ptr_shape" },
+        { "name": "UniqueProcess", "offset": 16, "type": "u64", "semantic": "volatile" },
+        { "name": "UniqueThread", "offset": 24, "type": "u64", "semantic": "volatile" },
+        { "name": "AffinityMask", "offset": 32, "type": "u64", "semantic": "contract_override" },
+        { "name": "Priority", "offset": 40, "type": "i32", "semantic": "volatile" },
+        { "name": "BasePriority", "offset": 44, "type": "i32", "semantic": "volatile" }
+      ]
+    },
+    "MEMORY_BASIC_INFORMATION": {
+      "min_size": 48,
+      "fields": [
+        { "name": "BaseAddress", "offset": 0, "type": "u64", "semantic": "ptr_shape" },
+        { "name": "AllocationBase", "offset": 8, "type": "u64", "semantic": "ptr_shape" },
+        { "name": "AllocationProtect", "offset": 16, "type": "u32", "semantic": "exact" },
+        { "name": "PartitionId", "offset": 20, "type": "u16", "semantic": "volatile" },
+        { "name": "RegionSize", "offset": 24, "type": "u64", "semantic": "exact" },
+        { "name": "State", "offset": 32, "type": "u32", "semantic": "exact" },
+        { "name": "Protect", "offset": 36, "type": "u32", "semantic": "exact" },
+        { "name": "Type", "offset": 40, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "OBJECT_HANDLE_FLAG_INFORMATION": {
+      "min_size": 2,
+      "fields": [
+        { "name": "Inherit", "offset": 0, "type": "u8", "semantic": "exact" },
+        { "name": "ProtectFromClose", "offset": 1, "type": "u8", "semantic": "exact" }
+      ]
+    },
+    "TOKEN_ELEVATION": {
+      "min_size": 4,
+      "fields": [
+        { "name": "TokenIsElevated", "offset": 0, "type": "u32", "semantic": "contract_override" }
+      ]
+    },
+    "TOKEN_TYPE_VALUE": {
+      "min_size": 4,
+      "fields": [
+        { "name": "TokenType", "offset": 0, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "TOKEN_ELEVATION_TYPE_VALUE": {
+      "min_size": 4,
+      "fields": [
+        { "name": "ElevationType", "offset": 0, "type": "u32", "semantic": "contract_override" }
+      ]
+    },
+    "SYSTEM_BASIC_INFORMATION": {
+      "min_size": 44,
+      "fields": [
+        { "name": "TimerResolution", "offset": 4, "type": "u32", "semantic": "volatile" },
+        { "name": "PageSize", "offset": 8, "type": "u32", "semantic": "exact" },
+        { "name": "NumberOfPhysicalPages", "offset": 12, "type": "u32", "semantic": "volatile" },
+        { "name": "AllocationGranularity", "offset": 40, "type": "u32", "semantic": "exact" }
+      ]
+    },
+    "KEY_VALUE_PARTIAL_INFORMATION": {
+      "min_size": 12,
+      "fields": [
+        { "name": "TitleIndex", "offset": 0, "type": "u32", "semantic": "exact" },
+        { "name": "Type", "offset": 4, "type": "u32", "semantic": "exact" },
+        { "name": "DataLength", "offset": 8, "type": "u32", "semantic": "exact" }
+      ]
+    }
+  },
+  "info_classes": {
+    "FILE_INFORMATION_CLASS": {
+      "4": { "name": "FileBasicInformation", "struct": "FILE_BASIC_INFORMATION" },
+      "5": { "name": "FileStandardInformation", "struct": "FILE_STANDARD_INFORMATION" },
+      "7": { "name": "FileEaInformation", "struct": "FILE_EA_INFORMATION" },
+      "8": { "name": "FileAccessInformation", "struct": "FILE_ACCESS_INFORMATION" },
+      "9": { "name": "FileNameInformation", "struct": "FILE_NAME_INFORMATION" },
+      "13": { "name": "FileDispositionInformation", "struct": "FILE_DISPOSITION_INFORMATION" },
+      "14": { "name": "FilePositionInformation", "struct": "FILE_POSITION_INFORMATION" },
+      "16": { "name": "FileModeInformation", "struct": "FILE_MODE_INFORMATION" },
+      "17": { "name": "FileAlignmentInformation", "struct": "FILE_ALIGNMENT_INFORMATION" },
+      "19": { "name": "FileAllocationInformation", "struct": "FILE_END_OF_FILE_INFORMATION" },
+      "20": { "name": "FileEndOfFileInformation", "struct": "FILE_END_OF_FILE_INFORMATION" },
+      "34": { "name": "FileNetworkOpenInformation", "struct": "FILE_NETWORK_OPEN_INFORMATION" },
+      "35": { "name": "FileAttributeTagInformation", "struct": "FILE_ATTRIBUTE_TAG_INFORMATION" },
+      "43": { "name": "FileIoPriorityHintInformation", "struct": "FILE_IO_PRIORITY_HINT_INFORMATION" },
+      "48": { "name": "FileNormalizedNameInformation", "struct": "FILE_NAME_INFORMATION" },
+      "64": { "name": "FileDispositionInformationEx", "struct": "FILE_DISPOSITION_INFORMATION_EX" },
+      "68": { "name": "FileStatInformation", "struct": "FILE_STAT_INFORMATION" },
+      "71": { "name": "FileCaseSensitiveInformation", "struct": "FILE_CASE_SENSITIVE_INFORMATION" }
+    },
+    "FS_INFORMATION_CLASS": {
+      "3": { "name": "FileFsSizeInformation", "struct": "FILE_FS_SIZE_INFORMATION" },
+      "4": { "name": "FileFsDeviceInformation", "struct": "FILE_FS_DEVICE_INFORMATION" },
+      "5": { "name": "FileFsAttributeInformation", "struct": "FILE_FS_ATTRIBUTE_INFORMATION" }
+    },
+    "PROCESSINFOCLASS": {
+      "0": { "name": "ProcessBasicInformation", "struct": "PROCESS_BASIC_INFORMATION" },
+      "4": { "name": "ProcessTimes", "struct": "KERNEL_USER_TIMES" },
+      "12": { "name": "ProcessDefaultHardErrorMode", "struct": "U32_VALUE" },
+      "18": { "name": "ProcessPriorityClass", "struct": "PROCESS_PRIORITY_CLASS" },
+      "20": { "name": "ProcessHandleCount", "struct": "U32_VOLATILE" },
+      "22": { "name": "ProcessPriorityBoost", "struct": "U32_VALUE" },
+      "24": { "name": "ProcessSessionInformation", "struct": "U32_VOLATILE" },
+      "26": { "name": "ProcessWow64Information", "struct": "U64_PTR_SHAPE" },
+      "27": { "name": "ProcessImageFileName", "struct": "UNICODE_STRING_INLINE_PATH" },
+      "39": { "name": "ProcessPagePriority", "struct": "U32_VALUE" },
+      "60": { "name": "ProcessCommandLineInformation", "struct": "UNICODE_STRING_INLINE_PATH" }
+    },
+    "THREADINFOCLASS": {
+      "0": { "name": "ThreadBasicInformation", "struct": "THREAD_BASIC_INFORMATION" },
+      "1": { "name": "ThreadTimes", "struct": "KERNEL_USER_TIMES" },
+      "16": { "name": "ThreadIsIoPending", "struct": "U32_VALUE" }
+    },
+    "TOKEN_INFORMATION_CLASS": {
+      "8": { "name": "TokenType", "struct": "TOKEN_TYPE_VALUE" },
+      "12": { "name": "TokenSessionId", "struct": "U32_VOLATILE" },
+      "18": { "name": "TokenElevationType", "struct": "TOKEN_ELEVATION_TYPE_VALUE" },
+      "20": { "name": "TokenElevation", "struct": "TOKEN_ELEVATION" }
+    },
+    "MEMORY_INFORMATION_CLASS": {
+      "0": { "name": "MemoryBasicInformation", "struct": "MEMORY_BASIC_INFORMATION" },
+      "2": { "name": "MemoryMappedFilenameInformation", "struct": "UNICODE_STRING_INLINE_PATH" }
+    },
+    "OBJECT_INFORMATION_CLASS": {
+      "1": { "name": "ObjectNameInformation", "struct": "UNICODE_STRING_INLINE_PATH" },
+      "4": { "name": "ObjectHandleFlagInformation", "struct": "OBJECT_HANDLE_FLAG_INFORMATION" }
+    },
+    "SYSTEM_INFORMATION_CLASS": {
+      "0": { "name": "SystemBasicInformation", "struct": "SYSTEM_BASIC_INFORMATION" }
+    },
+    "KEY_VALUE_INFORMATION_CLASS": {
+      "2": { "name": "KeyValuePartialInformation", "struct": "KEY_VALUE_PARTIAL_INFORMATION" }
+    },
+    "KEY_INFORMATION_CLASS": {}
+  }
+}
