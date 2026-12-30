@@ -168,7 +168,7 @@ def extract_causal_slice(
             if pv.fault:
                 warnings.append(f"Call #{call.call_index} ({call.api}) input param {pv.index} ({pv.name}) faulted during capture")
             if pv.kind == "object_attributes" and isinstance(pv.value, dict) and pv.value.get("path"):
-                canon = canonicalize_path(pv.value["path"], work_dir=work_dir, guest_cwd=guest_cwd)
+                canon = canonicalize_path(pv.value["path"], work_dir=call.work_dir or work_dir, guest_cwd=guest_cwd)
                 if canon and canon.startswith("$work\\"):
                     rel = canon[len("$work\\"):].replace("\\", "/")
                     if rel and rel not in fixture_paths:
@@ -413,7 +413,7 @@ def synthesize_repro_c(
                     attr_val = int(oa_val.get("attr", 0))
                     raw_path = oa_val.get("path")
                     if raw_path is not None:
-                        canon = canonicalize_path(raw_path, work_dir=work_dir, guest_cwd=guest_cwd)
+                        canon = canonicalize_path(raw_path, work_dir=call.work_dir or work_dir, guest_cwd=guest_cwd)
                         if canon and canon.startswith("$work\\"):
                             rel = canon[len("$work\\"):]
                             lines.append(f"        WCHAR s{step}_pbuf_{i}[512];")
@@ -568,7 +568,7 @@ def write_repro_bundle(
         for rel in slice_obj.fixture_relpaths:
             src = fixture_source_root / rel
             if src.is_file():
-                dst = in_dir / rel
+                dst = in_dir / rel.removeprefix("input/")
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 has_fixtures = True
@@ -659,6 +659,10 @@ def generate_repro_for_finding(
 
     try:
         slice_obj = extract_causal_slice(finding, trace, work_dir=work_dir, guest_cwd=guest_cwd)
+        if slice_obj.target_call_index >= 0:
+            target_work_dir = trace.calls[slice_obj.target_call_index].work_dir
+            if target_work_dir:
+                fixture_source_root = Path(target_work_dir)
         slice_path = repro_dir / "slice.json"
         slice_path.write_text(json.dumps(slice_obj.to_dict(), indent=2) + "\n", encoding="utf-8")
 

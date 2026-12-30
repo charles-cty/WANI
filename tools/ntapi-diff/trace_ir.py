@@ -119,6 +119,7 @@ class CallRecord:
     mutated_handle: str | None = None
     closed_handle: str | None = None
     source_shard: int = 1
+    work_dir: str | None = None
 
 
 @dataclass
@@ -405,8 +406,15 @@ def parse_tracemem_block(lines: list[str], expected_cap: int) -> bytes:
     return bytes(collected)
 
 
-def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTrace:
+def parse_dtrace_capture(
+    shard_texts: list[str],
+    registry: dict,
+    *,
+    shard_work_dirs: list[str] | None = None,
+) -> CanonicalTrace:
     """Parse one or more Pass-2 DTrace shard traces into a unified CanonicalTrace."""
+    if shard_work_dirs is not None and len(shard_work_dirs) != len(shard_texts):
+        raise ValueError("Need one working directory per DTrace shard")
     by_name = {a["name"]: a for a in registry["apis"]}
     all_calls: list[CallRecord] = []
     scope_events: list[dict[str, Any]] = []
@@ -435,6 +443,7 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
             if tag == "S" and len(parts) >= 4:
                 scope_events.append({
                     "kind": "scope",
+                    "source_shard": shard_idx,
                     "ts": int(parts[1]),
                     "tid": int(parts[2]),
                     "phase": parts[3],
@@ -543,6 +552,11 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
                     unpaired_entries += 1
                     incomplete = True
                 continue
+            if ret["api"] != ent["api"] or ret["depth"] != ent["depth"]:
+                unpaired_entries += 1
+                unpaired_returns += 1
+                incomplete = True
+                continue
             raw_args = ent["raw_args"]
             inputs: list[ParamValue] = []
             outputs: list[ParamValue] = []
@@ -625,6 +639,7 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
                 inputs=inputs,
                 outputs=outputs,
                 source_shard=shard_idx,
+                work_dir=shard_work_dirs[shard_idx - 1] if shard_work_dirs is not None else None,
             )
             _enrich_struct_decoding(rec, spec, registry)
             all_calls.append(rec)
@@ -636,10 +651,19 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
 
     all_calls.sort(key=lambda c: (c.ts_enter, c.seq_key))
     # Apply explicit scope phase tagging when scope markers were captured.
-    begin_ts = next((e["ts"] for e in scope_events if e.get("phase") == "begin"), None)
-    end_ts = next((e["ts"] for e in scope_events if e.get("phase") == "end"), None)
+    shard_scopes: dict[int, dict[str, int]] = {}
+    for event in scope_events:
+        shard_scopes.setdefault(event["source_shard"], {}).setdefault(event["phase"], event["ts"])
+    if scope_events and any(
+        "begin" not in shard_scopes.get(shard_idx, {}) or "end" not in shard_scopes.get(shard_idx, {})
+        for shard_idx in range(1, len(shard_texts) + 1)
+    ):
+        incomplete = True
     for i, c in enumerate(all_calls):
         c.call_index = i
+        boundaries = shard_scopes.get(c.source_shard, {})
+        begin_ts = boundaries.get("begin")
+        end_ts = boundaries.get("end")
         if begin_ts is not None:
             if c.ts_enter < begin_ts:
                 c.phase = "init"

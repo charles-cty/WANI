@@ -207,6 +207,7 @@ def capture_native_two_pass(
         max_apis_per_shard=max_per_shard,
     )
     shard_texts: list[str] = []
+    shard_work_dirs: list[str] = []
     total_drops = 0
     total_faults = 0
     shard_meta: list[dict[str, Any]] = []
@@ -257,6 +258,7 @@ def capture_native_two_pass(
         total_drops += diag.get("drops", 0)
         total_faults += diag.get("invalid_address_faults", 0)
         shard_texts.append(s_trace.read_text(encoding="ascii", errors="replace"))
+        shard_work_dirs.append(str(s_dir))
         shard_meta.append({
             "shard": shard_idx,
             "apis": [a["name"] for a in apis],
@@ -265,7 +267,7 @@ def capture_native_two_pass(
             "invalid_address_faults": diag.get("invalid_address_faults", 0),
         })
 
-    trace = trace_ir.parse_dtrace_capture(shard_texts, registry)
+    trace = trace_ir.parse_dtrace_capture(shard_texts, registry, shard_work_dirs=shard_work_dirs)
     if total_drops > 0:
         trace.incomplete = True
     trace.diagnostics.update(
@@ -349,6 +351,24 @@ def capture_wani_pe(
 
 def _slice_trace_to_repro_markers(trace: trace_ir.CanonicalTrace) -> trace_ir.CanonicalTrace:
     """Restrict a repro.exe trace strictly to calls between marker NtClose(-10157..-10158)."""
+    if trace.side == "native" and any("source_shard" in event for event in trace.scope_events):
+        inner = [
+            call for call in trace.calls if call.phase == "main" and not (
+                call.api == "NtClose" and call.inputs and
+                call.inputs[0].raw & 0xFFFFFFFF in {0xFFFFD853, 0xFFFFD852}
+            )
+        ]
+        for idx, call in enumerate(inner):
+            call.call_index = idx
+        return trace_ir.CanonicalTrace(
+            side=trace.side,
+            calls=inner,
+            handles=trace.handles,
+            scope_events=trace.scope_events,
+            main_tid=trace.main_tid,
+            incomplete=trace.incomplete,
+            diagnostics=trace.diagnostics,
+        )
     begin_idx = None
     end_idx = None
     for i, c in enumerate(trace.calls):
@@ -374,6 +394,21 @@ def _slice_trace_to_repro_markers(trace: trace_ir.CanonicalTrace) -> trace_ir.Ca
             diagnostics=trace.diagnostics,
         )
     return trace
+
+
+def _same_finding(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
+    if any(expected.get(key) != actual.get(key) for key in (
+        "api", "category", "info_class", "native_status", "wani_status",
+    )):
+        return False
+    expected_diffs = expected.get("diffs", [])
+    actual_diffs = actual.get("diffs", [])
+    return bool(expected_diffs) and all(
+        any(all(original.get(key) == candidate.get(key) for key in (
+            "location", "semantic", "native_value", "wani_value",
+        )) for candidate in actual_diffs)
+        for original in expected_diffs
+    )
 
 
 def _make_live_repro_oracle(
@@ -421,9 +456,6 @@ def _make_live_repro_oracle(
         matched = 0
         run_logs: list[str] = []
         target_api = finding["api"]
-        target_cat = finding["category"]
-        target_ic = finding.get("info_class")
-        expected_locs = {d["location"] for d in finding.get("diffs", [])}
         marker_prefix = f"REPRO_TARGET api={target_api} ".encode("ascii")
 
         for rep in range(1, verify_repeats + 1):
@@ -478,13 +510,9 @@ def _make_live_repro_oracle(
                     work_dir=str(vdir / "native" / "pass1-discovery"),
                     phases={"main"},
                 )
-                hit = False
-                for f in res["findings"]:
-                    if f["api"] == target_api and f["category"] == target_cat and f.get("info_class") == target_ic:
-                        found_locs = {d["location"] for d in f.get("diffs", [])}
-                        if not expected_locs or (expected_locs & found_locs):
-                            hit = True
-                            break
+                hit = not res["trace_incomplete"] and any(
+                    _same_finding(finding, candidate) for candidate in res["findings"]
+                )
                 if hit:
                     matched += 1
                 run_logs.append(f"repeat {rep}: outcome={res['outcome']} scoped_calls=({len(n_scoped.calls)},{len(w_scoped.calls)}) hit={hit}")

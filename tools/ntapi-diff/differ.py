@@ -128,6 +128,7 @@ def compare_param_lists(
     prefix: str,
     *,
     work_dir: str | None = None,
+    native_work_dir: str | None = None,
     guest_cwd: str = "C:\\",
     path_length_param_indices: set[int] | None = None,
 ) -> list[FieldDiff]:
@@ -181,7 +182,7 @@ def compare_param_lists(
                         diffs.append(FieldDiff(f"{loc}.{sname}.{fname}", fsem, bool(nv), bool(wv), "pointer nullness differs"))
                 elif fsem == "path_canonical":
                     if isinstance(nv, str) and isinstance(wv, str):
-                        cn = canonicalize_path(nv, work_dir=work_dir, guest_cwd=guest_cwd)
+                        cn = canonicalize_path(nv, work_dir=native_work_dir or work_dir, guest_cwd=guest_cwd)
                         cw = canonicalize_path(wv, work_dir=work_dir, guest_cwd=guest_cwd)
                         if cn != cw:
                             diffs.append(FieldDiff(f"{loc}.{sname}.{fname}", fsem, cn, cw, "canonical path differs"))
@@ -190,7 +191,7 @@ def compare_param_lists(
                         diffs.append(FieldDiff(f"{loc}.{sname}.{fname}", fsem, nv, wv, "field value differs"))
             continue
 
-        nn = _normalize_param_value(np, work_dir=work_dir, guest_cwd=guest_cwd)
+        nn = _normalize_param_value(np, work_dir=native_work_dir or work_dir, guest_cwd=guest_cwd)
         wn = _normalize_param_value(wp, work_dir=work_dir, guest_cwd=guest_cwd)
         if nn != wn:
             reason = "buffer bytes differ" if np.bytes_hex is not None else "normalized value differs"
@@ -219,7 +220,7 @@ def _make_finding_id(sig: str) -> str:
 
 def _input_summary(call: CallRecord, *, work_dir: str | None, guest_cwd: str) -> dict[str, Any]:
     return {
-        f"{p.index}:{p.name}": _normalize_param_value(p, work_dir=work_dir, guest_cwd=guest_cwd)
+        f"{p.index}:{p.name}": _normalize_param_value(p, work_dir=call.work_dir or work_dir, guest_cwd=guest_cwd)
         for p in call.inputs
     }
 
@@ -235,7 +236,7 @@ def _align_bucket(
     if len(native_calls) == len(wani_calls):
         pairs = []
         for nc, wc in zip(native_calls, wani_calls):
-            in_diffs = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, guest_cwd=guest_cwd)
+            in_diffs = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, native_work_dir=nc.work_dir, guest_cwd=guest_cwd)
             pairs.append((nc, wc, in_diffs))
         return pairs
 
@@ -252,7 +253,7 @@ def _align_bucket(
             for i, nc in enumerate(native_calls):
                 if i in used_n:
                     continue
-                d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, guest_cwd=guest_cwd)
+                d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, native_work_dir=nc.work_dir, guest_cwd=guest_cwd)
                 rank = (len(d), 0 if nc.status == wc.status else 1, i)
                 if best_key is None or rank < best_key:
                     best_key = rank
@@ -277,7 +278,7 @@ def _align_bucket(
         for j, wc in enumerate(wani_calls):
             if j in used_w:
                 continue
-            d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, guest_cwd=guest_cwd)
+            d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, native_work_dir=nc.work_dir, guest_cwd=guest_cwd)
             rank = (len(d), 0 if nc.status == wc.status else 1, j)
             if best_key is None or rank < best_key:
                 best_key = rank
@@ -534,6 +535,7 @@ def compare_traces(
                 wc.outputs,
                 "out",
                 work_dir=work_dir,
+                native_work_dir=nc.work_dir,
                 guest_cwd=guest_cwd,
                 path_length_param_indices=path_len_indices,
             )
@@ -583,10 +585,15 @@ def compare_traces(
     high_findings = [f for f in findings if f.severity == "high"]
     medium_findings = [f for f in findings if f.severity == "medium"]
     obs_diff = bool(observations and any(v.get("verdict") == "difference" for v in observations.values()))
+    invalid_observations = bool(observations and any(
+        v.get("verdict") in {"unstable", "instrumentation_difference"} for v in observations.values()
+    ))
 
-    if high_findings or obs_diff:
+    if invalid_observations:
+        outcome = "inconclusive"
+    elif high_findings or obs_diff:
         outcome = "difference"
-    elif incomplete:
+    elif incomplete or unstable_buckets:
         outcome = "inconclusive"
     elif medium_findings:
         outcome = "path_difference"

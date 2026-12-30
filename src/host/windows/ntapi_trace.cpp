@@ -174,7 +174,7 @@ void append_json_escaped(std::string& out, const char* text, std::size_t len)
         case '\r': out += "\\r"; break;
         case '\t': out += "\\t"; break;
         default:
-            if (c < 0x20 || c >= 0x7f) {
+            if (c < 0x20) {
                 char esc[8];
                 std::snprintf(esc, sizeof(esc), "\\u%04x", c);
                 out += esc;

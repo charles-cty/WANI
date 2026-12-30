@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOL = Path(__file__).resolve().parent
 ROOT = TOOL.parent.parent
@@ -46,6 +49,36 @@ def _make_process_basic_info(exit_status: int, peb: int, affinity: int, base_pri
     return struct.pack("<I4xQQi4xQQ", exit_status, peb, affinity, base_prio, pid, ppid)
 
 
+class TraceEncodingTests(unittest.TestCase):
+    def test_cpp_json_escaping_preserves_utf8_and_control_characters(self):
+        compiler = shutil.which("clang++") or shutil.which("g++")
+        if not compiler:
+            self.skipTest("A C++ compiler is required to check the trace JSON encoder")
+        source = (ROOT / "src/host/windows/ntapi_trace.cpp").read_text(encoding="utf-8")
+        start = source.index("void append_json_escaped(")
+        end = source.index("void append_utf16_as_json(", start)
+        program = (
+            "#include <cstdio>\n#include <iostream>\n#include <iterator>\n#include <string>\n"
+            + source[start:end]
+            + "int main() {\n"
+            "    std::string input(std::istreambuf_iterator<char>(std::cin), {});\n"
+            "    std::string output;\n"
+            "    append_json_escaped(output, input.data(), input.size());\n"
+            "    std::cout << output;\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cpp_path = root / "trace-json.cpp"
+            exe_path = root / "trace-json.exe"
+            cpp_path.write_text(program, encoding="utf-8")
+            subprocess.run([compiler, "-std=c++17", str(cpp_path), "-o", str(exe_path)], check=True, capture_output=True)
+            for payload in ('C:\\中文\\résumé-😀.txt', 'quote" slash\\\n\t\r\b\f\x00\x1f'):
+                with self.subTest(payload=payload):
+                    completed = subprocess.run([str(exe_path)], input=payload.encode("utf-8"), capture_output=True, check=True)
+                    self.assertEqual(json.loads(completed.stdout), payload)
+
+
 class RegistryTests(unittest.TestCase):
     def test_registry_is_complete_and_in_sync(self):
         reg = dtrace_gen.load_registry()
@@ -73,6 +106,30 @@ class RegistryTests(unittest.TestCase):
 
 
 class DTraceGeneratorTests(unittest.TestCase):
+    def test_nested_calls_keep_sequence_ids_by_depth(self):
+        reg = dtrace_gen.load_registry()
+        apis = [api for api in reg["apis"] if api["name"] in {"NtQueryInformationFile", "NtClose"}]
+        script = dtrace_gen.generate_shard_script(apis)
+        self.assertIn("self->call_seq[self->depth] = self->tseq;", script)
+        self.assertIn("self->call_seq[self->depth] = 0;", script)
+        self.assertNotIn("(uint64_t)self->tseq,", script)
+        raw = (
+            "E 10:1 100 10 1 NtQueryInformationFile 100 7200 7400 18 5\n"
+            "E 10:2 110 10 2 NtClose 100\n"
+            "R 10:2 120 10 2 NtClose c0000008 0\n"
+            "R 10:1 130 10 1 NtQueryInformationFile 00000000 0\n"
+            "PO 10:1 1 iosb 00000000 24\n"
+        )
+        trace = trace_ir.parse_dtrace_capture([raw], reg)
+        self.assertFalse(trace.incomplete)
+        self.assertEqual([(call.api, call.status) for call in trace.calls], [
+            ("NtQueryInformationFile", "00000000"), ("NtClose", "c0000008"),
+        ])
+        self.assertEqual(trace.calls[0].outputs[0].value, {"status": "00000000", "information": 24})
+        corrupt = trace_ir.parse_dtrace_capture([raw.replace("R 10:1", "R 10:2")], reg)
+        self.assertTrue(corrupt.incomplete)
+        self.assertEqual(corrupt.calls, [])
+
     def test_discovery_script_and_parser(self):
         script = dtrace_gen.generate_discovery_script()
         self.assertIn("syscall::Nt*:entry", script)
@@ -147,6 +204,69 @@ RET NtQueryInformationFile 00000000 2
 class TraceIRAndDifferTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
+
+    def test_unstable_statuses_do_not_pass(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        changed = deepcopy(native)
+        changed.calls[-1].status = "c0000008"
+        result = differ.compare_traces([native, changed], [wani, wani], self.reg, work_dir="C:\\work")
+        self.assertEqual(result["outcome"], "inconclusive")
+        self.assertIn("unstable", [finding["category"] for finding in result["findings"]])
+
+    def test_invalid_observations_do_not_pass_or_report_instrumentation_as_a_bug(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        for eof in (12, 99):
+            _, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=eof)
+            wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+            for verdict in ("unstable", "instrumentation_difference"):
+                with self.subTest(eof=eof, verdict=verdict):
+                    result = differ.compare_traces(
+                        [native], [wani], self.reg, work_dir="C:\\work",
+                        observations={"stdout": {"verdict": verdict}},
+                    )
+                    self.assertEqual(result["outcome"], "inconclusive")
+
+    def test_paths_use_capture_working_directory(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=99)
+        capture_dir = "C:\\out\\native-1\\pass2-shard-2"
+        old_path = "\\??\\C:\\work\\input\\payload.txt".encode("utf-16-le")
+        new_path = ("\\??\\" + capture_dir + "\\input\\payload.txt").encode("utf-16-le")
+        native_txt = native_txt.replace(
+            _format_tracemem(old_path), _format_tracemem(new_path),
+        ).replace(f"oa_path {len(old_path)} {len(old_path)}", f"oa_path {len(new_path)} {len(new_path)}")
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg, shard_work_dirs=[capture_dir])
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        result = differ.compare_traces(
+            [native], [wani], self.reg, work_dir="C:\\out\\native-1\\pass1-discovery",
+        )
+        self.assertEqual([finding["category"] for finding in result["findings"]], ["output_field_mismatch"])
+        finding = result["findings"][0]
+        sliced = repro_mod.extract_causal_slice(finding, native)
+        self.assertEqual(sliced.fixture_relpaths, ["input/payload.txt"])
+        source, issues = repro_mod.synthesize_repro_c(sliced.calls, finding, self.reg)
+        self.assertEqual(issues, [])
+        self.assertIn('L"input\\\\payload.txt", 1)', source)
+
+    def test_each_shard_uses_its_own_scope_window(self):
+        shards = [
+            "S 100 10 begin\nE 10:1 110 10 1 NtClose 1234\n"
+            "R 10:1 120 10 1 NtClose c0000008 0\nS 150 10 end\n",
+            "E 20:1 900 20 1 NtClose 1234\nR 20:1 910 20 1 NtClose c0000008 0\n"
+            "S 1000 20 begin\nE 20:2 1010 20 1 NtClose 1234\n"
+            "R 20:2 1020 20 1 NtClose c0000008 0\nS 1050 20 end\n"
+            "E 20:3 1100 20 1 NtClose 1234\nR 20:3 1110 20 1 NtClose c0000008 0\n",
+        ]
+        trace = trace_ir.parse_dtrace_capture(shards, self.reg)
+        self.assertFalse(trace.incomplete)
+        self.assertEqual([call.phase for call in trace.calls], ["main", "init", "main", "exit"])
+        scoped = diff_pe._slice_trace_to_repro_markers(trace)
+        self.assertEqual([call.source_shard for call in scoped.calls], [1, 2])
+        self.assertEqual([call.call_index for call in scoped.calls], [0, 1])
+        incomplete = trace_ir.parse_dtrace_capture([shards[0], shards[1].replace("S 1050 20 end\n", "")], self.reg)
+        self.assertTrue(incomplete.incomplete)
 
     def _build_native_and_wani_file_scenario(self, *, wani_eof: int = 12, wani_status: str = "00000000", wani_share: int = 1):
         """Construct realistic Pass-2 DTrace and WANI JSONL traces for:
@@ -361,6 +481,92 @@ class TraceIRAndDifferTests(unittest.TestCase):
 class ReproducerAndReportTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
+
+    def test_reproducer_fixtures_preserve_runtime_paths(self):
+        native, _, result = self._make_diverging_trace()
+        finding = result["findings"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            capture_dir = root / "pass2-shard-1"
+            fixture = capture_dir / "input" / "payload.txt"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_bytes(b"fixture contents")
+            for call in native.calls:
+                call.work_dir = str(capture_dir)
+                for param in call.inputs:
+                    if param.kind == "object_attributes":
+                        param.value["path"] = str(fixture)
+            generated = repro_mod.generate_repro_for_finding(
+                finding, native, self.reg, root / "reproducers",
+                fixture_source_root=root / "wrong-directory",
+            )
+            self.assertEqual(generated.status, "verification_skipped_offline")
+            bundle = Path(generated.repro_dir)
+            self.assertIn('input = "input"', Path(generated.repro_toml).read_text())
+            workdir = root / "verify"
+            diff_pe._prepare_workdir(workdir, bundle / "input")
+            self.assertEqual((workdir / "input" / "payload.txt").read_bytes(), b"fixture contents")
+            self.assertFalse((workdir / "input" / "input").exists())
+
+    def test_live_oracle_requires_original_status_and_field_values(self):
+        native, wani, result = self._make_diverging_trace()
+        finding = result["findings"][0]
+
+        def native_capture(**kwargs):
+            stdout = kwargs["run_dir"] / "pass1-discovery" / "stdout.bin"
+            stdout.parent.mkdir(parents=True, exist_ok=True)
+            stdout.write_bytes(b"REPRO_TARGET api=NtQueryInformationFile status=0x00000000\n")
+            return native, {"exit_code": 0}, {}
+
+        def wani_capture(**kwargs):
+            stdout = kwargs["run_dir"] / "stdout.bin"
+            stdout.parent.mkdir(parents=True, exist_ok=True)
+            stdout.write_bytes(b"REPRO_TARGET api=NtQueryInformationFile status=0x00000000\n")
+            return wani, {"exit_code": 0}
+
+        changed_value = deepcopy(finding)
+        changed_value["diffs"][0]["wani_value"] = 100
+        changed_status = deepcopy(finding)
+        changed_status["native_status"] = "c000000d"
+        incomplete = deepcopy(result)
+        incomplete["trace_incomplete"] = True
+        cases = [
+            (result, True),
+            ({**result, "findings": [changed_value]}, False),
+            ({**result, "findings": [changed_status]}, False),
+            (incomplete, False),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "repro.exe").touch()
+            compiled = subprocess.CompletedProcess([], 0, "", "")
+            with (
+                patch.object(diff_pe.subprocess, "run", return_value=compiled),
+                patch.object(diff_pe, "capture_native_two_pass", side_effect=native_capture),
+                patch.object(diff_pe, "capture_wani_pe", side_effect=wani_capture),
+            ):
+                oracle = diff_pe._make_live_repro_oracle(
+                    wani_exe=root / "wani.exe", registry=self.reg,
+                    available_probes={finding["api"]}, unknown_args_by_api={}, timeout=1,
+                )
+                for comparison, expected in cases:
+                    with self.subTest(findings=comparison["findings"], incomplete=comparison["trace_incomplete"]):
+                        with patch.object(diff_pe.differ, "compare_traces", return_value=comparison):
+                            verified = oracle(root, finding)
+                        self.assertEqual(verified.reproduced, expected)
+                        self.assertEqual(verified.matched_repeats, 2 if expected else 0)
+
+    def test_same_finding_requires_all_original_differences(self):
+        _, _, result = self._make_diverging_trace()
+        finding = result["findings"][0]
+        expected = deepcopy(finding)
+        expected["diffs"].append({
+            "location": "out[1](iosb).Status", "semantic": "exact",
+            "native_value": "00000000", "wani_value": "c0000008",
+        })
+        self.assertFalse(diff_pe._same_finding(expected, finding))
+        self.assertTrue(diff_pe._same_finding(finding, expected))
+
 
     def _make_diverging_trace(self):
         helper = TraceIRAndDifferTests()
