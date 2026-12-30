@@ -129,10 +129,12 @@ def compare_param_lists(
     *,
     work_dir: str | None = None,
     guest_cwd: str = "C:\\",
+    path_length_param_indices: set[int] | None = None,
 ) -> list[FieldDiff]:
     diffs: list[FieldDiff] = []
     n_by_idx = {p.index: p for p in native_params}
     w_by_idx = {p.index: p for p in wani_params}
+    pl_indices = path_length_param_indices or set()
     for idx in sorted(n_by_idx.keys() | w_by_idx.keys()):
         np = n_by_idx.get(idx)
         wp = w_by_idx.get(idx)
@@ -143,6 +145,23 @@ def compare_param_lists(
         if np.skipped and wp.skipped:
             continue
         loc = f"{prefix}[{idx}]({np.name})"
+
+        # Path-returning InfoClasses (e.g. ProcessImageFileName) produce host-length-dependent
+        # ReturnLength / IO_STATUS_BLOCK.Information; compare structural validity (nonzero), not exact host bytes.
+        if prefix == "out" and idx in pl_indices:
+            if np.kind == "io_status_block" and isinstance(np.value, dict) and isinstance(wp.value, dict):
+                if np.value.get("status") != wp.value.get("status"):
+                    diffs.append(FieldDiff(f"{loc}.Status", "exact", np.value.get("status"), wp.value.get("status"), "IOSB status differs"))
+                n_nz = bool(np.value.get("information", 0))
+                w_nz = bool(wp.value.get("information", 0))
+                if n_nz != w_nz:
+                    diffs.append(FieldDiff(f"{loc}.Information", "path_length", n_nz, w_nz, "path byte-length non-zero mismatch"))
+                continue
+            n_val = np.value if isinstance(np.value, int) else 0
+            w_val = wp.value if isinstance(wp.value, int) else 0
+            if (n_val > 0) != (w_val > 0):
+                diffs.append(FieldDiff(loc, "path_length", n_val, w_val, "path required-length non-zero mismatch"))
+            continue
 
         # Struct-level field-by-field comparison (Tier-2)
         if np.decoded_struct and wp.decoded_struct and np.decoded_struct["struct"] == wp.decoded_struct["struct"]:
@@ -296,16 +315,25 @@ def compare_traces(
     native_primary = native_runs[0]
     wani_primary = wani_runs[0]
 
-    # When WANI emitted explicit scope events and caller didn't override phases, focus on main
-    # if native also has calls; otherwise compare all captured calls.
-    effective_phases = phases
-    if effective_phases is None and any(e.get("phase") == "begin" for e in wani_primary.scope_events):
-        effective_phases = {"main"}
+    # Enforce scope symmetry: only filter to `main` when BOTH sides captured explicit
+    # scope boundaries; otherwise compare full-process vs full-process symmetrically.
+    native_has_scope = any(e.get("phase") == "begin" for e in native_primary.scope_events)
+    wani_has_scope = any(e.get("phase") == "begin" for e in wani_primary.scope_events)
+    if phases is not None:
+        native_phases = phases if native_has_scope else None
+        wani_phases = phases if wani_has_scope else None
+        scope_mode = "explicit"
+    elif native_has_scope and wani_has_scope:
+        native_phases = {"main"}
+        wani_phases = {"main"}
+        scope_mode = "symmetric_main"
+    else:
+        native_phases = None
+        wani_phases = None
+        scope_mode = "symmetric_full_process"
 
-    n_calls = [c for c in _filter_calls(native_primary, phases=None, outer_only=True) if c.api not in ignored]
-    w_calls = [c for c in _filter_calls(wani_primary, phases=effective_phases, outer_only=True) if c.api not in ignored]
-    if not w_calls and effective_phases is not None:
-        w_calls = [c for c in _filter_calls(wani_primary, phases=None, outer_only=True) if c.api not in ignored]
+    n_calls = [c for c in _filter_calls(native_primary, phases=native_phases, outer_only=True) if c.api not in ignored]
+    w_calls = [c for c in _filter_calls(wani_primary, phases=wani_phases, outer_only=True) if c.api not in ignored]
 
     # Compute stability per (api, info_class) across repeat runs.
     def run_status_bag(trace: CanonicalTrace, use_phases: set[str] | None) -> dict[tuple[str, int | None], list[str]]:
@@ -315,8 +343,8 @@ def compare_traces(
                 bag[_bucket_key(c)].append(c.status)
         return dict(bag)
 
-    n_bags = [run_status_bag(t, None) for t in native_runs]
-    w_bags = [run_status_bag(t, effective_phases) for t in wani_runs]
+    n_bags = [run_status_bag(t, native_phases) for t in native_runs]
+    w_bags = [run_status_bag(t, wani_phases) for t in wani_runs]
     unstable_buckets: set[tuple[str, int | None]] = set()
     all_keys = set().union(*(b.keys() for b in n_bags), *(b.keys() for b in w_bags))
     for k in all_keys:
@@ -491,7 +519,24 @@ def compare_traces(
                 ))
                 continue
 
-            out_diffs = compare_param_lists(nc.outputs, wc.outputs, "out", work_dir=work_dir, guest_cwd=guest_cwd)
+            # Determine if this InfoClass returns host-path-dependent byte lengths
+            path_len_indices: set[int] = set()
+            ic_table_name = spec.get("info_class_table")
+            if info_class is not None and ic_table_name:
+                ic_meta = registry.get("info_classes", {}).get(ic_table_name, {}).get(str(info_class), {})
+                if ic_meta.get("path_length_dependent"):
+                    for pspec in spec["params"]:
+                        if pspec.get("actual_len_arg", -1) >= 0:
+                            path_len_indices.add(pspec["actual_len_arg"])
+
+            out_diffs = compare_param_lists(
+                nc.outputs,
+                wc.outputs,
+                "out",
+                work_dir=work_dir,
+                guest_cwd=guest_cwd,
+                path_length_param_indices=path_len_indices,
+            )
             if out_diffs:
                 bucket_had_diff = True
                 diverged_apis.add(api_name)
@@ -570,6 +615,7 @@ def compare_traces(
 
     return {
         "outcome": outcome,
+        "scope_mode": scope_mode,
         "trace_incomplete": incomplete,
         "coverage": coverage,
         "observations": observations or {},

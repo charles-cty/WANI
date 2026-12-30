@@ -796,7 +796,8 @@
       },
       "9": {
         "name": "FileNameInformation",
-        "struct": "FILE_NAME_INFORMATION"
+        "struct": "FILE_NAME_INFORMATION",
+        "path_length_dependent": true
       },
       "13": {
         "name": "FileDispositionInformation",
@@ -836,7 +837,8 @@
       },
       "48": {
         "name": "FileNormalizedNameInformation",
-        "struct": "FILE_NAME_INFORMATION"
+        "struct": "FILE_NAME_INFORMATION",
+        "path_length_dependent": true
       },
       "64": {
         "name": "FileDispositionInformationEx",
@@ -900,7 +902,8 @@
       },
       "27": {
         "name": "ProcessImageFileName",
-        "struct": "UNICODE_STRING_INLINE_PATH"
+        "struct": "UNICODE_STRING_INLINE_PATH",
+        "path_length_dependent": true
       },
       "39": {
         "name": "ProcessPagePriority",
@@ -908,7 +911,8 @@
       },
       "60": {
         "name": "ProcessCommandLineInformation",
-        "struct": "UNICODE_STRING_INLINE_PATH"
+        "struct": "UNICODE_STRING_INLINE_PATH",
+        "path_length_dependent": true
       }
     },
     "THREADINFOCLASS": {
@@ -950,13 +954,15 @@
       },
       "2": {
         "name": "MemoryMappedFilenameInformation",
-        "struct": "UNICODE_STRING_INLINE_PATH"
+        "struct": "UNICODE_STRING_INLINE_PATH",
+        "path_length_dependent": true
       }
     },
     "OBJECT_INFORMATION_CLASS": {
       "1": {
         "name": "ObjectNameInformation",
-        "struct": "UNICODE_STRING_INLINE_PATH"
+        "struct": "UNICODE_STRING_INLINE_PATH",
+        "path_length_dependent": true
       },
       "4": {
         "name": "ObjectHandleFlagInformation",

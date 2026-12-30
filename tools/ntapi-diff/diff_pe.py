@@ -168,6 +168,7 @@ def capture_native_two_pass(
     timeout: int = 30,
     max_per_shard: int = 24,
     initial_buffer_mib: int = 16,
+    repro_marker_scope: bool = False,
 ) -> tuple[trace_ir.CanonicalTrace, dict[str, Any], dict[str, Any]]:
     """Run Pass 1 discovery + Pass 2 sharded deep I/O DTrace capture with drop retry."""
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -219,6 +220,7 @@ def capture_native_two_pass(
                 apis,
                 max_capture=registry["max_capture_bytes"],
                 unknown_args_by_api=unknown_args_by_api,
+                repro_marker_scope=repro_marker_scope,
             ),
             encoding="ascii",
             newline="\n",
@@ -345,6 +347,35 @@ def capture_wani_pe(
     return trace, obs
 
 
+def _slice_trace_to_repro_markers(trace: trace_ir.CanonicalTrace) -> trace_ir.CanonicalTrace:
+    """Restrict a repro.exe trace strictly to calls between marker NtClose(-10157..-10158)."""
+    begin_idx = None
+    end_idx = None
+    for i, c in enumerate(trace.calls):
+        if c.api == "NtClose" and c.inputs:
+            raw = c.inputs[0].raw & 0xFFFFFFFF
+            if raw == 0xFFFFD853 and begin_idx is None:
+                begin_idx = i
+            elif raw == 0xFFFFD852 and begin_idx is not None:
+                end_idx = i
+                break
+    if begin_idx is not None and end_idx is not None and end_idx > begin_idx:
+        inner = trace.calls[begin_idx + 1:end_idx]
+        for idx, c in enumerate(inner):
+            c.call_index = idx
+            c.phase = "main"
+        return trace_ir.CanonicalTrace(
+            side=trace.side,
+            calls=inner,
+            handles=trace.handles,
+            scope_events=[{"kind": "scope", "phase": "begin", "tid": trace.main_tid or 0}],
+            main_tid=trace.main_tid,
+            incomplete=trace.incomplete,
+            diagnostics=trace.diagnostics,
+        )
+    return trace
+
+
 def _make_live_repro_oracle(
     *,
     wani_exe: Path,
@@ -354,7 +385,7 @@ def _make_live_repro_oracle(
     timeout: int,
     verify_repeats: int = 2,
 ):
-    """Build a live Windows compile + dual-run verification oracle for Option 5A."""
+    """Build a live Windows compile + marker-isolated dual-run verification oracle for Option 5A."""
     def oracle(repro_dir: Path, finding: dict[str, Any]) -> repro_mod.OracleResult:
         c_path = repro_dir / "repro.c"
         exe_path = repro_dir / "repro.exe"
@@ -392,11 +423,13 @@ def _make_live_repro_oracle(
         target_api = finding["api"]
         target_cat = finding["category"]
         target_ic = finding.get("info_class")
+        expected_locs = {d["location"] for d in finding.get("diffs", [])}
+        marker_prefix = f"REPRO_TARGET api={target_api} ".encode("ascii")
 
         for rep in range(1, verify_repeats + 1):
             try:
                 vdir = repro_dir / f"_verify_{rep}"
-                n_trace, _, _ = capture_native_two_pass(
+                n_trace, n_obs, _ = capture_native_two_pass(
                     executable=exe_path,
                     arguments=[],
                     run_dir=vdir / "native",
@@ -409,8 +442,9 @@ def _make_live_repro_oracle(
                     timeout=min(timeout, 20),
                     max_per_shard=24,
                     initial_buffer_mib=8,
+                    repro_marker_scope=True,
                 )
-                w_trace, _ = capture_wani_pe(
+                w_trace, w_obs = capture_wani_pe(
                     wani_exe=wani_exe,
                     executable=exe_path,
                     arguments=[],
@@ -423,21 +457,37 @@ def _make_live_repro_oracle(
                     with_trace=True,
                 )
                 assert w_trace is not None
+
+                # Confirm repro.exe actually executed its TARGET call cleanly on both sides.
+                n_stdout = (vdir / "native" / "pass1-discovery" / "stdout.bin").read_bytes()
+                w_stdout = (vdir / "wani" / "stdout.bin").read_bytes()
+                if n_obs["exit_code"] != 0 or w_obs["exit_code"] != 0 or marker_prefix not in n_stdout or marker_prefix not in w_stdout:
+                    run_logs.append(
+                        f"repeat {rep}: repro.exe did not execute TARGET cleanly "
+                        f"(native_exit={n_obs['exit_code']}, wani_exit={w_obs['exit_code']})"
+                    )
+                    continue
+
+                # Isolate strictly to calls inside repro.c's marker window (zero loader/CRT noise).
+                n_scoped = _slice_trace_to_repro_markers(n_trace)
+                w_scoped = _slice_trace_to_repro_markers(w_trace)
                 res = differ.compare_traces(
-                    [n_trace],
-                    [w_trace],
+                    [n_scoped],
+                    [w_scoped],
                     registry,
                     work_dir=str(vdir / "native" / "pass1-discovery"),
+                    phases={"main"},
                 )
-                hit = any(
-                    f["api"] == target_api
-                    and f["category"] == target_cat
-                    and f.get("info_class") == target_ic
-                    for f in res["findings"]
-                )
+                hit = False
+                for f in res["findings"]:
+                    if f["api"] == target_api and f["category"] == target_cat and f.get("info_class") == target_ic:
+                        found_locs = {d["location"] for d in f.get("diffs", [])}
+                        if not expected_locs or (expected_locs & found_locs):
+                            hit = True
+                            break
                 if hit:
                     matched += 1
-                run_logs.append(f"repeat {rep}: outcome={res['outcome']} hit={hit}")
+                run_logs.append(f"repeat {rep}: outcome={res['outcome']} scoped_calls=({len(n_scoped.calls)},{len(w_scoped.calls)}) hit={hit}")
             except Exception as exc:  # noqa: BLE001
                 run_logs.append(f"repeat {rep}: error={exc}")
 

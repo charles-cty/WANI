@@ -18,6 +18,7 @@ if str(TOOL) not in sys.path:
     sys.path.insert(0, str(TOOL))
 
 import differ
+import diff_pe
 import dtrace_gen
 import registry as registry_mod
 import report as report_mod
@@ -100,7 +101,34 @@ RET NtQueryInformationFile 00000000 2
         self.assertIn("NtQueryInformationFile", flattened)
         script = dtrace_gen.generate_shard_script(shards[0])
         self.assertIn("alloca(1)", script)
+        self.assertIn("0x0000800000000000ULL", script)
+        self.assertIn("self->kmode", script)
         self.assertNotIn("g_seq", script)  # Uses race-free thread-local tid:tseq
+        self.assertNotIn("bufpolicy=ring", script)
+
+    def test_kernel_origin_calls_and_inflight_exits_filtered_in_ir(self):
+        reg = dtrace_gen.load_registry()
+        raw = (
+            "READY\n"
+            # Kernel-origin ZwClose with OBJ_KERNEL_HANDLE -> must be filtered
+            "E 10:1 100 10 1 NtClose ffffffff80003334\n"
+            "R 10:1 110 10 1 NtClose 00000000 0\n"
+            # Kernel-origin ZwAllocateVirtualMemory with kernel pointer -> must be filtered
+            "E 10:2 200 10 1 NtAllocateVirtualMemory ffffffffffffffff ffffe10e53dc7860 0 ffffe10e53dc7858 1000 4\n"
+            "R 10:2 210 10 1 NtAllocateVirtualMemory 00000000 0\n"
+            # Valid user-mode NtClose with invalid user handle -> must be kept
+            "E 10:3 300 10 1 NtClose ffffffffffffcfcf\n"
+            "R 10:3 310 10 1 NtClose c0000008 0\n"
+            # In-flight worker factory wait at process exit -> must not poison incomplete
+            "E 11:1 400 11 1 NtWaitForWorkViaWorkerFactory 44 7000 1 7100 0\n"
+        )
+        tr = trace_ir.parse_dtrace_capture([raw], reg)
+        self.assertFalse(tr.incomplete)
+        self.assertEqual(tr.diagnostics["filtered_kernel_calls"], 2)
+        self.assertEqual(tr.diagnostics["in_flight_at_exit"], 1)
+        self.assertEqual(len(tr.calls), 1)
+        self.assertEqual(tr.calls[0].api, "NtClose")
+        self.assertEqual(tr.calls[0].status, "c0000008")
 
     def test_stderr_classification_distinguishes_invalid_address_from_drops(self):
         benign = dtrace_gen.classify_dtrace_stderr(
@@ -280,6 +308,55 @@ class TraceIRAndDifferTests(unittest.TestCase):
         self.assertEqual(n_dec["fields"]["ExitStatus"]["value"], 0x103)
         self.assertEqual(w_dec["fields"]["ExitStatus"]["value"], 0x103)
 
+    def test_path_length_dependent_infoclass_allows_different_nonzero_return_lengths(self):
+        native_txt = (
+            "READY\n"
+            "E 10:1 100 10 1 NtQueryInformationProcess ffffffffffffffff 1b 0 0 7000\n"
+            "R 10:1 110 10 1 NtQueryInformationProcess c0000004 0\n"
+            "PO 10:1 4 u32 a0\n"  # 160 bytes
+        )
+        wani_ok = json.dumps({
+            "kind": "call", "seq": 1, "pid": 1, "tid": 1, "depth": 0, "phase": "main",
+            "ts_enter": 100, "ts_leave": 110, "api": "NtQueryInformationProcess", "id": 104,
+            "status": "c0000004", "ret": "0xc0000004", "async_pending": False,
+            "in": [{"i": 0, "raw": "0xffffffffffffffff"}, {"i": 1, "raw": "0x1b"}, {"i": 3, "raw": "0x0"}],
+            "out": [{"i": 2, "raw": "0x0"}, {"i": 4, "raw": "0x5000", "val": "0x4e"}],  # 78 bytes
+        }) + "\n"
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_ok, self.reg)
+        res = differ.compare_traces([nt], [wt], self.reg)
+        self.assertEqual(res["scope_mode"], "symmetric_full_process")
+        self.assertEqual(res["outcome"], "match")
+
+        # Zero returned length on WANI when native returned 160 MUST still be flagged!
+        wani_zero = wani_ok.replace('"0x4e"', '"0x0"')
+        wt_zero = trace_ir.parse_wani_trace(wani_zero, self.reg)
+        res_zero = differ.compare_traces([nt], [wt_zero], self.reg)
+        self.assertEqual(res_zero["outcome"], "difference")
+        self.assertEqual(res_zero["findings"][0]["category"], "output_field_mismatch")
+
+    def test_symmetric_scoping_keeps_both_sides_full_process_when_native_unscoped(self):
+        native_txt = (
+            "READY\n"
+            "E 10:1 100 10 1 NtClose 10\n"
+            "R 10:1 110 10 1 NtClose 00000000 0\n"
+        )
+        wani_txt = "\n".join([
+            json.dumps({
+                "kind": "call", "seq": 1, "pid": 1, "tid": 1, "depth": 0, "phase": "init",
+                "ts_enter": 50, "ts_leave": 60, "api": "NtClose", "id": 20,
+                "status": "00000000", "ret": "0x0", "async_pending": False,
+                "in": [{"i": 0, "raw": "0x20"}], "out": [],
+            }),
+            json.dumps({"kind": "scope", "phase": "begin", "pid": 1, "tid": 1, "ts": 100, "image": "C:\\a.exe"}),
+            json.dumps({"kind": "scope", "phase": "end", "pid": 1, "tid": 1, "ts": 200, "exit_code": 0}),
+        ]) + "\n"
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        res = differ.compare_traces([nt], [wt], self.reg)
+        self.assertEqual(res["scope_mode"], "symmetric_full_process")
+        self.assertEqual(res["outcome"], "match")
+
 
 class ReproducerAndReportTests(unittest.TestCase):
     def setUp(self):
@@ -445,6 +522,57 @@ class ReproducerAndReportTests(unittest.TestCase):
             err_rep = json.loads((out_err / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(err_rep["outcome"], "error")
             self.assertIsNotNone(err_rep["error"])
+
+    def test_unobserved_external_handle_honestly_reports_missing_precondition(self):
+        # Call uses handle 0x860 whose creator was never observed in the trace
+        raw = (
+            "READY\n"
+            "E 10:1 100 10 1 NtQueryVolumeInformationFile 860 7000 7100 8 4\n"
+            "R 10:1 110 10 1 NtQueryVolumeInformationFile 00000000 0\n"
+            "PO 10:1 1 iosb 00000000 8\n"
+        )
+        nt = trace_ir.parse_dtrace_capture([raw], self.reg)
+        finding = {
+            "finding_id": "F-ext-handle",
+            "api": "NtQueryVolumeInformationFile",
+            "category": "output_field_mismatch",
+            "summary": "DeviceType differs",
+            "native_call_index": 0,
+            "wani_call_index": 0,
+        }
+        oracle_called = False
+
+        def should_not_run(_d, _f):
+            nonlocal oracle_called
+            oracle_called = True
+            return repro_mod.OracleResult(True, True, 2, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = repro_mod.generate_repro_for_finding(
+                finding, nt, self.reg, Path(tmp), oracle=should_not_run
+            )
+            self.assertEqual(res.status, "missing_precondition")
+            self.assertFalse(oracle_called)
+            self.assertIsNone(res.repro_c)
+            self.assertTrue(any("H#ext_860" in r for r in res.failure_reasons))
+
+    def test_repro_marker_slicer_isolates_repro_window_from_loader_noise(self):
+        raw = (
+            "READY\n"
+            "E 10:1 100 10 1 NtClose 40\n"
+            "R 10:1 110 10 1 NtClose 00000000 0\n"
+            "E 10:2 200 10 1 NtClose ffffffffffffd853\n"
+            "R 10:2 210 10 1 NtClose c0000008 0\n"
+            "E 10:3 300 10 1 NtQuerySystemTime 7000\n"
+            "R 10:3 310 10 1 NtQuerySystemTime 00000000 0\n"
+            "E 10:4 400 10 1 NtClose ffffffffffffd852\n"
+            "R 10:4 410 10 1 NtClose c0000008 0\n"
+            "E 10:5 500 10 1 NtClose 44\n"
+            "R 10:5 510 10 1 NtClose 00000000 0\n"
+        )
+        tr = trace_ir.parse_dtrace_capture([raw], self.reg)
+        sliced = diff_pe._slice_trace_to_repro_markers(tr)
+        self.assertEqual([c.api for c in sliced.calls], ["NtQuerySystemTime"])
 
 
 if __name__ == "__main__":

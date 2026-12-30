@@ -1115,7 +1115,7 @@
       "5": { "name": "FileStandardInformation", "struct": "FILE_STANDARD_INFORMATION" },
       "7": { "name": "FileEaInformation", "struct": "FILE_EA_INFORMATION" },
       "8": { "name": "FileAccessInformation", "struct": "FILE_ACCESS_INFORMATION" },
-      "9": { "name": "FileNameInformation", "struct": "FILE_NAME_INFORMATION" },
+      "9": { "name": "FileNameInformation", "struct": "FILE_NAME_INFORMATION", "path_length_dependent": true },
       "13": { "name": "FileDispositionInformation", "struct": "FILE_DISPOSITION_INFORMATION" },
       "14": { "name": "FilePositionInformation", "struct": "FILE_POSITION_INFORMATION" },
       "16": { "name": "FileModeInformation", "struct": "FILE_MODE_INFORMATION" },
@@ -1125,7 +1125,7 @@
       "34": { "name": "FileNetworkOpenInformation", "struct": "FILE_NETWORK_OPEN_INFORMATION" },
       "35": { "name": "FileAttributeTagInformation", "struct": "FILE_ATTRIBUTE_TAG_INFORMATION" },
       "43": { "name": "FileIoPriorityHintInformation", "struct": "FILE_IO_PRIORITY_HINT_INFORMATION" },
-      "48": { "name": "FileNormalizedNameInformation", "struct": "FILE_NAME_INFORMATION" },
+      "48": { "name": "FileNormalizedNameInformation", "struct": "FILE_NAME_INFORMATION", "path_length_dependent": true },
       "64": { "name": "FileDispositionInformationEx", "struct": "FILE_DISPOSITION_INFORMATION_EX" },
       "68": { "name": "FileStatInformation", "struct": "FILE_STAT_INFORMATION" },
       "71": { "name": "FileCaseSensitiveInformation", "struct": "FILE_CASE_SENSITIVE_INFORMATION" }
@@ -1144,9 +1144,9 @@
       "22": { "name": "ProcessPriorityBoost", "struct": "U32_VALUE" },
       "24": { "name": "ProcessSessionInformation", "struct": "U32_VOLATILE" },
       "26": { "name": "ProcessWow64Information", "struct": "U64_PTR_SHAPE" },
-      "27": { "name": "ProcessImageFileName", "struct": "UNICODE_STRING_INLINE_PATH" },
+      "27": { "name": "ProcessImageFileName", "struct": "UNICODE_STRING_INLINE_PATH", "path_length_dependent": true },
       "39": { "name": "ProcessPagePriority", "struct": "U32_VALUE" },
-      "60": { "name": "ProcessCommandLineInformation", "struct": "UNICODE_STRING_INLINE_PATH" }
+      "60": { "name": "ProcessCommandLineInformation", "struct": "UNICODE_STRING_INLINE_PATH", "path_length_dependent": true }
     },
     "THREADINFOCLASS": {
       "0": { "name": "ThreadBasicInformation", "struct": "THREAD_BASIC_INFORMATION" },
@@ -1161,10 +1161,10 @@
     },
     "MEMORY_INFORMATION_CLASS": {
       "0": { "name": "MemoryBasicInformation", "struct": "MEMORY_BASIC_INFORMATION" },
-      "2": { "name": "MemoryMappedFilenameInformation", "struct": "UNICODE_STRING_INLINE_PATH" }
+      "2": { "name": "MemoryMappedFilenameInformation", "struct": "UNICODE_STRING_INLINE_PATH", "path_length_dependent": true }
     },
     "OBJECT_INFORMATION_CLASS": {
-      "1": { "name": "ObjectNameInformation", "struct": "UNICODE_STRING_INLINE_PATH" },
+      "1": { "name": "ObjectNameInformation", "struct": "UNICODE_STRING_INLINE_PATH", "path_length_dependent": true },
       "4": { "name": "ObjectHandleFlagInformation", "struct": "OBJECT_HANDLE_FLAG_INFORMATION" }
     },
     "SYSTEM_INFORMATION_CLASS": {

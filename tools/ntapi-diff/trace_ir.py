@@ -29,6 +29,38 @@ PSEUDO_HANDLES = {
 }
 
 SUCCESS_OR_PARTIAL_STATUSES = {"00000000", "80000005", "c0000004", "c0000023"}
+USER_ADDR_LIMIT = 0x0000800000000000
+IN_FLIGHT_EXIT_APIS = {
+    "NtTerminateProcess",
+    "NtTerminateThread",
+    "NtWaitForWorkViaWorkerFactory",
+    "NtWaitForSingleObject",
+    "NtWaitForMultipleObjects",
+    "NtRemoveIoCompletion",
+    "NtRemoveIoCompletionEx",
+    "NtDelayExecution",
+    "NtAlpcSendWaitReceivePort",
+}
+POINTER_PARAM_KINDS = {
+    "handle_out", "object_attributes", "unicode_string", "unicode_string_out",
+    "io_status_block", "large_integer", "large_integer_out", "client_id",
+    "luid_out", "u8_out", "u16_out", "u32_out", "u32_inout", "u64_out",
+    "u64_inout", "ptr_out", "ptr_inout", "in_buffer", "out_buffer", "pointer",
+}
+
+
+def is_kernel_origin_call(raw_args: list[int], spec: dict) -> bool:
+    """Detect kernel-origin Zw* calls passing kernel pointers or OBJ_KERNEL_HANDLE."""
+    for p in spec["params"]:
+        i = p["index"]
+        if i >= len(raw_args):
+            continue
+        raw = raw_args[i]
+        if p["kind"] in POINTER_PARAM_KINDS and raw >= USER_ADDR_LIMIT:
+            return True
+        if p["kind"] == "handle" and ((raw & 0xFFFFFFFFF0000000) == 0xFFFFFFFF80000000):
+            return True
+    return False
 
 
 @dataclass
@@ -377,9 +409,12 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
     """Parse one or more Pass-2 DTrace shard traces into a unified CanonicalTrace."""
     by_name = {a["name"]: a for a in registry["apis"]}
     all_calls: list[CallRecord] = []
+    scope_events: list[dict[str, Any]] = []
     incomplete = False
     unpaired_entries = 0
     unpaired_returns = 0
+    in_flight_at_exit = 0
+    filtered_kernel_calls = 0
 
     for shard_idx, text in enumerate(shard_texts, start=1):
         entries: dict[str, dict[str, Any]] = {}
@@ -397,6 +432,14 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
             parts = line.split()
             tag = parts[0]
 
+            if tag == "S" and len(parts) >= 4:
+                scope_events.append({
+                    "kind": "scope",
+                    "ts": int(parts[1]),
+                    "tid": int(parts[2]),
+                    "phase": parts[3],
+                })
+                continue
             if tag == "E" and len(parts) >= 6:
                 seq_key = f"s{shard_idx}:{parts[1]}"
                 ts = int(parts[2])
@@ -486,14 +529,19 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
                     slot["truncated"] = total_len > cap
 
         for seq_key, ent in entries.items():
-            ret = returns.get(seq_key)
-            if not ret:
-                if ent["api"] not in {"NtTerminateProcess", "NtTerminateThread"}:
-                    unpaired_entries += 1
-                    incomplete = True
-                continue
             spec = by_name.get(ent["api"])
             if not spec:
+                continue
+            if is_kernel_origin_call(ent["raw_args"], spec):
+                filtered_kernel_calls += 1
+                continue
+            ret = returns.get(seq_key)
+            if not ret:
+                if ent["api"] in IN_FLIGHT_EXIT_APIS:
+                    in_flight_at_exit += 1
+                else:
+                    unpaired_entries += 1
+                    incomplete = True
                 continue
             raw_args = ent["raw_args"]
             inputs: list[ParamValue] = []
@@ -587,19 +635,34 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
                 incomplete = True
 
     all_calls.sort(key=lambda c: (c.ts_enter, c.seq_key))
+    # Apply explicit scope phase tagging when scope markers were captured.
+    begin_ts = next((e["ts"] for e in scope_events if e.get("phase") == "begin"), None)
+    end_ts = next((e["ts"] for e in scope_events if e.get("phase") == "end"), None)
     for i, c in enumerate(all_calls):
         c.call_index = i
+        if begin_ts is not None:
+            if c.ts_enter < begin_ts:
+                c.phase = "init"
+            elif end_ts is not None and c.ts_enter > end_ts:
+                c.phase = "exit"
+            else:
+                c.phase = "main"
 
-    main_tid = all_calls[0].tid if all_calls else None
+    main_tid = next((e["tid"] for e in scope_events if e.get("phase") == "begin"), None)
+    if main_tid is None and all_calls:
+        main_tid = all_calls[0].tid
     trace = CanonicalTrace(
         side="native",
         calls=all_calls,
+        scope_events=scope_events,
         main_tid=main_tid,
         incomplete=incomplete,
         diagnostics={
             "shards": len(shard_texts),
             "unpaired_entries": unpaired_entries,
             "unpaired_returns": unpaired_returns,
+            "in_flight_at_exit": in_flight_at_exit,
+            "filtered_kernel_calls": filtered_kernel_calls,
         },
     )
     assign_handle_lineage(trace, registry)

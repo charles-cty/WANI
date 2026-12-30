@@ -19,6 +19,46 @@ DEFAULT_REGISTRY = TOOL / "ntapi-registry.json"
 DEFAULT_MAX_CAPTURE = 512
 DEFAULT_MAX_STR_BYTES = 512
 DEFAULT_MAX_APIS_PER_SHARD = 24
+USER_ADDR_LIMIT = "0x0000800000000000ULL"
+
+POINTER_KINDS = {
+    "handle_out",
+    "object_attributes",
+    "unicode_string",
+    "unicode_string_out",
+    "io_status_block",
+    "large_integer",
+    "large_integer_out",
+    "client_id",
+    "luid_out",
+    "u8_out",
+    "u16_out",
+    "u32_out",
+    "u32_inout",
+    "u64_out",
+    "u64_inout",
+    "ptr_out",
+    "ptr_inout",
+    "in_buffer",
+    "out_buffer",
+    "pointer",
+}
+
+
+def _kernel_origin_expr(api: dict, unknown_args: set[int] | None = None) -> str:
+    """Build a D expression detecting kernel-origin Zw* calls (kernel pointers or OBJ_KERNEL_HANDLE)."""
+    checks: list[str] = []
+    for p in api["params"]:
+        expr = _d_arg_expr(p["index"], unknown_args)
+        if expr == "0ULL":
+            continue
+        if p["kind"] in POINTER_KINDS:
+            checks.append(f"(({expr}) >= {USER_ADDR_LIMIT})")
+        elif p["kind"] == "handle":
+            checks.append(
+                f"((({expr}) & 0xfffffffff0000000ULL) == 0xffffffff80000000ULL)"
+            )
+    return " || ".join(checks) if checks else "0"
 
 
 def load_registry(path: Path = DEFAULT_REGISTRY) -> dict:
@@ -162,12 +202,12 @@ def _emit_unicode_string_dump(
     max_str_bytes: int,
 ) -> None:
     lines.extend([
-        f"    this->us = (uintptr_t){us_ptr_expr};",
-        "    this->us_hdr = this->us ? copyin(this->us, 16) : 0;",
+        f"    this->us = (uint64_t)({us_ptr_expr});",
+        f"    this->us_hdr = (this->us != 0 && this->us < {USER_ADDR_LIMIT}) ? copyin((uintptr_t)this->us, 16) : 0;",
         "    this->us_len = this->us_hdr ? *(uint16_t*)this->us_hdr : 0;",
         "    this->us_buf = this->us_hdr ? *(uint64_t*)((uintptr_t)this->us_hdr + 8) : 0;",
         f"    this->us_cap = this->us_len > {max_str_bytes} ? {max_str_bytes} : this->us_len;",
-        "    this->us_valid = (this->us_buf && this->us_cap > 0) ? 1 : 0;",
+        f"    this->us_valid = (this->us_buf != 0 && this->us_buf < {USER_ADDR_LIMIT} && this->us_cap > 0) ? 1 : 0;",
         f'    printf("{tag_prefix} %u:%llu {param_idx} us %u %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->us_len, (uint32_t)(this->us_valid ? this->us_cap : 0));',
         "    this->us_bytes = this->us_valid ? copyin((uintptr_t)this->us_buf, this->us_cap) : alloca(1);",
         f"    tracemem(this->us_bytes, {max_str_bytes}, this->us_valid ? this->us_cap : 0);",
@@ -185,7 +225,8 @@ def _emit_entry_clauses(
     arity = api["arity"]
     lines: list[str] = []
 
-    # Clause 1: Always track sequence, depth, and scalar arguments for every call.
+    # Clause 1: Always track depth and detect kernel-mode Zw* origin calls.
+    kmode_expr = _kernel_origin_expr(api, unknown_args)
     raw_fmt = " ".join(["%llx"] * arity)
     raw_args = ", ".join(_d_arg_expr(i, unknown_args) for i in range(arity))
     lines.extend([
@@ -193,6 +234,12 @@ def _emit_entry_clauses(
         "/pid == $1/",
         "{",
         "    self->depth++;",
+        f"    self->kmode = (self->depth == 1) ? (({kmode_expr}) ? 1 : 0) : self->kmode;",
+        "}",
+        "",
+        f"syscall::{name}:entry",
+        "/pid == $1 && !self->kmode/",
+        "{",
         "    self->tseq++;",
         f'    printf("E %u:%llu %llu %u %u {name}' + (f" {raw_fmt}" if arity else "") + '\\n",',
         "        (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)timestamp, (uint32_t)tid, (uint32_t)self->depth" + (f", {raw_args}" if arity else "") + ");",
@@ -200,7 +247,7 @@ def _emit_entry_clauses(
         "",
     ])
 
-    # Clause 2: Save arguments for outer call (depth == 1) and capture rich input params.
+    # Clause 2: Save arguments for outer user-mode call (depth == 1) and capture rich input params.
     save_stmts: list[str] = []
     out_or_inout = [p for p in api["params"] if p["dir"] in {"out", "inout"}]
     referenced = set()
@@ -215,14 +262,14 @@ def _emit_entry_clauses(
     if save_stmts:
         lines.extend([
             f"syscall::{name}:entry",
-            "/pid == $1 && self->depth == 1/",
+            "/pid == $1 && self->depth == 1 && !self->kmode/",
             "{",
             *save_stmts,
             "}",
             "",
         ])
 
-    # Per-parameter guarded input dereference clauses (separate predicates keep copyin safe).
+    # Per-parameter guarded input dereference clauses (strict user-mode address bounds keep copyin safe).
     for p in api["params"]:
         if p["dir"] not in {"in", "inout"}:
             continue
@@ -233,11 +280,12 @@ def _emit_entry_clauses(
         arg_expr = _d_arg_expr(i, unknown_args)
         if arg_expr == "0ULL":
             continue
+        uptr_pred = f"{arg_expr} != 0 && {arg_expr} < {USER_ADDR_LIMIT}"
 
         if kind == "object_attributes":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->oa = copyin((uintptr_t){arg_expr}, 48);",
                 "    this->oa_root = *(uint64_t*)((uintptr_t)this->oa + 8);",
@@ -247,15 +295,15 @@ def _emit_entry_clauses(
                 "}",
                 "",
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->oa2 = copyin((uintptr_t){arg_expr}, 48);",
                 "    this->oa_name2 = *(uint64_t*)((uintptr_t)this->oa2 + 16);",
-                "    this->us_hdr = this->oa_name2 ? copyin((uintptr_t)this->oa_name2, 16) : 0;",
+                f"    this->us_hdr = (this->oa_name2 != 0 && this->oa_name2 < {USER_ADDR_LIMIT}) ? copyin((uintptr_t)this->oa_name2, 16) : 0;",
                 "    this->us_len = this->us_hdr ? *(uint16_t*)this->us_hdr : 0;",
                 "    this->us_buf = this->us_hdr ? *(uint64_t*)((uintptr_t)this->us_hdr + 8) : 0;",
                 f"    this->us_cap = this->us_len > {max_str_bytes} ? {max_str_bytes} : this->us_len;",
-                "    this->us_valid = (this->us_buf && this->us_cap > 0) ? 1 : 0;",
+                f"    this->us_valid = (this->us_buf != 0 && this->us_buf < {USER_ADDR_LIMIT} && this->us_cap > 0) ? 1 : 0;",
                 f'    printf("PM %u:%llu in {i} oa_path %u %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->us_len, (uint32_t)(this->us_valid ? this->us_cap : 0));',
                 "    this->us_bytes = this->us_valid ? copyin((uintptr_t)this->us_buf, this->us_cap) : alloca(1);",
                 f"    tracemem(this->us_bytes, {max_str_bytes}, this->us_valid ? this->us_cap : 0);",
@@ -266,7 +314,7 @@ def _emit_entry_clauses(
         elif kind in {"unicode_string", "unicode_string_out"}:
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
             ])
             _emit_unicode_string_dump(lines, arg_expr, "PM_IN", i, max_str_bytes)
@@ -274,7 +322,7 @@ def _emit_entry_clauses(
         elif kind == "large_integer":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->li = *(int64_t*)copyin((uintptr_t){arg_expr}, 8);",
                 f'    printf("PI %u:%llu {i} i64 %lld\\n", (uint32_t)tid, (uint64_t)self->tseq, (int64_t)this->li);',
@@ -284,7 +332,7 @@ def _emit_entry_clauses(
         elif kind == "client_id":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->cid = copyin((uintptr_t){arg_expr}, 16);",
                 f'    printf("PI %u:%llu {i} cid %llx %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)*(uint64_t*)this->cid, (uint64_t)*(uint64_t*)((uintptr_t)this->cid + 8));',
@@ -294,7 +342,7 @@ def _emit_entry_clauses(
         elif kind in {"ptr_inout", "u64_inout"}:
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->v64 = *(uint64_t*)copyin((uintptr_t){arg_expr}, 8);",
                 f'    printf("PI %u:%llu {i} u64 %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->v64);',
@@ -304,7 +352,7 @@ def _emit_entry_clauses(
         elif kind == "u32_inout":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {uptr_pred}/",
                 "{",
                 f"    this->v32 = *(uint32_t*)copyin((uintptr_t){arg_expr}, 4);",
                 f'    printf("PI %u:%llu {i} u32 %x\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->v32);',
@@ -317,15 +365,15 @@ def _emit_entry_clauses(
             if len_arg >= 0:
                 len_a_expr = _d_arg_expr(len_arg, unknown_args)
                 len_expr = f"(uint64_t)(uint32_t)({len_a_expr})"
-                guard = f"{arg_expr} != 0 && (uint32_t)({len_a_expr}) > 0"
+                guard = f"{uptr_pred} && (uint32_t)({len_a_expr}) > 0"
             elif fixed_size > 0:
                 len_expr = f"(uint64_t){fixed_size}"
-                guard = f"{arg_expr} != 0"
+                guard = uptr_pred
             else:
                 continue
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && {guard}/",
+                f"/pid == $1 && self->depth == 1 && !self->kmode && {guard}/",
                 "{",
                 f"    this->blen = {len_expr};",
                 f"    this->bcap = this->blen > {max_capture} ? {max_capture} : this->blen;",
@@ -353,7 +401,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
     async_expr = "((uint32_t)arg0 == 0x00000103 ? 1 : 0)" if async_capable else "0"
     lines.extend([
         f"syscall::{name}:return",
-        "/pid == $1 && self->depth > 0/",
+        "/pid == $1 && self->depth > 0 && !self->kmode/",
         "{",
         f'    printf("R %u:%llu %llu %u %u {name} %08x %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)timestamp, (uint32_t)tid, (uint32_t)self->depth, (uint32_t)arg0, (uint32_t)({async_expr}));',
         "}",
@@ -365,7 +413,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
             continue
         i = p["index"]
         kind = p["kind"]
-        pred = f"/pid == $1 && self->depth == 1 && self->a{i} != 0 && {status_ok_pred}/"
+        pred = f"/pid == $1 && self->depth == 1 && !self->kmode && self->a{i} != 0 && self->a{i} < {USER_ADDR_LIMIT} && {status_ok_pred}/"
 
         if kind in {"handle_out", "ptr_out", "ptr_inout", "u64_out", "u64_inout"}:
             lines.extend([
@@ -458,7 +506,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
             if len_arg >= 0:
                 if len_is_ptr:
                     calc_lines.append(
-                        f"    this->cap_lim = self->a{len_arg} ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{len_arg}, 4) : 0ULL;"
+                        f"    this->cap_lim = (self->a{len_arg} != 0 && self->a{len_arg} < {USER_ADDR_LIMIT}) ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{len_arg}, 4) : 0ULL;"
                     )
                 else:
                     calc_lines.append(f"    this->cap_lim = (uint64_t)(uint32_t)self->a{len_arg};")
@@ -468,17 +516,17 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
             if actual_arg >= 0:
                 if actual_from_iosb:
                     calc_lines.append(
-                        f"    this->act = self->a{actual_arg} ? *(uint64_t*)((uintptr_t)copyin((uintptr_t)self->a{actual_arg}, 16) + 8) : this->cap_lim;"
+                        f"    this->act = (self->a{actual_arg} != 0 && self->a{actual_arg} < {USER_ADDR_LIMIT}) ? *(uint64_t*)((uintptr_t)copyin((uintptr_t)self->a{actual_arg}, 16) + 8) : this->cap_lim;"
                     )
                 else:
                     ref_kind = api["params"][actual_arg]["kind"]
                     if ref_kind in {"u64_out", "u64_inout"}:
                         calc_lines.append(
-                            f"    this->act = self->a{actual_arg} ? *(uint64_t*)copyin((uintptr_t)self->a{actual_arg}, 8) : this->cap_lim;"
+                            f"    this->act = (self->a{actual_arg} != 0 && self->a{actual_arg} < {USER_ADDR_LIMIT}) ? *(uint64_t*)copyin((uintptr_t)self->a{actual_arg}, 8) : this->cap_lim;"
                         )
                     else:
                         calc_lines.append(
-                            f"    this->act = self->a{actual_arg} ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{actual_arg}, 4) : this->cap_lim;"
+                            f"    this->act = (self->a{actual_arg} != 0 && self->a{actual_arg} < {USER_ADDR_LIMIT}) ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{actual_arg}, 4) : this->cap_lim;"
                         )
                 calc_lines.append(
                     "    this->olen = (this->cap_lim > 0 && this->act > this->cap_lim) ? this->cap_lim : this->act;"
@@ -512,15 +560,15 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
             if p.get("actual_len_arg", -1) >= 0:
                 referenced.add(p["actual_len_arg"])
     cleanup = [f"    self->a{idx} = 0;" for idx in sorted(referenced)]
-    if cleanup:
-        lines.extend([
-            f"syscall::{name}:return",
-            "/pid == $1 && self->depth == 1/",
-            "{",
-            *cleanup,
-            "}",
-            "",
-        ])
+    cleanup.append("    self->kmode = 0;")
+    lines.extend([
+        f"syscall::{name}:return",
+        "/pid == $1 && self->depth == 1/",
+        "{",
+        *cleanup,
+        "}",
+        "",
+    ])
     lines.extend([
         f"syscall::{name}:return",
         "/pid == $1 && self->depth > 0/",
@@ -537,8 +585,14 @@ def generate_shard_script(
     max_capture: int = DEFAULT_MAX_CAPTURE,
     max_str_bytes: int = DEFAULT_MAX_STR_BYTES,
     unknown_args_by_api: dict[str, set[int]] | None = None,
+    repro_marker_scope: bool = False,
 ) -> str:
-    """Generate one Pass 2 DTrace script covering a shard of registered NTAPIs."""
+    """Generate one Pass 2 DTrace script covering a shard of registered NTAPIs.
+
+    `repro_marker_scope` is False for user workloads (100% non-invasive) and only
+    enabled when verifying auto-generated `repro.exe` to isolate repro calls from
+    Windows Loader/CRT noise.
+    """
     names = ", ".join(api["name"] for api in apis)
     lines = [
         "/* SPDX-License-Identifier: Apache-2.0 */",
@@ -554,6 +608,21 @@ def generate_shard_script(
         "}",
         "",
     ]
+    if repro_marker_scope:
+        lines.extend([
+            "syscall::NtClose:entry",
+            "/pid == $1 && (uint32_t)arg0 == 0xffffd853/",
+            "{",
+            '    printf("S %llu %u begin\\n", (uint64_t)timestamp, (uint32_t)tid);',
+            "}",
+            "",
+            "syscall::NtClose:entry",
+            "/pid == $1 && (uint32_t)arg0 == 0xffffd852/",
+            "{",
+            '    printf("S %llu %u end\\n", (uint64_t)timestamp, (uint32_t)tid);',
+            "}",
+            "",
+        ])
     for api in apis:
         uargs = unknown_args_by_api.get(api["name"]) if unknown_args_by_api else None
         lines.extend(_emit_entry_clauses(api, max_capture, max_str_bytes, unknown_args=uargs))

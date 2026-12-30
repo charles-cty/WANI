@@ -323,6 +323,8 @@ def synthesize_repro_c(
     for api in used_apis:
         lines.append(f'    Fn_{api} p_{api} = (Fn_{api})GetProcAddress(ntdll, "{api}");')
         lines.append(f"    if (!p_{api}) return 91;")
+    lines.append('    typedef NTSTATUS (WINAPI *Fn_MarkerClose)(HANDLE);')
+    lines.append('    Fn_MarkerClose p_marker_close = (Fn_MarkerClose)GetProcAddress(ntdll, "NtClose");')
     lines.append("")
 
     # Declare logical handle variables created within the slice.
@@ -337,6 +339,8 @@ def synthesize_repro_c(
                 lines.append(f"    HANDLE {var} = NULL;")
     if created_vars:
         lines.append("")
+
+    lines.append("    if (p_marker_close) p_marker_close((HANDLE)(LONG_PTR)-10157);")
 
     for step, call in enumerate(calls):
         spec = by_name[call.api]
@@ -521,18 +525,18 @@ def synthesize_repro_c(
         ret_t = "ULONG" if spec["non_ntstatus"] else "NTSTATUS"
         lines.append(f"        {ret_t} st = p_{call.api}({call_args});")
         if is_target:
-            lines.append(f'        printf("TARGET {call.api} status=0x%08lx\\n", (unsigned long)st);')
+            lines.append(f'        printf("REPRO_TARGET api={call.api} status=0x%08lx\\n", (unsigned long)st);')
         else:
             lines.append("        (void)st;")
         lines.append("    }")
 
+    lines.append("    if (p_marker_close) p_marker_close((HANDLE)(LONG_PTR)-10158);")
+
     # Close any created handles cleanly at exit.
     if created_vars:
-        lines.append('    typedef NTSTATUS (WINAPI *Fn_Close)(HANDLE);')
-        lines.append('    Fn_Close p_close = (Fn_Close)GetProcAddress(ntdll, "NtClose");')
-        lines.append("    if (p_close) {")
+        lines.append("    if (p_marker_close) {")
         for var in reversed(created_vars):
-            lines.append(f"        if ({var}) p_close({var});")
+            lines.append(f"        if ({var}) p_marker_close({var});")
         lines.append("    }")
 
     lines.extend([
@@ -668,6 +672,25 @@ def generate_repro_for_finding(
                 original_trace_calls=slice_obj.original_trace_calls,
                 failure_reasons=slice_obj.warnings or ["Target call could not be located in trace"],
                 next_steps=["Inspect raw trace and calls.json for this finding's API and timestamp."],
+            )
+
+        # Do NOT emit or verify a bogus reproducer with hardcoded raw handles from another process.
+        if slice_obj.missing_handles:
+            return ReproResult(
+                finding_id=fid,
+                api=api,
+                status="missing_precondition",
+                repro_dir=str(repro_dir),
+                slice_json=str(slice_path),
+                original_trace_calls=slice_obj.original_trace_calls,
+                sliced_calls=len(slice_obj.calls),
+                failure_reasons=[
+                    f"Unobserved handle origin(s): {', '.join(slice_obj.missing_handles)} "
+                    "(cannot synthesize a valid standalone handle without an observed creator call in the trace)"
+                ] + slice_obj.warnings,
+                next_steps=[
+                    "Check whether the handle was inherited (e.g. stdin/stdout/stderr), opened before tracing began, or created by an unregistered/untraced API.",
+                ],
             )
 
         c_source, synth_issues = synthesize_repro_c(

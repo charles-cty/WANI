@@ -43,6 +43,7 @@ def build_report_payload(
         "metadata": metadata,
         "capture_diagnostics": capture_diagnostics or {},
         "coverage": diff_result.get("coverage", {}) if diff_result else {},
+        "scope_mode": diff_result.get("scope_mode") if diff_result else None,
         "trace_incomplete": diff_result.get("trace_incomplete", True) if diff_result else True,
         "observations": diff_result.get("observations", {}) if diff_result else {},
         "finding_counts": diff_result.get("finding_counts", {"total": 0, "high": 0, "medium": 0, "info": 0}) if diff_result else {"total": 0, "high": 0, "medium": 0, "info": 0},
@@ -71,6 +72,8 @@ def render_markdown_report(payload: dict[str, Any]) -> str:
         lines.append(f"- **WANI Backend**: `{meta['backend']}`")
     if meta.get("repetitions") is not None:
         lines.append(f"- **Repetitions**: `{meta['repetitions']}`")
+    if payload.get("scope_mode"):
+        lines.append(f"- **Scope Mode**: `{payload['scope_mode']}`")
     lines.append(f"- **Trace Incomplete**: `{payload.get('trace_incomplete')}`")
     if payload.get("error"):
         lines.append(f"- **Pipeline Error**: `{payload['error']}`")
