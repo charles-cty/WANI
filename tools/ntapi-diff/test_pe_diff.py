@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Comprehensive unit and integration tests for non-invasive NTAPI I/O differential testing."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = Path(__file__).resolve().parent
+ROOT = TOOL.parent.parent
+if str(TOOL) not in sys.path:
+    sys.path.insert(0, str(TOOL))
+
+import differ
+import dtrace_gen
+import registry as registry_mod
+import report as report_mod
+import repro as repro_mod
+import trace_ir
+
+
+def _format_tracemem(data: bytes) -> str:
+    if not data:
+        return ""
+    lines = ["             0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f  0123456789abcdef"]
+    for off in range(0, len(data), 16):
+        chunk = data[off:off + 16]
+        hex_cols = " ".join(f"{b:02x}" for b in chunk)
+        ascii_cols = "".join(chr(b) if 32 <= b <= 126 else "." for b in chunk)
+        lines.append(f"         {off:x}: {hex_cols:<47s}  {ascii_cols}")
+    return "\n".join(lines) + "\n"
+
+
+def _make_file_standard_info(alloc: int, eof: int, links: int, del_pend: int, is_dir: int) -> bytes:
+    return struct.pack("<qqIBBxx", alloc, eof, links, del_pend, is_dir)
+
+
+def _make_process_basic_info(exit_status: int, peb: int, affinity: int, base_prio: int, pid: int, ppid: int) -> bytes:
+    return struct.pack("<I4xQQi4xQQ", exit_status, peb, affinity, base_prio, pid, ppid)
+
+
+class RegistryTests(unittest.TestCase):
+    def test_registry_is_complete_and_in_sync(self):
+        reg = dtrace_gen.load_registry()
+        self.assertGreaterEqual(reg["summary"]["total_registered"], 168)
+        self.assertGreaterEqual(reg["summary"]["tier_2"], 20)
+        self.assertGreaterEqual(reg["summary"]["clang_ast_matched"], 160)
+        # Verify CLI completeness & sync gate
+        proc = subprocess.run(
+            [sys.executable, str(TOOL / "registry.py"), "--check"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+
+    def test_max_arity_and_required_apis_present(self):
+        reg = dtrace_gen.load_registry()
+        by_name = {a["name"]: a for a in reg["apis"]}
+        self.assertIn("NtCreateNamedPipeFile", by_name)
+        self.assertEqual(by_name["NtCreateNamedPipeFile"]["arity"], 14)
+        self.assertTrue(by_name["NtContinue"]["skip_trampoline"])
+        self.assertTrue(by_name["NtCurrentTeb"]["user_mode_only"])
+        self.assertEqual(by_name["NtQueryInformationFile"]["tier"], 2)
+
+
+class DTraceGeneratorTests(unittest.TestCase):
+    def test_discovery_script_and_parser(self):
+        script = dtrace_gen.generate_discovery_script()
+        self.assertIn("syscall::Nt*:entry", script)
+        self.assertIn("syscall::NtSetEvent:entry", script)
+        sample = """READY
+HIT NtCreateFile 4
+HIT NtQueryInformationFile 2
+RET NtCreateFile 00000000 3
+RET NtCreateFile c0000034 1
+RET NtQueryInformationFile 00000000 2
+"""
+        parsed = dtrace_gen.parse_discovery_output(sample)
+        self.assertEqual(parsed["NtCreateFile"]["hits"], 4)
+        self.assertEqual(parsed["NtCreateFile"]["statuses"], {"00000000": 3, "c0000034": 1})
+        self.assertEqual(parsed["NtQueryInformationFile"]["hits"], 2)
+
+    def test_two_pass_sharding_and_safe_tracemem(self):
+        reg = dtrace_gen.load_registry()
+        all_names = [a["name"] for a in reg["apis"]]
+        shards = dtrace_gen.plan_shards(reg, all_names, max_apis_per_shard=20)
+        self.assertGreater(len(shards), 1)
+        flattened = {a["name"] for s in shards for a in s}
+        self.assertNotIn("NtContinue", flattened)
+        self.assertNotIn("NtCurrentTeb", flattened)
+        self.assertIn("NtCreateFile", flattened)
+        self.assertIn("NtQueryInformationFile", flattened)
+        script = dtrace_gen.generate_shard_script(shards[0])
+        self.assertIn("alloca(1)", script)
+        self.assertNotIn("g_seq", script)  # Uses race-free thread-local tid:tseq
+
+    def test_stderr_classification_distinguishes_invalid_address_from_drops(self):
+        benign = dtrace_gen.classify_dtrace_stderr(
+            "dtrace: error on enabled probe ID 12: invalid address (0x0) in action #2\n"
+        )
+        self.assertFalse(benign["has_fatal"])
+        self.assertEqual(benign["invalid_address_faults"], 1)
+
+        dropped = dtrace_gen.classify_dtrace_stderr(
+            "dtrace: 42 drops on CPU 3\n"
+        )
+        self.assertTrue(dropped["has_fatal"])
+        self.assertTrue(dropped["has_drops"])
+
+
+class TraceIRAndDifferTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = dtrace_gen.load_registry()
+
+    def _build_native_and_wani_file_scenario(self, *, wani_eof: int = 12, wani_status: str = "00000000", wani_share: int = 1):
+        """Construct realistic Pass-2 DTrace and WANI JSONL traces for:
+        NtCreateFile(payload.txt) -> NtWriteFile -> NtQueryInformationFile(FileStandardInformation) -> NtClose
+        """
+        win_path = "\\??\\C:\\work\\input\\payload.txt".encode("utf-16-le")
+        payload = b"hello wani!!"
+        native_std_info = _make_file_standard_info(alloc=4096, eof=12, links=1, del_pend=0, is_dir=0)
+        wani_std_info = _make_file_standard_info(alloc=8192, eof=wani_eof, links=1, del_pend=0, is_dir=0)
+
+        native_dtrace = (
+            "READY\n"
+            # Call 0: NtCreateFile -> handle 0x100
+            "E 10:1 1000 10 1 NtCreateFile 7000 80100080 7100 7200 0 80 1 1 20 0 0\n"
+            "PI 10:1 2 oa 0 40 7120\n"
+            f"PM 10:1 in 2 oa_path {len(win_path)} {len(win_path)}\n"
+            + _format_tracemem(win_path)
+            + "END_MEM\n"
+            "R 10:1 1050 10 1 NtCreateFile 00000000 0\n"
+            "PO 10:1 0 u64 100\n"
+            "PO 10:1 3 iosb 00000000 1\n"
+            # Call 1: NtWriteFile on handle 0x100
+            "E 10:2 2000 10 1 NtWriteFile 100 0 0 0 7200 7300 c 0 0\n"
+            f"PM 10:2 in 5 buf {len(payload)} {len(payload)}\n"
+            + _format_tracemem(payload)
+            + "END_MEM\n"
+            "R 10:2 2050 10 1 NtWriteFile 00000000 0\n"
+            "PO 10:2 4 iosb 00000000 12\n"
+            # Call 2: NtQueryInformationFile(FileStandardInformation=5) on handle 0x100
+            "E 10:3 3000 10 1 NtQueryInformationFile 100 7200 7400 18 5\n"
+            "R 10:3 3050 10 1 NtQueryInformationFile 00000000 0\n"
+            "PO 10:3 1 iosb 00000000 24\n"
+            f"PM 10:3 out 2 buf {len(native_std_info)} {len(native_std_info)}\n"
+            + _format_tracemem(native_std_info)
+            + "END_MEM\n"
+            # Call 3: NtClose(0x100)
+            "E 10:4 4000 10 1 NtClose 100\n"
+            "R 10:4 4050 10 1 NtClose 00000000 0\n"
+        )
+
+        wani_events = [
+            {"kind": "scope", "phase": "begin", "pid": 99, "tid": 1, "ts": 500, "image": "C:\\test.exe"},
+            {
+                "kind": "call", "seq": 1, "pid": 99, "tid": 1, "depth": 0, "phase": "main",
+                "ts_enter": 1000, "ts_leave": 1050, "api": "NtCreateFile", "id": 28,
+                "status": "00000000", "ret": "0x0", "async_pending": False,
+                "in": [
+                    {"i": 1, "raw": "0x80100080"},
+                    {"i": 2, "raw": "0x5000", "root": "0x0", "attr": "0x40", "path": "\\??\\C:\\input\\payload.txt"},
+                    {"i": 4, "raw": "0x0"},
+                    {"i": 5, "raw": "0x80"},
+                    {"i": 6, "raw": hex(wani_share)},
+                    {"i": 7, "raw": "0x1"},
+                    {"i": 8, "raw": "0x20"},
+                    {"i": 9, "raw": "0x0"},
+                    {"i": 10, "raw": "0x0"},
+                ],
+                "out": [
+                    {"i": 0, "raw": "0x5010", "val": "0x7004"},
+                    {"i": 3, "raw": "0x5020", "iosb_status": "00000000", "iosb_info": 1},
+                ],
+            },
+            {
+                "kind": "call", "seq": 2, "pid": 99, "tid": 1, "depth": 0, "phase": "main",
+                "ts_enter": 2000, "ts_leave": 2050, "api": "NtWriteFile", "id": 166,
+                "status": "00000000", "ret": "0x0", "async_pending": False,
+                "in": [
+                    {"i": 0, "raw": "0x7004"},
+                    {"i": 1, "raw": "0x0"},
+                    {"i": 2, "raw": "0x0"},
+                    {"i": 3, "raw": "0x0"},
+                    {"i": 5, "raw": "0x5100", "total_len": len(payload), "hex": payload.hex()},
+                    {"i": 6, "raw": hex(len(payload))},
+                    {"i": 7, "raw": "0x0"},
+                    {"i": 8, "raw": "0x0"},
+                ],
+                "out": [
+                    {"i": 4, "raw": "0x5020", "iosb_status": "00000000", "iosb_info": 12},
+                ],
+            },
+            {
+                "kind": "call", "seq": 3, "pid": 99, "tid": 1, "depth": 0, "phase": "main",
+                "ts_enter": 3000, "ts_leave": 3050, "api": "NtQueryInformationFile", "id": 103,
+                "status": wani_status, "ret": "0x" + wani_status, "async_pending": False,
+                "in": [
+                    {"i": 0, "raw": "0x7004"},
+                    {"i": 3, "raw": "0x18"},
+                    {"i": 4, "raw": "0x5"},
+                ],
+                "out": [
+                    {"i": 1, "raw": "0x5020", "iosb_status": wani_status, "iosb_info": 24},
+                    {"i": 2, "raw": "0x5200", "total_len": len(wani_std_info), "hex": wani_std_info.hex()},
+                ],
+            },
+            {
+                "kind": "call", "seq": 4, "pid": 99, "tid": 1, "depth": 0, "phase": "main",
+                "ts_enter": 4000, "ts_leave": 4050, "api": "NtClose", "id": 20,
+                "status": "00000000", "ret": "0x0", "async_pending": False,
+                "in": [{"i": 0, "raw": "0x7004"}],
+                "out": [],
+            },
+            {"kind": "scope", "phase": "end", "pid": 99, "tid": 1, "ts": 5000, "exit_code": 0},
+        ]
+        wani_jsonl = "\n".join(json.dumps(e) for e in wani_events) + "\n"
+        return native_dtrace, wani_jsonl
+
+    def test_exact_match_ignores_volatile_allocation_size_and_raw_handles(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=12)
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_txt, self.reg)
+
+        self.assertEqual(len(nt.calls), 4)
+        self.assertEqual(len(wt.calls), 4)
+        # Handle lineage linked raw 0x100 (native) and 0x7004 (wani) both to H#1
+        self.assertEqual(nt.calls[0].created_handle, "H#1")
+        self.assertEqual(wt.calls[0].created_handle, "H#1")
+        self.assertIn("H#1", nt.calls[2].used_handles)
+        self.assertEqual(nt.handles["H#1"].mutator_calls, [1])
+
+        res = differ.compare_traces([nt], [wt], self.reg, work_dir="C:\\work")
+        self.assertEqual(res["outcome"], "match")
+        self.assertEqual(res["finding_counts"]["total"], 0)
+        self.assertEqual(res["coverage"]["matched_count"], 4)
+
+    def test_output_field_mismatch_detected_with_exact_struct_field_path(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=99)
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_txt, self.reg)
+
+        res = differ.compare_traces([nt], [wt], self.reg, work_dir="C:\\work")
+        self.assertEqual(res["outcome"], "difference")
+        self.assertEqual(res["finding_counts"]["high"], 1)
+        f = res["findings"][0]
+        self.assertEqual(f["category"], "output_field_mismatch")
+        self.assertEqual(f["api"], "NtQueryInformationFile")
+        self.assertEqual(f["info_class_name"], "FileStandardInformation")
+        self.assertEqual(f["diffs"][0]["location"], "out[2](buffer).FILE_STANDARD_INFORMATION.EndOfFile")
+        self.assertEqual(f["diffs"][0]["native_value"], 12)
+        self.assertEqual(f["diffs"][0]["wani_value"], 99)
+
+    def test_input_translation_mismatch_separated_from_ntapi_status_bug(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_share=7)
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_txt, self.reg)
+
+        res = differ.compare_traces([nt], [wt], self.reg, work_dir="C:\\work")
+        self.assertEqual(res["outcome"], "path_difference")
+        f = res["findings"][0]
+        self.assertEqual(f["category"], "input_translation_mismatch")
+        self.assertEqual(f["severity"], "medium")
+        self.assertEqual(f["api"], "NtCreateFile")
+
+    def test_process_basic_info_normalizes_pid_and_peb_pointer(self):
+        n_pbi = _make_process_basic_info(0x103, 0x7ff612340000, 0xF, 8, 1234, 500)
+        w_pbi = _make_process_basic_info(0x103, 0x000000401000, 0x1, 8, 7, 0)
+        n_dec = trace_ir.decode_struct_bytes("PROCESS_BASIC_INFORMATION", n_pbi, self.reg)
+        w_dec = trace_ir.decode_struct_bytes("PROCESS_BASIC_INFORMATION", w_pbi, self.reg)
+        self.assertIsNotNone(n_dec)
+        self.assertEqual(n_dec["fields"]["ExitStatus"]["value"], 0x103)
+        self.assertEqual(w_dec["fields"]["ExitStatus"]["value"], 0x103)
+
+
+class ReproducerAndReportTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = dtrace_gen.load_registry()
+
+    def _make_diverging_trace(self):
+        helper = TraceIRAndDifferTests()
+        helper.reg = self.reg
+        native_txt, wani_txt = helper._build_native_and_wani_file_scenario(wani_eof=99)
+        nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wt = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        diff = differ.compare_traces([nt], [wt], self.reg, work_dir="C:\\work")
+        return nt, wt, diff
+
+    def test_causal_slice_c_synthesis_and_clang_syntax_check(self):
+        nt, _, diff = self._make_diverging_trace()
+        finding = diff["findings"][0]
+        sl = repro_mod.extract_causal_slice(finding, nt, work_dir="C:\\work")
+        # Should include NtCreateFile (creator), NtWriteFile (mutator), and NtQueryInformationFile (target),
+        # and EXCLUDE the trailing NtClose!
+        self.assertEqual([c.api for c in sl.calls], ["NtCreateFile", "NtWriteFile", "NtQueryInformationFile"])
+        self.assertEqual(sl.fixture_relpaths, ["input/payload.txt"])
+
+        c_src, issues = repro_mod.synthesize_repro_c(sl.calls, finding, self.reg, work_dir="C:\\work")
+        self.assertEqual(issues, [])
+        self.assertIn("NtCreateFile", c_src)
+        self.assertIn("NtQueryInformationFile", c_src)
+
+        # Verify generated C compiles cleanly against Wine x64 Windows headers with Clang!
+        clang = registry_mod.find_clang()
+        if clang and (ROOT / "third_party/wine/include/windows.h").is_file():
+            proc = subprocess.run(
+                [
+                    clang,
+                    "--target=x86_64-w64-windows-gnu",
+                    "-fsyntax-only",
+                    "-Wall",
+                    "-D_WIN32",
+                    "-D_WIN64",
+                    f"-I{ROOT / 'third_party/wine/include'}",
+                    "-x",
+                    "c",
+                    "-",
+                ],
+                input=c_src,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"Synthesized repro.c failed Clang syntax check:\n{proc.stderr}\n{c_src}")
+
+    def test_ddmin_minimizes_calls_and_emits_verified_minimized(self):
+        nt, _, diff = self._make_diverging_trace()
+        finding = diff["findings"][0]
+
+        def mock_oracle(repro_dir: Path, _finding: dict) -> repro_mod.OracleResult:
+            # Simulate a bug that reproduces with NtCreateFile + NtQueryInformationFile even without NtWriteFile!
+            text = (repro_dir / "repro.c").read_text(encoding="utf-8")
+            has_create = "p_NtCreateFile(" in text
+            has_query = "p_NtQueryInformationFile(" in text
+            return repro_mod.OracleResult(
+                compiled=True,
+                reproduced=(has_create and has_query),
+                matched_repeats=2 if (has_create and has_query) else 0,
+                total_repeats=2,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = repro_mod.generate_repro_for_finding(
+                finding, nt, self.reg, Path(tmp), work_dir="C:\\work", oracle=mock_oracle
+            )
+            self.assertEqual(res.status, "verified_minimized")
+            self.assertEqual(res.sliced_calls, 3)
+            self.assertEqual(res.minimized_calls, 2)  # NtWriteFile eliminated by ddmin!
+            self.assertTrue(Path(res.repro_c).is_file())
+            self.assertTrue(Path(res.repro_toml).is_file())
+            final_c = Path(res.repro_c).read_text(encoding="utf-8")
+            self.assertNotIn("p_NtWriteFile(", final_c)
+
+    def test_failed_repro_still_produces_diagnostic_report_json_and_md(self):
+        nt, _, diff = self._make_diverging_trace()
+        finding = diff["findings"][0]
+
+        def failing_oracle(_repro_dir: Path, _finding: dict) -> repro_mod.OracleResult:
+            return repro_mod.OracleResult(
+                compiled=True,
+                reproduced=False,
+                matched_repeats=0,
+                total_repeats=2,
+                error="Divergence vanished when replayed standalone",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rres = repro_mod.generate_repro_for_finding(
+                finding, nt, self.reg, out / "reproducers", work_dir="C:\\work", oracle=failing_oracle
+            )
+            self.assertEqual(rres.status, "repro_did_not_reproduce")
+            self.assertTrue(rres.failure_reasons)
+            self.assertTrue(Path(rres.slice_json).is_file())
+
+            payload = report_mod.build_report_payload(
+                metadata={"executable": "C:\\app.exe", "backend": "wani-run-pe", "repetitions": 2},
+                diff_result=diff,
+                repro_results=[rres.to_dict()],
+            )
+            jp, mp = report_mod.write_reports(out, payload)
+            self.assertTrue(jp.is_file() and mp.is_file())
+            md = mp.read_text(encoding="utf-8")
+            self.assertIn("repro_did_not_reproduce", md)
+            self.assertIn("Registered NTAPI Coverage Matrix", md)
+            self.assertIn("FILE_STANDARD_INFORMATION.EndOfFile", md)
+            self.assertIn("Failure / Diagnostic Reasons", md)
+
+    def test_offline_cli_analyze_always_writes_reports_even_on_error(self):
+        helper = TraceIRAndDifferTests()
+        helper.reg = self.reg
+        native_txt, wani_txt = helper._build_native_and_wani_file_scenario(wani_eof=42)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            n_path = base / "native-shard-1.txt"
+            w_path = base / "wani.jsonl"
+            out_ok = base / "out-ok"
+            n_path.write_text(native_txt, encoding="utf-8")
+            w_path.write_text(wani_txt, encoding="utf-8")
+
+            proc = subprocess.run(
+                [
+                    sys.executable, str(TOOL / "diff_pe.py"), "analyze",
+                    "--native-trace", str(n_path),
+                    "--wani-trace", str(w_path),
+                    "--work-dir", "C:\\work",
+                    "--output", str(out_ok),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
+            self.assertTrue((out_ok / "report.json").is_file())
+            self.assertTrue((out_ok / "report.md").is_file())
+            rep = json.loads((out_ok / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep["outcome"], "difference")
+            self.assertEqual(rep["reproducer_summary"]["offline_synthesized"], 1)
+
+            # Error case: missing native trace file MUST STILL emit report.json & report.md!
+            out_err = base / "out-err"
+            proc_err = subprocess.run(
+                [
+                    sys.executable, str(TOOL / "diff_pe.py"), "analyze",
+                    "--native-trace", str(base / "does-not-exist.txt"),
+                    "--wani-trace", str(w_path),
+                    "--output", str(out_err),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_err.returncode, 3)
+            self.assertTrue((out_err / "report.json").is_file())
+            self.assertTrue((out_err / "report.md").is_file())
+            err_rep = json.loads((out_err / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(err_rep["outcome"], "error")
+            self.assertIsNotNone(err_rep["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

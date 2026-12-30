@@ -141,3 +141,51 @@ child processes, and user-mode ntdll functions without a syscall probe
 are outside this comparison. A comparable return must pair with an entry
 inside the scope. The WANI SDK and broker grants determine which workloads
 can run.
+
+## Non-invasive x64 PE I/O differential mode (`run-pe-diff.ps1`)
+
+For unmodified x64 Windows PE binaries, `run-pe-diff.ps1` runs the exact same
+executable directly on Windows and under `wani run-pe`, comparing inputs,
+outputs, and `NTSTATUS` for every registered NTAPI and attempting to generate
+minimized standalone reproducers:
+
+1. **Registered NTAPI Schema (`registry.py` + `ntapi-policy.json`)**:
+   Extracts every registered `Nt*` API from `guest/*.c` and `sdk/pe/exports.inc`
+   using Clang AST + declarative semantic overlays, emitting both
+   `ntapi-registry.json` and `src/host/windows/ntapi_trace_table.inc`.
+   Rebuild after adding or changing NTAPIs:
+   ```bash
+   python3 tools/ntapi-diff/registry.py
+   ```
+2. **Native Windows Capture (`dtrace_gen.py` + `capture-pe-native.ps1`)**:
+   Non-invasive two-pass `syscall::Nt*` DTrace capture — Pass 1 discovers hit
+   APIs with zero `copyin`, Pass 2 generates sharded deep I/O `.d` scripts with
+   bounded `copyin`/`tracemem`, status/async gating, and drop-retry scaling.
+3. **WANI `run-pe` Capture (`--ntapi-trace PATH`)**:
+   When enabled via CLI, the broker grants a write-only trace handle to the
+   LPAC worker and `native_pe.cpp` wraps resolved `ntdll.dll` `Nt*`/`Zw*`
+   exports with a W^X (`PAGE_EXECUTE_READ`) x64 trampoline (`ntapi_trace.cpp` +
+   `ntapi_trace_thunk.asm`). Zero overhead when disabled.
+4. **Semantic Diff, Reproducer Synthesis & Guaranteed Reports (`diff_pe.py`)**:
+   Normalizes handles, paths, pointers, volatile fields, and Tier-2 `InfoClass`
+   structs; slices causal handle/mutator chains into minimal `repro.c` +
+   `repro.toml`, verifies and minimizes via `ddmin`, and always writes both
+   `report.json` and `report.md` regardless of whether reproducer generation
+   succeeds or fails.
+
+```powershell
+.\tools\ntapi-diff\run-pe-diff.ps1 `
+    -Build .\build `
+    -Executable C:\work\target.exe `
+    -Output .\out\pe-diff-target `
+    -Repeats 2
+```
+
+Offline analysis from captured traces is also available on Linux or Windows:
+
+```bash
+python3 tools/ntapi-diff/diff_pe.py analyze \
+    --native-trace native-shard-1.txt \
+    --wani-trace wani-ntapi-trace.jsonl \
+    --output ./out/offline-report
+```
