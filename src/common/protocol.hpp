@@ -11,7 +11,7 @@
 
 namespace wani {
 constexpr std::uint32_t protocol_magic = 0x494e4157;
-constexpr std::uint32_t transport_version = 32;
+constexpr std::uint32_t transport_version = 31;
 constexpr std::uint32_t max_module_bytes = 256 * 1024 * 1024;
 constexpr std::uint32_t max_artifact_bytes = 64 * 1024 * 1024;
 enum class Operation : std::uint32_t {
@@ -139,7 +139,6 @@ struct Startup {
     std::uint64_t async_event = 0;
     std::uint32_t console_access = 0;
     wani_machine machine{};
-    std::uint64_t ntapi_trace_handle = 0;
 };
 inline bool request_has_payload(Operation operation)
 {

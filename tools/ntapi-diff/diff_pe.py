@@ -134,7 +134,7 @@ def _run_dtrace_script(
     return json.loads(result_path.read_text(encoding="utf-8"))
 
 
-def _list_native_syscall_probes(cwd: Path) -> set[str]:
+def _list_native_syscall_probes(cwd: Path) -> tuple[set[str], dict[str, set[int]]]:
     out = subprocess.check_output(
         ["dtrace.exe", "-ln", "syscall::Nt*:return"],
         cwd=cwd,
@@ -142,7 +142,16 @@ def _list_native_syscall_probes(cwd: Path) -> set[str]:
         encoding="utf-8",
         errors="replace",
     )
-    return set(re.findall(r"\b(Nt[A-Za-z0-9_]+)\s+return\s*$", out, re.MULTILINE))
+    probes = set(re.findall(r"\b(Nt[A-Za-z0-9_]+)\s+return\s*$", out, re.MULTILINE))
+    lv_out = subprocess.check_output(
+        ["dtrace.exe", "-lv", "-n", "syscall::Nt*:entry"],
+        cwd=cwd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    unknown_args = dtrace_gen.parse_dtrace_unknown_args(lv_out)
+    return probes, unknown_args
 
 
 def capture_native_two_pass(
@@ -155,8 +164,9 @@ def capture_native_two_pass(
     environment: dict[str, str],
     registry: dict,
     available_probes: set[str],
-    timeout: int,
-    max_per_shard: int,
+    unknown_args_by_api: dict[str, set[int]] | None = None,
+    timeout: int = 30,
+    max_per_shard: int = 24,
     initial_buffer_mib: int = 16,
 ) -> tuple[trace_ir.CanonicalTrace, dict[str, Any], dict[str, Any]]:
     """Run Pass 1 discovery + Pass 2 sharded deep I/O DTrace capture with drop retry."""
@@ -205,7 +215,11 @@ def capture_native_two_pass(
         s_script = s_dir / f"capture-shard-{shard_idx}.d"
         s_dir.mkdir(parents=True, exist_ok=True)
         s_script.write_text(
-            dtrace_gen.generate_shard_script(apis, max_capture=registry["max_capture_bytes"]),
+            dtrace_gen.generate_shard_script(
+                apis,
+                max_capture=registry["max_capture_bytes"],
+                unknown_args_by_api=unknown_args_by_api,
+            ),
             encoding="ascii",
             newline="\n",
         )
@@ -317,7 +331,7 @@ def capture_wani_pe(
             cwd=run_dir,
             stdin=fin,
             stdout=fout,
-            stderr=fer,
+            stderr=ferr,
             timeout=timeout + 15,
             check=False,
         )
@@ -336,6 +350,7 @@ def _make_live_repro_oracle(
     wani_exe: Path,
     registry: dict,
     available_probes: set[str],
+    unknown_args_by_api: dict[str, set[int]] | None,
     timeout: int,
     verify_repeats: int = 2,
 ):
@@ -390,6 +405,7 @@ def _make_live_repro_oracle(
                     environment={},
                     registry=registry,
                     available_probes=available_probes,
+                    unknown_args_by_api=unknown_args_by_api,
                     timeout=min(timeout, 20),
                     max_per_shard=24,
                     initial_buffer_mib=8,
@@ -469,7 +485,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     fatal_error: str | None = None
 
     try:
-        available_probes = _list_native_syscall_probes(out_dir)
+        available_probes, unknown_args_by_api = _list_native_syscall_probes(out_dir)
         (out_dir / "native-probes.txt").write_text("\n".join(sorted(available_probes)) + "\n", encoding="ascii")
 
         native_traces: list[trace_ir.CanonicalTrace] = []
@@ -489,6 +505,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 environment=env_map,
                 registry=registry,
                 available_probes=available_probes,
+                unknown_args_by_api=unknown_args_by_api,
                 timeout=args.timeout,
                 max_per_shard=args.max_per_shard,
             )
@@ -546,6 +563,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             wani_exe=wani_exe,
             registry=registry,
             available_probes=available_probes,
+            unknown_args_by_api=unknown_args_by_api,
             timeout=args.timeout,
         )
         target_findings = [f for f in diff_result["findings"] if f["severity"] == "high"][: args.max_repro]

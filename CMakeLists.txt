@@ -83,7 +83,7 @@ if(WANI_NATIVE_SDK)
     target_include_directories(wani-win32 PRIVATE src "${WANI_NATIVE_SDK}")
     target_compile_definitions(wani-win32 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME
         "WANI_NOINLINE=__declspec(noinline)")
-    target_compile_options(wani-win32 PRIVATE /O2 /utf-8)
+    target_compile_options(wani-win32 PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:/O2;/utf-8>")
     set_source_files_properties(src/host/windows/native_pe.cpp src/host/windows/ntapi_trace.cpp PROPERTIES COMPILE_OPTIONS /EHsc)
     set_source_files_properties(src/host/windows/native_context.cpp PROPERTIES COMPILE_OPTIONS /EHa)
     target_link_libraries(wani-win32 PRIVATE ntdll)

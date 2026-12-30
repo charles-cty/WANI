@@ -248,19 +248,25 @@ bool status_allows_output_capture(std::uint32_t status)
 std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, const std::uint64_t* args, bool on_leave)
 {
     std::uint64_t total = 0;
+    bool got_actual = false;
     if (on_leave && p.actual_len_arg >= 0 && p.actual_len_arg < spec.arity) {
         const std::uint64_t ref_addr = args[p.actual_len_arg];
-        if (p.flags & PARAM_FLAG_ACTUAL_FROM_IOSB) {
-            IO_STATUS_BLOCK iosb{};
-            if (safe_read(ref_addr, iosb)) total = static_cast<std::uint64_t>(iosb.Information);
-        } else {
-            const ParamKind rk = spec.params[p.actual_len_arg].kind;
-            if (rk == PARAM_U64_OUT || rk == PARAM_U64_INOUT) {
-                std::uint64_t u64 = 0;
-                if (safe_read(ref_addr, u64)) total = u64;
+        if (ref_addr) {
+            if (p.flags & PARAM_FLAG_ACTUAL_FROM_IOSB) {
+                IO_STATUS_BLOCK iosb{};
+                if (safe_read(ref_addr, iosb)) {
+                    total = static_cast<std::uint64_t>(iosb.Information);
+                    got_actual = true;
+                }
             } else {
-                std::uint32_t u32 = 0;
-                if (safe_read(ref_addr, u32)) total = u32;
+                const ParamKind rk = spec.params[p.actual_len_arg].kind;
+                if (rk == PARAM_U64_OUT || rk == PARAM_U64_INOUT) {
+                    std::uint64_t u64 = 0;
+                    if (safe_read(ref_addr, u64)) { total = u64; got_actual = true; }
+                } else {
+                    std::uint32_t u32 = 0;
+                    if (safe_read(ref_addr, u32)) { total = u32; got_actual = true; }
+                }
             }
         }
     }
@@ -276,10 +282,10 @@ std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, c
                 if (safe_read(args[p.len_arg], u32)) capacity = u32;
             }
         } else {
-            capacity = args[p.len_arg];
+            capacity = args[p.len_arg] & 0xFFFFFFFFull;
         }
     }
-    if (on_leave && p.actual_len_arg >= 0) {
+    if (on_leave && got_actual) {
         if (capacity > 0 && total > capacity) total = capacity;
         return static_cast<std::size_t>(total);
     }

@@ -132,8 +132,26 @@ def plan_shards(
     return shards
 
 
-def _d_arg_expr(index: int) -> str:
+def _d_arg_expr(index: int, unknown_args: set[int] | None = None) -> str:
+    if index < 10:
+        return f"(uint64_t)arg{index}"
+    if unknown_args and index in unknown_args:
+        return "0ULL"
     return f"(uint64_t)args[{index}]"
+
+
+def parse_dtrace_unknown_args(lv_output: str) -> dict[str, set[int]]:
+    """Parse `dtrace -lv -n syscall::Nt*:entry` to find args[i] with `(unknown)` types."""
+    unknown: dict[str, set[int]] = {}
+    current_api: str | None = None
+    probe_re = re.compile(r"\bsyscall\s+(Nt[A-Za-z0-9_]+)\s+entry\s*$")
+    arg_re = re.compile(r"^\s*args\[(\d+)\]:\s*\(unknown\)\s*$")
+    for line in lv_output.splitlines():
+        if m := probe_re.search(line):
+            current_api = m.group(1)
+        elif current_api and (am := arg_re.match(line)):
+            unknown.setdefault(current_api, set()).add(int(am.group(1)))
+    return unknown
 
 
 def _emit_unicode_string_dump(
@@ -150,21 +168,26 @@ def _emit_unicode_string_dump(
         "    this->us_buf = this->us_hdr ? *(uint64_t*)((uintptr_t)this->us_hdr + 8) : 0;",
         f"    this->us_cap = this->us_len > {max_str_bytes} ? {max_str_bytes} : this->us_len;",
         "    this->us_valid = (this->us_buf && this->us_cap > 0) ? 1 : 0;",
-        f'    printf("{tag_prefix} %u:%llu {param_idx} us %u %u\\n", tid, self->tseq, this->us_len, this->us_valid ? this->us_cap : 0);',
+        f'    printf("{tag_prefix} %u:%llu {param_idx} us %u %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->us_len, (uint32_t)(this->us_valid ? this->us_cap : 0));',
         "    this->us_bytes = this->us_valid ? copyin((uintptr_t)this->us_buf, this->us_cap) : alloca(1);",
         f"    tracemem(this->us_bytes, {max_str_bytes}, this->us_valid ? this->us_cap : 0);",
         '    printf("END_MEM\\n");',
     ])
 
 
-def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list[str]:
+def _emit_entry_clauses(
+    api: dict,
+    max_capture: int,
+    max_str_bytes: int,
+    unknown_args: set[int] | None = None,
+) -> list[str]:
     name = api["name"]
     arity = api["arity"]
     lines: list[str] = []
 
     # Clause 1: Always track sequence, depth, and scalar arguments for every call.
     raw_fmt = " ".join(["%llx"] * arity)
-    raw_args = ", ".join(_d_arg_expr(i) for i in range(arity))
+    raw_args = ", ".join(_d_arg_expr(i, unknown_args) for i in range(arity))
     lines.extend([
         f"syscall::{name}:entry",
         "/pid == $1/",
@@ -172,7 +195,7 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
         "    self->depth++;",
         "    self->tseq++;",
         f'    printf("E %u:%llu %llu %u %u {name}' + (f" {raw_fmt}" if arity else "") + '\\n",',
-        "        tid, self->tseq, timestamp, tid, self->depth" + (f", {raw_args}" if arity else "") + ");",
+        "        (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)timestamp, (uint32_t)tid, (uint32_t)self->depth" + (f", {raw_args}" if arity else "") + ");",
         "}",
         "",
     ])
@@ -188,7 +211,7 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
         if p.get("actual_len_arg", -1) >= 0:
             referenced.add(p["actual_len_arg"])
     for idx in sorted(referenced):
-        save_stmts.append(f"    self->a{idx} = {_d_arg_expr(idx)};")
+        save_stmts.append(f"    self->a{idx} = {_d_arg_expr(idx, unknown_args)};")
     if save_stmts:
         lines.extend([
             f"syscall::{name}:entry",
@@ -207,30 +230,33 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
         kind = p["kind"]
         if kind in {"scalar", "handle", "pointer"}:
             continue
+        arg_expr = _d_arg_expr(i, unknown_args)
+        if arg_expr == "0ULL":
+            continue
 
         if kind == "object_attributes":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->oa = copyin((uintptr_t)args[{i}], 48);",
+                f"    this->oa = copyin((uintptr_t){arg_expr}, 48);",
                 "    this->oa_root = *(uint64_t*)((uintptr_t)this->oa + 8);",
                 "    this->oa_name = *(uint64_t*)((uintptr_t)this->oa + 16);",
                 "    this->oa_attr = *(uint32_t*)((uintptr_t)this->oa + 24);",
-                f'    printf("PI %u:%llu {i} oa %llx %x %llx\\n", tid, self->tseq, this->oa_root, this->oa_attr, this->oa_name);',
+                f'    printf("PI %u:%llu {i} oa %llx %x %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->oa_root, (uint32_t)this->oa_attr, (uint64_t)this->oa_name);',
                 "}",
                 "",
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->oa2 = copyin((uintptr_t)args[{i}], 48);",
+                f"    this->oa2 = copyin((uintptr_t){arg_expr}, 48);",
                 "    this->oa_name2 = *(uint64_t*)((uintptr_t)this->oa2 + 16);",
                 "    this->us_hdr = this->oa_name2 ? copyin((uintptr_t)this->oa_name2, 16) : 0;",
                 "    this->us_len = this->us_hdr ? *(uint16_t*)this->us_hdr : 0;",
                 "    this->us_buf = this->us_hdr ? *(uint64_t*)((uintptr_t)this->us_hdr + 8) : 0;",
                 f"    this->us_cap = this->us_len > {max_str_bytes} ? {max_str_bytes} : this->us_len;",
                 "    this->us_valid = (this->us_buf && this->us_cap > 0) ? 1 : 0;",
-                f'    printf("PM %u:%llu in {i} oa_path %u %u\\n", tid, self->tseq, this->us_len, this->us_valid ? this->us_cap : 0);',
+                f'    printf("PM %u:%llu in {i} oa_path %u %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->us_len, (uint32_t)(this->us_valid ? this->us_cap : 0));',
                 "    this->us_bytes = this->us_valid ? copyin((uintptr_t)this->us_buf, this->us_cap) : alloca(1);",
                 f"    tracemem(this->us_bytes, {max_str_bytes}, this->us_valid ? this->us_cap : 0);",
                 '    printf("END_MEM\\n");',
@@ -240,48 +266,48 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
         elif kind in {"unicode_string", "unicode_string_out"}:
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
             ])
-            _emit_unicode_string_dump(lines, f"args[{i}]", "PM_IN", i, max_str_bytes)
+            _emit_unicode_string_dump(lines, arg_expr, "PM_IN", i, max_str_bytes)
             lines.extend(["}", ""])
         elif kind == "large_integer":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->li = *(int64_t*)copyin((uintptr_t)args[{i}], 8);",
-                f'    printf("PI %u:%llu {i} i64 %lld\\n", tid, self->tseq, this->li);',
+                f"    this->li = *(int64_t*)copyin((uintptr_t){arg_expr}, 8);",
+                f'    printf("PI %u:%llu {i} i64 %lld\\n", (uint32_t)tid, (uint64_t)self->tseq, (int64_t)this->li);',
                 "}",
                 "",
             ])
         elif kind == "client_id":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->cid = copyin((uintptr_t)args[{i}], 16);",
-                f'    printf("PI %u:%llu {i} cid %llx %llx\\n", tid, self->tseq, *(uint64_t*)this->cid, *(uint64_t*)((uintptr_t)this->cid + 8));',
+                f"    this->cid = copyin((uintptr_t){arg_expr}, 16);",
+                f'    printf("PI %u:%llu {i} cid %llx %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)*(uint64_t*)this->cid, (uint64_t)*(uint64_t*)((uintptr_t)this->cid + 8));',
                 "}",
                 "",
             ])
         elif kind in {"ptr_inout", "u64_inout"}:
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->v64 = *(uint64_t*)copyin((uintptr_t)args[{i}], 8);",
-                f'    printf("PI %u:%llu {i} u64 %llx\\n", tid, self->tseq, this->v64);',
+                f"    this->v64 = *(uint64_t*)copyin((uintptr_t){arg_expr}, 8);",
+                f'    printf("PI %u:%llu {i} u64 %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->v64);',
                 "}",
                 "",
             ])
         elif kind == "u32_inout":
             lines.extend([
                 f"syscall::{name}:entry",
-                f"/pid == $1 && self->depth == 1 && args[{i}] != 0/",
+                f"/pid == $1 && self->depth == 1 && {arg_expr} != 0/",
                 "{",
-                f"    this->v32 = *(uint32_t*)copyin((uintptr_t)args[{i}], 4);",
-                f'    printf("PI %u:%llu {i} u32 %x\\n", tid, self->tseq, this->v32);',
+                f"    this->v32 = *(uint32_t*)copyin((uintptr_t){arg_expr}, 4);",
+                f'    printf("PI %u:%llu {i} u32 %x\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->v32);',
                 "}",
                 "",
             ])
@@ -289,11 +315,12 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
             len_arg = p.get("len_arg", -1)
             fixed_size = p.get("fixed_size", 0)
             if len_arg >= 0:
-                len_expr = f"(uint64_t)args[{len_arg}]"
-                guard = f"args[{i}] != 0 && (uint64_t)args[{len_arg}] > 0"
+                len_a_expr = _d_arg_expr(len_arg, unknown_args)
+                len_expr = f"(uint64_t)(uint32_t)({len_a_expr})"
+                guard = f"{arg_expr} != 0 && (uint32_t)({len_a_expr}) > 0"
             elif fixed_size > 0:
                 len_expr = f"(uint64_t){fixed_size}"
-                guard = f"args[{i}] != 0"
+                guard = f"{arg_expr} != 0"
             else:
                 continue
             lines.extend([
@@ -302,8 +329,8 @@ def _emit_entry_clauses(api: dict, max_capture: int, max_str_bytes: int) -> list
                 "{",
                 f"    this->blen = {len_expr};",
                 f"    this->bcap = this->blen > {max_capture} ? {max_capture} : this->blen;",
-                f'    printf("PM %u:%llu in {i} buf %llu %llu\\n", tid, self->tseq, this->blen, this->bcap);',
-                f"    tracemem(copyin((uintptr_t)args[{i}], this->bcap), {max_capture}, this->bcap);",
+                f'    printf("PM %u:%llu in {i} buf %llu %llu\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->blen, (uint64_t)this->bcap);',
+                f"    tracemem(copyin((uintptr_t){arg_expr}, this->bcap), {max_capture}, this->bcap);",
                 '    printf("END_MEM\\n");',
                 "}",
                 "",
@@ -328,7 +355,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
         f"syscall::{name}:return",
         "/pid == $1 && self->depth > 0/",
         "{",
-        f'    printf("R %u:%llu %llu %u %u {name} %08x %u\\n", tid, self->tseq, timestamp, tid, self->depth, (uint32_t)arg0, {async_expr});',
+        f'    printf("R %u:%llu %llu %u %u {name} %08x %u\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)timestamp, (uint32_t)tid, (uint32_t)self->depth, (uint32_t)arg0, (uint32_t)({async_expr}));',
         "}",
         "",
     ])
@@ -346,7 +373,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->o64 = *(uint64_t*)copyin((uintptr_t)self->a{i}, 8);",
-                f'    printf("PO %u:%llu {i} u64 %llx\\n", tid, self->tseq, this->o64);',
+                f'    printf("PO %u:%llu {i} u64 %llx\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->o64);',
                 "}",
                 "",
             ])
@@ -356,7 +383,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->o32 = *(uint32_t*)copyin((uintptr_t)self->a{i}, 4);",
-                f'    printf("PO %u:%llu {i} u32 %x\\n", tid, self->tseq, this->o32);',
+                f'    printf("PO %u:%llu {i} u32 %x\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->o32);',
                 "}",
                 "",
             ])
@@ -366,7 +393,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->o16 = *(uint16_t*)copyin((uintptr_t)self->a{i}, 2);",
-                f'    printf("PO %u:%llu {i} u16 %x\\n", tid, self->tseq, this->o16);',
+                f'    printf("PO %u:%llu {i} u16 %x\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->o16);',
                 "}",
                 "",
             ])
@@ -376,7 +403,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->o8 = *(uint8_t*)copyin((uintptr_t)self->a{i}, 1);",
-                f'    printf("PO %u:%llu {i} u8 %x\\n", tid, self->tseq, this->o8);',
+                f'    printf("PO %u:%llu {i} u8 %x\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->o8);',
                 "}",
                 "",
             ])
@@ -386,7 +413,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->oli = *(int64_t*)copyin((uintptr_t)self->a{i}, 8);",
-                f'    printf("PO %u:%llu {i} i64 %lld\\n", tid, self->tseq, this->oli);',
+                f'    printf("PO %u:%llu {i} i64 %lld\\n", (uint32_t)tid, (uint64_t)self->tseq, (int64_t)this->oli);',
                 "}",
                 "",
             ])
@@ -396,7 +423,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 pred,
                 "{",
                 f"    this->oluid = copyin((uintptr_t)self->a{i}, 8);",
-                f'    printf("PO %u:%llu {i} luid %u %d\\n", tid, self->tseq, *(uint32_t*)this->oluid, *(int32_t*)((uintptr_t)this->oluid + 4));',
+                f'    printf("PO %u:%llu {i} luid %u %d\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)*(uint32_t*)this->oluid, (int32_t)*(int32_t*)((uintptr_t)this->oluid + 4));',
                 "}",
                 "",
             ])
@@ -408,7 +435,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 f"    this->iosb = copyin((uintptr_t)self->a{i}, 16);",
                 "    this->iosb_st = *(uint32_t*)this->iosb;",
                 "    this->iosb_inf = *(uint64_t*)((uintptr_t)this->iosb + 8);",
-                f'    printf("PO %u:%llu {i} iosb %08x %llu\\n", tid, self->tseq, this->iosb_st, this->iosb_inf);',
+                f'    printf("PO %u:%llu {i} iosb %08x %llu\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint32_t)this->iosb_st, (uint64_t)this->iosb_inf);',
                 "}",
                 "",
             ])
@@ -431,12 +458,12 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
             if len_arg >= 0:
                 if len_is_ptr:
                     calc_lines.append(
-                        f"    this->cap_lim = self->a{len_arg} ? *(uint32_t*)copyin((uintptr_t)self->a{len_arg}, 4) : 0;"
+                        f"    this->cap_lim = self->a{len_arg} ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{len_arg}, 4) : 0ULL;"
                     )
                 else:
-                    calc_lines.append(f"    this->cap_lim = self->a{len_arg};")
+                    calc_lines.append(f"    this->cap_lim = (uint64_t)(uint32_t)self->a{len_arg};")
             else:
-                calc_lines.append(f"    this->cap_lim = {fixed_size};")
+                calc_lines.append(f"    this->cap_lim = (uint64_t){fixed_size};")
 
             if actual_arg >= 0:
                 if actual_from_iosb:
@@ -451,7 +478,7 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                         )
                     else:
                         calc_lines.append(
-                            f"    this->act = self->a{actual_arg} ? *(uint32_t*)copyin((uintptr_t)self->a{actual_arg}, 4) : this->cap_lim;"
+                            f"    this->act = self->a{actual_arg} ? (uint64_t)*(uint32_t*)copyin((uintptr_t)self->a{actual_arg}, 4) : this->cap_lim;"
                         )
                 calc_lines.append(
                     "    this->olen = (this->cap_lim > 0 && this->act > this->cap_lim) ? this->cap_lim : this->act;"
@@ -460,14 +487,14 @@ def _emit_return_clauses(api: dict, max_capture: int, max_str_bytes: int) -> lis
                 calc_lines.append("    this->olen = this->cap_lim;")
 
             calc_lines.append(
-                f"    this->ocap = this->olen > {max_capture} ? {max_capture} : this->olen;"
+                f"    this->ocap = this->olen > {max_capture} ? (uint64_t){max_capture} : (uint64_t)this->olen;"
             )
             lines.extend([
                 f"syscall::{name}:return",
                 pred,
                 "{",
                 *calc_lines,
-                f'    printf("PM %u:%llu out {i} buf %llu %llu\\n", tid, self->tseq, this->olen, this->ocap);',
+                f'    printf("PM %u:%llu out {i} buf %llu %llu\\n", (uint32_t)tid, (uint64_t)self->tseq, (uint64_t)this->olen, (uint64_t)this->ocap);',
                 f"    this->obuf = this->ocap > 0 ? copyin((uintptr_t)self->a{i}, this->ocap) : alloca(1);",
                 f"    tracemem(this->obuf, {max_capture}, this->ocap);",
                 '    printf("END_MEM\\n");',
@@ -509,6 +536,7 @@ def generate_shard_script(
     apis: list[dict],
     max_capture: int = DEFAULT_MAX_CAPTURE,
     max_str_bytes: int = DEFAULT_MAX_STR_BYTES,
+    unknown_args_by_api: dict[str, set[int]] | None = None,
 ) -> str:
     """Generate one Pass 2 DTrace script covering a shard of registered NTAPIs."""
     names = ", ".join(api["name"] for api in apis)
@@ -519,7 +547,6 @@ def generate_shard_script(
         "/* Arguments: $1 = target PID, $2 = controller PID, $3 = completion event handle. */",
         "#pragma D option quiet",
         "#pragma D option dynvarsize=16m",
-        "#pragma D option bufpolicy=ring",
         "",
         "BEGIN",
         "{",
@@ -528,7 +555,8 @@ def generate_shard_script(
         "",
     ]
     for api in apis:
-        lines.extend(_emit_entry_clauses(api, max_capture, max_str_bytes))
+        uargs = unknown_args_by_api.get(api["name"]) if unknown_args_by_api else None
+        lines.extend(_emit_entry_clauses(api, max_capture, max_str_bytes, unknown_args=uargs))
         lines.extend(_emit_return_clauses(api, max_capture, max_str_bytes))
 
     lines.extend([

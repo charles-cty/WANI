@@ -111,6 +111,18 @@ class CanonicalTrace:
         }
 
 
+def _mask_scalar(raw: int, c_type: str) -> int:
+    t = c_type.strip()
+    if t in {"BOOLEAN", "BYTE", "UCHAR", "unsigned char", "char"}:
+        return raw & 0xFF
+    if t in {"USHORT", "WORD", "LANGID", "short", "unsigned short"}:
+        return raw & 0xFFFF
+    if any(k in t for k in ("SIZE_T", "ULONG_PTR", "LONG_PTR", "UINT_PTR", "INT_PTR", "ULONGLONG", "LONGLONG", "HANDLE", "PVOID", "*")):
+        return raw
+    # Windows LLP64: ULONG, DWORD, LONG, ACCESS_MASK, NTSTATUS, int, enums are 32-bit
+    return raw & 0xFFFFFFFF
+
+
 def parse_hex_int(value: Any) -> int:
     if isinstance(value, int):
         return value
@@ -516,6 +528,8 @@ def parse_dtrace_capture(shard_texts: list[str], registry: dict) -> CanonicalTra
                         pv.value = ex["cid"]
                     elif "val" in ex:
                         pv.value = ex["val"]
+                    elif pspec["kind"] == "scalar":
+                        pv.value = _mask_scalar(raw, pspec.get("c_type", ""))
                     else:
                         pv.value = raw
                     inputs.append(pv)
@@ -666,7 +680,7 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
                 elif "val" in item:
                     pv.value = parse_hex_int(item["val"])
                 elif not is_out:
-                    pv.value = raw
+                    pv.value = _mask_scalar(raw, pspec.get("c_type", "")) if pspec["kind"] == "scalar" else raw
                 result.append(pv)
             return result
 

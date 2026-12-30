@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "pal.hpp"
+#include "transport.hpp"
 #include "native-abi.h"
 #include "host/windows/vm.hpp"
 #include "host/windows/native_context.hpp"
@@ -49,7 +50,11 @@ std::uint32_t run_program(const Startup& startup, const unsigned char* bytes, st
     host::GuestVm vm(host::GuestAddressWidth::native64, startup.memory_bytes);
     if (vm.initialize() < 0) return 11;
     memory = &vm;
-    wani::host::native::pe_trace_handle(startup.ntapi_trace_handle);
+    std::uint64_t trace_handle = 0;
+    if (wani::host::native::pe_target()) {
+        if (!channel.connection.receive(&trace_handle, sizeof(trace_handle))) return 10;
+    }
+    wani::host::native::pe_trace_handle(trace_handle);
     wani::host::native::pe_input(vm, bytes, startup.artifact_bytes);
     // Keep the address space alive until the process exits, including for detached threads.
     wani_process_exit(wani::host::native::pe_run());

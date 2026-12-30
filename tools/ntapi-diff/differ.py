@@ -220,24 +220,53 @@ def _align_bucket(
             pairs.append((nc, wc, in_diffs))
         return pairs
 
-    # Greedy matching by exact normalized input equivalence first, then positional fallback.
+    # When native includes full-process loader calls and WANI is main-scoped,
+    # iterate over the smaller list (typically WANI main calls) and prefer exact
+    # normalized-input + status matches before falling back to mismatching calls.
+    if len(wani_calls) < len(native_calls):
+        used_n: set[int] = set()
+        pairs: list[tuple[CallRecord | None, CallRecord | None, list[FieldDiff]]] = []
+        for wc in wani_calls:
+            best_i = None
+            best_key = None
+            best_diffs: list[FieldDiff] = []
+            for i, nc in enumerate(native_calls):
+                if i in used_n:
+                    continue
+                d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, guest_cwd=guest_cwd)
+                rank = (len(d), 0 if nc.status == wc.status else 1, i)
+                if best_key is None or rank < best_key:
+                    best_key = rank
+                    best_i = i
+                    best_diffs = d
+                    if rank[0] == 0 and rank[1] == 0:
+                        break
+            if best_i is not None:
+                used_n.add(best_i)
+                pairs.append((native_calls[best_i], wc, best_diffs))
+            else:
+                pairs.append((None, wc, []))
+        return pairs
+
+    # Otherwise match each native call against best WANI call.
     used_w: set[int] = set()
-    pairs: list[tuple[CallRecord | None, CallRecord | None, list[FieldDiff]]] = []
+    pairs = []
     for nc in native_calls:
         best_j = None
-        best_diffs: list[FieldDiff] | None = None
+        best_key = None
+        best_diffs: list[FieldDiff] = []
         for j, wc in enumerate(wani_calls):
             if j in used_w:
                 continue
             d = compare_param_lists(nc.inputs, wc.inputs, "in", work_dir=work_dir, guest_cwd=guest_cwd)
-            if not d:
+            rank = (len(d), 0 if nc.status == wc.status else 1, j)
+            if best_key is None or rank < best_key:
+                best_key = rank
                 best_j = j
                 best_diffs = d
-                break
-            if best_diffs is None or len(d) < len(best_diffs):
-                best_j = j
-                best_diffs = d
-        if best_j is not None and best_diffs is not None:
+                if rank[0] == 0 and rank[1] == 0:
+                    break
+        if best_j is not None:
             used_w.add(best_j)
             pairs.append((nc, wani_calls[best_j], best_diffs))
         else:
