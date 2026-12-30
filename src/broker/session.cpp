@@ -116,17 +116,14 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     startup.process_id = config.process->id;
     startup.console_access = files.console_access();
     startup.machine = config.machine->guest;
-    std::uint64_t ntapi_trace_handle = 0;
     if (compiled.backend == host::ExecutionBackend::native_pe && !config.ntapi_trace.empty())
-        worker.grant_trace(config.ntapi_trace, ntapi_trace_handle);
+        worker.grant_trace(config.ntapi_trace, startup.ntapi_trace_handle);
     if (!(worker.send(&startup, sizeof(startup)) &&
         (!startup.artifact_bytes || worker.send(compiled.artifact.data(), startup.artifact_bytes)) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&
         worker.send(environment.data(), startup.environment_bytes) &&
         worker.send(namespace_data.data(), startup.namespace_bytes) &&
-        worker.send(inherited_handles.data(), startup.inherited_bytes) &&
-        (compiled.backend != host::ExecutionBackend::native_pe ||
-            worker.send(&ntapi_trace_handle, sizeof(ntapi_trace_handle)))))
+        worker.send(inherited_handles.data(), startup.inherited_bytes)))
         throw std::runtime_error("Worker disconnected during startup (exit " +
             std::to_string(worker.wait()) + ")");
     std::vector<unsigned char> payload(WANI_MAX_TRANSFER_BYTES);
