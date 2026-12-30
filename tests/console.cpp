@@ -170,7 +170,7 @@ int launch_control_case(wchar_t** args, bool translated, const wchar_t* backend 
     startup.hStdError = output.get();
     std::wstring command = quote(args[0]);
     if (std::wstring_view(args[1]) != L"-") {
-        const auto gas = std::wstring_view(args[2]) == L"fuel" ? L"1000000000" : L"9223372036854775807";
+        const auto gas = std::wstring_view(args[2]) == L"fuel" ? L"10000000" : L"9223372036854775807";
         command += L" " + std::wstring(backend) + L" " + quote(args[1]) + L" --memory-mib 256 --timeout-ms " +
             (translated ? L"60000" : L"10000");
         if (std::wstring_view(backend) == L"run") command += L" --gas " + std::wstring(gas);

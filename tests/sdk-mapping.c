@@ -80,13 +80,12 @@ int main(int argc, char** argv)
         return 75;
     }
     if (argc == 2 && argv[1][0] == 'q') {
-        unsigned count;
-        for (count = 0; count < 3; ++count) {
+        for (unsigned count = 0; count < 2; ++count) {
             HANDLE section = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
-            if (!section) break;
-            if (!CloseHandle(section)) return 2;
+            if (!section || !CloseHandle(section)) return 2;
         }
-        if (!count || count > 2 || GetLastError() != ERROR_NOT_ENOUGH_QUOTA) return 3;
+        if (CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL) ||
+            GetLastError() != ERROR_NOT_ENOUGH_QUOTA) return 3;
         return CloseHandle(file) ? 0 : 4;
     }
     if (CreateFileMappingW(file, NULL, PAGE_READWRITE, 0, 0, NULL) ||

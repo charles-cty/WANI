@@ -392,6 +392,29 @@ static int signal_checks(void)
     return 0;
 }
 
+#ifdef __wasm__
+static int version_checks(void)
+{
+    OSVERSIONINFOW basic = {.dwOSVersionInfoSize = sizeof(basic)};
+    OSVERSIONINFOEXW extended = {.dwOSVersionInfoSize = sizeof(extended)};
+    OSVERSIONINFOEXA narrow = {.dwOSVersionInfoSize = sizeof(narrow)};
+    CHECK(GetVersionExW(&basic) && GetVersionExW((OSVERSIONINFOW*)&extended));
+    CHECK(GetVersionExA((OSVERSIONINFOA*)&narrow));
+    CHECK(basic.dwMajorVersion >= 6 && basic.dwPlatformId == VER_PLATFORM_WIN32_NT);
+    CHECK(extended.dwMajorVersion == basic.dwMajorVersion && narrow.dwMajorVersion == basic.dwMajorVersion);
+    CHECK(extended.dwMinorVersion == basic.dwMinorVersion && narrow.dwMinorVersion == basic.dwMinorVersion);
+    CHECK(extended.dwBuildNumber == basic.dwBuildNumber && narrow.dwBuildNumber == basic.dwBuildNumber);
+    CHECK(extended.wProductType == narrow.wProductType && extended.wProductType != 0);
+    CHECK((GetVersion() & 0xff) == basic.dwMajorVersion);
+    memset(&basic, 0x53, sizeof(basic));
+    basic.dwOSVersionInfoSize = sizeof(basic) - 1;
+    const OSVERSIONINFOW before = basic;
+    CHECK(!GetVersionExW(&basic) && GetLastError() == ERROR_INSUFFICIENT_BUFFER);
+    CHECK(!memcmp(&basic, &before, sizeof(basic)));
+    return 0;
+}
+#endif
+
 static void exit_callback(void) { fputs("callback\n", stdout); }
 
 int main(int argc, char** argv)
@@ -418,6 +441,9 @@ int main(int argc, char** argv)
     int result;
     if ((result = data_model_checks()) || (result = memory_checks()) || (result = string_checks()) || (result = file_checks()) ||
         (result = floating_checks()) || (result = thread_checks()) || (result = locale_checks()) || (result = signal_checks())) return result;
+#ifdef __wasm__
+    if ((result = version_checks())) return result;
+#endif
     CHECK(time(NULL) > 1700000000);
     CHECK(puts("CRT checks passed") >= 0);
     return 0;

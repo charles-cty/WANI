@@ -12,6 +12,8 @@ typedef struct MachineFileId {
 int main(int argc, char** argv)
 {
     if (argc < 2) return 1;
+    FILETIME idle, kernel, user;
+    if (!GetSystemTimes(&idle, &kernel, &user)) return 29;
     if (!strcmp(argv[1], "default")) {
         return GetSystemDefaultLCID() == 0x0409 && GetUserDefaultLCID() == 0x0409 &&
             GetACP() == 1252 && GetOEMCP() == 437 ? 0 : 20;

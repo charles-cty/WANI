@@ -193,6 +193,8 @@ static DWORD WINAPI identify_thread(void* argument)
 static int check_thread_information(void)
 {
     const HANDLE current = GetCurrentThread();
+    DWORD_PTR process_mask = 0, system_mask = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) || !system_mask) return 46;
     THREAD_BASIC_INFORMATION info = {.ExitStatus = 87};
     ULONG returned = 91;
     if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info) - 1, &returned) !=
@@ -201,7 +203,7 @@ static int check_thread_information(void)
             (NTSTATUS)0xc0000004 || info.ExitStatus != 87 || returned != 91) return 45;
     if (NtQueryInformationThread(current, ThreadBasicInformation, &info, sizeof(info), &returned) ||
         returned != sizeof(info) || info.ExitStatus != STILL_ACTIVE || info.TebBaseAddress != NtCurrentTeb() ||
-        GetThreadId(current) != GetCurrentThreadId() ||
+        info.AffinityMask != system_mask || GetThreadId(current) != GetCurrentThreadId() ||
         GetProcessIdOfThread(current) != GetCurrentProcessId() || GetThreadPriority(current) != THREAD_PRIORITY_NORMAL ||
         HandleToULong(NtCurrentTeb()->ClientId.UniqueThread) != GetCurrentThreadId())
         return 46;
@@ -210,6 +212,23 @@ static int check_thread_information(void)
     for (unsigned i = 0; i < ARRAYSIZE(priorities); ++i)
         if (!SetThreadPriority(current, priorities[i]) || GetThreadPriority(current) != priorities[i]) return 63;
 
+    PROCESSOR_NUMBER ideal = {.Group = 8, .Number = 9, .Reserved = 1};
+    GROUP_AFFINITY group = {.Mask = system_mask}, previous = {0};
+    if (!GetThreadIdealProcessorEx(current, &ideal) || ideal.Group || ideal.Number || ideal.Reserved ||
+        !SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != system_mask || previous.Group ||
+        SetThreadAffinityMask(current, system_mask) != system_mask) return 47;
+    group.Mask = 0;
+    if (!SetThreadGroupAffinity(current, &group, &previous) || previous.Mask != system_mask ||
+        SetThreadAffinityMask(current, 0) || GetLastError() != ERROR_INVALID_PARAMETER) return 47;
+    group.Group = 1;
+    previous.Mask = 89;
+    if (SetThreadGroupAffinity(current, &group, &previous) || GetLastError() != ERROR_INVALID_PARAMETER ||
+        previous.Mask != 89) return 48;
+    const DWORD_PTR invalid_mask = ~system_mask;
+    if (invalid_mask && (SetThreadAffinityMask(current, invalid_mask) ||
+        GetLastError() != ERROR_INVALID_PARAMETER)) return 48;
+    if (!GetThreadGroupAffinity(current, &group) || group.Mask != system_mask || group.Group ||
+        group.Reserved[0] || group.Reserved[1] || group.Reserved[2]) return 48;
     return 0;
 }
 

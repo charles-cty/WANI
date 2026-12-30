@@ -395,7 +395,7 @@ if(WASI_SDK_DIR)
         add_test(NAME process_creation COMMAND "${PWSH_EXECUTABLE}" -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/process-create.ps1"
             -BuildDirectory "${CMAKE_CURRENT_BINARY_DIR}" -WasiSdkDirectory "${WASI_SDK_DIR}")
-        set_tests_properties(process_creation PROPERTIES TIMEOUT 360)
+        set_tests_properties(process_creation PROPERTIES TIMEOUT 180)
         add_test(NAME native_api_coverage COMMAND api-coverage-native)
         target_compile_options(api-coverage-native PRIVATE /W4 /WX /utf-8)
         target_compile_definitions(crt-native PRIVATE _CRT_SECURE_NO_WARNINGS)

@@ -276,7 +276,13 @@ static int check_process_io_accounting(void)
 {
     const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
     CHECK(process);
+    DWORD_PTR affinity, system_affinity;
+    CHECK(GetProcessAffinityMask(process, &affinity, &system_affinity));
+    CHECK(affinity && (affinity & system_affinity) == affinity);
+    DWORD_PTR direct_affinity;
     ULONG used = 99;
+    CHECK(QueryProcess(process, (PROCESSINFOCLASS)21, &direct_affinity, sizeof(direct_affinity), &used) == 0);
+    CHECK(used == sizeof(direct_affinity) && direct_affinity == affinity);
     const HANDLE file = CreateFileW(L"output/io-accounting.tmp", GENERIC_READ | GENERIC_WRITE | DELETE,
         0, NULL, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
