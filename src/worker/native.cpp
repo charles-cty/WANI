@@ -49,6 +49,7 @@ std::uint32_t run_program(const Startup& startup, const unsigned char* bytes, st
     host::GuestVm vm(host::GuestAddressWidth::native64, startup.memory_bytes);
     if (vm.initialize() < 0) return 11;
     memory = &vm;
+    wani::host::native::pe_trace_handle(startup.ntapi_trace_handle);
     wani::host::native::pe_input(vm, bytes, startup.artifact_bytes);
     // Keep the address space alive until the process exits, including for detached threads.
     wani_process_exit(wani::host::native::pe_run());

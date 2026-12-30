@@ -75,6 +75,7 @@ if(WANI_NATIVE_SDK)
     add_library(wani-win32 SHARED "${CMAKE_CURRENT_BINARY_DIR}/ntdll_crt.lib" ${WANI_WORKER_SOURCES} src/worker/native.cpp
         src/host/windows/worker.cpp src/host/windows/channel.cpp src/host/windows/native_threads.cpp
         src/host/windows/native_context.cpp src/host/windows/native_pe.cpp
+        src/host/windows/ntapi_trace.cpp src/host/windows/ntapi_trace_thunk.asm
         src/host/windows/vm.cpp src/host/windows/memory_access.cpp
         "${WANI_NATIVE_SDK}/native-pal.def")
     add_dependencies(wani-win32 wani_native_sdk_identity)
@@ -83,7 +84,7 @@ if(WANI_NATIVE_SDK)
     target_compile_definitions(wani-win32 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WANI_STANDARD_RUNTIME
         "WANI_NOINLINE=__declspec(noinline)")
     target_compile_options(wani-win32 PRIVATE /O2 /utf-8)
-    set_source_files_properties(src/host/windows/native_pe.cpp PROPERTIES COMPILE_OPTIONS /EHsc)
+    set_source_files_properties(src/host/windows/native_pe.cpp src/host/windows/ntapi_trace.cpp PROPERTIES COMPILE_OPTIONS /EHsc)
     set_source_files_properties(src/host/windows/native_context.cpp PROPERTIES COMPILE_OPTIONS /EHa)
     target_link_libraries(wani-win32 PRIVATE ntdll)
     # A private LPAC DLL must load without activation context probes outside its grant.

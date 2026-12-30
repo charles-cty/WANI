@@ -4,6 +4,7 @@
 #include <winternl.h>
 #undef WIN32_NO_STATUS
 #include "native_pe.hpp"
+#include "ntapi_trace.hpp"
 #include "common/native_bridge.h"
 #include <condition_variable>
 #include "native_context.hpp"
@@ -270,7 +271,10 @@ std::uintptr_t resolve(Module& module, const char* name, unsigned depth = 0)
         }
         return resolve(*dependency, symbol.c_str(), depth + 1);
     }
-    return reinterpret_cast<std::uintptr_t>(module.at<unsigned char>(rva));
+    const auto resolved = reinterpret_cast<std::uintptr_t>(module.at<unsigned char>(rva));
+    if (&module == nt_runtime && ntapi_trace_enabled())
+        return ntapi_trace_redirect(resolved);
+    return resolved;
 }
 
 void imports(Module& module, DWORD lookup, DWORD destination, Module& dependency)
@@ -640,6 +644,25 @@ int pe_run()
         }
 
         nt_runtime = load(L"ntdll.dll");
+        if (ntapi_trace_enabled()) {
+            const auto directory = nt_runtime->directories[IMAGE_DIRECTORY_ENTRY_EXPORT];
+            if (directory.Size) {
+                const auto* exports = nt_runtime->at<IMAGE_EXPORT_DIRECTORY>(directory.VirtualAddress);
+                const auto* functions = nt_runtime->at<DWORD>(exports->AddressOfFunctions, exports->NumberOfFunctions);
+                const auto* names = nt_runtime->at<DWORD>(exports->AddressOfNames, exports->NumberOfNames);
+                const auto* ordinals = nt_runtime->at<WORD>(exports->AddressOfNameOrdinals, exports->NumberOfNames);
+                for (DWORD i = 0; i < exports->NumberOfNames; ++i) {
+                    const DWORD ordinal_index = ordinals[i];
+                    if (ordinal_index >= exports->NumberOfFunctions || !functions[ordinal_index]) continue;
+                    const DWORD rva = functions[ordinal_index];
+                    if (rva >= directory.VirtualAddress && rva - directory.VirtualAddress < directory.Size) continue;
+                    const auto export_name = nt_runtime->text(names[i]);
+                    ntapi_trace_register_export(export_name.c_str(),
+                        reinterpret_cast<std::uintptr_t>(nt_runtime->at<unsigned char>(rva)));
+                }
+            }
+            ntapi_trace_finalize_stubs();
+        }
         const auto bridge = reinterpret_cast<void* (*)(std::uint32_t)>(
             resolve(*nt_runtime, reinterpret_cast<const char*>(static_cast<std::uintptr_t>(WANI_NATIVE_BRIDGE_ORDINAL))));
         if (!bridge) fail("Missing Wine runtime bootstrap bridge");
@@ -684,6 +707,10 @@ int pe_run()
 void pe_input(GuestVm& vm, const unsigned char* bytes, std::size_t length)
 {
     memory = &vm; input = bytes; input_bytes = length;
+}
+void pe_trace_handle(std::uint64_t handle)
+{
+    ntapi_trace_set_handle(handle);
 }
 void pe_thread_enter()
 {
@@ -807,10 +834,12 @@ int pe_main(int, char** arguments)
             initialize(*module);
         }
         int result;
+        ntapi_trace_scope_begin(path.c_str());
         {
             const GuestScope guest;
             result = reinterpret_cast<int (*)(void*)>(module->base + module->entry)(reinterpret_cast<void*>(__readgsqword(0x60)));
         }
+        ntapi_trace_scope_end(result);
         { const GuestScope guest; guest_wani_finish_guest(); }
         pe_process_exit();
         clear_thread();

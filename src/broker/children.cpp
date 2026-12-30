@@ -178,6 +178,7 @@ FileResult Children::create(const void* data, std::uint32_t bytes, std::uint64_t
         limits.sdk_abi = 0;
         limits.current_directory = directory.empty() ? config_.current_directory : guest_path(host::utf8(directory));
         limits.aot.metrics.clear();
+        limits.ntapi_trace.clear();
         auto inherited_files = std::make_unique<Files>(limits.mounts, (std::max)(1u, limits.handles),
             limits.write_bytes - config_.processes->unused_write(process->id), limits.streams,
             process->cancellation, limits.machine->identities);

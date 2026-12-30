@@ -116,6 +116,8 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     startup.process_id = config.process->id;
     startup.console_access = files.console_access();
     startup.machine = config.machine->guest;
+    if (!config.ntapi_trace.empty())
+        worker.grant_trace(config.ntapi_trace, startup.ntapi_trace_handle);
     if (!(worker.send(&startup, sizeof(startup)) &&
         (!startup.artifact_bytes || worker.send(compiled.artifact.data(), startup.artifact_bytes)) &&
         worker.send(arguments.bytes.data(), startup.argument_bytes) &&

@@ -83,6 +83,7 @@ public:
     void console_events(std::uint64_t (&events)[2]) const;
     std::uint32_t grant_wait(const Object& object, std::uint32_t kind, std::uint64_t& handle) const;
     std::uint32_t grant_section(const Object& section, bool writable, std::uint64_t& worker_handle) const;
+    void grant_trace(const std::filesystem::path& path, std::uint64_t& worker_handle) const;
     bool expired() const noexcept;
     std::uint32_t wait() const;
     std::uint32_t process_id() const;

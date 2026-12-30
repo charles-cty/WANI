@@ -186,7 +186,7 @@ int wmain(int argc, wchar_t** argv)
             "       wani machine validate|effective PATH | machine diff LEFT RIGHT\n"
             "Options: --gas N --memory-mib N --handles N --write-mib N --workers N --host-memory-mib N --timeout-ms N --env NAME=VALUE\n"
             "         --no-stdin --no-stdout --no-stderr\n"
-            "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH\n"
+            "         --cache auto|off|require --cache-dir PATH --metrics PATH --process-report PATH --ntapi-trace PATH\n"
             "         --translator PATH --translation-model PATH --translation-cache PATH --registry-hive PATH --machine PATH\n";
         return 2;
     }
@@ -257,6 +257,10 @@ int wmain(int argc, wchar_t** argv)
             else if (name == L"--registry-hive") limits.registry_path = std::filesystem::absolute(value);
             else if (name == L"--machine") limits.machine_profile = wani::load_machine(value);
             else if (name == L"--process-report") limits.process_report = std::filesystem::absolute(value);
+            else if (name == L"--ntapi-trace") {
+                check(native_pe, "--ntapi-trace requires run-pe");
+                limits.ntapi_trace = std::filesystem::absolute(value);
+            }
             else if (name == L"--write-mib") limits.write_bytes = positive_integer(value, 4096) * 1024 * 1024;
             else if (name == L"--timeout-ms") limits.timeout_ms = static_cast<std::uint32_t>(positive_integer(value, 3600000));
             else if (name == L"--env") environment.push_back(value);

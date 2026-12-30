@@ -772,6 +772,18 @@ std::uint32_t Worker::grant_section(const Object& section, bool writable, std::u
     worker_handle = reinterpret_cast<std::uintptr_t>(handle);
     return WANI_STATUS_SUCCESS;
 }
+void Worker::grant_trace(const std::filesystem::path& path, std::uint64_t& worker_handle) const
+{
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(file != INVALID_HANDLE_VALUE, "Cannot create the NTAPI trace output file");
+    HANDLE remote = nullptr;
+    const BOOL duplicated = DuplicateHandle(GetCurrentProcess(), file, state_->child->process.get(),
+        &remote, FILE_APPEND_DATA | SYNCHRONIZE, FALSE, 0);
+    CloseHandle(file);
+    check(duplicated != 0, "Cannot grant the NTAPI trace output handle");
+    worker_handle = reinterpret_cast<std::uint64_t>(remote);
+}
 bool Worker::expired() const noexcept { return state_->deadline->expired(); }
 std::uint32_t Worker::wait() const
 {

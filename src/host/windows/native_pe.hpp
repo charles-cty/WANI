@@ -8,6 +8,7 @@ namespace wani::host::native {
 bool pe_target();
 void select_pe_target();
 void pe_input(GuestVm&, const unsigned char*, std::size_t);
+void pe_trace_handle(std::uint64_t);
 int pe_main(int, char**);
 int pe_run();
 void* pe_tls_base();
