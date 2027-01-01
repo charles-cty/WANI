@@ -80,6 +80,23 @@ class TraceEncodingTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_registry_does_not_depend_on_clang_executable_name(self):
+        registries = []
+        with tempfile.TemporaryDirectory() as directory:
+            include = Path(directory)
+            (include / "winternl.h").touch()
+            for compiler in ("/usr/bin/clang-20", r"C:\Tools\clang.EXE"):
+                with (
+                    patch.object(registry_mod, "find_clang", return_value=compiler),
+                    patch.object(registry_mod, "extract_clang_ast", return_value={}) as extract,
+                ):
+                    registries.append(registry_mod.build_registry(
+                        ROOT, TOOL / "ntapi-policy.json", wine_include=include,
+                    ))
+                    extract.assert_called_once_with(ROOT, compiler, include)
+        self.assertEqual(registries[0]["ast_source"], "clang_ast")
+        self.assertEqual(registries[0], registries[1])
+
     def test_registry_is_complete_and_in_sync(self):
         reg = dtrace_gen.load_registry()
         self.assertGreaterEqual(reg["summary"]["total_registered"], 168)
@@ -103,6 +120,76 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(by_name["NtContinue"]["skip_trampoline"])
         self.assertTrue(by_name["NtCurrentTeb"]["user_mode_only"])
         self.assertEqual(by_name["NtQueryInformationFile"]["tier"], 2)
+
+
+class CaptureWorkdirTests(unittest.TestCase):
+    def test_retry_restores_fixture_and_output_without_removing_capture_files(self):
+        registry = dtrace_gen.load_registry()
+        buffers = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = root / "fixture"
+            fixture.mkdir()
+            (fixture / "payload.bin").write_bytes(b"original")
+
+            def capture(**kwargs):
+                work = kwargs["workdir"]
+                self.assertEqual((work / "input/payload.bin").read_bytes(), b"original")
+                self.assertEqual(list((work / "output").iterdir()), [])
+                self.assertTrue(kwargs["dtrace_script"].is_file())
+                if kwargs["dtrace_script"].name == "discovery.d":
+                    kwargs["trace_path"].write_text("HIT NtClose 1\nRET NtClose c0000008 1\n")
+                    kwargs["log_path"].write_text("")
+                else:
+                    buffers.append(kwargs["buffer_mib"])
+                    # CREATE_NEW must succeed again after the dropped attempt.
+                    with (work / "output/once.bin").open("xb") as output:
+                        output.write(b"result")
+                    (work / "input/payload.bin").write_bytes(b"changed")
+                    (work / "input/extra.bin").touch()
+                    kwargs["trace_path"].write_text(
+                        "E 1:1 100 1 1 NtClose ffffffffffffcfc7\n"
+                        "R 1:1 110 1 1 NtClose c0000008 0\n"
+                    )
+                    kwargs["log_path"].write_text("dtrace: 1 drops on CPU 0\n" if len(buffers) == 1 else "")
+                return {"exit_code": 0, "timed_out": False}
+
+            with patch.object(diff_pe, "_run_dtrace_script", side_effect=capture):
+                trace, _, diagnostics = diff_pe.capture_native_two_pass(
+                    executable=root / "program.exe", arguments=[], run_dir=root / "run",
+                    input_fixture=fixture, stdin_path="NUL", environment={}, registry=registry,
+                    available_probes={"NtClose"}, initial_buffer_mib=8,
+                )
+            self.assertEqual(buffers, [8, 16])
+            self.assertFalse(trace.incomplete)
+            self.assertEqual(len(trace.calls), 1)
+            self.assertEqual(diagnostics["dtrace_drops"], 0)
+            self.assertEqual((fixture / "payload.bin").read_bytes(), b"original")
+
+    def test_preparation_without_fixture_clears_previous_workload_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            diff_pe._prepare_workdir(work, None)
+            (work / "input/created.bin").touch()
+            (work / "output/created.bin").touch()
+            script = work / "capture.d"
+            script.write_text("capture script")
+            diff_pe._prepare_workdir(work, None)
+            self.assertEqual(list((work / "input").iterdir()), [])
+            self.assertEqual(list((work / "output").iterdir()), [])
+            self.assertEqual(script.read_text(), "capture script")
+
+    def test_overlapping_fixture_is_rejected_before_removing_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "run"
+            diff_pe._prepare_workdir(work, None)
+            payload = work / "input/payload.bin"
+            payload.write_bytes(b"keep")
+            for fixture in (work / "input", work / "output", work, payload.parent / "nested"):
+                fixture.mkdir(exist_ok=True)
+                with self.subTest(fixture=fixture), self.assertRaises(ValueError):
+                    diff_pe._prepare_workdir(work, fixture)
+                self.assertEqual(payload.read_bytes(), b"keep")
 
 
 class DTraceGeneratorTests(unittest.TestCase):
@@ -206,6 +293,49 @@ RET NtQueryInformationFile 00000000 2
 class TraceIRAndDifferTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
+
+    def test_confirmed_process_exit_does_not_make_trace_incomplete(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=12)
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        events = [json.loads(line) for line in wani_txt.splitlines()]
+        for code in (0, 37, 0xC0000005, -1):
+            end = {**events[-1], "exit_code": code}
+            entry = {
+                "kind": "entry", "seq": 99, "pid": 99, "tid": 1,
+                "api": "NtTerminateProcess", "phase": "main", "ts_enter": 4500,
+                "in": [{"i": 0, "raw": "0xffffffffffffffff"}, {"i": 1, "raw": hex(code & 0xFFFFFFFF)}],
+            }
+            with self.subTest(code=code):
+                text = "\n".join(json.dumps(e) for e in [*events[:-1], entry, end])
+                wani = trace_ir.parse_wani_trace(text, self.reg)
+                self.assertFalse(wani.incomplete)
+                self.assertEqual(wani.diagnostics["in_flight_at_exit"], 1)
+                self.assertEqual(wani.diagnostics["unpaired_entries"], 0)
+                self.assertEqual(differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")["outcome"], "match")
+
+    def test_unconfirmed_termination_stays_incomplete(self):
+        _, wani_txt = self._build_native_and_wani_file_scenario()
+        events = [json.loads(line) for line in wani_txt.splitlines()]
+        entry = {
+            "kind": "entry", "seq": 99, "pid": 99, "tid": 1,
+            "api": "NtTerminateProcess", "phase": "main", "ts_enter": 4500,
+            "in": [{"i": 0, "raw": "0xffffffffffffffff"}, {"i": 1, "raw": "0x0"}],
+        }
+        for change in (
+            {"pid": 100}, {"tid": 2}, {"ts_enter": 6000}, {"phase": "init"},
+            {"api": "NtQueryInformationProcess"}, {"in": []},
+            {"in": [{"i": 1, "raw": "0x25"}]},
+        ):
+            with self.subTest(change=change):
+                text = "\n".join(json.dumps(e) for e in [*events[:-1], {**entry, **change}, events[-1]])
+                wani = trace_ir.parse_wani_trace(text, self.reg)
+                self.assertTrue(wani.incomplete)
+                self.assertEqual(wani.diagnostics["in_flight_at_exit"], 0)
+
+        # A later call on this thread means that the termination did return.
+        later = {**events[-2], "seq": 100, "ts_enter": 4600, "ts_leave": 4700}
+        text = "\n".join(json.dumps(e) for e in [*events[:-1], entry, later, events[-1]])
+        self.assertTrue(trace_ir.parse_wani_trace(text, self.reg).incomplete)
 
     def test_one_sided_api_is_a_path_difference(self):
         native_txt, wani_txt = self._build_native_and_wani_file_scenario()
@@ -611,6 +741,39 @@ class TraceIRAndDifferTests(unittest.TestCase):
 class ReproducerAndReportTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
+
+    def test_c_wstring_literals_preserve_utf16_code_units(self):
+        compiler = (shutil.which("cl.exe") if sys.platform == "win32" else None) or shutil.which("clang") or shutil.which("gcc")
+        if not compiler:
+            self.skipTest("A C compiler is required to verify UTF-16 literals")
+        program = ["#include <wchar.h>", "int main(void) {", "if (sizeof(wchar_t) != 2) return 99;"]
+        samples = ("", "ASCII", "中a", "éF", "😀f", 'C:\\中文\\résumé-😀.txt', 'quote"\\\n\x00f\x1fa')
+        for index, value in enumerate(samples):
+            utf16 = value.encode("utf-16-le") + b"\x00\x00"
+            units = [int.from_bytes(utf16[i:i + 2], "little") for i in range(0, len(utf16), 2)]
+            expected = ", ".join(f"0x{unit:04x}" for unit in units)
+            program.extend([
+                "{",
+                f"const wchar_t actual[] = {repro_mod._c_wstring_literal(value)};",
+                f"const wchar_t expected[] = {{ {expected} }};",
+                f"if (sizeof(actual) != sizeof(expected)) return {index + 1};",
+                "for (unsigned i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)",
+                f"    if (actual[i] != expected[i]) return {index + 1};",
+                "}",
+            ])
+        program.extend(["return 0;", "}"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, executable = root / "literal.c", root / "literal.exe"
+            source.write_text("\n".join(program), encoding="ascii")
+            if Path(compiler).name.lower() == "cl.exe":
+                arguments = [compiler, "/nologo", "/WX", str(source), f"/Fe:{executable}"]
+            else:
+                arguments = [compiler, "-Werror", "-fshort-wchar", str(source), "-o", str(executable)]
+            compiled = subprocess.run(arguments, cwd=root, capture_output=True, check=False)
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            completed = subprocess.run([str(executable)], capture_output=True, check=False)
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
     def test_incomplete_or_oversized_buffers_do_not_reach_the_oracle(self):
         for case in ("truncated_input", "oversized_output"):

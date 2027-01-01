@@ -187,8 +187,13 @@ def extract_causal_slice(
 
 def _c_wstring_literal(text: str) -> str:
     escaped = []
-    for ch in text:
-        code = ord(ch)
+    utf16 = text.encode("utf-16-le", errors="surrogatepass")
+    previous_hex_escape = False
+    for offset in range(0, len(utf16), 2):
+        code = int.from_bytes(utf16[offset:offset + 2], "little")
+        ch = chr(code)
+        if previous_hex_escape and ch in "0123456789abcdefABCDEF":
+            escaped.append('" L"')
         if ch == "\\":
             escaped.append("\\\\")
         elif ch == '"':
@@ -197,6 +202,7 @@ def _c_wstring_literal(text: str) -> str:
             escaped.append(ch)
         else:
             escaped.append(f"\\x{code:04x}")
+        previous_hex_escape = not 32 <= code <= 126
     return 'L"' + "".join(escaped) + '"'
 
 

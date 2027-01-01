@@ -39,15 +39,25 @@ def _digest_bytes(data: bytes) -> dict[str, Any]:
 
 
 def _prepare_workdir(directory: Path, input_fixture: Path | None) -> None:
-    directory.mkdir(parents=True, exist_ok=True)
     in_dir = directory / "input"
+    out_dir = directory / "output"
     if input_fixture and input_fixture.is_dir():
-        if in_dir.exists():
-            shutil.rmtree(in_dir)
+        fixture = input_fixture.resolve()
+        for path in (in_dir.resolve(), out_dir.resolve()):
+            if fixture == path or fixture in path.parents or path in fixture.parents:
+                raise ValueError("Input fixture must be separate from the run input and output directories")
+    directory.mkdir(parents=True, exist_ok=True)
+    # Keep capture scripts and logs, but restore workload state for each attempt.
+    for path in (in_dir, out_dir):
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    if input_fixture and input_fixture.is_dir():
         shutil.copytree(input_fixture, in_dir)
     else:
-        in_dir.mkdir(exist_ok=True)
-    (directory / "output").mkdir(exist_ok=True)
+        in_dir.mkdir()
+    out_dir.mkdir()
 
 
 def _observe_run(directory: Path, exit_code: int) -> dict[str, Any]:

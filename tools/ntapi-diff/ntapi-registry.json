@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "ast_source": "clang_ast (clang-20)",
+  "ast_source": "clang_ast",
   "max_capture_bytes": 512,
   "defaults": {
     "status_capture_output_codes": [

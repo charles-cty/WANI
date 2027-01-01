@@ -179,13 +179,17 @@ minimized standalone reproducers:
    succeeds or fails.
    Calls observed on only one side yield `path_difference`. Changes in normalized
    I/O across repeats yield `inconclusive`. WANI traces require paired scope
-   markers and no unpaired entry records to be complete.
+   markers and no unexpected unpaired entry records to be complete. A final
+   `NtTerminateProcess` entry needs no return record when the scope end confirms
+   the same process, thread, and requested exit code.
    The PE scope ends when its entry point returns or the native PAL receives a
    process exit request. Standard streams and observed handle origins are kept
    distinct. Unresolved handles retain their raw value. Pending calls still
    compare inputs and return status; their output buffers are skipped.
-   Capture retries replace the previous trace. Output capture is bounded by the
-   entry capacity, including zero. Reproducer synthesis reports unsupported
+   Capture retries replace the previous trace and reset the input and output
+   directories. The input fixture must be separate from those directories.
+   Output capture is bounded by the entry capacity, including zero.
+   Reproducer synthesis reports unsupported
    buffers when input bytes are missing or a required allocation exceeds 64 KiB.
 
 ```powershell

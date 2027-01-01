@@ -323,7 +323,7 @@ def build_registry(
     include_dir = wine_include or (root / "third_party/wine/include")
     if clang and (include_dir / "winternl.h").is_file():
         ast_funcs = extract_clang_ast(root, clang, include_dir)
-        ast_source = f"clang_ast ({Path(clang).name})"
+        ast_source = "clang_ast"
 
     # Validate policy does not reference unknown APIs
     policy_apis = policy.get("apis", {})

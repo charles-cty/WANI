@@ -718,7 +718,9 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
     scope_open = False
     scope_complete = False
     scope_errors = 0
-    pending_entries: set[tuple[int, int]] = set()
+    pending_entries: dict[tuple[int, int], dict[str, Any]] = {}
+    last_thread_entry: dict[int, tuple[int, int] | None] = {}
+    in_flight_at_exit = 0
 
     for line in jsonl_text.splitlines():
         line = line.strip()
@@ -742,13 +744,32 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
                 else:
                     scope_complete = True
                     scope_open = False
+                    # A confirmed process exit cannot produce a return record.
+                    key = last_thread_entry.get(int(obj.get("tid", 0)))
+                    entry = pending_entries.get(key, {})
+                    exit_status = next((p.get("raw") for p in entry.get("in", []) if p.get("i") == 1), None)
+                    if (
+                        entry.get("api") == "NtTerminateProcess"
+                        and entry.get("phase") == "main"
+                        and "pid" in entry and entry["pid"] == obj.get("pid")
+                        and "tid" in entry and "tid" in obj
+                        and "ts_enter" in entry and entry["ts_enter"] <= obj.get("ts", -1)
+                        and exit_status is not None and "exit_code" in obj
+                        and (parse_hex_int(exit_status) & 0xFFFFFFFF) == (int(obj["exit_code"]) & 0xFFFFFFFF)
+                    ):
+                        del pending_entries[key]
+                        in_flight_at_exit += 1
             continue
         if kind == "entry":
-            pending_entries.add((int(obj.get("tid", 0)), int(obj["seq"])))
+            key = (int(obj.get("tid", 0)), int(obj["seq"]))
+            pending_entries[key] = obj
+            last_thread_entry[key[0]] = key
             continue
         if kind != "call":
             continue
-        pending_entries.discard((int(obj.get("tid", 0)), int(obj.get("seq", 0))))
+        tid = int(obj.get("tid", 0))
+        pending_entries.pop((tid, int(obj.get("seq", 0))), None)
+        last_thread_entry[tid] = None
         api_name = obj.get("api", "")
         spec = by_name.get(api_name)
         if not spec:
@@ -844,6 +865,7 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
             "scope_events": len(scopes),
             "scope_complete": scope_complete and not scope_open and not scope_errors,
             "unpaired_entries": len(pending_entries),
+            "in_flight_at_exit": in_flight_at_exit,
         },
     )
     assign_handle_lineage(trace, registry)
