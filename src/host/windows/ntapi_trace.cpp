@@ -93,6 +93,7 @@ struct TraceFrame {
     std::uint8_t active;
     std::uint16_t reserved;
     std::string* entry_json;
+    std::uint64_t buffer_capacities[16];
 };
 static_assert(sizeof(TraceFrame) <= 160, "TraceFrame must fit in thunk scratch slot");
 
@@ -245,7 +246,8 @@ bool status_allows_output_capture(std::uint32_t status)
         status == 0xc0000023u;   // STATUS_BUFFER_TOO_SMALL
 }
 
-std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, const std::uint64_t* args, bool on_leave)
+std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, const std::uint64_t* args,
+    bool on_leave, const std::uint64_t* buffer_capacities = nullptr)
 {
     std::uint64_t total = 0;
     bool got_actual = false;
@@ -271,7 +273,9 @@ std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, c
         }
     }
     std::uint64_t capacity = p.fixed_size;
-    if (p.len_arg >= 0 && p.len_arg < spec.arity) {
+    if (buffer_capacities) {
+        capacity = buffer_capacities[&p - spec.params];
+    } else if (p.len_arg >= 0 && p.len_arg < spec.arity) {
         if (p.flags & PARAM_FLAG_LEN_IS_PTR) {
             const ParamKind lk = spec.params[p.len_arg].kind;
             if (lk == PARAM_U64_OUT || lk == PARAM_U64_INOUT) {
@@ -286,14 +290,14 @@ std::size_t resolve_buffer_len(const NtapiTraceSpec& spec, const ParamSpec& p, c
         }
     }
     if (on_leave && got_actual) {
-        if (capacity > 0 && total > capacity) total = capacity;
+        if (total > capacity) total = capacity;
         return static_cast<std::size_t>(total);
     }
     return static_cast<std::size_t>(capacity);
 }
 
 void serialize_params(std::string& out, const NtapiTraceSpec& spec, const std::uint64_t* args,
-    bool on_leave, std::uint32_t status)
+    bool on_leave, std::uint32_t status, const std::uint64_t* buffer_capacities = nullptr)
 {
     out.push_back('[');
     bool first = true;
@@ -469,7 +473,7 @@ void serialize_params(std::string& out, const NtapiTraceSpec& spec, const std::u
         case PARAM_IN_BUFFER:
         case PARAM_OUT_BUFFER: {
             if (raw) {
-                const std::size_t total_len = resolve_buffer_len(spec, p, args, on_leave);
+                const std::size_t total_len = resolve_buffer_len(spec, p, args, on_leave, buffer_capacities);
                 const std::size_t cap = (std::min)(total_len, kNtapiMaxCaptureBytes);
                 out += ",\"total_len\":";
                 out += std::to_string(total_len);
@@ -606,7 +610,8 @@ void ntapi_trace_scope_begin(const wchar_t* image_path)
 void ntapi_trace_scope_end(int exit_code)
 {
     if (!trace_handle) return;
-    current_phase.store(2, std::memory_order_release);
+    std::uint8_t expected = 1;
+    if (!current_phase.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) return;
     std::string line;
     line.reserve(160);
     line += "{\"kind\":\"scope\",\"phase\":\"end\",\"pid\":";
@@ -635,6 +640,11 @@ extern "C" void wani_ntapi_trace_enter(std::uint32_t api_id, const std::uint64_t
     try {
         const auto* spec = find_spec_by_id(api_id);
         if (spec) {
+            for (std::uint8_t index = 0; index < spec->arity; ++index) {
+                const auto& param = spec->params[index];
+                if (param.kind == PARAM_IN_BUFFER || param.kind == PARAM_OUT_BUFFER)
+                    frame->buffer_capacities[index] = resolve_buffer_len(*spec, param, args, false);
+            }
             frame->seq = sequence_counter.fetch_add(1, std::memory_order_relaxed) + 1;
             frame->ts_enter = now_ticks();
             frame->depth = thread_depth++;
@@ -726,7 +736,7 @@ extern "C" void wani_ntapi_trace_leave(std::uint32_t api_id, const std::uint64_t
             if (async_pending) {
                 line += "[]";
             } else {
-                serialize_params(line, *spec, args, true, status);
+                serialize_params(line, *spec, args, true, status, frame->buffer_capacities);
             }
             line += "}\n";
             write_line(line);

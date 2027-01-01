@@ -159,33 +159,35 @@ RET NtQueryInformationFile 00000000 2
         script = dtrace_gen.generate_shard_script(shards[0])
         self.assertIn("alloca(1)", script)
         self.assertIn("0x0000800000000000ULL", script)
-        self.assertIn("self->kmode", script)
+        self.assertNotIn("self->kmode", script)
         self.assertNotIn("g_seq", script)  # Uses race-free thread-local tid:tseq
         self.assertNotIn("bufpolicy=ring", script)
 
-    def test_kernel_origin_calls_and_inflight_exits_filtered_in_ir(self):
+    def test_high_address_arguments_are_kept_and_inflight_exits_are_counted(self):
         reg = dtrace_gen.load_registry()
         raw = (
             "READY\n"
-            # Kernel-origin ZwClose with OBJ_KERNEL_HANDLE -> must be filtered
+            # Raw handle values do not establish the caller's execution mode.
             "E 10:1 100 10 1 NtClose ffffffff80003334\n"
             "R 10:1 110 10 1 NtClose 00000000 0\n"
-            # Kernel-origin ZwAllocateVirtualMemory with kernel pointer -> must be filtered
+            # High addresses can also be invalid user input.
             "E 10:2 200 10 1 NtAllocateVirtualMemory ffffffffffffffff ffffe10e53dc7860 0 ffffe10e53dc7858 1000 4\n"
             "R 10:2 210 10 1 NtAllocateVirtualMemory 00000000 0\n"
             # Valid user-mode NtClose with invalid user handle -> must be kept
             "E 10:3 300 10 1 NtClose ffffffffffffcfcf\n"
             "R 10:3 310 10 1 NtClose c0000008 0\n"
+            "E 10:4 320 10 1 NtQueryInformationProcess ffffffffffffffff 0 ffffffffffffffff 30 0\n"
+            "R 10:4 330 10 1 NtQueryInformationProcess c0000005 0\n"
             # In-flight worker factory wait at process exit -> must not poison incomplete
             "E 11:1 400 11 1 NtWaitForWorkViaWorkerFactory 44 7000 1 7100 0\n"
         )
         tr = trace_ir.parse_dtrace_capture([raw], reg)
         self.assertFalse(tr.incomplete)
-        self.assertEqual(tr.diagnostics["filtered_kernel_calls"], 2)
         self.assertEqual(tr.diagnostics["in_flight_at_exit"], 1)
-        self.assertEqual(len(tr.calls), 1)
-        self.assertEqual(tr.calls[0].api, "NtClose")
-        self.assertEqual(tr.calls[0].status, "c0000008")
+        self.assertEqual(len(tr.calls), 4)
+        self.assertEqual(tr.calls[2].status, "c0000008")
+        self.assertEqual(tr.calls[3].api, "NtQueryInformationProcess")
+        self.assertEqual(tr.calls[3].status, "c0000005")
 
     def test_stderr_classification_distinguishes_invalid_address_from_drops(self):
         benign = dtrace_gen.classify_dtrace_stderr(
@@ -205,6 +207,89 @@ class TraceIRAndDifferTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
 
+    def test_one_sided_api_is_a_path_difference(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        for side in (native, wani):
+            with self.subTest(side=side.side):
+                changed = deepcopy(side)
+                changed.calls = [c for c in changed.calls if c.api != "NtWriteFile"]
+                result = differ.compare_traces(
+                    [changed if side is native else native],
+                    [changed if side is wani else wani], self.reg, work_dir="C:\\work",
+                )
+                self.assertEqual(result["outcome"], "path_difference")
+                self.assertEqual(result["finding_counts"]["medium"], 1)
+
+    def test_incomplete_wani_capture_cannot_match(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        events = [json.loads(line) for line in wani_txt.splitlines()]
+        pending = {"kind": "entry", "seq": 99, "tid": 1, "api": "NtTerminateProcess"}
+        cases = {
+            "missing_end": events[:-1],
+            "missing_begin": events[1:],
+            "unpaired_entry": [*events[:-1], pending, events[-1]],
+            "empty": [],
+        }
+        for name, records in cases.items():
+            with self.subTest(name=name):
+                wani = trace_ir.parse_wani_trace("\n".join(json.dumps(e) for e in records), self.reg)
+                result = differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")
+                self.assertTrue(wani.incomplete)
+                self.assertEqual(result["outcome"], "inconclusive")
+
+        # A failed terminating call can return and pair with its entry record.
+        call = {**pending, "kind": "call", "status": "c0000008", "in": [], "out": []}
+        paired = [*events[:-1], pending, call, events[-1]]
+        self.assertFalse(trace_ir.parse_wani_trace("\n".join(json.dumps(e) for e in paired), self.reg).incomplete)
+
+    def test_unstable_output_does_not_depend_on_repeat_order(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        _, changed_txt = self._build_native_and_wani_file_scenario(wani_eof=99)
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        changed = trace_ir.parse_wani_trace(changed_txt, self.reg)
+        for runs in ([wani, changed], [changed, wani]):
+            result = differ.compare_traces([native, native], runs, self.reg, work_dir="C:\\work")
+            self.assertEqual(result["outcome"], "inconclusive")
+            self.assertEqual([f["category"] for f in result["findings"]], ["unstable"])
+
+    def test_shard_dependencies_preserve_local_lineage_without_duplicate_comparisons(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario(wani_eof=99)
+        query_start = native_txt.index("E 10:3")
+        close_start = native_txt.index("E 10:4")
+        # Shard 1 captures the file lifecycle. Shard 2 compares only the query
+        # and captures its dependencies again in the same process.
+        first = native_txt[:query_start] + native_txt[close_start:]
+        second = "DEPENDENCY NtCreateFile\nDEPENDENCY NtWriteFile\nDEPENDENCY NtClose\n" + native_txt
+        native = trace_ir.parse_dtrace_capture([first, second], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        query = next(c for c in native.calls if c.api == "NtQueryInformationFile")
+        creator = next(c for c in native.calls if c.source_shard == 2 and c.api == "NtCreateFile")
+        self.assertNotEqual(native.calls[0].created_handle, creator.created_handle)
+        self.assertEqual(query.used_handles, [creator.created_handle])
+        result = differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")
+        self.assertEqual([f["category"] for f in result["findings"]], ["output_field_mismatch"])
+        sliced = repro_mod.extract_causal_slice(result["findings"][0], native, work_dir="C:\\work")
+        self.assertEqual(sliced.missing_handles, [])
+        self.assertEqual([c.api for c in sliced.calls], ["NtCreateFile", "NtWriteFile", "NtQueryInformationFile"])
+        self.assertTrue(all(c.source_shard == 2 for c in sliced.calls))
+
+        # A creator observed only in a different process cannot supply a handle.
+        unobserved = trace_ir.parse_dtrace_capture([native_txt[:query_start], native_txt[query_start:]], self.reg)
+        self.assertTrue(unobserved.calls[2].used_handles[0].startswith("H#ext_"))
+
+        by_name = {api["name"]: api for api in self.reg["apis"]}
+        script = dtrace_gen.generate_shard_script(
+            [by_name["NtQueryInformationFile"]],
+            dependency_apis=[by_name[name] for name in ("NtCreateFile", "NtWriteFile", "NtClose")],
+        )
+        self.assertIn('printf("DEPENDENCY NtCreateFile\\n");', script)
+        self.assertIn("syscall::NtWriteFile:entry", script)
+        self.assertNotIn("DEPENDENCY NtQueryInformationFile", script)
+
     def test_unstable_statuses_do_not_pass(self):
         native_txt, wani_txt = self._build_native_and_wani_file_scenario()
         native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
@@ -214,6 +299,47 @@ class TraceIRAndDifferTests(unittest.TestCase):
         result = differ.compare_traces([native, changed], [wani, wani], self.reg, work_dir="C:\\work")
         self.assertEqual(result["outcome"], "inconclusive")
         self.assertIn("unstable", [finding["category"] for finding in result["findings"]])
+
+    def test_pending_calls_still_compare_inputs_and_status(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        native.calls[1].status = "00000103"
+        native.calls[1].async_pending = True
+        wani.calls[1].status = "c0000008"
+        result = differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")
+        self.assertEqual([f["category"] for f in result["findings"]], ["status_mismatch"])
+        wani.calls[1].status = "00000103"
+        wani.calls[1].async_pending = True
+        wani.calls[1].outputs = []
+        self.assertEqual(differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")["outcome"], "match")
+
+    def test_handle_outputs_and_object_origins_are_compared(self):
+        native_txt, wani_txt = self._build_native_and_wani_file_scenario()
+        native = trace_ir.parse_dtrace_capture([native_txt], self.reg)
+        wani = trace_ir.parse_wani_trace(wani_txt, self.reg)
+        wani.calls[0].outputs[0].value = 0
+        differences = differ.compare_param_lists(native.calls[0].outputs, wani.calls[0].outputs, "out")
+        self.assertEqual([difference.location for difference in differences], ["out[0](result)"])
+        wani.calls[0].outputs[0].value = 0x7004
+        wani.calls[2].inputs[0].handle_origin = {**wani.calls[2].inputs[0].handle_origin, "path": "C:\\other.txt"}
+        wani.calls[2].status = "c0000008"
+        result = differ.compare_traces([native], [wani], self.reg, work_dir="C:\\work")
+        self.assertEqual([f["category"] for f in result["findings"]], ["input_translation_mismatch"])
+
+    def test_standard_handles_keep_their_stream_identity(self):
+        native = trace_ir.parse_dtrace_capture([
+            "STD_HANDLE stdout 40\nSTD_HANDLE stderr 44\n"
+            "E 10:1 100 10 1 NtClose 40\nR 10:1 110 10 1 NtClose 00000000 0\n"
+        ], self.reg)
+        for handle, expected in ((0xFFFFFFF0, "match"), (0xFFFFFFF1, "path_difference")):
+            with self.subTest(handle=handle):
+                wani = trace_ir.parse_wani_trace("\n".join(map(json.dumps, [
+                    {"kind": "scope", "phase": "begin", "tid": 1},
+                    {"kind": "call", "api": "NtClose", "in": [{"i": 0, "raw": handle}], "status": "00000000"},
+                    {"kind": "scope", "phase": "end", "tid": 1},
+                ])), self.reg)
+                self.assertEqual(differ.compare_traces([native], [wani], self.reg)["outcome"], expected)
 
     def test_invalid_observations_do_not_pass_or_report_instrumentation_as_a_bug(self):
         native_txt, wani_txt = self._build_native_and_wani_file_scenario()
@@ -442,6 +568,10 @@ class TraceIRAndDifferTests(unittest.TestCase):
             "in": [{"i": 0, "raw": "0xffffffffffffffff"}, {"i": 1, "raw": "0x1b"}, {"i": 3, "raw": "0x0"}],
             "out": [{"i": 2, "raw": "0x0"}, {"i": 4, "raw": "0x5000", "val": "0x4e"}],  # 78 bytes
         }) + "\n"
+        wani_ok = (
+            json.dumps({"kind": "scope", "phase": "begin", "tid": 1}) + "\n"
+            + wani_ok + json.dumps({"kind": "scope", "phase": "end", "tid": 1}) + "\n"
+        )
         nt = trace_ir.parse_dtrace_capture([native_txt], self.reg)
         wt = trace_ir.parse_wani_trace(wani_ok, self.reg)
         res = differ.compare_traces([nt], [wt], self.reg)
@@ -466,7 +596,7 @@ class TraceIRAndDifferTests(unittest.TestCase):
                 "kind": "call", "seq": 1, "pid": 1, "tid": 1, "depth": 0, "phase": "init",
                 "ts_enter": 50, "ts_leave": 60, "api": "NtClose", "id": 20,
                 "status": "00000000", "ret": "0x0", "async_pending": False,
-                "in": [{"i": 0, "raw": "0x20"}], "out": [],
+                "in": [{"i": 0, "raw": "0x10"}], "out": [],
             }),
             json.dumps({"kind": "scope", "phase": "begin", "pid": 1, "tid": 1, "ts": 100, "image": "C:\\a.exe"}),
             json.dumps({"kind": "scope", "phase": "end", "pid": 1, "tid": 1, "ts": 200, "exit_code": 0}),
@@ -481,6 +611,25 @@ class TraceIRAndDifferTests(unittest.TestCase):
 class ReproducerAndReportTests(unittest.TestCase):
     def setUp(self):
         self.reg = dtrace_gen.load_registry()
+
+    def test_incomplete_or_oversized_buffers_do_not_reach_the_oracle(self):
+        for case in ("truncated_input", "oversized_output"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                native, _, result = self._make_diverging_trace()
+                if case == "truncated_input":
+                    payload = next(p for p in native.calls[1].inputs if p.kind == "in_buffer")
+                    payload.bytes_hex = payload.bytes_hex[:4]
+                    payload.truncated = True
+                else:
+                    length = next(p for p in native.calls[2].inputs if p.index == 3)
+                    length.raw = length.value = 131072
+                with patch.object(diff_pe, "_make_live_repro_oracle") as oracle:
+                    generated = repro_mod.generate_repro_for_finding(
+                        result["findings"][0], native, self.reg, Path(directory),
+                        work_dir="C:\\work", oracle=oracle,
+                    )
+                    self.assertEqual(generated.status, "synthesis_unsupported")
+                    oracle.assert_not_called()
 
     def test_reproducer_fixtures_preserve_runtime_paths(self):
         native, _, result = self._make_diverging_trace()

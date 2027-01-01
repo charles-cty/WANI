@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 import hashlib
 from typing import Any
 
-from trace_ir import CallRecord, CanonicalTrace, ParamValue, canonicalize_path
+from trace_ir import CallRecord, CanonicalTrace, ParamValue, PSEUDO_HANDLES, canonicalize_path
 
 
 @dataclass
@@ -53,6 +53,28 @@ class Finding:
         return d
 
 
+def _normalize_handle_ref(
+    handle_id: str | None, raw: int, origin: dict[str, Any] | None = None,
+    *, work_dir: str | None = None, guest_cwd: str = "C:\\",
+) -> Any:
+    if handle_id in PSEUDO_HANDLES.values():
+        return handle_id
+    if origin:
+        if "standard" in origin:
+            return origin
+        return {
+            "creator": origin["creator"],
+            "kind": origin["kind"],
+            "instance": origin["instance"],
+            "path": canonicalize_path(origin["path"], work_dir=origin.get("work_dir") or work_dir, guest_cwd=guest_cwd),
+            "root": _normalize_handle_ref(
+                origin.get("root_id"), origin.get("root_raw", 0), origin.get("root"),
+                work_dir=work_dir, guest_cwd=guest_cwd,
+            ),
+        }
+    return "H#null" if raw == 0 else {"unresolved": f"0x{raw:x}"}
+
+
 def _normalize_param_value(
     pv: ParamValue,
     *,
@@ -75,18 +97,15 @@ def _normalize_param_value(
             "page_aligned": bool(val and (val & 0xFFF) == 0),
         }
     if sem == "handle_ref":
-        hid = pv.handle_id
-        if hid and hid.startswith("H#"):
-            # Map non-pseudo dynamic handles by kind/presence rather than raw integer
-            if hid in {"H#null", "H#current_process", "H#current_thread", "H#current_process_token", "H#current_thread_token"}:
-                return hid
-            return "H#dynamic"
-        return "H#null" if pv.raw == 0 else "H#dynamic"
+        if pv.kind == "handle_out":
+            return {"non_null": bool(pv.value)} if isinstance(pv.value, int) else {"captured": False}
+        return _normalize_handle_ref(pv.handle_id, pv.raw, pv.handle_origin, work_dir=work_dir, guest_cwd=guest_cwd)
     if pv.kind == "object_attributes":
         if not pv.raw or not isinstance(pv.value, dict):
             return None
         return {
-            "root": pv.root_handle_id or ("H#null" if not pv.value.get("root") else "H#dynamic"),
+            "root": _normalize_handle_ref(pv.root_handle_id, pv.value.get("root", 0), pv.root_handle_origin,
+                                          work_dir=work_dir, guest_cwd=guest_cwd),
             "attr": pv.value.get("attr", 0),
             "path": canonicalize_path(pv.value.get("path"), work_dir=work_dir, guest_cwd=guest_cwd),
         }
@@ -203,9 +222,19 @@ def _bucket_key(call: CallRecord) -> tuple[str, int | None]:
     return (call.api, call.info_class)
 
 
+def _path_length_param_indices(call: CallRecord, spec: dict, registry: dict) -> set[int]:
+    table = registry.get("info_classes", {}).get(spec.get("info_class_table"), {})
+    info = table.get(str(call.info_class), {})
+    if not info.get("path_length_dependent"):
+        return set()
+    return {p["actual_len_arg"] for p in spec["params"] if p.get("actual_len_arg", -1) >= 0}
+
+
 def _filter_calls(trace: CanonicalTrace, *, phases: set[str] | None, outer_only: bool) -> list[CallRecord]:
     out = []
     for c in trace.calls:
+        if c.dependency_only:
+            continue
         if outer_only and c.depth > 1:
             continue
         if phases and c.phase not in phases:
@@ -335,23 +364,46 @@ def compare_traces(
 
     n_calls = [c for c in _filter_calls(native_primary, phases=native_phases, outer_only=True) if c.api not in ignored]
     w_calls = [c for c in _filter_calls(wani_primary, phases=wani_phases, outer_only=True) if c.api not in ignored]
+    api_specs = {a["name"]: a for a in registry["apis"]}
 
-    # Compute stability per (api, info_class) across repeat runs.
-    def run_status_bag(trace: CanonicalTrace, use_phases: set[str] | None) -> dict[tuple[str, int | None], list[str]]:
-        bag: dict[tuple[str, int | None], list[str]] = defaultdict(list)
+    # Check status and normalized I/O across repeats before using the first run.
+    def run_call_bag(trace: CanonicalTrace, use_phases: set[str] | None) -> dict[tuple[str, int | None], list[CallRecord]]:
+        bag: dict[tuple[str, int | None], list[CallRecord]] = defaultdict(list)
         for c in _filter_calls(trace, phases=use_phases, outer_only=True):
             if c.api not in ignored:
-                bag[_bucket_key(c)].append(c.status)
+                bag[_bucket_key(c)].append(c)
         return dict(bag)
 
-    n_bags = [run_status_bag(t, native_phases) for t in native_runs]
-    w_bags = [run_status_bag(t, wani_phases) for t in wani_runs]
+    def calls_changed(first: list[CallRecord], repeated: list[CallRecord]) -> bool:
+        if len(first) != len(repeated):
+            return True
+        for original, current in zip(first, repeated):
+            if (original.status, original.async_pending) != (current.status, current.async_pending):
+                return True
+            for prefix, before, after in (
+                ("in", original.inputs, current.inputs),
+                ("out", original.outputs, current.outputs),
+            ):
+                if {p.index for p in before} != {p.index for p in after}:
+                    return True
+                if compare_param_lists(
+                    before, after, prefix,
+                    native_work_dir=original.work_dir or work_dir,
+                    work_dir=current.work_dir or work_dir,
+                    guest_cwd=guest_cwd,
+                    path_length_param_indices=_path_length_param_indices(original, api_specs[original.api], registry),
+                ):
+                    return True
+        return False
+
+    n_bags = [run_call_bag(t, native_phases) for t in native_runs]
+    w_bags = [run_call_bag(t, wani_phases) for t in wani_runs]
     unstable_buckets: set[tuple[str, int | None]] = set()
     all_keys = set().union(*(b.keys() for b in n_bags), *(b.keys() for b in w_bags))
     for k in all_keys:
         n_vals = [b.get(k, []) for b in n_bags]
         w_vals = [b.get(k, []) for b in w_bags]
-        if any(v != n_vals[0] for v in n_vals) or any(v != w_vals[0] for v in w_vals):
+        if any(calls_changed(n_vals[0], v) for v in n_vals[1:]) or any(calls_changed(w_vals[0], v) for v in w_vals[1:]):
             unstable_buckets.add(k)
 
     n_buckets: dict[tuple[str, int | None], list[CallRecord]] = defaultdict(list)
@@ -372,7 +424,6 @@ def compare_traces(
             f.finding_id = _make_finding_id(f.signature)
             by_sig[f.signature] = f
 
-    api_specs = {a["name"]: a for a in registry["apis"]}
     comparable_apis = {
         a["name"] for a in registry["apis"]
         if not a["user_mode_only"] and not a["control_transfer"] and not a["skip_trampoline"]
@@ -411,7 +462,7 @@ def compare_traces(
             record_finding(Finding(
                 finding_id="",
                 category="native_only",
-                severity="info",
+                severity="medium",
                 api=api_name,
                 family=spec["family"],
                 info_class=info_class,
@@ -431,7 +482,7 @@ def compare_traces(
             record_finding(Finding(
                 finding_id="",
                 category="wani_only",
-                severity="info",
+                severity="medium",
                 api=api_name,
                 family=spec["family"],
                 info_class=info_class,
@@ -468,9 +519,6 @@ def compare_traces(
         for nc, wc, in_diffs in _align_bucket(nc_list, wc_list, work_dir=work_dir, guest_cwd=guest_cwd):
             if nc is None or wc is None:
                 continue
-            if nc.async_pending or wc.async_pending:
-                continue
-
             if in_diffs:
                 bucket_had_diff = True
                 sig = f"input_translation_mismatch|{api_name}|{info_class}|" + ",".join(
@@ -520,15 +568,8 @@ def compare_traces(
                 ))
                 continue
 
-            # Determine if this InfoClass returns host-path-dependent byte lengths
-            path_len_indices: set[int] = set()
-            ic_table_name = spec.get("info_class_table")
-            if info_class is not None and ic_table_name:
-                ic_meta = registry.get("info_classes", {}).get(ic_table_name, {}).get(str(info_class), {})
-                if ic_meta.get("path_length_dependent"):
-                    for pspec in spec["params"]:
-                        if pspec.get("actual_len_arg", -1) >= 0:
-                            path_len_indices.add(pspec["actual_len_arg"])
+            if nc.async_pending or wc.async_pending:
+                continue
 
             out_diffs = compare_param_lists(
                 nc.outputs,
@@ -537,7 +578,7 @@ def compare_traces(
                 work_dir=work_dir,
                 native_work_dir=nc.work_dir,
                 guest_cwd=guest_cwd,
-                path_length_param_indices=path_len_indices,
+                path_length_param_indices=_path_length_param_indices(nc, spec, registry),
             )
             if out_diffs:
                 bucket_had_diff = True

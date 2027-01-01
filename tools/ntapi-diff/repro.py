@@ -353,32 +353,40 @@ def synthesize_repro_c(
 
         arg_exprs: list[str] = []
         len_overrides: dict[int, int] = {}
+        buffer_sizes: dict[int, int] = {}
 
-        # Pre-calculate buffer allocations and optional shrinking for out_buffer.
         for pspec in spec["params"]:
             i = pspec["index"]
             kind = pspec["kind"]
             in_pv = in_map.get(i)
             out_pv = out_map.get(i)
 
-            if kind == "out_buffer":
+            if kind in {"in_buffer", "out_buffer"}:
                 raw = (in_pv.raw if in_pv else (out_pv.raw if out_pv else 0))
                 if raw == 0:
                     continue
                 cap = pspec.get("fixed_size", 0)
                 if pspec.get("len_arg", -1) >= 0:
                     lpv = in_map.get(pspec["len_arg"])
-                    if lpv is not None:
-                        cap = int(lpv.value) if isinstance(lpv.value, int) else lpv.raw
-                if cap <= 0:
-                    cap = 256
-                cap = min(cap, 65536)
-                if is_target and buffer_cap_override is not None and cap > buffer_cap_override:
+                    if lpv is None or not isinstance(lpv.value, int):
+                        return "", [f"{call.api} param {i}: buffer capacity was not captured"]
+                    cap = lpv.value
+                if (
+                    kind == "out_buffer" and is_target and buffer_cap_override is not None
+                    and cap > buffer_cap_override and pspec.get("len_arg", -1) >= 0
+                ):
                     cap = buffer_cap_override
-                    if pspec.get("len_arg", -1) >= 0 and not pspec.get("len_is_ptr"):
-                        len_overrides[pspec["len_arg"]] = cap
-                lines.append(f"        static unsigned char s{step}_out_{i}[{max(1, cap)}];")
-                lines.append(f"        memset(s{step}_out_{i}, 0, sizeof(s{step}_out_{i}));")
+                    len_overrides[pspec["len_arg"]] = cap
+                if cap < 0 or cap > 65536:
+                    return "", [f"{call.api} param {i}: buffer capacity {cap} exceeds the synthesis limit"]
+                buffer_sizes[i] = cap
+                if kind == "in_buffer":
+                    data = bytes.fromhex(in_pv.bytes_hex) if in_pv and in_pv.bytes_hex else b""
+                    if len(data) < cap or (in_pv and in_pv.fault):
+                        return "", [f"{call.api} param {i}: input buffer was not fully captured"]
+                else:
+                    lines.append(f"        static unsigned char s{step}_out_{i}[{max(1, cap)}];")
+                    lines.append(f"        memset(s{step}_out_{i}, 0, sizeof(s{step}_out_{i}));")
 
         for pspec in spec["params"]:
             i = pspec["index"]
@@ -388,7 +396,7 @@ def synthesize_repro_c(
             raw = in_pv.raw if in_pv is not None else (out_pv.raw if out_pv is not None else 0)
 
             if kind == "scalar":
-                val = len_overrides.get(i, raw)
+                val = len_overrides.get(i, in_pv.value if in_pv and isinstance(in_pv.value, int) else raw)
                 arg_exprs.append(f"(ULONG_PTR)0x{val:x}ULL")
             elif kind == "handle":
                 hid = in_pv.handle_id if in_pv else None
@@ -485,14 +493,14 @@ def synthesize_repro_c(
                 if not raw:
                     arg_exprs.append("NULL")
                 else:
-                    init_v = in_pv.value if (kind == "u32_inout" and in_pv and isinstance(in_pv.value, int)) else 0
+                    init_v = len_overrides.get(i, in_pv.value if (kind == "u32_inout" and in_pv and isinstance(in_pv.value, int)) else 0)
                     lines.append(f"        ULONG s{step}_u32_{i} = 0x{init_v:x}u;")
                     arg_exprs.append(f"&s{step}_u32_{i}")
             elif kind in {"u64_out", "u64_inout"}:
                 if not raw:
                     arg_exprs.append("NULL")
                 else:
-                    init_v = in_pv.value if (kind == "u64_inout" and in_pv and isinstance(in_pv.value, int)) else 0
+                    init_v = len_overrides.get(i, in_pv.value if (kind == "u64_inout" and in_pv and isinstance(in_pv.value, int)) else 0)
                     lines.append(f"        SIZE_T s{step}_u64_{i} = 0x{init_v:x}ULL;")
                     arg_exprs.append(f"&s{step}_u64_{i}")
             elif kind in {"ptr_out", "ptr_inout"}:
@@ -505,13 +513,13 @@ def synthesize_repro_c(
                 if not raw or not in_pv:
                     arg_exprs.append("NULL")
                 else:
-                    data = bytes.fromhex(in_pv.bytes_hex) if in_pv.bytes_hex else b""
+                    data = bytes.fromhex(in_pv.bytes_hex)[:buffer_sizes[i]] if in_pv.bytes_hex else b""
                     if data:
                         hex_items = ", ".join(f"0x{b:02x}" for b in data)
                         lines.append(f"        static const unsigned char s{step}_in_{i}[{len(data)}] = {{ {hex_items} }};")
                         arg_exprs.append(f"(void*)s{step}_in_{i}")
                     else:
-                        lines.append(f"        unsigned char s{step}_in_{i}[16] = {{0}};")
+                        lines.append(f"        unsigned char s{step}_in_{i}[1] = {{0}};")
                         arg_exprs.append(f"(void*)s{step}_in_{i}")
             elif kind == "out_buffer":
                 if not raw:

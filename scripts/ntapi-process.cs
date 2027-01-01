@@ -13,12 +13,14 @@ namespace Wani
         private readonly SafeFileHandle thread;
 
         public uint Id { get; }
+        public long[] StandardHandles { get; }
 
-        private SuspendedProcess(ProcessInformation info)
+        private SuspendedProcess(ProcessInformation info, StartupInformation startup)
         {
             process = new SafeFileHandle(info.Process, true);
             thread = new SafeFileHandle(info.Thread, true);
             Id = info.ProcessId;
+            StandardHandles = new[] { startup.Input.ToInt64(), startup.Output.ToInt64(), startup.Error.ToInt64() };
         }
 
         public static SuspendedProcess Start(string executable, string[] arguments, string directory,
@@ -57,7 +59,7 @@ namespace Wani
             if (!CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, true, createSuspended,
                     IntPtr.Zero, directory, ref startup, out var info))
                 throw new Win32Exception();
-            return new SuspendedProcess(info);
+            return new SuspendedProcess(info, startup);
         }
 
         public void Resume()

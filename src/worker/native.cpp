@@ -4,6 +4,7 @@
 #include "host/windows/vm.hpp"
 #include "host/windows/native_context.hpp"
 #include "host/windows/native_pe.hpp"
+#include "host/windows/ntapi_trace.hpp"
 #include <intrin.h>
 #include <string.h>
 
@@ -23,6 +24,8 @@ std::uint32_t invoke(wani::worker::pal::Handler& service, Args... values)
     const wani::host::native::HostScope host;
     // Preserve the full pointer width when passing arguments to the common PAL.
     const std::uint64_t arguments[]{(std::uint64_t)values..., 0};
+    if (&service == &wani::worker::pal::process_exit)
+        wani::host::native::ntapi_trace_scope_end(static_cast<int>(arguments[0]));
     std::uint32_t status = 0;
     if (const auto error = service(*memory, arguments, status))
         wani_control_failure(reinterpret_cast<const unsigned char*>(error), strlen(error));

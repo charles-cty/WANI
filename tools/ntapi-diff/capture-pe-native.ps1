@@ -52,6 +52,7 @@ try {
     )) {
         $info.ArgumentList.Add($argument)
     }
+    if (Test-Path -LiteralPath $tracePath) { Remove-Item -LiteralPath $tracePath }
     $trace = [Diagnostics.Process]::Start($info)
     $diagnostics = $trace.StandardError.ReadToEndAsync()
 
@@ -65,11 +66,17 @@ try {
     $target.Resume()
     $finished = $target.Wait($timeout * 1000)
     $exitCode = if ($finished) { $target.ExitCode } else { $null }
+    $standardHandles = $target.StandardHandles
     $target.Dispose()
     $target = $null
 
     if (!$completion.Set()) { throw 'Could not signal DTrace to stop.' }
     if (!$trace.WaitForExit(30000)) { throw 'DTrace did not flush and exit in 30 seconds.' }
+    $streamNames = @('stdin', 'stdout', 'stderr')
+    for ($index = 0; $index -lt $streamNames.Count; ++$index) {
+        ('STD_HANDLE {0} {1:x}' -f $streamNames[$index], $standardHandles[$index]) |
+            Add-Content -LiteralPath $tracePath
+    }
     $diagText = $diagnostics.Result
     $diagText | Set-Content -NoNewline -LiteralPath $logPath
 

@@ -29,7 +29,6 @@ PSEUDO_HANDLES = {
 }
 
 SUCCESS_OR_PARTIAL_STATUSES = {"00000000", "80000005", "c0000004", "c0000023"}
-USER_ADDR_LIMIT = 0x0000800000000000
 IN_FLIGHT_EXIT_APIS = {
     "NtTerminateProcess",
     "NtTerminateThread",
@@ -41,26 +40,6 @@ IN_FLIGHT_EXIT_APIS = {
     "NtDelayExecution",
     "NtAlpcSendWaitReceivePort",
 }
-POINTER_PARAM_KINDS = {
-    "handle_out", "object_attributes", "unicode_string", "unicode_string_out",
-    "io_status_block", "large_integer", "large_integer_out", "client_id",
-    "luid_out", "u8_out", "u16_out", "u32_out", "u32_inout", "u64_out",
-    "u64_inout", "ptr_out", "ptr_inout", "in_buffer", "out_buffer", "pointer",
-}
-
-
-def is_kernel_origin_call(raw_args: list[int], spec: dict) -> bool:
-    """Detect kernel-origin Zw* calls passing kernel pointers or OBJ_KERNEL_HANDLE."""
-    for p in spec["params"]:
-        i = p["index"]
-        if i >= len(raw_args):
-            continue
-        raw = raw_args[i]
-        if p["kind"] in POINTER_PARAM_KINDS and raw >= USER_ADDR_LIMIT:
-            return True
-        if p["kind"] == "handle" and ((raw & 0xFFFFFFFFF0000000) == 0xFFFFFFFF80000000):
-            return True
-    return False
 
 
 @dataclass
@@ -80,6 +59,8 @@ class ParamValue:
     decoded_struct: dict[str, Any] | None = None
     handle_id: str | None = None
     root_handle_id: str | None = None
+    handle_origin: dict[str, Any] | None = None
+    root_handle_origin: dict[str, Any] | None = None
 
 
 @dataclass
@@ -120,6 +101,7 @@ class CallRecord:
     closed_handle: str | None = None
     source_shard: int = 1
     work_dir: str | None = None
+    dependency_only: bool = False
 
 
 @dataclass
@@ -307,7 +289,11 @@ def _enrich_struct_decoding(call: CallRecord, api_spec: dict, registry: dict) ->
 def assign_handle_lineage(trace: CanonicalTrace, registry: dict) -> None:
     """Map raw OS/WANI HANDLE integers to canonical logical handle IDs (H#1, H#2, ...)."""
     by_name = {a["name"]: a for a in registry["apis"]}
-    live: dict[int, str] = {}
+    live_by_shard: dict[int, dict[int, str]] = {}
+    origins: dict[str, dict[str, Any]] = {
+        f"H#{name}": {"standard": name} for name in ("stdin", "stdout", "stderr")
+    }
+    origin_counts: dict[tuple[int, str, str | None, str | None], int] = {}
     counter = 0
 
     def resolve_handle(raw: int) -> str:
@@ -318,6 +304,14 @@ def assign_handle_lineage(trace: CanonicalTrace, registry: dict) -> None:
         return f"H#ext_{raw:x}"
 
     for call in trace.calls:
+        # Each native shard runs in a separate process with its own handles.
+        if call.source_shard not in live_by_shard:
+            standard = (
+                {0xFFFFFFF0: "stdout", 0xFFFFFFF1: "stderr", 0xFFFFFFF2: "stdin"}
+                if trace.side == "wani" else trace.diagnostics.get("standard_handles", {}).get(call.source_shard, {})
+            )
+            live_by_shard[call.source_shard] = {raw: f"H#{name}" for raw, name in standard.items()}
+        live = live_by_shard[call.source_shard]
         spec = by_name.get(call.api)
         if not spec:
             continue
@@ -327,6 +321,7 @@ def assign_handle_lineage(trace: CanonicalTrace, registry: dict) -> None:
             if pv.kind == "handle":
                 hid = resolve_handle(pv.raw)
                 pv.handle_id = hid
+                pv.handle_origin = origins.get(hid)
                 if hid not in used:
                     used.append(hid)
                 if hid in trace.handles:
@@ -336,6 +331,7 @@ def assign_handle_lineage(trace: CanonicalTrace, registry: dict) -> None:
                 if root_raw:
                     rhid = resolve_handle(root_raw)
                     pv.root_handle_id = rhid
+                    pv.root_handle_origin = origins.get(rhid)
                     if rhid not in used:
                         used.append(rhid)
                     if rhid in trace.handles:
@@ -375,6 +371,21 @@ def assign_handle_lineage(trace: CanonicalTrace, registry: dict) -> None:
                         creator_api=call.api,
                         origin_path=origin_path,
                     )
+                    origins[hid] = {
+                        "creator": call.api,
+                        "kind": spec.get("handle_kind") or "object",
+                        "path": origin_path,
+                        "work_dir": call.work_dir,
+                    }
+                    for inp in call.inputs:
+                        if inp.kind == "object_attributes" and isinstance(inp.value, dict):
+                            origins[hid]["root"] = inp.root_handle_origin
+                            origins[hid]["root_id"] = inp.root_handle_id
+                            origins[hid]["root_raw"] = inp.value.get("root", 0)
+                            break
+                    origin_key = (call.source_shard, call.api, origin_path, origins[hid].get("root_id"))
+                    origin_counts[origin_key] = origin_counts.get(origin_key, 0) + 1
+                    origins[hid]["instance"] = origin_counts[origin_key]
 
         # Track handle closure
         close_arg = spec.get("closes_handle_arg", -1)
@@ -422,13 +433,14 @@ def parse_dtrace_capture(
     unpaired_entries = 0
     unpaired_returns = 0
     in_flight_at_exit = 0
-    filtered_kernel_calls = 0
+    standard_handles: dict[int, dict[int, str]] = {}
 
     for shard_idx, text in enumerate(shard_texts, start=1):
         entries: dict[str, dict[str, Any]] = {}
         returns: dict[str, dict[str, Any]] = {}
         in_extras: dict[tuple[str, int], dict[str, Any]] = {}
         out_extras: dict[tuple[str, int], dict[str, Any]] = {}
+        dependency_apis: set[str] = set()
 
         lines = text.splitlines()
         idx = 0
@@ -440,6 +452,12 @@ def parse_dtrace_capture(
             parts = line.split()
             tag = parts[0]
 
+            if tag == "STD_HANDLE" and len(parts) == 3 and parts[1] in {"stdin", "stdout", "stderr"}:
+                standard_handles.setdefault(shard_idx, {})[int(parts[2], 16)] = parts[1]
+                continue
+            if tag == "DEPENDENCY" and len(parts) == 2:
+                dependency_apis.add(parts[1])
+                continue
             if tag == "S" and len(parts) >= 4:
                 scope_events.append({
                     "kind": "scope",
@@ -541,9 +559,6 @@ def parse_dtrace_capture(
             spec = by_name.get(ent["api"])
             if not spec:
                 continue
-            if is_kernel_origin_call(ent["raw_args"], spec):
-                filtered_kernel_calls += 1
-                continue
             ret = returns.get(seq_key)
             if not ret:
                 if ent["api"] in IN_FLIGHT_EXIT_APIS:
@@ -640,6 +655,7 @@ def parse_dtrace_capture(
                 outputs=outputs,
                 source_shard=shard_idx,
                 work_dir=shard_work_dirs[shard_idx - 1] if shard_work_dirs is not None else None,
+                dependency_only=ent["api"] in dependency_apis,
             )
             _enrich_struct_decoding(rec, spec, registry)
             all_calls.append(rec)
@@ -686,7 +702,7 @@ def parse_dtrace_capture(
             "unpaired_entries": unpaired_entries,
             "unpaired_returns": unpaired_returns,
             "in_flight_at_exit": in_flight_at_exit,
-            "filtered_kernel_calls": filtered_kernel_calls,
+            "standard_handles": standard_handles,
         },
     )
     assign_handle_lineage(trace, registry)
@@ -699,6 +715,10 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
     calls: list[CallRecord] = []
     scopes: list[dict[str, Any]] = []
     parse_errors = 0
+    scope_open = False
+    scope_complete = False
+    scope_errors = 0
+    pending_entries: set[tuple[int, int]] = set()
 
     for line in jsonl_text.splitlines():
         line = line.strip()
@@ -712,9 +732,23 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
         kind = obj.get("kind")
         if kind == "scope":
             scopes.append(obj)
+            if obj.get("phase") == "begin":
+                if scope_open or scope_complete:
+                    scope_errors += 1
+                scope_open = True
+            elif obj.get("phase") == "end":
+                if not scope_open:
+                    scope_errors += 1
+                else:
+                    scope_complete = True
+                    scope_open = False
+            continue
+        if kind == "entry":
+            pending_entries.add((int(obj.get("tid", 0)), int(obj["seq"])))
             continue
         if kind != "call":
             continue
+        pending_entries.discard((int(obj.get("tid", 0)), int(obj.get("seq", 0))))
         api_name = obj.get("api", "")
         spec = by_name.get(api_name)
         if not spec:
@@ -804,8 +838,13 @@ def parse_wani_trace(jsonl_text: str, registry: dict) -> CanonicalTrace:
         calls=calls,
         scope_events=scopes,
         main_tid=main_tid,
-        incomplete=parse_errors > 0,
-        diagnostics={"parse_errors": parse_errors, "scope_events": len(scopes)},
+        incomplete=bool(parse_errors or scope_errors or scope_open or not scope_complete or pending_entries),
+        diagnostics={
+            "parse_errors": parse_errors,
+            "scope_events": len(scopes),
+            "scope_complete": scope_complete and not scope_open and not scope_errors,
+            "unpaired_entries": len(pending_entries),
+        },
     )
     assign_handle_lineage(trace, registry)
     return trace

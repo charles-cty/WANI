@@ -161,6 +161,11 @@ minimized standalone reproducers:
    Non-invasive two-pass `syscall::Nt*` DTrace capture — Pass 1 discovers hit
    APIs with zero `copyin`, Pass 2 generates sharded deep I/O `.d` scripts with
    bounded `copyin`/`tracemem`, status/async gating, and drop-retry scaling.
+   Each shard also captures the observed handle creators, mutators, and closers
+   in the same process. These dependency records support reproducer generation
+   and are excluded from that shard's comparison counts. Handle mappings remain
+   local to each shard. Raw calls with high pointer or handle values are kept;
+   argument values alone cannot establish whether a call came from the kernel.
 3. **WANI `run-pe` Capture (`--ntapi-trace PATH`)**:
    When enabled via CLI, the broker grants a write-only trace handle to the
    LPAC worker and `native_pe.cpp` wraps resolved `ntdll.dll` `Nt*`/`Zw*`
@@ -172,6 +177,16 @@ minimized standalone reproducers:
    `repro.toml`, verifies and minimizes via `ddmin`, and always writes both
    `report.json` and `report.md` regardless of whether reproducer generation
    succeeds or fails.
+   Calls observed on only one side yield `path_difference`. Changes in normalized
+   I/O across repeats yield `inconclusive`. WANI traces require paired scope
+   markers and no unpaired entry records to be complete.
+   The PE scope ends when its entry point returns or the native PAL receives a
+   process exit request. Standard streams and observed handle origins are kept
+   distinct. Unresolved handles retain their raw value. Pending calls still
+   compare inputs and return status; their output buffers are skipped.
+   Capture retries replace the previous trace. Output capture is bounded by the
+   entry capacity, including zero. Reproducer synthesis reports unsupported
+   buffers when input bytes are missing or a required allocation exceeds 64 KiB.
 
 ```powershell
 .\tools\ntapi-diff\run-pe-diff.ps1 `

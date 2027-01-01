@@ -206,6 +206,13 @@ def capture_native_two_pass(
         available_probes,
         max_apis_per_shard=max_per_shard,
     )
+    # Capture handle dependencies in the same process as each shard's targets.
+    dependency_apis = [
+        api for shard in shards for api in shard
+        if any(api.get(role, -1) >= 0 for role in (
+            "creates_handle_arg", "mutates_handle_arg", "closes_handle_arg",
+        ))
+    ]
     shard_texts: list[str] = []
     shard_work_dirs: list[str] = []
     total_drops = 0
@@ -222,6 +229,7 @@ def capture_native_two_pass(
                 max_capture=registry["max_capture_bytes"],
                 unknown_args_by_api=unknown_args_by_api,
                 repro_marker_scope=repro_marker_scope,
+                dependency_apis=dependency_apis,
             ),
             encoding="ascii",
             newline="\n",
@@ -262,6 +270,7 @@ def capture_native_two_pass(
         shard_meta.append({
             "shard": shard_idx,
             "apis": [a["name"] for a in apis],
+            "dependency_apis": [a["name"] for a in dependency_apis if a not in apis],
             "buffer_mib": buf_mib,
             "drops": diag.get("drops", 0),
             "invalid_address_faults": diag.get("invalid_address_faults", 0),
