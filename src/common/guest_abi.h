@@ -186,6 +186,8 @@ typedef struct wani_inherited_record {
 #define WANI_INHERITED_PIPE 7u
 #define WANI_INHERITED_SEMAPHORE 8u
 #define WANI_INHERITED_DEVICE 9u
+#define WANI_DEVICE_ASYNC 0x10000u
+#define WANI_DEVICE_VOLUME_BASE 0x200u
 #define WANI_INHERITED_STANDARD 0x80000000u
 #define WANI_INHERITED_STANDARD_HANDLES 1u
 typedef struct wani_inherited_handles {
@@ -402,7 +404,7 @@ typedef struct wani_volume_attributes {
     uint32_t serial, filesystem_status;
     wani_filesystem_info filesystem;
 } wani_volume_attributes;
-/* Counted UTF-16 name within the guest drive, including its mount prefix. */
+/* Counted UTF-16 name within the guest volume, including its mount prefix. */
 WANI_SERVICE("file_name") uint32_t wani_get_file_name(uint32_t handle, void* buffer,
     uint32_t capacity, uint32_t* name_bytes);
 /* The selected fields are returned on success. All other fields are zero. */

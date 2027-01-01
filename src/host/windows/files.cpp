@@ -146,8 +146,7 @@ bool components(std::string_view path, std::vector<std::wstring>& result)
             continue;
         }
         const auto part = wide.substr(begin, index - begin);
-        if (part.empty() || part == L"." || part == L".." || part.size() > 255 ||
-            part.back() == L'.' || part.back() == L' ') return false;
+        if (part.empty() || part == L"." || part == L".." || part.size() > 255) return false;
         result.push_back(part);
         begin = index + 1;
     }

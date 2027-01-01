@@ -95,16 +95,16 @@ Files::Files(std::vector<Mount> mounts, std::uint32_t max_handles, std::uint64_t
         mounted_.push_back({std::make_shared<host::File>(host::File::mount_root(mount.source))});
     }
     for (const auto& mount : mounts_) {
-        const auto root = mount.path.substr(0, 3);
+        const auto root = mount.path.substr(0, guest_root_length(mount.path));
         const auto selected = select_mount(mounts_, root);
-        if (selected == mounts_.size()) throw std::invalid_argument("A nested mount requires a mounted drive root");
-        for (std::size_t end = 3; end <= mount.path.size();) {
+        if (selected == mounts_.size()) throw std::invalid_argument("A nested mount requires a mounted volume root");
+        for (std::size_t end = root.size(); end <= mount.path.size();) {
             const auto path = mount.path.substr(0, end);
             const auto slash_at = path.find_last_of('/');
-            if (path.size() > 3 && host::directory_pattern(path.substr(slash_at + 1)).size() > 255)
+            if (path.size() > root.size() && host::directory_pattern(path.substr(slash_at + 1)).size() > 255)
                 throw std::invalid_argument("Mount path component exceeds its length limit");
             if (namespace_node(path) == namespace_nodes_.size()) namespace_nodes_.push_back(path);
-            const auto slash = mount.path.find('/', end == 3 ? 3 : end + 1);
+            const auto slash = mount.path.find('/', end == root.size() ? root.size() : end + 1);
             if (end == mount.path.size()) break;
             end = slash == mount.path.npos ? mount.path.size() : slash;
         }
@@ -164,7 +164,7 @@ FileResult Files::virtual_metadata(std::string_view path, std::uint32_t kind, vo
     std::memcpy(facts.identity.file, &facts.index, sizeof(facts.index));
     const std::uint64_t tag = UINT64_C(0x57414e494e534449);
     std::memcpy(facts.identity.file + sizeof(facts.index), &tag, sizeof(tag));
-    if (scoped_identity()) identities_->file(static_cast<unsigned>(path[0] - 'A'), facts.identity, facts.index);
+    if (scoped_identity()) identities_->file(guest_volume_id(path), facts.identity, facts.index);
     switch (kind) {
     case WANI_FILE_BASIC: std::memcpy(result, &facts.info, sizeof(facts.info)); break;
     case WANI_FILE_IDENTITY: std::memcpy(result, &facts.identity, sizeof(facts.identity)); break;
@@ -680,7 +680,7 @@ FileResult Files::map_metadata(const host::File& file, std::string_view path, st
     wani_file_identity identity{};
     if (const auto queried = file.identity(identity); queried.status) return queried;
     std::uint64_t index = 0;
-    identities_->file(static_cast<unsigned>(path[0] - 'A'), identity, index);
+    identities_->file(guest_volume_id(path), identity, index);
     if (kind == WANI_FILE_IDENTITY) std::memcpy(buffer, &identity, sizeof(identity));
     else if (kind == WANI_FILE_INDEX) std::memcpy(buffer, &index, sizeof(index));
     else if (kind == WANI_FILE_STAT) {
@@ -711,7 +711,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     }
     case WANI_VOLUME_SERIAL:
         if (scoped_identity()) {
-            const auto serial = static_cast<std::uint32_t>(identities_->volume(static_cast<unsigned>(mounts_[found->second.mount].path[0] - 'A')));
+            const auto serial = static_cast<std::uint32_t>(identities_->volume(guest_volume_id(mounts_[found->second.mount].path)));
             std::memcpy(buffer, &serial, sizeof(serial));
             return {};
         }
@@ -723,7 +723,7 @@ FileResult Files::query_volume(std::uint32_t id, std::uint32_t kind, void* buffe
     case WANI_VOLUME_ATTRIBUTES: {
         const auto result = query_volume_attributes(file, buffer);
         if (!result.status && scoped_identity()) static_cast<wani_volume_attributes*>(buffer)->serial =
-            static_cast<std::uint32_t>(identities_->volume(static_cast<unsigned>(mounts_[found->second.mount].path[0] - 'A')));
+            static_cast<std::uint32_t>(identities_->volume(guest_volume_id(mounts_[found->second.mount].path)));
         return result;
     }
     }
@@ -768,7 +768,7 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
     if (found->second.opened->stream >= 0) return {0xc0000010};
     const auto& file = found->second;
     if (file.opened->virtual_directory) {
-        auto path = file.opened->path.substr(2);
+        auto path = file.opened->path.substr(guest_root_length(file.opened->path) - 1);
         std::replace(path.begin(), path.end(), '/', '\\');
         const auto name = host::directory_pattern(path);
         const auto bytes = static_cast<std::uint32_t>(name.size() * 2);
@@ -776,7 +776,7 @@ FileResult Files::normalized_name(std::uint32_t id, void* buffer, std::uint32_t 
         if (copied) std::memcpy(buffer, name.data(), copied);
         return {copied == bytes ? 0u : WANI_STATUS_BUFFER_OVERFLOW, bytes};
     }
-    return file.opened->file.normalized_name(*mounted_[file.mount].root, mounts_[file.mount].path.substr(2), buffer, capacity);
+    return file.opened->file.normalized_name(*mounted_[file.mount].root, mounts_[file.mount].path.substr(guest_root_length(mounts_[file.mount].path) - 1), buffer, capacity);
 }
 
 FileResult Files::set_size(std::uint32_t id, std::uint64_t size, bool allocation)
@@ -1071,7 +1071,7 @@ FileResult Files::merged_directory(File& entry, std::uint32_t options, const voi
                     wani_file_identity identity{};
                     if (const auto queried = opened.file.identity(identity); queried.status) return queried;
                     std::memcpy(identity.file, record.id, sizeof(identity.file));
-                    identities_->file(static_cast<unsigned>(opened.path[0] - 'A'), identity, record.index);
+                    identities_->file(guest_volume_id(opened.path), identity, record.index);
                     std::memcpy(record.id, identity.file, sizeof(record.id));
                     std::memcpy(output + bytes, &record, sizeof(record));
                 }

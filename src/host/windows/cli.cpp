@@ -233,6 +233,7 @@ int wmain(int argc, wchar_t** argv)
                 std::vector<char> encoded;
                 append_utf8(encoded, argv[index++], WANI_MAX_PATH_BYTES, "Current directory exceeds byte limit");
                 limits.current_directory = wani::guest_path(encoded.data());
+                check(limits.current_directory[1] == ':', "The current directory requires a DOS drive path");
                 continue;
             }
             if (name == L"--no-stdin") {

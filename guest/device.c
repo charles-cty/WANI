@@ -10,9 +10,22 @@ static BOOL equal(const UNICODE_STRING* name, const WCHAR* text)
     return name->Length == n * 2 && !wcsnicmp(name->Buffer, text, n);
 }
 
+USHORT wani_nt_dos_prefix_bytes(const UNICODE_STRING* name)
+{
+    if (!name || !name->Buffer || (name->Length & 1)) return 0;
+    if (name->Length >= 8 && !wcsnicmp(name->Buffer, L"\\??\\", 4)) return 8;
+    if (name->Length >= 24 && !wcsnicmp(name->Buffer, L"\\DosDevices\\", 12)) return 24;
+    return 0;
+}
+
 ULONG wani_device_name(const UNICODE_STRING* name)
 {
     if (!name || !name->Buffer || (name->Length & 1)) return 0;
+    UNICODE_STRING global;
+    if (name->Length >= 30 && !wcsnicmp(name->Buffer, L"\\??\\GLOBALROOT\\", 15)) {
+        global = (UNICODE_STRING){name->Length - 28, name->Length - 28, name->Buffer + 14};
+        name = &global;
+    }
     if (equal(name, L"\\Device\\Null")) return DevNull;
     if (equal(name, L"\\Device\\NamedPipe") || equal(name, L"\\Device\\NamedPipe\\")) return DevPipe;
     if (equal(name, L"\\Device\\MountPointManager")) return DevMount;
@@ -20,14 +33,15 @@ ULONG wani_device_name(const UNICODE_STRING* name)
     if (equal(name, L"\\Device\\ConDrv") || equal(name, L"\\Device\\ConDrv\\Connect")) return DevConsole;
     if (equal(name, L"\\Device\\ConDrv\\Input")) return DevInput;
     if (equal(name, L"\\Device\\ConDrv\\Output")) return DevOutput;
-    static const WCHAR prefix[] = L"\\Device\\HarddiskVolume";
-    if (name->Length == sizeof(prefix) && !wcsnicmp(name->Buffer, prefix, ARRAYSIZE(prefix)-1))
-        return wani_drive_letter(name->Buffer[ARRAYSIZE(prefix)-1]);
-    if (name->Length < 8 || wcsnicmp(name->Buffer, L"\\??\\", 4)) return 0;
-    UNICODE_STRING tail = {name->Length - 8, name->Length - 8, name->Buffer + 4};
+    const WCHAR volume = wani_nt_device_volume(name);
+    if (volume) return volume;
+    const USHORT prefix = wani_nt_dos_prefix_bytes(name);
+    if (!prefix) return 0;
+    UNICODE_STRING tail = {name->Length - prefix, name->Length - prefix, name->Buffer + prefix / 2};
     if (tail.Length == 4 && tail.Buffer[1] == ':') return wani_drive_letter(tail.Buffer[0]);
-    if (name->Length == 96) return wani_volume_letter(name->Buffer, 48);
+    if (tail.Length == 88) return wani_volume_letter(name->Buffer, name->Length / 2);
     if (equal(&tail, L"NUL")) return DevNull;
+    if (equal(&tail, L"CON")) return DevCon;
     if (equal(&tail, L"CONIN$")) return DevInput;
     if (equal(&tail, L"CONOUT$")) return DevOutput;
     if (equal(&tail, L"ConDrv")) return DevConsole;
@@ -50,7 +64,13 @@ static NTSTATUS disk_control(const DeviceControl* r, uint32_t id, void* out, ULO
     NTSTATUS status;
     switch (r->code) {
     case IOCTL_STORAGE_GET_DEVICE_NUMBER: {
-        const STORAGE_DEVICE_NUMBER number = {FILE_DEVICE_DISK, r->device - 'A', 1};
+        const UNICODE_STRING* root = wani_nt_root_name(r->device);
+        ULONG device_number = r->device - 'A';
+        if (root) {
+            device_number = 0;
+            for (unsigned i = 22; i < root->Length / 2; ++i) device_number = device_number * 10 + root->Buffer[i] - '0';
+        }
+        const STORAGE_DEVICE_NUMBER number = {FILE_DEVICE_DISK, device_number, 1};
         return copy_result(&number, sizeof(number), out, size, written);
     }
     case IOCTL_DISK_IS_WRITABLE: {
@@ -108,9 +128,12 @@ static NTSTATUS disk_control(const DeviceControl* r, uint32_t id, void* out, ULO
 
 NTSTATUS wani_open_drive_root(ULONG drive, uint32_t* id)
 {
-    if (drive < 'A' || drive > 'Z') return STATUS_INVALID_DEVICE_REQUEST;
-    const char root[] = {(char)drive, ':', '/'};
-    return (NTSTATUS)wani_open_mode(0, root, sizeof(root), WANI_OPEN_DIRECTORY_METADATA |
+    if (!wani_nt_drive_exists(drive)) return STATUS_INVALID_DEVICE_REQUEST;
+    char root[WANI_MAX_PATH_BYTES];
+    uint32_t length = 0;
+    NTSTATUS status = wani_nt_absolute_path(drive, root, &length);
+    if (status) return status;
+    return (NTSTATUS)wani_open_mode(0, root, length, WANI_OPEN_DIRECTORY_METADATA |
         WANI_OPEN_SHARE_FLAGS, id);
 }
 
@@ -129,7 +152,7 @@ NTSTATUS wani_device_control(const DeviceControl* r, uint32_t id, void* out, ULO
         return status;
     }
     if (r->device == DevMount) return wani_mount_control(r, out, size, written);
-    if (r->device < 'A' || r->device > 'Z') return STATUS_INVALID_DEVICE_REQUEST;
+    if (!wani_nt_drive_exists(r->device)) return STATUS_INVALID_DEVICE_REQUEST;
     if (id) return disk_control(r, id, out, size, written);
     NTSTATUS status = wani_open_drive_root(r->device, &id);
     if (status) return status;

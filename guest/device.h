@@ -2,10 +2,9 @@
 #pragma once
 #include "wine-host.h"
 
-/* Uppercase drive letters identify volume devices. The high bit of the
- * subtype indicates an overlapped open. Only the SDK interprets this tag. */
-enum { DevNull = 1, DevInput, DevOutput, DevConsole, DevKsec, DevMount, DevPipe,
-       DevAsync = 0x100 };
+/* Volume roots use a drive letter or a session-local numeric-volume tag. */
+enum { DevNull = 1, DevInput, DevOutput, DevConsole, DevKsec, DevMount, DevPipe, DevCon,
+       DevAsync = WANI_DEVICE_ASYNC };
 typedef struct {
     ULONG device, code;
     void* input;
@@ -13,7 +12,13 @@ typedef struct {
     ACCESS_MASK access;
 } DeviceControl;
 ULONG wani_device_name(const UNICODE_STRING*);
+USHORT wani_nt_dos_prefix_bytes(const UNICODE_STRING* name);
 ULONG wani_drive_mask(void);
+BOOL wani_nt_drive_exists(WCHAR root);
+const UNICODE_STRING* wani_nt_root_name(WCHAR root);
+const UNICODE_STRING* wani_nt_volume_name(WCHAR root);
+WCHAR wani_nt_device_volume(const UNICODE_STRING* name);
+NTSTATUS wani_nt_absolute_path(WCHAR root, char* path, uint32_t* length);
 NTSTATUS wani_open_drive_root(ULONG, uint32_t*);
 NTSTATUS wani_device_control(const DeviceControl*, uint32_t, void*, ULONG, ULONG_PTR*);
 void wani_volume_link(WCHAR drive, WCHAR link[49]);

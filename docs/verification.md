@@ -65,6 +65,8 @@ enumeration, GUID lookup, storage descriptors, nested mount write policy,
 file identity after reopen, mapped names after handle closure, and synchronous
 and overlapped pipe transactions. Completion checks include APC delivery,
 event notification with packet suppression, cancellation and final close.
+The same tests check explicit numbered NT mounts, absent devices, native pipe
+aliases, GUID file opens, DOS device names, and extended literal file names.
 
 The translated PE tests check memory information classes 0, 2, 3, 4, 6 and
 14 at both record widths, including short buffers, the final image byte and

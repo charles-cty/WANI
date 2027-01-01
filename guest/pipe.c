@@ -1,13 +1,19 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "async.h"
+#include "device.h"
 #include "winioctl.h"
 
-BOOL wani_pipe_name(const UNICODE_STRING* name)
+static USHORT pipe_prefix_units(const UNICODE_STRING* name)
 {
-    static const WCHAR prefix[] = L"\\??\\pipe\\";
-    return name && name->Buffer && name->Length >= sizeof(prefix) &&
-        !wcsnicmp(name->Buffer, prefix, ARRAYSIZE(prefix) - 1);
+    static const WCHAR device[] = L"\\Device\\NamedPipe\\";
+    if (!name || !name->Buffer || (name->Length & 1)) return 0;
+    const USHORT prefix = wani_nt_dos_prefix_bytes(name);
+    if (prefix && name->Length > prefix + 10 && !wcsnicmp(name->Buffer + prefix / 2, L"pipe\\", 5))
+        return prefix / 2 + 5;
+    return name->Length >= sizeof(device) && !wcsnicmp(name->Buffer, device, ARRAYSIZE(device) - 1) ? 18 : 0;
 }
+
+BOOL wani_pipe_name(const UNICODE_STRING* name) { return pipe_prefix_units(name) != 0; }
 
 typedef struct PipeCreate { OBJECT_ATTRIBUTES* attributes; wani_pipe_request request; } PipeCreate;
 
@@ -15,11 +21,15 @@ static NTSTATUS create_endpoint(const void* context, uint32_t* id)
 {
     const PipeCreate* options = context;
     const UNICODE_STRING* name = options->attributes->ObjectName;
-    const ULONG bytes = sizeof(wani_pipe_request) + name->Length;
+    const USHORT prefix = pipe_prefix_units(name);
+    const ULONG name_bytes = 18 + name->Length - prefix * 2;
+    const ULONG bytes = sizeof(wani_pipe_request) + name_bytes;
     unsigned char* data = RtlAllocateHeap(GetProcessHeap(), 0, bytes);
     if (!data) return STATUS_NO_MEMORY;
     memcpy(data, &options->request, sizeof(options->request));
-    memcpy(data + sizeof(options->request), name->Buffer, name->Length);
+    WCHAR* canonical = (WCHAR*)(data + sizeof(options->request));
+    memcpy(canonical, L"\\??\\pipe\\", 18);
+    memcpy(canonical + 9, name->Buffer + prefix, name_bytes - 18);
     wani_pipe_result result;
     const NTSTATUS status = (NTSTATUS)wani_pipe_service(data, bytes, NULL, 0, &result);
     RtlFreeHeap(GetProcessHeap(), 0, data);

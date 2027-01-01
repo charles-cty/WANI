@@ -85,13 +85,14 @@ static NTSTATUS open_device(ULONG device, HANDLE* result, ACCESS_MASK access, co
         !(device == DevNull && disposition == FILE_OVERWRITE_IF)) return STATUS_INVALID_PARAMETER;
     if (access & GENERIC_READ) access = (access & ~GENERIC_READ) | FILE_GENERIC_READ;
     if (access & GENERIC_WRITE) access = (access & ~GENERIC_WRITE) | FILE_GENERIC_WRITE;
+    if (device == DevCon) device = access & FILE_READ_DATA ? DevInput : DevOutput;
     if (device == DevConsole) {
         const ULONG granted = wani_console_access();
         if (!granted) return STATUS_INVALID_HANDLE;
         if (((access & FILE_READ_DATA) && !(granted & WANI_CONSOLE_READ)) ||
             ((access & FILE_WRITE_DATA) && !(granted & WANI_CONSOLE_WRITE))) return STATUS_ACCESS_DENIED;
     }
-    if (device >= 'A' && (device > 'Z' || !wani_nt_drive_exists(device))) return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (device >= 'A' && !wani_nt_drive_exists(device)) return STATUS_OBJECT_NAME_NOT_FOUND;
     if (device == DevInput || device == DevOutput) {
         HANDLE stream = device == DevInput ? WANI_STDIN_HANDLE : WANI_STDOUT_HANDLE;
         DWORD mode;
@@ -254,10 +255,8 @@ NTSTATUS WINAPI NtCreateFile(HANDLE* result, ACCESS_MASK access, OBJECT_ATTRIBUT
     NTSTATUS status = wani_nt_utf8_path(&relative, path, &length);
     if (status) return io->Status = status;
     if (!root) {
-        if (length + 3 > sizeof(path)) return io->Status = STATUS_NAME_TOO_LONG;
-        memmove(path + 3, path, length);
-        path[0] = (char)drive; path[1] = ':'; path[2] = '/';
-        length += 3;
+        status = wani_nt_absolute_path(drive, path, &length);
+        if (status) return io->Status = status;
     }
     if (root && (path[0] == '/' || path[0] == '\\')) return io->Status = STATUS_OBJECT_NAME_INVALID;
     const BOOL trailing_separator = length > (root ? 0u : 3u) &&

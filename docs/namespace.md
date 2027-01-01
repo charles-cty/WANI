@@ -13,7 +13,12 @@ The mount table provides `work` as a directory. The base directory does not
 need a matching entry. Missing intermediate directories are also visible as
 virtual directories, so a mount at `C:\tools\sdk` can be reached when `tools`
 does not exist in the base directory. Mount setup creates no host directories.
-Every exposed drive starts with a root mount.
+Every exposed drive or NT volume starts with a root mount.
+
+A numbered NT volume exists only when it is mounted explicitly. For example,
+`--mount '\Device\HarddiskVolume3' 'D:\foobar'` exposes that host directory at
+`\Device\HarddiskVolume3`. It creates no DOS drive alias. A DOS drive mount
+creates no numbered NT volume. Device numbers are independent of host disks.
 
 Lookup uses path components and case-insensitive Windows ordinal comparison.
 A more specific mount owns its complete subtree. At the same point, the last
@@ -35,7 +40,7 @@ Cross-mount renames return `STATUS_NOT_SAME_DEVICE`, including two mounts of
 the same host directory.
 
 The [machine profile](machine-profile.md#storage-identity) selects backing or
-scoped file identity. Scoped identity treats each guest drive as a composite
+scoped file identity. Scoped identity treats each guest volume root as a composite
 virtual volume, including its nested mounts. GUID paths, file metadata,
 directory entries, and volume serial queries use the same family namespace.
 Provider capacity, sector constraints, and mount access remain unchanged.
@@ -45,20 +50,33 @@ Provider capacity, sector constraints, and mount access remain unchanged.
 The Win32 adapter accepts absolute drive paths, paths relative to the current
 directory, paths beginning at the current drive's root, and extended drive
 paths such as `\\?\C:\work\file`. The initial current directory is `C:\`;
-`--cwd` selects another absolute guest directory. Both separators are accepted.
-Dot components are resolved before selecting a mount. A path cannot climb above
-its drive root. A directory-handle-relative lookup cannot leave that directory.
+`--cwd` selects another absolute DOS directory. Ordinary DOS paths accept both
+separators.
+Ordinary DOS paths resolve dot components and remove DOS name suffixes before
+selecting a mount. A directory-handle-relative lookup cannot leave that directory.
+DOS reserved device names are recognized in the final component, with optional
+trailing dots, spaces, or a terminal colon. An extension such as `NUL.txt` is an
+ordinary file name, as on current Windows. An unavailable device returns an error.
 
-NT callers can use `\??\C:\work\file` or the drive's device alias,
-`\Device\WaniVolumeC\work\file`. The DOS object directory exposes the drives
-derived from the mount table. UTF-16 guest paths convert to validated UTF-8 at
-the broker boundary. Absolute PAL paths use an uppercase drive and `/`
-separators. The limit is 4,096 UTF-8 bytes including the drive prefix.
+NT callers can use `\??\C:\work\file`, `\??\Volume{GUID}\work\file`, or an
+explicitly mounted path such as `\Device\HarddiskVolume3\file`. The DOS object
+directory exposes the mounted drive letters. Each drive link targets its volume
+GUID alias. A numbered NT volume has no implicit DOS or GUID alias.
+`\\?\GLOBALROOT\Device\HarddiskVolume3\file` reaches the same explicit mount
+from Win32. UTF-16 guest paths convert to validated UTF-8 at the broker boundary.
+Absolute PAL paths use `/` separators and an uppercase drive or
+`/Device/HarddiskVolumeN/` root. The limit is 4,096 UTF-8 bytes including the root.
+
+Extended `\\?\` paths and native NT paths preserve trailing dots and spaces.
+They bypass DOS device-name and dot-component normalization. Native file lookup
+rejects `.` and `..` components and `/` separators. The DOS device prefix
+`\\.\` uses ordinary DOS normalization. `GetFullPathName` performs textual
+normalization; DOS-to-NT conversion preserves an extended path's contents.
 
 Alternate data streams, wildcard components in ordinary opens, control
-characters, trailing component dots or spaces, and reparse traversal are
-rejected. A trailing separator requires a directory. Directory masks remain a
-separate operation. UNC, drive-relative paths such as `C:file`, registry mounts,
+characters, and reparse traversal are rejected. A trailing separator requires
+a directory. Directory masks remain a separate operation. UNC, drive-relative
+paths such as `C:file`, registry mounts,
 and additional filesystem providers need their own contracts and implementations.
 
 ## Authority and accounting
@@ -109,11 +127,11 @@ attached console. Title operations use that association and the broker's
 Windows title APIs. Redirecting or disabling standard streams keeps the
 association; detached children have no console title access.
 
-A virtual volume represents one exposed drive letter. Its GUID and device
-number are deterministic functions of that letter. Use the mount manager
-to translate between the GUID, drive path and NT device name. These names
-do not reveal host disk names. A volume handle permits metadata queries
-only. A file handle selects its own backing mount for capacity, sector and
+A virtual volume represents one exposed drive letter or explicit NT volume
+root. A drive's GUID is selected by the machine profile. Its DOS link targets
+that GUID alias. An explicit NT volume uses its configured numeric device name
+and number. These names do not reveal host disk names. A volume handle permits
+metadata queries only. A file handle selects its own backing mount for capacity, sector and
 write-policy queries. One broker record supplies the backing volume's NT
 device type, characteristics and Windows `GetDriveTypeW` result. The broker
 locates the host volume through the granted file handle. Guest and Wine

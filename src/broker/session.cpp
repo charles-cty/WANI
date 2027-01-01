@@ -101,6 +101,7 @@ int run_prepared(const host::CompiledGuest& compiled, const Limits& config,
     host::RegistrySession registry(*config.registry);
     Children children(config, compiled.creates_processes, files, objects);
     const auto cwd = guest_path(config.current_directory);
+    check(cwd[1] == ':', "The current directory requires a DOS drive path");
     std::string namespace_data = cwd;
     namespace_data += '\0';
     for (const auto& mount : config.mounts) { namespace_data += guest_path(mount.path); namespace_data += '\0'; }

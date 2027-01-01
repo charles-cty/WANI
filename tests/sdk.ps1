@@ -113,7 +113,7 @@ int main(void) { return wani_test_missing_symbol(); }
     }
     & $compile -SourceFiles "$source\tests\sdk-thread.c" -OutputFile "$root\thread.wasm" @compileOptions
     & $compile -SourceFiles "$source\tests\sdk-devices.c" -OutputFile "$root\devices.wasm" @compileOptions
-    & "$build\wani.exe" run "$root\devices.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
+    & "$build\wani.exe" run "$root\devices.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --mount '\Device\HarddiskVolume3' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\sdk-async.c" -OutputFile "$root\async.wasm" @compileOptions
     & "$build\wani.exe" run "$root\async.wasm" --mount-ro 'C:\' "$root" --mount 'C:\output' "$root\output" --cwd 'C:\'
     & $compile -SourceFiles "$source\tests\api-coverage.c" -OutputFile "$root\coverage.wasm" @compileOptions

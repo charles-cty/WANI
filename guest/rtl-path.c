@@ -18,6 +18,28 @@ RTL_PATH_TYPE WINAPI RtlDetermineDosPathNameType_U(const WCHAR* path)
     return separator(path[2]) ? RtlPathTypeDriveAbsolute : RtlPathTypeDriveRelative;
 }
 
+/* Return the device name's byte length and byte offset, as in ntdll. */
+ULONG WINAPI RtlIsDosDeviceName_U(const WCHAR* path)
+{
+    if (!path) return 0;
+    const RTL_PATH_TYPE type = RtlDetermineDosPathNameType_U(path);
+    if (type == RtlPathTypeUncAbsolute) return 0;
+    if (type == RtlPathTypeLocalDevice) return 0;
+    const WCHAR* start = path + (type == RtlPathTypeDriveAbsolute || type == RtlPathTypeDriveRelative ? 2 : 0);
+    for (const WCHAR* p = start; *p; ++p) if (separator(*p)) start = p + 1;
+    const WCHAR* end = start + wcslen(start);
+    if (end > start && end[-1] == ':') --end;
+    while (end > start && (end[-1] == ' ' || end[-1] == '.')) --end;
+    const SIZE_T units = end - start;
+    BOOL found = units == 3 && (!wcsnicmp(start, L"AUX", 3) || !wcsnicmp(start, L"CON", 3) ||
+        !wcsnicmp(start, L"NUL", 3) || !wcsnicmp(start, L"PRN", 3));
+    if (units == 4 && (!wcsnicmp(start, L"COM", 3) || !wcsnicmp(start, L"LPT", 3)))
+        found = (start[3] >= '1' && start[3] <= '9') || start[3] == 0xb9 || start[3] == 0xb2 || start[3] == 0xb3;
+    if (units == 6 && !wcsnicmp(start, L"CONIN$", 6)) found = TRUE;
+    if (units == 7 && !wcsnicmp(start, L"CONOUT$", 7)) found = TRUE;
+    return found ? ((ULONG)(start - path) * 2 << 16) | (ULONG)units * 2 : 0;
+}
+
 BOOLEAN WINAPI RtlDoesFileExists_U(const WCHAR* path)
 {
     UNICODE_STRING name;

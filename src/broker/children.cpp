@@ -45,7 +45,8 @@ bool inherited_ids(const unsigned char* data, std::uint32_t bytes, std::vector<s
         if (record.type == WANI_INHERITED_DEVICE) {
             // Local device identities carry no broker grant.
             if (record.id < WANI_LOCAL_HANDLE_BASE || record.object < WANI_LOCAL_HANDLE_BASE ||
-                record.object >= WANI_SECTION_HANDLE_BASE || record.name_bytes || record.mode > 0x15a) return false;
+                record.object >= WANI_SECTION_HANDLE_BASE || record.name_bytes ||
+                (record.mode & ~(WANI_DEVICE_ASYNC | UINT16_MAX))) return false;
         } else if (record.type == WANI_INHERITED_SEMAPHORE || record.type == WANI_INHERITED_MUTANT || record.type == WANI_INHERITED_EVENT || record.type == WANI_INHERITED_PIPE) {
             if (record.id < WANI_LOCAL_HANDLE_BASE || !record.object || record.name_bytes) return false;
             if (record.type == WANI_INHERITED_PIPE) pipes.push_back(record.object);

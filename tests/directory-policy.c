@@ -109,7 +109,7 @@ int main(void)
     WCHAR* part = full;
     CHECK(GetFullPathNameW(L"output/../../", MAX_PATH, full, &part) == 3);
     CHECK(full[0] == L'C' && full[1] == L':' && full[2] == L'\\' && !full[3] && !part);
-    CHECK(!GetFullPathNameW(L"X:\\outside", MAX_PATH, full, &part));
+    CHECK(GetFullPathNameW(L"X:\\outside", MAX_PATH, full, &part) == 10);
     CHECK(!GetFullPathNameW(L"\\\\host\\share\\outside", MAX_PATH, full, &part));
     /* Invalid heap pointers must report invalid handles without touching memory. */
     CHECK(!FindClose((HANDLE)(ULONG_PTR)0xfffffff0) && GetLastError() == ERROR_INVALID_HANDLE);

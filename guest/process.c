@@ -1201,6 +1201,3 @@ INT WINAPI CompareStringOrdinal(const WCHAR* left, INT left_units, const WCHAR* 
     if (!set_ntstatus(status)) return 0;
     return CSTR_EQUAL + order;
 }
-
-/* The guest namespace contains grant paths only. Devices never resolve here. */
-ULONG WINAPI RtlIsDosDeviceName_U(const WCHAR* name) { (void)name; return 0; }

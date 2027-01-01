@@ -67,7 +67,7 @@ int main(void)
     boundary = CreateFileW(long_path, GENERIC_READ, FILE_SHARE_READ,
         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     CHECK(boundary == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILENAME_EXCED_RANGE, 22);
-    CHECK(rejected(L"\\\\?\\O:\\..\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_INVALID_PARAMETER), 24);
+    CHECK(rejected(L"\\\\?\\O:\\..\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_INVALID_NAME), 24);
     CHECK(rejected(L"\\\\?\\X:\\denied.bin", CREATE_NEW, FILE_ATTRIBUTE_NORMAL, ERROR_ACCESS_DENIED), 25);
     return 0;
 }

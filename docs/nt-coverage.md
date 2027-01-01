@@ -462,7 +462,8 @@ spelling relative to the grant, including the leading separator.
 `NtOpenDirectoryObject` opens `\DosDevices` or `\??` with query access.
 `NtQueryDirectoryObject` lists configured drive aliases and supports single-entry,
 batched, continuation and restart queries. `NtOpenSymbolicLinkObject` and
-`NtQuerySymbolicLinkObject` expose each drive's `\Device\WaniVolumeX` target.
+`NtQuerySymbolicLinkObject` expose each drive's volume GUID alias. Numbered
+`\Device\HarddiskVolumeN` roots exist only through explicit mounts.
 These are guest names. File opens and metadata queries resolve the aliases
 through the same mount namespace and access policy. Alias handles support
 close, same-access duplication and handle flags.

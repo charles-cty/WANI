@@ -26,13 +26,14 @@ void wani_volume_link(WCHAR drive, WCHAR link[49])
 
 WCHAR wani_volume_letter(const WCHAR* name, SIZE_T units)
 {
-    if (units < 48 || wcsnicmp(name + 4, L"Volume{", 7)) return 0;
+    const SIZE_T prefix = units >= 12 && !wcsnicmp(name, L"\\DosDevices\\", 12) ? 12 : 4;
+    if (units < prefix + 44 || wcsnicmp(name + prefix, L"Volume{", 7)) return 0;
     ULONG mask = wani_drive_mask();
     for (WCHAR d = 'A'; d <= 'Z'; ++d, mask >>= 1) {
         WCHAR link[49];
         if (!(mask & 1)) continue;
         wani_volume_link(d, link);
-        if (!wcsnicmp(name + 4, link + 4, 44)) return d;
+        if (!wcsnicmp(name + prefix, link + 4, 44)) return d;
     }
     return 0;
 }
@@ -60,16 +61,17 @@ NTSTATUS wani_mount_control(const DeviceControl* request, void* output, ULONG si
 {
     const BYTE* input = request->input;
     const ULONG length = request->input_bytes, code = request->code;
-    WCHAR device[] = L"\\Device\\HarddiskVolumeX", dos[] = L"\\DosDevices\\X:", link[49];
+    WCHAR device[49], dos[] = L"\\DosDevices\\X:", link[49];
     if (request->device != DevMount) {
         if (code != QUERY_NAME && code != QUERY_ID) return STATUS_INVALID_DEVICE_REQUEST;
-        device[ARRAYSIZE(device)-2] = request->device;
-        const USHORT bytes = sizeof(device)-2;
+        const UNICODE_STRING* name = wani_nt_volume_name(request->device);
+        if (!name) return STATUS_OBJECT_NAME_NOT_FOUND;
+        const USHORT bytes = name->Length;
         if (size < 2) return STATUS_BUFFER_TOO_SMALL;
         memcpy(output, &bytes, 2);
         *actual = 2;
         if (size < bytes + 2) return STATUS_BUFFER_OVERFLOW;
-        memcpy((BYTE*)output + 2, device, bytes);
+        memcpy((BYTE*)output + 2, name->Buffer, bytes);
         *actual += bytes;
         return STATUS_SUCCESS;
     }
@@ -94,8 +96,9 @@ NTSTATUS wani_mount_control(const DeviceControl* request, void* output, ULONG si
     WCHAR selected[52];
     for (WCHAR d = 'A'; d <= 'Z'; ++d, mask >>= 1) {
         if (!(mask & 1)) continue;
-        device[ARRAYSIZE(device)-2] = dos[12] = d;
+        dos[12] = d;
         wani_volume_link(d, link);
+        memcpy(device, link, sizeof(device));
         if (!matches(input, spec.DeviceNameOffset, spec.DeviceNameLength, device)) continue;
         if (code != IOCTL_MOUNTMGR_QUERY_POINTS) {
             WCHAR path[] = {d, ':', '\\', 0, 0};
@@ -126,8 +129,9 @@ NTSTATUS wani_mount_control(const DeviceControl* request, void* output, ULONG si
     if (size < header[0]) return STATUS_BUFFER_OVERFLOW;
     for (ULONG i = 0; i < count; ++i) {
         MOUNTMGR_MOUNT_POINT entry = {0};
-        device[ARRAYSIZE(device)-2] = dos[12] = selected[i] & 255;
+        dos[12] = selected[i] & 255;
         wani_volume_link(dos[12], link);
+        memcpy(device, link, sizeof(device));
         entry.SymbolicLinkNameOffset = append_name(data, &cursor, selected[i] & 256 ? dos : link, &entry.SymbolicLinkNameLength);
         entry.DeviceNameOffset = append_name(data, &cursor, device, &entry.DeviceNameLength);
         entry.UniqueIdOffset = append_name(data, &cursor, device, &entry.UniqueIdLength);

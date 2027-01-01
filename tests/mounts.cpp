@@ -53,6 +53,10 @@ void routing_properties()
     require(!wani::path_contains("C:/app", "C:/apple/file"), "A partial component matched a mount");
     require(wani::path_contains(u8"C:/\u03a9", u8"c:/\u03c9/file"), "Unicode mount comparison changed case rules");
     require(wani::path_relative("C:/app", "C:/APP/file") == "file", "Relative mount suffix is incorrect");
+    const auto volume = wani::guest_path("\\Device\\HarddiskVolume3");
+    require(volume == "/Device/HarddiskVolume3/", "NT volume root normalization failed");
+    require(wani::path_contains(volume, volume + "file"), "NT volume root lost its children");
+    require(!wani::path_contains(volume, "/Device/HarddiskVolume30/file"), "NT volume matched a different number");
 }
 void file_view(const std::filesystem::path& root)
 {

@@ -657,7 +657,9 @@ A null root selects the current guest drive.
 and accepts bare drive letters such as `I:`. A null root selects the current
 guest drive. An unavailable root returns `DRIVE_NO_ROOT_DIR`.
 `QueryDosDeviceW` lists the configured drive aliases. A single alias maps to
-`\Device\WaniVolumeX`, where X is that drive's letter. The list has a final
+`\??\Volume{GUID}` for that drive. Numbered NT volumes require an explicit
+`--mount '\Device\HarddiskVolumeN' HOST` and have no implicit drive alias.
+The list has a final
 double NUL. The [mount namespace](namespace.md) defines path resolution.
 
 `GetVolumePathNameW/A` returns the corresponding guest drive root. Relative

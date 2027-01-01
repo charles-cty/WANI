@@ -9,8 +9,15 @@ static struct {
     WCHAR name[3];
     UNICODE_STRING device;
 } guest_drives[26];
-static WCHAR drive_devices[26][32];
+static WCHAR drive_devices[26][49];
 static unsigned guest_drive_count;
+typedef struct NtVolume {
+    UNICODE_STRING name;
+    WCHAR storage[33];
+} NtVolume;
+static NtVolume* nt_volumes;
+static unsigned nt_volume_count;
+enum { nt_volume_base = WANI_DEVICE_VOLUME_BASE };
 static WCHAR current_directory[DOS_PATH_CAPACITY];
 static size_t current_directory_length;
 
@@ -25,6 +32,9 @@ static void initialize_namespace(void)
         char* data = RtlAllocateHeap(GetProcessHeap(), 0, block.bytes);
         if (!data || wani_startup_read(WANI_STARTUP_NAMESPACE, data, block.bytes, &block) ||
             data[block.bytes - 1]) __builtin_trap();
+        nt_volumes = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY,
+            (block.bytes / 22 + 1) * sizeof(*nt_volumes));
+        if (!nt_volumes) __builtin_trap();
         uint32_t offset = 0;
         while (offset < block.bytes) {
             uint32_t size = 0;
@@ -37,6 +47,28 @@ static void initialize_namespace(void)
                 current_directory[current_directory_length] = 0;
                 for (size_t i = 0; i < current_directory_length; ++i)
                     if (current_directory[i] == '/') current_directory[i] = '\\';
+            } else if (data[offset] == '/') {
+                unsigned units = 0;
+                while (units < size && (units == 0 || data[offset + units] != '/')) ++units;
+                /* The canonical root has two components: Device and HarddiskVolumeN. */
+                while (units < size && data[offset + units] == '/') ++units;
+                while (units < size && data[offset + units] != '/') ++units;
+                /* Compare the full name so volume 3 and volume 13 remain distinct. */
+                unsigned index;
+                for (index = 0; index < nt_volume_count; ++index) {
+                    if (nt_volumes[index].name.Length != units * 2) continue;
+                    unsigned i = 0;
+                    while (i < units && nt_volumes[index].storage[i] ==
+                        (data[offset + i] == '/' ? '\\' : data[offset + i])) ++i;
+                    if (i == units) break;
+                }
+                if (index == nt_volume_count) {
+                    NtVolume* volume = &nt_volumes[nt_volume_count++];
+                    if (units >= ARRAYSIZE(volume->storage)) __builtin_trap();
+                    for (unsigned i = 0; i < units; ++i)
+                        volume->storage[i] = data[offset + i] == '/' ? '\\' : data[offset + i];
+                    volume->name = (UNICODE_STRING){units * 2, (units + 1) * 2, volume->storage};
+                }
             } else {
                 const WCHAR letter = (WCHAR)data[offset];
                 unsigned index = 0;
@@ -45,11 +77,9 @@ static void initialize_namespace(void)
                     if (index == 26) __builtin_trap();
                     guest_drives[index].name[0] = letter;
                     guest_drives[index].name[1] = ':';
-                    static const WCHAR prefix[] = L"\\Device\\HarddiskVolume";
-                    memcpy(drive_devices[index], prefix, sizeof(prefix));
-                    drive_devices[index][ARRAYSIZE(prefix) - 1] = letter;
-                    drive_devices[index][ARRAYSIZE(prefix)] = 0;
-                    guest_drives[index].device = (UNICODE_STRING){sizeof(prefix), sizeof(prefix) + sizeof(WCHAR), drive_devices[index]};
+                    /* A DOS-only mount has a GUID alias, without an implicit NT device. */
+                    wani_volume_link(letter, drive_devices[index]);
+                    guest_drives[index].device = (UNICODE_STRING){96, 98, drive_devices[index]};
                     ++guest_drive_count;
                 }
             }
@@ -93,8 +123,50 @@ ULONG wani_drive_mask(void)
 
 BOOL wani_nt_drive_exists(WCHAR letter)
 {
+    initialize_namespace();
+    if (letter >= nt_volume_base) return (unsigned)(letter - nt_volume_base) < nt_volume_count;
     const unsigned drive = find_drive(letter);
     return drive < guest_drive_count;
+}
+
+const UNICODE_STRING* wani_nt_root_name(WCHAR root)
+{
+    initialize_namespace();
+    if (root >= nt_volume_base && wani_nt_drive_exists(root)) return &nt_volumes[root - nt_volume_base].name;
+    return NULL;
+}
+
+const UNICODE_STRING* wani_nt_volume_name(WCHAR root)
+{
+    const UNICODE_STRING* name = wani_nt_root_name(root);
+    if (name) return name;
+    const unsigned drive = find_drive(root);
+    return drive < guest_drive_count ? &guest_drives[drive].device : NULL;
+}
+
+WCHAR wani_nt_device_volume(const UNICODE_STRING* name)
+{
+    initialize_namespace();
+    for (unsigned i = 0; i < nt_volume_count; ++i)
+        if (RtlEqualUnicodeString(name, &nt_volumes[i].name, TRUE)) return nt_volume_base + i;
+    return 0;
+}
+
+NTSTATUS wani_nt_absolute_path(WCHAR root, char* path, uint32_t* length)
+{
+    const UNICODE_STRING* name = wani_nt_root_name(root);
+    const uint32_t prefix = name ? name->Length / 2 + 1 : 3;
+    if (*length + prefix > WANI_MAX_PATH_BYTES) return STATUS_NAME_TOO_LONG;
+    memmove(path + prefix, path, *length);
+    if (name) {
+        for (unsigned i = 0; i < name->Length / 2; ++i)
+            path[i] = name->Buffer[i] == '\\' ? '/' : (char)name->Buffer[i];
+        path[prefix - 1] = '/';
+    } else {
+        path[0] = (char)root; path[1] = ':'; path[2] = '/';
+    }
+    *length += prefix;
+    return STATUS_SUCCESS;
 }
 
 static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
@@ -129,113 +201,127 @@ static size_t resolve_dos_path(const WCHAR* source, size_t length, WCHAR* path)
     return written;
 }
 
+static ULONG copy_dos_path(const WCHAR* path, size_t units, ULONG capacity, WCHAR* buffer, WCHAR** part)
+{
+    if (part) *part = NULL;
+    const ULONG bytes = units * sizeof(WCHAR);
+    if (capacity < bytes + sizeof(WCHAR)) return bytes + sizeof(WCHAR);
+    memcpy(buffer, path, bytes);
+    buffer[units] = 0;
+    if (part) {
+        size_t i = units;
+        while (i && path[i - 1] != '\\') --i;
+        if (i < units) *part = buffer + i;
+    }
+    return bytes;
+}
+
 ULONG WINAPI RtlGetFullPathName_U(const WCHAR* source, ULONG capacity, WCHAR* buffer, WCHAR** part)
 {
     if (!source || !*source) return 0;
     if (part) *part = NULL;
     size_t source_length = 0;
     while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
+    if (source_length >= DOS_PATH_CAPACITY) return 0;
+    const ULONG device = RtlIsDosDeviceName_U(source);
+    if (device) {
+        WCHAR path[12] = L"\\\\.\\";
+        const size_t units = (device & 0xffff) / 2;
+        memcpy(path + 4, source + (device >> 16) / 2, units * 2);
+        const ULONG result = copy_dos_path(path, units + 4, capacity, buffer, NULL);
+        return result;
+    }
+    const BOOL local = source_length >= 4 && wani_nt_path_separator(source[0]) &&
+        wani_nt_path_separator(source[1]) && (source[2] == '.' || source[2] == '?') && wani_nt_path_separator(source[3]);
     WCHAR path[DOS_PATH_CAPACITY];
-    const size_t length = resolve_dos_path(source, source_length, path);
-    if (!length || !wani_nt_drive_exists(path[0])) return 0;
-
-    /* Normalize the displayed DOS path without performing any filesystem operation. */
-    size_t write = 3;
-    for (size_t read = 3; read < length;) {
-        if (path[read] == '\\') {
-            ++read;
-            continue;
-        }
+    size_t length;
+    if (local) {
+        memcpy(path, source, 8);
+        path[0] = path[1] = path[3] = '\\';
+        memcpy(path + 4, source + 4, (source_length - 3) * 2);
+        for (size_t i = 4; i < source_length; ++i) if (path[i] == '/') path[i] = '\\';
+        length = source_length;
+    } else length = resolve_dos_path(source, source_length, path);
+    if (!length) return 0;
+    const size_t mark = local ? (length >= 7 && path[5] == ':' && path[6] == '\\' ? 7 : 4) : 3;
+    size_t write = mark;
+    for (size_t read = mark; read < length;) {
+        if (path[read] == '\\') { ++read; continue; }
         const size_t start = read;
         while (read < length && path[read] != '\\') ++read;
-        const size_t count = read - start;
+        size_t count = read - start;
         if (count == 1 && path[start] == '.') continue;
         if (count == 2 && path[start] == '.' && path[start + 1] == '.') {
-            while (write > 3 && path[write - 1] != '\\') --write;
-            if (write > 3) --write;
+            while (write > mark && path[write - 1] != '\\') --write;
+            if (write > mark) --write;
             continue;
         }
-        if (write > 3) path[write++] = '\\';
-        for (size_t index = 0; index < count; ++index) path[write++] = path[start + index];
+        /* DOS removes one dot before a separator, and the final dot/space suffix. */
+        if (read < length && count && path[start + count - 1] == '.' &&
+            (count == 1 || path[start + count - 2] != '.')) --count;
+        if (read == length)
+            while (count && (path[start + count - 1] == '.' || path[start + count - 1] == ' ')) --count;
+        if (!count) continue;
+        if (write > mark) path[write++] = '\\';
+        memmove(path + write, path + start, count * 2);
+        write += count;
     }
-    if (write > 3 && wani_nt_path_separator(source[source_length - 1])) {
-        if (write == DOS_PATH_CAPACITY - 1) return 0;
-        path[write++] = '\\';
-    }
-    path[write] = 0;
-
-    const ULONG bytes = write * sizeof(WCHAR);
-    const ULONG required = bytes + sizeof(WCHAR);
-    if (capacity < required) return required;
-    memcpy(buffer, path, required);
-    if (part && path[write - 1] != '\\') {
-        while (path[write - 1] != '\\') --write;
-        *part = buffer + write;
-    }
-    return bytes;
+    if (write > mark && wani_nt_path_separator(source[source_length - 1])) path[write++] = '\\';
+    return copy_dos_path(path, write, capacity, buffer, part);
 }
 
 NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR* source, UNICODE_STRING* result,
     WCHAR** part, CURDIR* relative)
 {
-    (void)relative;
-    if (!source || !result) return STATUS_OBJECT_NAME_INVALID;
-    const WCHAR* alias = source;
-    if (!wcsnicmp(source, L"\\\\.\\", 4) || !wcsnicmp(source, L"\\\\?\\", 4)) alias += 4;
-    WCHAR translated[DOS_PATH_CAPACITY];
-    if (alias != source && !wcsnicmp(alias, L"Volume{", 7)) {
-        SIZE_T units = wcslen(source);
-        WCHAR letter = wani_volume_letter(source, units);
-        if (!letter || (units > 48 && !wani_nt_path_separator(source[48]))) return STATUS_OBJECT_PATH_NOT_FOUND;
-        if (units >= DOS_PATH_CAPACITY) return STATUS_NAME_TOO_LONG;
-        translated[0] = letter;
-        translated[1] = ':';
-        memcpy(translated + 2, source + 48, (units - 47) * 2);
-        if (units == 48) alias = translated;
-        else alias = source = translated;
-    }
-    if (!wcsicmp(alias, L"NUL") || !wcsicmp(alias, L"CONIN$") || !wcsicmp(alias, L"CONOUT$") ||
-        (alias != source && (!wcsicmp(alias, L"MountPointManager") || !wcsicmp(alias, L"KsecDD") ||
-         !wcsicmp(alias, L"ConDrv") || (alias[0] && alias[1] == ':' && !alias[2])))) {
-        WCHAR path[40] = L"\\??\\";
-        wcscpy(path + 4, alias);
-        if (part) *part = NULL;
-        return RtlCreateUnicodeString(result, path) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
-    }
-    if (!wcsnicmp(source, L"\\\\.\\pipe\\", 9) || !wcsnicmp(source, L"\\\\?\\pipe\\", 9)) {
-        const SIZE_T units = wcslen(source);
-        if (units >= DOS_PATH_CAPACITY || units * sizeof(WCHAR) > UINT16_MAX - sizeof(WCHAR))
-            return STATUS_NAME_TOO_LONG;
-        WCHAR* name = RtlAllocateHeap(GetProcessHeap(), 0, (units + 1) * sizeof(WCHAR));
-        if (!name) return STATUS_NO_MEMORY;
-        memcpy(name, source, (units + 1) * sizeof(WCHAR));
-        memcpy(name, nt_dos_prefix, sizeof(nt_dos_prefix));
-        *result = (UNICODE_STRING){units * sizeof(WCHAR), (units + 1) * sizeof(WCHAR), name};
-        if (part) *part = name + 9;
-        return STATUS_SUCCESS;
-    }
-    /* Accept the extended DOS spelling returned by GetFinalPathNameByHandle. */
-    if (source[0] == '\\' && source[1] == '\\' && source[2] == '?' && source[3] == '\\' &&
-        source[4] && source[5] == ':' && source[6] == '\\') source += 4;
-    size_t source_length = 0;
-    while (source_length < DOS_PATH_CAPACITY && source[source_length]) ++source_length;
-    WCHAR path_storage[DOS_PATH_CAPACITY];
-    size_t length = resolve_dos_path(source, source_length, path_storage);
-    if (!length) return STATUS_OBJECT_NAME_INVALID;
-    const size_t prefix_units = sizeof(nt_dos_prefix) / sizeof(WCHAR);
-    const size_t total = prefix_units + length;
-    result->Buffer = RtlAllocateHeap(GetProcessHeap(), 0, (total + 1) * sizeof(WCHAR));
-    if (!result->Buffer) return STATUS_NO_MEMORY;
-    memcpy(result->Buffer, nt_dos_prefix, sizeof(nt_dos_prefix));
-    memcpy(result->Buffer + prefix_units, path_storage, (length + 1) * sizeof(WCHAR));
-    result->Length = (USHORT)(total * sizeof(WCHAR));
-    result->MaximumLength = (USHORT)((total + 1) * sizeof(WCHAR));
-    if (part) {
-        *part = NULL;
-        if (path_storage[length - 1] != '\\') {
-            while (path_storage[length - 1] != '\\') --length;
-            *part = result->Buffer + prefix_units + length;
+    if (relative) memset(relative, 0, sizeof(*relative));
+    if (part) *part = NULL;
+    if (!source || !*source || !result) return STATUS_OBJECT_NAME_INVALID;
+    size_t units = 0;
+    while (units < DOS_PATH_CAPACITY && source[units]) ++units;
+    if (units >= DOS_PATH_CAPACITY) return STATUS_NAME_TOO_LONG;
+    WCHAR path[DOS_PATH_CAPACITY];
+    const BOOL literal = units >= 4 && (!memcmp(source, L"\\\\?\\", 8) || !memcmp(source, L"\\??\\", 8));
+    const ULONG device = literal ? 0 : RtlIsDosDeviceName_U(source);
+    if (device) {
+        const ULONG offset = (device >> 16) / 2;
+        if (offset) {
+            /* A device in a DOS directory still requires that directory to exist. */
+            memcpy(path, source, offset * 2);
+            path[offset] = 0;
+            UNICODE_STRING parent;
+            NTSTATUS status = RtlDosPathNameToNtPathName_U_WithStatus(path, &parent, NULL, NULL);
+            if (status) return status;
+            OBJECT_ATTRIBUTES attributes;
+            InitializeObjectAttributes(&attributes, &parent, OBJ_CASE_INSENSITIVE, NULL, NULL);
+            FILE_BASIC_INFORMATION info;
+            status = NtQueryAttributesFile(&attributes, &info);
+            RtlFreeUnicodeString(&parent);
+            if (status || !(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return STATUS_OBJECT_NAME_INVALID;
         }
+        memcpy(path, L"\\??\\", 8);
+        units = (device & 0xffff) / 2;
+        memcpy(path + 4, source + offset, units * 2);
+        units += 4;
+    } else if (literal) {
+        memcpy(path, source, units * 2);
+        memcpy(path, nt_dos_prefix, sizeof(nt_dos_prefix));
+    } else {
+        const ULONG bytes = RtlGetFullPathName_U(source, sizeof(path) - 8, path + 4, NULL);
+        if (!bytes || bytes >= sizeof(path) - 8) return STATUS_OBJECT_NAME_INVALID;
+        units = bytes / 2;
+        if (units >= 4 && !memcmp(path + 4, L"\\\\.\\", 8)) {
+            memmove(path, path + 4, units * 2);
+        } else {
+            units += 4;
+        }
+        memcpy(path, nt_dos_prefix, sizeof(nt_dos_prefix));
+    }
+    path[units] = 0;
+    if (!RtlCreateUnicodeString(result, path)) return STATUS_NO_MEMORY;
+    if (part && !device) {
+        size_t i = units;
+        while (i && path[i - 1] != '\\') --i;
+        if (i < units) *part = result->Buffer + i;
     }
     return STATUS_SUCCESS;
 }
@@ -258,10 +344,13 @@ ULONG WINAPI RtlGetCurrentDirectory_U(ULONG capacity, WCHAR* buffer)
 
 NTSTATUS WINAPI RtlSetCurrentDirectory_U(const UNICODE_STRING* directory)
 {
-    WCHAR path[DOS_PATH_CAPACITY];
-    if (directory->Length & 1) return STATUS_OBJECT_PATH_NOT_FOUND;
-    size_t length = resolve_dos_path(directory->Buffer, directory->Length / sizeof(WCHAR), path);
-    if (!length) return STATUS_OBJECT_PATH_NOT_FOUND;
+    WCHAR path[DOS_PATH_CAPACITY], source[DOS_PATH_CAPACITY];
+    if ((directory->Length & 1) || directory->Length >= sizeof(source)) return STATUS_OBJECT_PATH_NOT_FOUND;
+    memcpy(source, directory->Buffer, directory->Length);
+    source[directory->Length / 2] = 0;
+    const ULONG required = RtlGetFullPathName_U(source, sizeof(path), path, NULL);
+    if (!required || required >= sizeof(path)) return STATUS_OBJECT_PATH_NOT_FOUND;
+    size_t length = required / 2;
     if (length > 3 && path[length - 1] == '\\') path[--length] = 0;
 
     const USHORT bytes = length * sizeof(WCHAR);
@@ -291,6 +380,18 @@ void WINAPI RtlFreeUnicodeString(UNICODE_STRING* string)
 NTSTATUS wani_nt_utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size)
 {
     if (source->Length % sizeof(WCHAR)) return STATUS_INVALID_PARAMETER;
+    if (!source->Buffer && source->Length) return STATUS_ACCESS_VIOLATION;
+    /* NT names bypass DOS normalization. Dot names and '/' cannot traverse here. */
+    const unsigned units = source->Length / sizeof(WCHAR);
+    for (unsigned start = 0, end = 0; end <= units; ++end) {
+        if (end < units && source->Buffer[end] == '/') return STATUS_OBJECT_NAME_INVALID;
+        if (end < units && source->Buffer[end] != '\\') continue;
+        const unsigned count = end - start;
+        if ((count == 1 && source->Buffer[start] == '.') ||
+            (count == 2 && source->Buffer[start] == '.' && source->Buffer[start + 1] == '.'))
+            return STATUS_OBJECT_NAME_INVALID;
+        start = end + 1;
+    }
     uint32_t used = 0;
     for (unsigned index = 0; index < source->Length / sizeof(WCHAR); ++index) {
         uint32_t point = source->Buffer[index];
@@ -330,26 +431,43 @@ NTSTATUS wani_nt_split_guest_path(UNICODE_STRING name, GuestPath* path)
 {
     initialize_namespace();
     if (name.Length & 1) return STATUS_OBJECT_PATH_NOT_FOUND;
-    if (name.Length >= sizeof(nt_dos_prefix) && name.Buffer[0] == '\\' &&
-        name.Buffer[1] == '?' && name.Buffer[2] == '?' && name.Buffer[3] == '\\')
-        name = wani_nt_skip_name(&name, sizeof(nt_dos_prefix));
-    if (name.Length >= 3 * sizeof(WCHAR) && name.Buffer[1] == ':' && wani_nt_path_separator(name.Buffer[2])) {
-        const BOOL available = wani_nt_drive_exists(name.Buffer[0]);
+    if (!name.Buffer) return STATUS_ACCESS_VIOLATION;
+    const UNICODE_STRING original = name;
+    const USHORT prefix = wani_nt_dos_prefix_bytes(&name);
+    if (prefix) name = wani_nt_skip_name(&name, prefix);
+    if (name.Buffer != original.Buffer && name.Length >= 22 && !wcsnicmp(name.Buffer, L"GLOBALROOT\\", 11))
+        name = wani_nt_skip_name(&name, 20);
+    if (name.Buffer != original.Buffer && name.Length >= 44 * sizeof(WCHAR) &&
+        !wcsnicmp(name.Buffer, L"Volume{", 7)) {
+        const WCHAR letter = wani_volume_letter(original.Buffer, original.Length / 2);
+        if (!letter || (name.Length > 88 && name.Buffer[44] != '\\')) return STATUS_OBJECT_PATH_NOT_FOUND;
+        UNICODE_STRING remainder = wani_nt_skip_name(&name, 88);
+        if (!remainder.Length) {
+            static WCHAR root[] = L"\\";
+            remainder = (UNICODE_STRING)RTL_CONSTANT_STRING(root);
+        }
+        *path = (GuestPath){letter, remainder};
+        return STATUS_SUCCESS;
+    }
+    if (name.Length >= 3 * sizeof(WCHAR) && name.Buffer[1] == ':' && name.Buffer[2] == '\\') {
+        const WCHAR letter = wani_drive_letter(name.Buffer[0]);
+        if (!letter) return STATUS_OBJECT_NAME_INVALID;
+        const BOOL available = wani_nt_drive_exists(letter);
         if (!available) return STATUS_ACCESS_DENIED;
-        *path = (GuestPath){name.Buffer[0], wani_nt_skip_name(&name, 2 * sizeof(WCHAR))};
+        *path = (GuestPath){letter, wani_nt_skip_name(&name, 2 * sizeof(WCHAR))};
         return STATUS_SUCCESS;
     }
     if (name.Length && name.Buffer[0] == '\\') {
-        for (unsigned i = 0; i < guest_drive_count; ++i) {
-            const UNICODE_STRING* device = &guest_drives[i].device;
+        for (unsigned i = 0; i < nt_volume_count; ++i) {
+            const UNICODE_STRING* device = &nt_volumes[i].name;
             if (!name_starts_with(&name, device, TRUE)) continue;
             UNICODE_STRING remainder = wani_nt_skip_name(&name, device->Length);
             if (!remainder.Length) {
                 static WCHAR root[] = L"\\";
                 remainder = (UNICODE_STRING)RTL_CONSTANT_STRING(root);
             }
-            if (!wani_nt_path_separator(remainder.Buffer[0])) continue;
-            *path = (GuestPath){guest_drives[i].name[0], remainder};
+            if (remainder.Buffer[0] != '\\') continue;
+            *path = (GuestPath){nt_volume_base + i, remainder};
             return STATUS_SUCCESS;
         }
     }
@@ -534,7 +652,8 @@ NTSTATUS wani_nt_query_file_object_name(unsigned slot, void* result, ULONG lengt
     if (!result && length) return STATUS_ACCESS_VIOLATION;
 
     const GuestOpenFile* file = wani_nt_handles[slot].file;
-    const ULONG prefix_bytes = sizeof(nt_dos_prefix) + 2 * sizeof(WCHAR);
+    const UNICODE_STRING* root = wani_nt_root_name(file->drive);
+    const ULONG prefix_bytes = root ? root->Length : sizeof(nt_dos_prefix) + 2 * sizeof(WCHAR);
     const ULONG fixed_bytes = sizeof(OBJECT_NAME_INFORMATION) + prefix_bytes + sizeof(WCHAR);
     unsigned char* output = result;
     WCHAR* name = length >= fixed_bytes ? (WCHAR*)(output + sizeof(OBJECT_NAME_INFORMATION)) : NULL;
@@ -552,9 +671,12 @@ NTSTATUS wani_nt_query_file_object_name(unsigned slot, void* result, ULONG lengt
     if (length < sizeof(OBJECT_NAME_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (length < size) return STATUS_BUFFER_OVERFLOW;
 
-    memcpy(name, nt_dos_prefix, sizeof(nt_dos_prefix));
-    name[ARRAYSIZE(nt_dos_prefix)] = file->drive;
-    name[ARRAYSIZE(nt_dos_prefix) + 1] = ':';
+    if (root) memcpy(name, root->Buffer, root->Length);
+    else {
+        memcpy(name, nt_dos_prefix, sizeof(nt_dos_prefix));
+        name[ARRAYSIZE(nt_dos_prefix)] = file->drive;
+        name[ARRAYSIZE(nt_dos_prefix) + 1] = ':';
+    }
     if (!normalized) memcpy((unsigned char*)name + prefix_bytes, file->name, path_bytes);
     const USHORT bytes = prefix_bytes + path_bytes;
     name[bytes / sizeof(WCHAR)] = 0;
@@ -603,20 +725,27 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE handle, WCHAR* output, DWORD capac
             SetLastError(ERROR_INVALID_PARAMETER);
             goto done;
         }
-        const WCHAR* name = info->Name.Buffer + ARRAYSIZE(nt_dos_prefix);
-        DWORD units = info->Name.Length / sizeof(WCHAR) - ARRAYSIZE(nt_dos_prefix);
+        const WCHAR root_id = wani_nt_handles[slot].file->drive;
+        const UNICODE_STRING* root = wani_nt_root_name(root_id);
+        const WCHAR* name = info->Name.Buffer + (root ? root->Length / 2 : 4);
+        DWORD units = info->Name.Length / 2 - (root ? root->Length / 2 : 4);
         const WCHAR* prefix = L"\\\\?\\";
         WCHAR guid[49];
         DWORD prefix_units = 4;
-        if (flags != VOLUME_NAME_DOS) {
-            const unsigned drive = find_drive(name[0]);
-            if (drive == guest_drive_count) __builtin_trap();
-            name += 2;
-            units -= 2;
-            prefix = guest_drives[drive].device.Buffer;
-            prefix_units = flags == VOLUME_NAME_NT ? guest_drives[drive].device.Length / sizeof(WCHAR) : 0;
+        if (root) {
+            if (flags != VOLUME_NAME_NT && flags != VOLUME_NAME_NONE) {
+                SetLastError(ERROR_PATH_NOT_FOUND);
+                goto done;
+            }
+            prefix = root->Buffer;
+            prefix_units = flags == VOLUME_NAME_NT ? root->Length / 2 : 0;
+        } else if (flags != VOLUME_NAME_DOS) {
+            name += 2; units -= 2;
+            const UNICODE_STRING* volume = wani_nt_volume_name(root_id);
+            prefix = volume->Buffer;
+            prefix_units = flags == VOLUME_NAME_NT ? volume->Length / 2 : 0;
             if (flags == VOLUME_NAME_GUID) {
-                wani_volume_link(guest_drives[drive].name[0], guid);
+                wani_volume_link(root_id, guid);
                 guid[1] = '\\';
                 prefix = guid;
                 prefix_units = 48;
@@ -732,9 +861,8 @@ NTSTATUS wani_section_remember_path(HANDLE section, HANDLE file)
     if (source == ARRAYSIZE(wani_nt_handles)) return STATUS_SUCCESS;
     if (slot == ARRAYSIZE(wani_nt_handles)) return STATUS_INVALID_HANDLE;
     GuestOpenFile* opened = wani_nt_handles[source].file;
-    const unsigned drive = find_drive(opened->drive);
-    if (drive == guest_drive_count) return STATUS_INVALID_HANDLE;
-    const UNICODE_STRING* prefix = &guest_drives[drive].device;
+    const UNICODE_STRING* prefix = wani_nt_volume_name(opened->drive);
+    if (!prefix) return STATUS_INVALID_HANDLE;
     ULONG bytes = prefix->Length + opened->name_bytes;
     if (bytes > UINT16_MAX - 2) return STATUS_NAME_TOO_LONG;
     WCHAR* path = RtlAllocateHeap(GetProcessHeap(), 0, bytes + 2);

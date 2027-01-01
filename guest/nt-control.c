@@ -130,8 +130,8 @@ NTSTATUS WINAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc
     }
     if (code == FSCTL_IS_VOLUME_MOUNTED && target && target->type == WANI_OBJECT_DEVICE) {
         const ULONG drive = target->subtype & ~DevAsync;
-        if (drive < 'A' || drive > 'Z') return io->Status = STATUS_INVALID_DEVICE_REQUEST;
-        return io->Status = wani_nt_drive_exists(drive) ? STATUS_SUCCESS : STATUS_VOLUME_DISMOUNTED;
+        if (!wani_nt_drive_exists(drive)) return io->Status = STATUS_INVALID_DEVICE_REQUEST;
+        return io->Status = STATUS_SUCCESS;
     }
     if (code != FSCTL_SET_SPARSE && code != FSCTL_SET_ZERO_DATA && code != FSCTL_GET_COMPRESSION &&
         code != FSCTL_GET_OBJECT_ID && code != FSCTL_GET_REPARSE_POINT && code != FSCTL_QUERY_ALLOCATED_RANGES)
@@ -230,7 +230,7 @@ NTSTATUS WINAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTI
     const ULONG access = entry->file ? entry->file->access : entry->access;
     const ULONG required = (code >> 14) & 3;
     if ((required & access) != required) return io->Status = STATUS_ACCESS_DENIED;
-    const DeviceControl request = {entry->file ? wani_drive_letter(entry->file->drive) :
+    const DeviceControl request = {entry->file ? entry->file->drive :
         entry->object->subtype & ~DevAsync, code, input, input_length, access};
     WaniAsync* state = wani_nt_async_state(entry);
     if (input_length && !input) return io->Status = STATUS_ACCESS_VIOLATION;
@@ -274,7 +274,7 @@ static ULONG volume_drive(const GuestObject* object)
 {
     if (!object || object->type != WANI_OBJECT_DEVICE) return 0;
     const ULONG drive = object->subtype & ~DevAsync;
-    return drive >= 'A' && drive <= 'Z' ? drive : 0;
+    return wani_nt_drive_exists(drive) ? drive : 0;
 }
 
 /* The handle lock keeps the selected file or local volume alive. */

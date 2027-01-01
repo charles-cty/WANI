@@ -82,7 +82,6 @@ GuestStream* wani_nt_find_stream(HANDLE handle);
 uint32_t wani_nt_stream_id(HANDLE handle);
 int wani_nt_stream_slot(HANDLE handle);
 BOOL wani_nt_path_separator(WCHAR value);
-BOOL wani_nt_drive_exists(WCHAR letter);
 NTSTATUS wani_nt_utf8_path(const UNICODE_STRING* source, char* output, uint32_t* size);
 UNICODE_STRING wani_nt_skip_name(const UNICODE_STRING* name, USHORT bytes);
 NTSTATUS wani_nt_split_guest_path(UNICODE_STRING name, GuestPath* path);

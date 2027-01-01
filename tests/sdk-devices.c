@@ -28,6 +28,8 @@ static int devices(void)
     CHECK(NtWriteFile(file, NULL, NULL, NULL, &io, data, sizeof(data), NULL, NULL) == 0x103);
     CHECK(WaitForSingleObject(file, 3000) == WAIT_OBJECT_0 && !io.Status && io.Information == sizeof(data));
     CHECK(CloseHandle(file));
+    file = CreateFileW(L"C:\\NUL:", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && GetFileType(file) == FILE_TYPE_CHAR && CloseHandle(file));
 
     file = CreateFileW(L"\\\\.\\KsecDD", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     CHECK(file != INVALID_HANDLE_VALUE);
@@ -141,7 +143,7 @@ static int volumes(void)
         CHECK(DeviceIoControl(disk, IOCTL_STORAGE_QUERY_PROPERTY, query, sizeof(query), NULL, 0, &count, NULL) && !count);
     }
     CHECK(DeviceIoControl(disk, 0x4d0008, NULL, 0, path, sizeof(path), &count, NULL));
-    CHECK(path[0] == 46 && !memcmp(path + 1, L"\\Device\\HarddiskVolumeC", 46));
+    CHECK(path[0] == 96 && !memcmp(path + 5, name + 4, 88));
     CHECK(CloseHandle(disk));
     disk = CreateFileW(L"\\\\.\\C:", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     CHECK(disk != INVALID_HANDLE_VALUE);
@@ -193,7 +195,11 @@ static int views(void)
         record, sizeof(UNICODE_STRING), &size) == (NTSTATUS)0x80000005 && size > sizeof(UNICODE_STRING));
     CHECK(!NtQueryVirtualMemory(GetCurrentProcess(), view, MemoryMappedFilenameInformation, record, size, &size));
     UNICODE_STRING* name = (void*)record;
-    CHECK(name->Buffer == (WCHAR*)(name + 1) && !wcscmp(name->Buffer, L"\\Device\\HarddiskVolumeC\\output\\mapped.bin"));
+    WCHAR target[64], expected[128];
+    CHECK(QueryDosDeviceW(L"C:", target, ARRAYSIZE(target)));
+    wcscpy(expected, target);
+    wcscat(expected, L"\\output\\mapped.bin");
+    CHECK(name->Buffer == (WCHAR*)(name + 1) && !wcscmp(name->Buffer, expected));
     CHECK(UnmapViewOfFile(view));
     CHECK(NtQueryVirtualMemory(GetCurrentProcess(), view, MemoryMappedFilenameInformation, record,
         sizeof(record), &size) == (NTSTATUS)0xc0000141);
@@ -219,7 +225,12 @@ static int pipes(void)
     HANDLE server = CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE,
         1, 64, 64, 25, NULL);
     CHECK(server != INVALID_HANDLE_VALUE && WaitNamedPipeW(name, 50));
-    HANDLE client = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    UNICODE_STRING nt_name = RTL_CONSTANT_STRING(L"\\Device\\NamedPipe\\device-test");
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &nt_name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IO_STATUS_BLOCK io;
+    HANDLE client;
+    CHECK(!NtOpenFile(&client, FILE_GENERIC_READ | FILE_GENERIC_WRITE, &attributes, &io, 0, FILE_NON_DIRECTORY_FILE));
     CHECK(client != INVALID_HANDLE_VALUE);
     CHECK(!WaitNamedPipeW(name, 10) && GetLastError() == ERROR_SEM_TIMEOUT);
     ULONG pid;
@@ -262,11 +273,59 @@ static int pipes(void)
     return 0;
 }
 
+static int paths(void)
+{
+    CHECK(RtlIsDosDeviceName_U(L"NUL:") == 6);
+    CHECK(RtlIsDosDeviceName_U(L"NUL... ") == 6);
+    CHECK(!RtlIsDosDeviceName_U(L"NUL.txt") && !RtlIsDosDeviceName_U(L"NUL:stream"));
+    CHECK(RtlIsDosDeviceName_U(L"COM\xb9") == 8);
+    HANDLE file = CreateFileW(L"\\\\?\\C:\\output\\literal. ", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    file = CreateFileW(L"\\\\.\\C:\\output\\literal. ", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    file = CreateFileW(L"output\\missing\\..\\normal", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    file = CreateFileW(L"\\\\?\\C:\\output\\missing\\..\\normal", GENERIC_READ, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file == INVALID_HANDLE_VALUE);
+
+    WCHAR guid[128];
+    CHECK(GetVolumeNameForVolumeMountPointW(L"C:\\", guid, ARRAYSIZE(guid)));
+    wcscat(guid, L"output\\normal");
+    guid[1] = '?';
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, guid);
+    OBJECT_ATTRIBUTES attributes;
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IO_STATUS_BLOCK io;
+    CHECK(!NtOpenFile(&file, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT));
+    CHECK(CloseHandle(file));
+
+    RtlInitUnicodeString(&name, L"\\Device\\HarddiskVolume3\\normal");
+    CHECK(!NtOpenFile(&file, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT));
+    WCHAR final[128];
+    CHECK(GetFinalPathNameByHandleW(file, final, ARRAYSIZE(final), VOLUME_NAME_NT));
+    CHECK(!wcscmp(final, name.Buffer) && CloseHandle(file));
+    RtlInitUnicodeString(&name, L"\\Device\\HarddiskVolume4\\normal");
+    CHECK(NtOpenFile(&file, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT) == (NTSTATUS)0xc000003a);
+    RtlInitUnicodeString(&name, L"\\Device\\HarddiskVolumeC\\normal");
+    CHECK(NtOpenFile(&file, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ,
+        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT) == (NTSTATUS)0xc000003a);
+    file = CreateFileW(L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume3\\normal", GENERIC_READ, FILE_SHARE_READ,
+        NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(file != INVALID_HANDLE_VALUE && CloseHandle(file));
+    return 0;
+}
+
 int main(void)
 {
     int status = devices();
     if (!status) status = volumes();
     if (!status) status = views();
     if (!status) status = pipes();
+    if (!status) status = paths();
     return status;
 }

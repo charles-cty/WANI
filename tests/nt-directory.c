@@ -512,12 +512,11 @@ static int check_device_name(HANDLE file, WCHAR drive)
     CHECK(QueryDosDeviceW(NULL, exact, ARRAYSIZE(devices)) == ARRAYSIZE(devices));
     for (DWORD i = 0; i < ARRAYSIZE(devices); ++i) CHECK(exact[i] == devices[i]);
     CHECK(!QueryDosDeviceW(L"X:", exact, ARRAYSIZE(exact)) && GetLastError() == ERROR_FILE_NOT_FOUND);
-    const WCHAR output[] = L"\\Device\\HarddiskVolumeO";
-    CHECK(QueryDosDeviceW(L"o:", exact, ARRAYSIZE(exact)) == ARRAYSIZE(output) + 1);
-    for (DWORD i = 0; i < ARRAYSIZE(output); ++i) CHECK(exact[i] == output[i]);
-    name = (UNICODE_STRING){sizeof(output) - sizeof(WCHAR), sizeof(output), exact};
+    const DWORD output_units = QueryDosDeviceW(L"o:", exact, ARRAYSIZE(exact));
+    CHECK(output_units == 50 && !wcsncmp(exact, L"\\??\\Volume{", 11));
+    name = (UNICODE_STRING){96, 98, exact};
     CHECK(OpenDirectory(&reopened, SYNCHRONIZE, &attributes, &io, 0, 0x21) == 0 && CloseHandle(reopened));
-    WCHAR outside[] = L"\\Device\\HarddiskVolumeIExternal\\file001.txt";
+    WCHAR outside[] = L"\\Device\\HarddiskVolume3External\\file001.txt";
     name = (UNICODE_STRING){sizeof(outside) - sizeof(WCHAR), sizeof(outside), outside};
     CHECK(OpenDirectory(&reopened, FILE_GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0x60) ==
         (NTSTATUS)0xc000003a);

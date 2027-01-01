@@ -22,10 +22,9 @@ static NTSTATUS query_path_metadata(const OBJECT_ATTRIBUTES* attributes, uint32_
     const UNICODE_STRING relative = wani_nt_skip_name(&resolved.relative, sizeof(WCHAR));
     status = wani_nt_utf8_path(&relative, path, &length);
     if (status) return status;
-    if (length + 3 > sizeof(path)) return STATUS_NAME_TOO_LONG;
-    memmove(path + 3, path, length);
-    path[0] = (char)resolved.drive; path[1] = ':'; path[2] = '/';
-    return (NTSTATUS)wani_get_path_info(WANI_NAMESPACE_ROOT, kind, path, length + 3, info);
+    status = wani_nt_absolute_path(resolved.drive, path, &length);
+    if (status) return status;
+    return (NTSTATUS)wani_get_path_info(WANI_NAMESPACE_ROOT, kind, path, length, info);
 }
 
 DWORD WINAPI GetCompressedFileSizeW(const WCHAR* path, DWORD* high)
@@ -497,10 +496,8 @@ static NTSTATUS rename_file(GuestHandle* handle, const void* buffer, ULONG lengt
         const WCHAR unit = resolved.relative.Buffer[i];
         name[i] = wani_nt_path_separator(unit) ? '\\' : unit;
     }
-    if (size + 3 > sizeof(path)) { RtlFreeHeap(GetProcessHeap(), 0, name); return STATUS_NAME_TOO_LONG; }
-    memmove(path + 3, path, size);
-    path[0] = (char)resolved.drive; path[1] = ':'; path[2] = '/';
-    size += 3;
+    status = wani_nt_absolute_path(resolved.drive, path, &size);
+    if (status) { RtlFreeHeap(GetProcessHeap(), 0, name); return status; }
     status = (NTSTATUS)wani_rename_file(handle->id, path, size | (replace ? WANI_RENAME_REPLACE : 0));
     if (status) {
         RtlFreeHeap(GetProcessHeap(), 0, name);
